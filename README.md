@@ -1,2 +1,2 @@
-# naiwa-archive
+# Naiwa-Archive
 A website collecting Naiwa Memes
