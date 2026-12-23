@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "id": 1,
+      "tag": [
+        "经典",
+        "大笑"
+      ],
+      "series": "黑板前",
+      "likes": 129
+    }
+  ],
+  "liked_ids": [
+    1
+  ],
+  "total": 1,
+  "next_cursor": null
+}

@@ -1,0 +1,38 @@
+// Node 24+。仅用于本机 Phase 0 Mock。模拟浏览器自动保存和回传 Cookie。
+import assert from 'node:assert/strict'
+import { createNaiwa, ApiError } from './naiwa.ts'
+
+const raw = globalThis.fetch
+let cookie = ''
+globalThis.fetch = async (url, init) => {
+  const headers = new Headers({Origin: 'http://127.0.0.1:5173'})
+  if (cookie && init?.credentials === 'include') headers.set('Cookie', cookie)
+  const response = await raw(url, {...init, headers})
+  assert.equal(response.headers.get('access-control-allow-credentials'), 'true')
+  const token = response.headers.get('set-cookie')
+  if (token) cookie = token.split(';')[0]
+  return response
+}
+const client = createNaiwa('http://127.0.0.1:8000/api/v1/')
+const query = {tag:['经典','艺术'], limit:1}
+const first = await client.list(query)
+assert.equal(first.data[0].id, 9)
+assert.equal((await client.list({...query,cursor:first.next_cursor})).data[0].id, 4)
+assert.equal((await client.tags()).data[0].name, '经典')
+assert.equal((await client.series()).data[0].name, '画廊')
+assert.equal((await client.related(1)).data[0].id, 17)
+await assert.rejects(client.detail(999), e => e instanceof ApiError && e.code === 'NOT_FOUND')
+const before = (await client.detail(23)).data.likes
+try {
+  await Promise.all([client.setLiked(23,true), client.setLiked(24,true)])
+  assert.equal((await client.setLiked(23,true)).data.likes, before + 1)
+  assert.deepEqual((await client.liked()).liked_ids, [24,23])
+} finally {
+  await client.setLiked(23,false)
+  await client.setLiked(24,false)
+}
+assert.equal((await client.liked()).total, 0)
+const image = await fetch(client.image(1, 'original', true))
+assert.match(image.headers.get('content-disposition'), /^attachment/)
+assert.equal(image.headers.get('content-type'), 'image/jpeg')
+console.log('TypeScript client OK')

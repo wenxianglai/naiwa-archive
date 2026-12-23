@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "id": 9,
+      "tag": [
+        "经典",
+        "艺术",
+        "大笑"
+      ],
+      "series": "画廊",
+      "likes": 82
+    },
+    {
+      "id": 4,
+      "tag": [
+        "经典",
+        "艺术"
+      ],
+      "series": "画廊",
+      "likes": 120
+    }
+  ],
+  "liked_ids": [],
+  "total": 2,
+  "next_cursor": null
+}

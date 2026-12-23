@@ -1,0 +1,293 @@
+# 奶蛙档案馆 · 前端 API 接入指南
+
+**v1.0.0 · Phase 0**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+
+这份文档覆盖首版 9 个操作。所有例子都来自同一套 24 条虚拟档案。图片是带编号和尺寸的测试图。首版仅有标签和系列，没有登录、独立收藏、投稿、时间筛选或专题接口。
+
+## 1. 选择接入方式
+
+**只做页面时**，将 [mock 目录](./mock/) 整个复制到前端项目的 `public/mock/`。启动前端自己的开发服务器即可。以下代码假设静态资源挂在站点根路径。
+
+```ts
+const first = await fetch('/mock/page-1.json').then(r => r.json())
+const cards = first.data.map((item: { id: number }) => ({
+  ...item,
+  liked: first.liked_ids.includes(item.id),
+  src: '/mock/images/' + item.id + (item.id % 2 ? '.jpg' : '.png'),
+}))
+```
+
+奇偶编号只用于定位静态样图。接入 API 后统一调用图片接口，不拼文件后缀。静态 JSON 是固定快照，不会根据请求参数改变。需要交互时使用下面的本地服务。
+
+**调试筛选、无限滚动和点赞时**，按 [README](../README.md) 在本机启动 FastAPI。打开 [Swagger UI](http://127.0.0.1:8000/docs) 可以直接试请求。也可以把 [openapi.json](./openapi.json) 导入支持 OpenAPI 3.1 的工具，设置服务器根地址为 `http://127.0.0.1:8000`。路径已含 `/api/v1`。
+
+把 [naiwa.ts](../frontend/naiwa.ts) 复制到前端项目。以下示例使用同一个客户端实例，执行环境为浏览器。
+
+```ts
+import { createNaiwa } from './naiwa'
+
+export const api = createNaiwa('http://127.0.0.1:8000/api/v1')
+// 若开发服务器已将 /api 代理到本地服务，可直接用 createNaiwa()
+const [latest, hot, tags] = await Promise.all([
+  api.list({ limit: 20 }),
+  api.list({ sort: 'likes', limit: 5 }),
+  api.tags(),
+])
+const firstImage = api.image(latest.data[0].id, 640)
+const hotTags = tags.data.slice(0, 5)
+```
+
+本地服务使用单进程内存，**重启后点赞数恢复为初始值**。没有线上地址，双方各自在本机运行即可。
+
+## 2. 页面与接口速查
+
+以下路径一律相对于 `/api/v1`。成功返回 `200`。除图片文件外，响应都是 UTF-8 JSON。所有请求都无需请求体，路径中的 `{id}` 替换为正整数。
+
+| 页面或动作 | 方法与路径 | 客户端 | 成功响应 |
+| --- | --- | --- | --- |
+| 首页、搜索、筛选、总榜 | `GET /memes` | `api.list(query)` | `Page` |
+| 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
+| 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
+| 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
+| 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
+| 系列 | `GET /series` | `api.series()` | `Facets` |
+| 已点赞列表 | `GET /me/likes` | `api.liked(page)` | `Page` |
+| 点赞 | `PUT /memes/{id}/like` | `api.setLiked(id, true)` | `LikeResult` |
+| 取消点赞 | `DELETE /memes/{id}/like` | `api.setLiked(id, false)` | `LikeResult` |
+
+### 通用数据类型
+
+```ts
+type Meme = {
+  id: number              // 从 1 起，按收录顺序递增，允许缺号
+  tag: string[]           // 去重，允许 []，字段名为单数 tag
+  series: string | null   // 最多一个系列，无系列时固定返回 null
+  likes: number           // 全部访客的点赞总数，整数且 >= 0
+}
+type Page = {
+  data: Meme[]
+  liked_ids: number[]     // 仅本页中当前访客已点赞的 ID
+  total: number           // 当前条件下的总数，不是本页长度
+  next_cursor: string | null
+}
+type Detail = { data: Meme; liked_ids: number[] }
+type Facets = { data: { name: string; count: number }[] }
+type LikeResult = { data: { id: number; liked: boolean; likes: number } }
+```
+
+响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。业务对象只有四个字段，图片 URL 从 ID 推导。样图的宽高可以通过图片加载事件读取。
+
+## 3. 列表、搜索、筛选与排行
+
+### GET /memes
+
+| 查询参数 | 类型与默认值 | 规则 |
+| --- | --- | --- |
+| `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在任一标签或系列名中做子串匹配，忽略英文大小写 |
+| `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，所有标签必须同时存在，重复值不改变结果 |
+| `series` | 可选字符串 | 单个系列精确匹配，去首尾空白后 1–40 字符。省略表示所有系列，也包含无系列图片 |
+| `sort` | 默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，同票按 ID 降序 |
+| `limit` | 整数，默认 20 | 每页 1–50 条 |
+| `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
+
+`q`、`tag`、`series` 同时出现时取交集。无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
+
+| 用途 | 请求示例 | 初始样例结果 |
+| --- | --- | --- |
+| 首页 | `GET /memes?limit=2` | #24、#23 |
+| 总榜 | `GET /memes?sort=likes&limit=2` | #3、#1，同为 128 赞 |
+| 精确编号 | `GET /memes?q=001` | #1 |
+| 模糊搜索 | `GET /memes?q=黑板` | #22、#17、#5、#1 |
+| 组合筛选 | `GET /memes?tag=经典&series=画廊&sort=likes` | #4、#9 |
+| 双标签 | `GET /memes?tag=经典&tag=艺术` | #9、#4 |
+
+最后一个请求返回 [filtered.json](./mock/filtered.json)。
+
+```json
+{
+  "data": [
+    {"id": 9, "tag": ["经典", "艺术", "大笑"], "series": "画廊", "likes": 82},
+    {"id": 4, "tag": ["经典", "艺术"], "series": "画廊", "likes": 120}
+  ],
+  "liked_ids": [],
+  "total": 2,
+  "next_cursor": null
+}
+```
+
+无匹配结果返回 `200` 和 [空页](./mock/empty.json)。请求不存在的详情编号时返回 `404`。
+
+### 游标分页
+
+`GET /memes`、`GET /me/likes` 和 `GET /memes/{id}/related` 共用 `limit` 和 `cursor`。列表以外的两个接口只接收这两个查询参数。只用 `next_cursor === null` 判断到底。
+
+```ts
+const query = { tag: ['经典', '艺术'], limit: 1 }
+const first = await api.list(query)
+if (first.next_cursor !== null) {
+  const more = await api.list({ ...query, cursor: first.next_cursor })
+  // 首次得到 #9，下一页 #4
+}
+```
+
+- 不解析或自行构造游标。翻页时保留原查询。切换页面、关键词、标签、系列、排序后从第一页重取，丢弃旧请求的延迟结果。
+- 翻页期间可按 ID 去重。总榜和已点赞列表会随点赞变化，修改后建议刷新第一页。游标失效时收到 `422 INVALID_CURSOR`，清空旧游标后从第一页重试一次。
+- `liked_ids` 只覆盖对应批次。加载更多时合并每页状态，不能用最后一页的结果覆盖已加载卡片。
+
+## 4. 详情、相关推荐和分类
+
+### GET /memes/{id}
+
+`GET /memes/1` 返回 [detail.json](./mock/detail.json)。未点赞时 `liked_ids` 为空，点赞后返回 `[1]`，见 [liked-detail.json](./mock/liked-detail.json)。
+
+```json
+{
+  "data": {"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 128},
+  "liked_ids": []
+}
+```
+
+### GET /memes/{id}/related
+
+示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+
+### GET /tags 和 GET /series
+
+两个接口不分页，无查询参数。按全馆包含该项的图片数量降序，同数按名称 Unicode 码点升序。`null` 不计入系列。热门标签由前端截取前 N 个，热度代表收录量。点击分类后将 `name` 传给列表的 `tag` 或 `series`。
+
+`GET /series` 的完整响应如下。标签采用相同格式，见 [tags.json](./mock/tags.json)。
+
+```json
+{
+  "data": [
+    {"name": "画廊", "count": 5},
+    {"name": "捧腹", "count": 4},
+    {"name": "黑板前", "count": 4},
+    {"name": "课堂", "count": 3}
+  ]
+}
+```
+
+## 5. 图片展示、下载与复制
+
+### GET /memes/{id}/image
+
+| 参数 | 允许值 | 默认值 |
+| --- | --- | --- |
+| `size` | `320`、`640`、`original` | `original` |
+| `download` | `true` 或 `false` | `false` |
+
+| 场景 | 请求 |
+| --- | --- |
+| 分类、搜索预览 | `GET /memes/1/image?size=320` |
+| 首页信息流 | `GET /memes/1/image?size=640` |
+| 详情、复制 | `GET /memes/1/image?size=original` |
+| 保存原图 | `GET /memes/1/image?size=original&download=true` |
+
+成功直接返回 `image/jpeg` 或 `image/png` 文件流，失败返回 JSON。预览按最长边等比缩小，不放大，不裁剪。未超过上限时返回原文件。`download=true` 只影响 `Content-Disposition`，因此保存原图时记得指定 `original`。文件名示例为 `naiwa-1.jpg`。
+
+```ts
+// 绑定到 img.src 和 a.href
+const preview = api.image(1, 320)
+const download = api.image(1, 'original', true)
+```
+
+复制需由用户点击触发。浏览器的剪贴板格式支持可能不同，可以把 JPEG 解码成 PNG 后写入剪贴板。遇到不支持、权限被拒、跨域或网络失败，保留“保存原图”和长按图片的入口。下面的转换只作用于剪贴板，下载仍使用原文件。
+
+```ts
+async function asPng(id: number): Promise<Blob> {
+  const response = await fetch(api.image(id), { credentials: 'include' })
+  if (!response.ok) throw new Error('读取原图失败')
+  const blob = await response.blob()
+  if (blob.type === 'image/png') return blob
+  const bitmap = await createImageBitmap(blob)
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+  bitmap.close()
+  return new Promise((resolve, reject) => canvas.toBlob(
+    b => b ? resolve(b) : reject(new Error('无法复制图片')), 'image/png'))
+}
+
+async function copyOnClick(id: number) {
+  try {
+    if (!window.isSecureContext || !navigator.clipboard?.write || !window.ClipboardItem) return false
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': asPng(id) })])
+    return true
+  } catch {
+    return false // 页面展示保存入口
+  }
+}
+```
+
+可用 #1 测横图（900 × 600）、#2 测竖图（540 × 900）、#3 测小图（240 × 240，三档相同）、#4 测中图（480 × 360，首页返回原图）。
+
+## 6. 点赞与匿名访客
+
+### PUT /memes/{id}/like 和 DELETE /memes/{id}/like
+
+两者均无请求体。以 #1 为例，以下请求由同一浏览器连续发出。每次都以服务端返回的最新状态覆盖本地，不对计数重复加减。
+
+| 操作 | 成功响应 |
+| --- | --- |
+| 首次 `PUT /memes/1/like` | `{"data":{"id":1,"liked":true,"likes":129}}` |
+| 再次 PUT | `{"data":{"id":1,"liked":true,"likes":129}}` |
+| `DELETE /memes/1/like` | `{"data":{"id":1,"liked":false,"likes":128}}` |
+| 再次 DELETE | `{"data":{"id":1,"liked":false,"likes":128}}` |
+
+首次成功点赞写入 `naiwa_visitor` 这个 HttpOnly Cookie。前端无需读取、保存或提交用户 ID。所有请求使用 `credentials: 'include'`，Axios 使用 `withCredentials: true`。禁止 Cookie、切换浏览器或清除站点数据会丢失对原点赞列表的访问。未点赞即取消也返回成功，不会减少别人的点赞。
+
+本地允许 `localhost` 或 `127.0.0.1` 的开发端口跨域访问。前后端请保持同一主机名与协议，例如 `http://127.0.0.1:5173` 和 `http://127.0.0.1:8000`。避免一端用 `localhost`、另一端用 `127.0.0.1`。更简单的方式是让前端开发服务器代理 `/api` 并保留完整路径。不要直接用 `file://` 打开页面联调。
+
+### GET /me/likes
+
+返回当前访客点过赞的档案，按收录 ID 降序，非点赞操作时间。无 Cookie 或未点赞时返回空页。取消点赞后该项从此列表消失。下例对应 [liked.json](./mock/liked.json)。
+
+```json
+{
+  "data": [{"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 129}],
+  "liked_ids": [1],
+  "total": 1,
+  "next_cursor": null
+}
+```
+
+```ts
+const result = await api.setLiked(1, true)
+const favorites = await api.liked()
+await api.setLiked(1, false)
+```
+
+同一页面共享一个客户端，避免首次并发点赞产生不同访客 Cookie。示例客户端会串行发送写请求。若页面先更新按钮再请求，失败时回滚按钮和计数。详情、卡片和排行中的同一 ID 需要一起更新。
+
+## 7. 错误处理
+
+应用层错误的 JSON 结构固定。根据 HTTP 状态与 `error.code` 处理业务分支。中文 `message` 可用于展示，不用于判断。图片通过 `fetch` 获取时也要先看 `response.ok`。
+
+```json
+{"error": {"code": "INVALID_CURSOR", "message": "游标无效，请从第一页重新加载"}}
+```
+
+| HTTP | code | 触发示例 | 建议 |
+| --- | --- | --- | --- |
+| 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
+| 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
+| 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |
+| 422 | `INVALID_CURSOR` | 游标过期或筛选条件变化 | 从第一页重取 |
+| 500 | `INTERNAL_ERROR` | 服务异常 | 保留已加载内容并提供重试 |
+
+网络中断、跨域被拒或网关返回非 JSON 时可能拿不到上述结构。示例客户端将应用错误包装为 `ApiError`，非 JSON 响应使用客户端代码 `HTTP_ERROR`，连接失败则抛出原始网络异常。
+
+## 8. 联调检查清单
+
+| 检查项 | 固定样例或期望 |
+| --- | --- |
+| 第一次进入，翻到底 | [第 1 页](./mock/page-1.json) 20 条，[第 2 页](./mock/page-2.json) 4 条，最后游标为 null |
+| 首页和总榜 | [前五名](./mock/ranking.json)，同票时 #3 在 #1 前 |
+| 搜索无结果 | [空列表](./mock/empty.json) 返回 200，保留筛选条件 |
+| 点赞再取消 | [点赞](./mock/like.json) → [已点赞](./mock/liked.json) → [取消](./mock/unlike.json)，再次进入列表为空 |
+| 图片和边界状态 | [24 张样图](./mock/images/)，#24 无标签、无系列、零赞、没有相关推荐 |
+| 异常状态 | [详情不存在](./mock/not-found.json)、[参数不合法](./mock/invalid.json)、[游标失效](./mock/bad-cursor.json) |
+
+静态错误样例仅含响应体，静态服务器读取成功通常仍返回 200。测试真实 HTTP 状态和访客隔离时请使用本地 Mock 服务。

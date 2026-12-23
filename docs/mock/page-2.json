@@ -1,0 +1,43 @@
+{
+  "data": [
+    {
+      "id": 4,
+      "tag": [
+        "经典",
+        "艺术"
+      ],
+      "series": "画廊",
+      "likes": 120
+    },
+    {
+      "id": 3,
+      "tag": [
+        "经典",
+        "大笑"
+      ],
+      "series": "捧腹",
+      "likes": 128
+    },
+    {
+      "id": 2,
+      "tag": [
+        "经典",
+        "站立"
+      ],
+      "series": null,
+      "likes": 72
+    },
+    {
+      "id": 1,
+      "tag": [
+        "经典",
+        "大笑"
+      ],
+      "series": "黑板前",
+      "likes": 128
+    }
+  ],
+  "liked_ids": [],
+  "total": 24,
+  "next_cursor": null
+}

@@ -1,0 +1,56 @@
+"""Run from backend/ with python -m scripts.export_contract."""
+import asyncio
+import json
+from pathlib import Path
+
+from httpx import ASGITransport, AsyncClient
+
+from app.main import create_app
+
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+
+
+def encode(data) -> bytes:
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+async def artifacts() -> dict[str, bytes]:
+    app = create_app()
+    files = {"openapi.json": encode(app.openapi())}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost/api/v1/") as api:
+        async def sample(name, path, method="GET", status=200):
+            response = await api.request(method, path)
+            assert response.status_code == status, response.text
+            files[f"mock/{name}.json"] = encode(response.json())
+            return response.json()
+
+        first = await sample("page-1", "memes")
+        await sample("page-2", "memes?cursor=" + first["next_cursor"])
+        all_items = await sample("all", "memes?limit=50")
+        await sample("filtered", "memes?tag=经典&tag=艺术")
+        await sample("ranking", "memes?sort=likes&limit=5")
+        await sample("empty", "memes?q=9999")
+        await sample("tags", "tags")
+        await sample("series", "series")
+        await sample("detail", "memes/1")
+        await sample("related", "memes/1/related?limit=6")
+        await sample("not-found", "memes/9999", status=404)
+        await sample("invalid", "memes?limit=51", status=422)
+        await sample("bad-cursor", "memes?cursor=expired", status=422)
+        await sample("like", "memes/1/like", "PUT")
+        await sample("liked-detail", "memes/1")
+        await sample("liked", "me/likes")
+        await sample("unlike", "memes/1/like", "DELETE")
+        for item in all_items["data"]:
+            image = await api.get(f"memes/{item['id']}/image")
+            image.raise_for_status()
+            ext = {"image/jpeg": "jpg", "image/png": "png"}[image.headers["content-type"]]
+            files[f"mock/images/{item['id']}.{ext}"] = image.content
+    return files
+
+
+if __name__ == "__main__":
+    for filename, body in asyncio.run(artifacts()).items():
+        target = DOCS / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)

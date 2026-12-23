@@ -1,0 +1,127 @@
+import json
+from io import BytesIO
+from unittest import IsolatedAsyncioTestCase
+
+from httpx import ASGITransport, AsyncClient
+from jsonschema import Draft202012Validator
+from PIL import Image
+
+from app.main import create_app
+from scripts.export_contract import DOCS, artifacts
+
+
+class TestContract(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.app = create_app()
+        self.transport = ASGITransport(app=self.app)
+        self.base = "http://localhost/api/v1/"
+        self.api = AsyncClient(transport=self.transport, base_url=self.base)
+        self.addAsyncCleanup(self.api.aclose)
+
+    async def test_openapi_and_fixtures(self):
+        files = await artifacts()
+        for filename, contents in files.items():
+            if filename.endswith(".json"):
+                self.assertEqual(json.loads(contents), json.loads((DOCS / filename).read_bytes()), filename)
+            else:
+                with Image.open(DOCS / filename) as saved, Image.open(BytesIO(contents)) as source:
+                    self.assertEqual((saved.size, saved.format), (source.size, source.format))
+        spec = self.app.openapi()
+        for path, handlers in spec["paths"].items():
+            for method, meta in handlers.items():
+                with self.subTest(path=path, method=method):
+                    res = await self.api.request(method, "http://localhost" + path.format(id=1))
+                    assert res.status_code == 200
+                    formats = meta["responses"]["200"]["content"]
+                    mime = res.headers["content-type"]
+                    assert mime in formats
+                    if mime == "application/json":
+                        schema = dict(formats[mime]["schema"], components=spec["components"])
+                        Draft202012Validator(schema).validate(res.json())
+
+    async def test_full_pagination(self):
+        for sort in ("newest", "oldest", "likes"):
+            params = {"limit": 5, "sort": sort}
+            items = []
+            for _ in range(5):
+                page = (await self.api.get("memes", params=params)).json()
+                assert page["total"] == 24
+                items.extend(page["data"])
+                params["cursor"] = page["next_cursor"]
+            assert params["cursor"] is None
+            assert {item["id"] for item in items} == set(range(1, 25))
+            assert len(items) == 24
+            if sort == "likes":
+                assert items == sorted(items, key=lambda m: (-m["likes"], -m["id"]))
+            else:
+                assert items == sorted(items, key=lambda m: m["id"], reverse=sort == "newest")
+
+    async def test_search(self):
+        for path, expected in [
+            ("?tag=艺术&tag=经典", [9, 4]), ("?tag=经典&series=画廊&sort=likes", [4, 9]),
+            ("?q= 001 ", [1]), ("?q=黑板", [22, 17, 5, 1]), ("?q=不存在", []),
+            ("/24/related", []), ("/1/related?limit=3", [17, 22, 5]),
+        ]:
+            rows = (await self.api.get("memes" + path)).json()["data"]
+            assert [row["id"] for row in rows] == expected
+
+    async def test_cursor_scope(self):
+        first = (await self.api.get("memes?limit=1&tag=艺术&tag=经典")).json()
+        token = first["next_cursor"]
+        second = await self.api.get(f"memes?tag=经典&tag=艺术&cursor={token}")
+        assert second.json()["data"][0]["id"] == 4
+        for path in ["memes?sort=likes", "memes?tag=艺术", "memes/1/related?limit=2", "me/likes?limit=1"]:
+            res = await self.api.get(f"{path}&cursor={token}")
+            assert res.json()["error"]["code"] == "INVALID_CURSOR"
+
+    async def test_visitors_and_idempotency(self):
+        url = "memes/24/like"
+        assert (await self.api.delete(url)).json()["data"]["likes"] == 0
+        assert not self.api.cookies
+        for _ in range(2):
+            assert (await self.api.put(url)).json()["data"] == {"id": 24, "liked": True, "likes": 1}
+        async with AsyncClient(transport=self.transport, base_url=self.base) as other:
+            assert (await other.get("me/likes")).json()["total"] == 0
+            assert (await other.get("memes/24")).json()["liked_ids"] == []
+            assert (await other.delete(url)).json()["data"]["likes"] == 1
+            assert (await other.put(url)).json()["data"]["likes"] == 2
+            for path in ("me/likes", "memes", "memes/24"):
+                assert (await self.api.get(path)).json()["liked_ids"] == [24]
+            for _ in range(2):
+                assert (await self.api.delete(url)).json()["data"]["likes"] == 1
+            assert (await self.api.get("me/likes")).json()["total"] == 0
+            assert (await other.get("memes/24")).json()["liked_ids"] == [24]
+
+    async def test_media(self):
+        for i, longest in [(1, 900), (2, 900), (3, 240), (4, 480)]:
+            path = f"memes/{i}/image"
+            original = await self.api.get(path)
+            save = await self.api.get(path + "?download=true")
+            assert original.content == save.content
+            assert save.headers["content-disposition"].startswith("attachment")
+            for size in (320, 640):
+                response = await self.api.get(f"{path}?size={size}")
+                with Image.open(BytesIO(response.content)) as picture:
+                    assert max(picture.size) == min(size, longest)
+                    assert Image.MIME[picture.format] == response.headers["content-type"]
+                if longest <= size:
+                    assert response.content == original.content
+
+    async def test_errors(self):
+        for path in ["memes/0", "memes/-2", "memes?limit=51", "memes?q=%20", "memes?tag=",
+                     "memes?sort=bad", "memes/1/image?size=400", "memes?cursor=bad",
+                     "memes?" + "&".join(["tag=经典"] * 11), "memes/500", "memes/500/image"]:
+            response = await self.api.get(path)
+            assert response.status_code in (404, 422), path
+            assert set(response.json()["error"]) == {"code", "message"}
+        assert (await self.api.post("memes/1/like")).status_code == 405
+        assert (await self.api.post("submissions")).status_code == 404
+
+    async def test_cors(self):
+        for origin, status in [("http://localhost:5173", 200), ("https://example.org", 400)]:
+            response = await self.api.options("memes/1/like", headers={
+                "Origin": origin, "Access-Control-Request-Method": "PUT"})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["access-control-allow-origin"] == origin
+                assert response.headers["access-control-allow-credentials"] == "true"

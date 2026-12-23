@@ -1,0 +1,62 @@
+{
+  "data": [
+    {
+      "id": 17,
+      "tag": [
+        "经典",
+        "大笑"
+      ],
+      "series": "黑板前",
+      "likes": 52
+    },
+    {
+      "id": 22,
+      "tag": [
+        "模式",
+        "经典"
+      ],
+      "series": "黑板前",
+      "likes": 73
+    },
+    {
+      "id": 5,
+      "tag": [
+        "模式",
+        "大笑"
+      ],
+      "series": "黑板前",
+      "likes": 35
+    },
+    {
+      "id": 3,
+      "tag": [
+        "经典",
+        "大笑"
+      ],
+      "series": "捧腹",
+      "likes": 128
+    },
+    {
+      "id": 9,
+      "tag": [
+        "经典",
+        "艺术",
+        "大笑"
+      ],
+      "series": "画廊",
+      "likes": 82
+    },
+    {
+      "id": 4,
+      "tag": [
+        "经典",
+        "艺术"
+      ],
+      "series": "画廊",
+      "likes": 120
+    }
+  ],
+  "liked_ids": [],
+  "total": 12,
+  "next_cursor": "NGU1ZDkzZmIzMTEyNTdiYTo0"
+}
