@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · Naiwa Archive
 
-面向简体中文手机用户的奶蛙图库。当前版本为 **Phase 0 · API v1.0.0**，提供可独立运行的前端联调环境。未接入正式图库、持久化数据库或用户投稿。
+面向简体中文手机用户的奶蛙图库。**Phase 1 · API v1.0.0** 已支持本地 SQLite、图片存储和 batch import。见 [入库指南](docs/IMPORT.md)。前端联调继续使用独立的 Phase 0 Mock API，未接入正式图库或用户投稿。
 
 **前端伙伴从 [中文 API 接入指南](docs/API.md) 开始。** 另附 [OpenAPI 3.1](docs/openapi.json)、[TypeScript 示例客户端](frontend/naiwa.ts) 和 [首版需求](MVP.md)。
 
@@ -43,18 +43,18 @@ docker run --rm -p 127.0.0.1:8000:8000 naiwa-mock
 
 ## 协作与验证
 
-后端用 FastAPI 和 Pydantic 定义接口，Pillow 提供测试图。SQLite、SQLAlchemy 和 Alembic 供 Phase 1 接入存储时使用。前端独立选框架，通过 HTTP 联调。
+后端用 FastAPI 和 Pydantic 定义接口，Pillow 提供测试图。本地 batch import 使用 SQLite、SQLAlchemy 和 Alembic。前端独立选框架，通过 HTTP 联调。
 
 | 路径 | 内容 |
 | --- | --- |
 | `backend/app/api/` | 9 个 HTTP 操作和匿名 Cookie |
 | `backend/app/schemas/` | v1 数据类型和验证规则 |
 | `backend/app/services/` | 内存数据、筛选、游标、图片测试样例 |
-| `backend/app/models/`、`backend/migrations/` | 后续持久化模型与迁移位置 |
+| `backend/app/models/`、`backend/migrations/` | SQLAlchemy models 和 Alembic migrations |
 | `backend/scripts/`、`backend/tests/` | 导出规范、生成样例和测试 |
 | `frontend/` | 示例客户端与端到端测试，未引入 UI 框架 |
 | `docs/` | 接入指南、OpenAPI、静态样例 |
-| `storage/{original,320,640}/` | 正式图库预留目录，实际图片不进入 Git |
+| `storage/{original,320,640}/` | 正式图库目录，实际图片不进入 Git |
 
 在已激活的 Python 3.11 虚拟环境中，从项目根目录运行以下命令。无需先启动服务。
 
