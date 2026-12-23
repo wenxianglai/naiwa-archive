@@ -1,0 +1,102 @@
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+from urllib.parse import quote
+
+from alembic import command
+from alembic.config import Config
+from httpx import AsyncClient, ASGITransport
+from PIL import Image
+from sqlalchemy.orm import Session
+
+from admin.server import create_app
+from app.database import database
+from app.models import ArchiveItem
+
+ORIGIN = "http://127.0.0.1:8765"
+RAW = {"Content-Type": "application/octet-stream"}
+ORIGINAL = {"tag": ["经典", "大笑"], "series": "黑板前"}
+CHANGE = {"tag": ["艺术", "艺术", " 经典 "], "series": None}
+
+
+class TestAdmin(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        config.attributes["storage_root"] = self.root
+        command.upgrade(config, "head")
+        self.server = create_app(self.root)
+        self.client = AsyncClient(transport=ASGITransport(app=self.server), base_url=ORIGIN,
+                                  headers={"X-Naiwa-Admin": "1", "Origin": ORIGIN})
+        self.addAsyncCleanup(self.client.aclose)
+        buf = BytesIO()
+        with Image.new("RGBA", (720, 420)) as sample:
+            sample.save(buf, "PNG")
+        self.raw = buf.getvalue()
+
+    async def inspect(self):
+        return (await self.client.post("/inspect", content=self.raw, headers=RAW)).json()
+
+    async def insert(self, metadata=ORIGINAL, digest=None):
+        if digest is None:
+            digest = (await self.inspect())["digest"]
+        return await self.client.post("/import", content=self.raw, headers={
+            **RAW, "X-Digest": digest,
+            "X-Metadata": quote(json.dumps(metadata, ensure_ascii=False))})
+
+    async def test_admin_is_separate_and_local(self):
+        assert (await self.client.get("/")).status_code == 200
+        assert (await self.client.get("/static/admin.js")).status_code == 200
+        assert (await self.client.get("/api/v1/memes")).status_code == 404
+        assert (await self.client.get("/library", headers={"Host": "example.com"})).status_code == 400
+        for extra in ({"Origin": "https://example.com"}, {"X-Naiwa-Admin": ""}):
+            assert (await self.client.post("/inspect", headers=extra)).status_code == 403
+
+    async def test_inspect_import_and_reimport(self):
+        preview = await self.inspect()
+        assert (preview["width"], preview["height"], preview["extension"]) == (720, 420, "png")
+        assert not (await self.client.get("/library")).json()["items"]
+        assert (await self.insert()).json()["status"] == "imported"
+        assert (await self.inspect())["existing"]["id"] == 1
+        assert (await self.insert(CHANGE)).json()["status"] == "duplicate"
+        assert (await self.inspect())["existing"]["tag"] == ORIGINAL["tag"]
+        assert (await self.client.get("/library/1/image")).content == self.raw
+        thumb = await self.client.get("/library/1/image?size=320")
+        with Image.open(BytesIO(thumb.content)) as img:
+            assert img.width == 320
+
+    async def test_bad_import(self):
+        assert (await self.client.post("/inspect", headers=RAW, content=b"invalid")).status_code == 422
+        assert (await self.insert(digest="changed")).status_code == 409
+        assert (await self.insert({"likes": 99})).status_code == 422
+        assert not (await self.client.get("/library")).json()["items"]
+
+    async def test_edit_preserves_files_likes_and_id(self):
+        await self.insert()
+        engine = database(self.root)
+        with Session(engine) as db, db.begin():
+            db.get(ArchiveItem, 1).likes = 17
+        engine.dispose()
+        snapshots = {p: p.read_bytes() for p in self.root.glob("*/*.png")}
+        response = await self.client.put("/library/1", json={"previous": ORIGINAL, "metadata": CHANGE})
+        assert response.status_code == 200
+        async with AsyncClient(transport=ASGITransport(app=create_app(self.root)), base_url=ORIGIN) as other:
+            item, = (await other.get("/library")).json()["items"]
+        assert (item["id"], item["tag"], item["series"], item["likes"]) == (1, ["艺术", "经典"], None, 17)
+        assert len(snapshots) == 3
+        assert {p: p.read_bytes() for p in self.root.glob("*/*.png")} == snapshots
+
+    async def test_reject_stale_and_invalid_edits(self):
+        await self.insert()
+        body = {"previous": ORIGINAL, "metadata": CHANGE}
+        assert (await self.client.put("/library/99", json=body)).status_code == 404
+        for wrong in ({"likes": 9}, {"tag": [" "]}, {"series": "蛙" * 41}):
+            response = await self.client.put("/library/1", json={**body, "metadata": wrong})
+            assert response.status_code == 422
+        assert (await self.client.put("/library/1", json=body)).status_code == 200
+        response = await self.client.put("/library/1", json={**body, "metadata": ORIGINAL})
+        assert response.status_code == 409

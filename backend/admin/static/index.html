@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/frog.svg">
+<title>奶蛙档案馆 · 本地管理</title>
+<script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/static/frog.svg" alt=""><div>奶蛙档案馆<small>NAIWA ARCHIVE</small></div></div>
+  <nav>
+    <button id="pending" aria-pressed="true"><i data-icon="inbox"></i>待导入 <b id="nNew">0</b></button>
+    <button id="stored" aria-pressed="false"><i data-icon="archive"></i>已入库 <b id="nOld">0</b></button>
+  </nav>
+  <div class="tools"><span id="connection">连接中</span><button id="help" title="操作说明" aria-label="操作说明"><i data-icon="help"></i></button></div>
+</header>
+<div id="notice" role="alert" hidden></div>
+<main>
+  <section id="empty" hidden>
+    <div id="drop">
+      <div class="art" aria-hidden="true"><div></div><div></div><div><img src="/static/frog.svg" alt=""></div><em>+</em></div>
+      <h1 id="emptyTitle">选择要标注的奶蛙</h1>
+      <p id="emptyText">拖放图片到这里，或选择一个本地文件夹</p>
+      <div class="row"><button class="primary" id="folderBtn"><i data-icon="folder"></i>选择文件夹</button><button class="outline" id="filesBtn"><i data-icon="plus"></i>选择图片</button></div>
+      <small>静态 JPEG / PNG　·　只处理文件夹第一层</small>
+    </div>
+    <div class="steps">
+      <div><i data-icon="tag"></i><strong>逐张标注</strong><p>回车添加标签，左右键切换图片。</p></div>
+      <div><i data-icon="save"></i><strong>自动保存草稿</strong><p>在同一浏览器重新选图即可恢复。</p></div>
+      <div><i data-icon="archive"></i><strong>检查后入库</strong><p>自动跳过重复图片，保留原始文件。</p></div>
+    </div>
+  </section>
+  <section id="workspace" hidden>
+    <aside class="panel rail">
+      <div class="railTop">
+        <div class="row"><h2 id="listTitle"></h2><button class="icon" id="change" aria-label="更换图片" title="更换图片"><i data-icon="folder"></i></button></div>
+        <label class="search"><i data-icon="search"></i><input id="query" placeholder="搜索文件名、标签、系列" aria-label="搜索"></label>
+        <select id="filter" aria-label="筛选"></select>
+      </div>
+      <div id="list"></div>
+    </aside>
+    <section class="stage panel">
+      <div class="stageTop"><strong id="filename"></strong><span id="resolution"></span><button id="zoom" class="icon" title="查看原图" aria-label="查看原图"><i data-icon="zoom"></i></button></div>
+      <div id="canvas"><img id="picture" alt="当前奶蛙" hidden><p id="blank"></p></div>
+      <div class="pager">
+        <button id="prev" class="outline"><i data-icon="left"></i>上一张</button>
+        <span id="position"></span>
+        <button id="next" class="outline">下一张<i data-icon="right"></i></button>
+      </div>
+    </section>
+    <aside class="panel editor">
+      <div class="editorTitle"><h2>图片信息</h2><small id="status" role="status"></small></div>
+      <div id="fields">
+        <label for="tag">标签 <small>可多选</small></label>
+        <div id="tokens"></div>
+        <div class="inputRow"><input id="tag" placeholder="输入标签，回车添加" autocomplete="off" list="tagNames"><button id="add" class="icon" title="添加标签" aria-label="添加标签"><i data-icon="plus"></i></button></div>
+        <datalist id="tagNames"></datalist>
+        <div class="suggestTitle">常用标签</div><div id="suggestions"></div>
+        <hr>
+        <label for="series">系列 <small>可留空</small></label>
+        <div class="inputRow"><input id="series" placeholder="选择或输入系列" list="seriesNames" autocomplete="off"><button id="clearSeries" class="icon" title="清空系列" aria-label="清空系列"><i data-icon="close"></i></button></div>
+        <datalist id="seriesNames"></datalist>
+        <div id="seriesChips"></div>
+        <p id="info"></p>
+        <p id="error" role="alert"></p>
+      </div>
+      <div class="editActions">
+        <label id="includeLabel"><input id="include" type="checkbox">加入本次导入</label>
+        <button id="original" class="outline">编辑已入库的原图</button>
+        <button id="revert" class="outline">撤销修改</button>
+        <button id="save" class="primary"><i data-icon="save"></i>保存修改</button>
+      </div>
+    </aside>
+  </section>
+  <footer id="batch" hidden>
+    <div class="progress"><strong id="stats"></strong><progress id="bar" max="1"></progress></div>
+    <button id="export" class="outline"><i data-icon="download"></i>导出 manifest</button>
+    <button id="import" class="primary"><i data-icon="archive"></i><span id="importText">批量入库</span></button>
+  </footer>
+</main>
+<input id="folder" type="file" webkitdirectory multiple hidden>
+<input id="files" type="file" multiple accept="image/jpeg,image/png,.img" hidden>
+<dialog id="dialog">
+  <h2 id="dialogTitle"></h2>
+  <p id="dialogText"></p>
+  <div class="row"><button class="outline" id="cancel">取消</button><button id="ok" class="primary">确定</button></div>
+</dialog>
+<dialog id="viewer"><button aria-label="关闭预览" class="outline" id="close"><i data-icon="close"></i></button><img alt="原图" id="large"></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
