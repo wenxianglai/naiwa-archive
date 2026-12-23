@@ -1,13 +1,17 @@
-"""Phase 0 单进程内存数据。路由只依赖此处的读取和点赞操作。"""
+"""Request-scoped access to the archive. Ordering and cursors follow the v1 contract."""
 import base64
 import hashlib
 import json
-from collections import Counter
 from pathlib import Path
+from secrets import token_urlsafe
 
-from pydantic import TypeAdapter
+from sqlalchemy import Select, and_, func, or_, select, true
+from sqlalchemy.orm import Session
 
-from app.schemas.archive import Facet, Facets, LikeResult, LikeState, Meme, MemePage, PageQuery, SearchQuery
+from app.models import ArchiveItem as Item, Visitor, VisitorLike
+from app.schemas.archive import (
+    Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size,
+)
 
 
 class InvalidCursor(Exception):
@@ -18,88 +22,157 @@ class MissingMeme(Exception):
     pass
 
 
-def matches(item: Meme, query: SearchQuery) -> bool:
-    if query.series and item.series != query.series:
-        return False
-    if not set(query.tag).issubset(item.tag):
-        return False
-    if query.q is None:
-        return True
-    term = query.q.casefold()
-    if term.isascii() and term.isdecimal():
-        return item.id == int(term)
-    return any(term in label.casefold() for label in [*item.tag, item.series or ""])
+MAX_ID = 2**63 - 1
 
 
-def facets(labels) -> Facets:
-    pairs = sorted(Counter(labels).items(), key=lambda p: (-p[1], p[0]))
-    return Facets(data=[Facet(name=k, count=v) for k, v in pairs])
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
-class MockArchive:
-    def __init__(self):
-        records = TypeAdapter(list[Meme]).validate_json(Path(__file__).with_name("seed.json").read_bytes())
-        self.items = {item.id: item for item in records}
-        self.visitors: dict[str, set[int]] = {}
-
-    def get(self, item_id: int) -> Meme:
-        if item_id not in self.items:
-            raise MissingMeme
-        return self.items[item_id]
-
-    def search(self, query: SearchQuery) -> list[Meme]:
-        rows = [item for item in self.items.values() if matches(item, query)]
-        if query.sort == "likes":
-            return sorted(rows, key=lambda m: (-m.likes, -m.id))
-        return sorted(rows, key=lambda m: m.id, reverse=query.sort == "newest")
-
-    def related(self, item_id: int) -> list[Meme]:
-        item = self.get(item_id)
-        ranked = []
-        for other in self.items.values():
-            if item_id == other.id:
-                continue
-            same = item.series is not None and item.series == other.series
-            overlap = len(set(item.tag).intersection(other.tag))
-            if same or overlap:
-                ranked.append((same, overlap, other.likes, other.id))
-        return [self.items[row[-1]] for row in sorted(ranked, reverse=True)]
-
-    def set_like(self, item_id: int, visitor: str, liked: bool) -> LikeResult:
-        item = self.get(item_id)
-        ids = self.visitors.get(visitor, set())
-        if liked and item_id not in ids:
-            self.visitors.setdefault(visitor, ids).add(item_id)
-            item.likes += 1
-        elif not liked and item_id in ids:
-            ids.remove(item_id)
-            item.likes -= 1
-        return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked))
-
-
-def page(rows: list[Meme], query: PageQuery, liked: set[int], scope: str) -> MemePage:
-    # A cursor identifies the last record and the query that produced it.
+def cursor_key(query: PageQuery, scope: str) -> str:
     filters = query.model_dump(exclude={"limit", "cursor"})
     if "tag" in filters:
         filters["tag"] = sorted(set(filters["tag"]))
-    key = json.dumps([scope, filters], sort_keys=True).encode()
-    fingerprint = hashlib.sha256(key).hexdigest()[:16]
+    return digest(json.dumps([scope, filters], sort_keys=True))[:16]
 
-    def token(item: Meme) -> str:
-        return base64.urlsafe_b64encode(f"{fingerprint}:{item.id}".encode()).decode().rstrip("=")
 
-    start = 0
-    if query.cursor is not None:
-        for position, item in enumerate(rows, start=1):
-            if token(item) == query.cursor:
-                start = position
-                break
+def token(key: str, item_id: int) -> str:
+    return base64.urlsafe_b64encode(f"{key}:{item_id}".encode()).decode().rstrip("=")
+
+
+def cursor_id(key: str, value: str) -> int:
+    try:
+        raw = base64.urlsafe_b64decode(value + "===")
+        item_id = int(raw.split(b":", 1)[1])
+    except (ValueError, IndexError) as exc:
+        raise InvalidCursor from exc
+    if value != token(key, item_id):
+        raise InvalidCursor
+    return item_id
+
+
+def tags_of_item():
+    return func.json_each(Item.tag).table_valued("value")
+
+
+class Archive:
+    def __init__(self, db: Session, root: Path, visitor: str | None):
+        self.db = db
+        self.root = root
+        self.visitor = digest(visitor) if visitor else None
+
+    def get(self, item_id: int) -> Item:
+        item = self.db.get(Item, item_id) if item_id <= MAX_ID else None
+        if item is None:
+            raise MissingMeme
+        return item
+
+    def liked_ids(self, ids: list[int]) -> list[int]:
+        if not ids or not self.visitor:
+            return []
+        liked = set(self.db.scalars(select(VisitorLike.meme_id).where(
+            VisitorLike.visitor_hash == self.visitor, VisitorLike.meme_id.in_(ids)
+        )))
+        return [i for i in ids if i in liked]
+
+    def detail(self, item_id: int) -> Detail:
+        return Detail(data=self.get(item_id).as_meme(), liked_ids=self.liked_ids([item_id]))
+
+    def page(self, ordered_ids: Select, query: PageQuery, scope: str) -> MemePage:
+        # Only materialize IDs for counting and locating the v1 cursor, then fetch
+        # at most 50 records. All queries share the same SQLite read snapshot.
+        ids = self.db.scalars(ordered_ids).all()
+        key = cursor_key(query, scope)
+        start = 0
+        if query.cursor:
+            try:
+                start = ids.index(cursor_id(key, query.cursor)) + 1
+            except ValueError as exc:
+                raise InvalidCursor from exc
+        batch = ids[start:start + query.limit]
+        records = {row.id: row.as_meme() for row in self.db.scalars(
+            select(Item).where(Item.id.in_(batch))
+        )} if batch else {}
+        return MemePage(
+            data=[records[i] for i in batch], liked_ids=self.liked_ids(batch), total=len(ids),
+            next_cursor=token(key, batch[-1]) if start + len(batch) < len(ids) else None,
+        )
+
+    def search(self, query: SearchQuery) -> MemePage:
+        stmt = select(Item.id)
+        if query.series:
+            stmt = stmt.where(Item.series == query.series)
+        tags = tags_of_item()
+        for label in sorted(set(query.tag)):
+            stmt = stmt.where(select(1).select_from(tags).where(tags.c.value == label).exists())
+        if query.q:
+            term = query.q.casefold()
+            if term.isascii() and term.isdecimal():
+                number = int(term)
+                stmt = stmt.where(Item.id == number if number <= MAX_ID else False)
+            else:
+                # instr treats % and _ as literal characters, unlike SQL LIKE.
+                tag_match = select(1).select_from(tags).where(
+                    func.instr(func.casefold(tags.c.value), term) > 0
+                )
+                stmt = stmt.where(or_(func.instr(func.casefold(Item.series), term) > 0, tag_match.exists()))
+        if query.sort == "likes":
+            stmt = stmt.order_by(Item.likes.desc())
+        stmt = stmt.order_by(Item.id.asc() if query.sort == "oldest" else Item.id.desc())
+        return self.page(stmt, query, "memes")
+
+    def related(self, item_id: int, query: PageQuery) -> MemePage:
+        item = self.get(item_id)
+        same = and_(Item.series.is_not(None), Item.series == item.series)
+        tags = tags_of_item()
+        source = func.json_each(json.dumps(item.tag)).table_valued("value")
+        common = select(func.count()).select_from(tags).where(
+            tags.c.value.in_(select(source.c.value))
+        ).scalar_subquery()
+        stmt = select(Item.id).where(Item.id != item_id, or_(same, common > 0)).order_by(
+            same.desc(), common.desc(), Item.likes.desc(), Item.id.desc()
+        )
+        return self.page(stmt, query, f"related/{item_id}")
+
+    def facets(self, *, series: bool) -> Facets:
+        tags = tags_of_item()
+        name = Item.series if series else tags.c.value
+        stmt = select(name, func.count()).select_from(Item)
+        if series:
+            stmt = stmt.where(Item.series.is_not(None))
         else:
-            raise InvalidCursor
-    batch = rows[start:start + query.limit]
-    return MemePage(
-        data=batch,
-        liked_ids=[item.id for item in batch if item.id in liked],
-        total=len(rows),
-        next_cursor=token(batch[-1]) if start + len(batch) < len(rows) else None,
-    )
+            stmt = stmt.join(tags, true())
+        counts = self.db.execute(stmt.group_by(name).order_by(func.count().desc(), name))
+        return Facets(data=[Facet(name=label, count=count) for label, count in counts])
+
+    def favorites(self, query: PageQuery) -> MemePage:
+        stmt = select(VisitorLike.meme_id).where(
+            VisitorLike.visitor_hash == self.visitor
+        ).order_by(VisitorLike.meme_id.desc())
+        return self.page(stmt, query, "me/likes")
+
+    def set_like(self, item_id: int, liked: bool) -> tuple[LikeResult, str | None]:
+        # BEGIN IMMEDIATE in the request transaction serializes the membership
+        # check and the counter update, including across different processes.
+        item = self.get(item_id)
+        new_cookie = None
+        if liked and (not self.visitor or self.db.get(Visitor, self.visitor) is None):
+            new_cookie = token_urlsafe(24)
+            self.visitor = digest(new_cookie)
+            self.db.add(Visitor(visitor_hash=self.visitor))
+            self.db.flush()
+        link = self.db.get(VisitorLike, (self.visitor, item_id)) if self.visitor else None
+        if liked and link is None:
+            self.db.add(VisitorLike(visitor_hash=self.visitor, meme_id=item_id))
+            item.likes += 1
+        elif not liked and link is not None:
+            self.db.delete(link)
+            item.likes -= 1
+        return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked)), new_cookie
+
+    def image(self, item_id: int, size: Size) -> tuple[Path, str]:
+        row = self.get(item_id)
+        path = self.root / row.media_key(size)
+        if not path.is_file() or not path.resolve().is_relative_to(self.root):
+            raise MissingMeme
+        return path, row.extension

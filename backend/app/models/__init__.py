@@ -1,7 +1,7 @@
 """SQLAlchemy models. The v1 response schema remains independent of storage metadata."""
 from typing import Literal
 
-from sqlalchemy import JSON, CheckConstraint, String
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.schemas.archive import Meme, Size
@@ -36,3 +36,20 @@ class ArchiveItem(Base):
     def media_key(self, size: Size) -> str:
         folder = "original" if size == "original" or max(self.width, self.height) <= int(size) else size
         return f"{folder}/{self.id}.{self.extension}"
+
+
+class Visitor(Base):
+    __tablename__ = "visitors"
+
+    visitor_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class VisitorLike(Base):
+    __tablename__ = "visitor_likes"
+
+    visitor_hash: Mapped[str] = mapped_column(
+        ForeignKey("visitors.visitor_hash", ondelete="CASCADE"), primary_key=True
+    )
+    meme_id: Mapped[int] = mapped_column(
+        ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True
+    )

@@ -10,7 +10,7 @@
 2. 选择 **Naiwa: Local Admin**。浏览器会打开 [本地管理页面](http://127.0.0.1:8765/)。若没有自动打开，点击链接即可。
 3. 使用期间保持 VS Code 里的 task 运行。结束时在对应的 Integrated Terminal 按 `Ctrl+C`，或运行 `Tasks: Terminate Task`。
 
-启动不依赖 npm、VS Code extension 或第三方服务。没有修改公开网站的 API contract。管理工具与 Mock API 是两个独立进程，分别使用 8765、8000 端口。只在自己的电脑使用，不要做 port forwarding 或对外部署。
+启动不依赖 npm、VS Code extension 或第三方服务。没有修改公开网站的 API contract。管理工具与图库 API 是两个独立进程，分别使用 8765、8000 端口。只在自己的电脑使用，不要做 port forwarding 或对外部署。
 
 若想用 VS Code → Terminal → New Terminal 启动，以下命令从项目根目录执行，效果与 task 相同。两种方式选一种即可。
 
@@ -36,7 +36,7 @@ cd backend
 
 点击「已入库」，用编号、tag 或 series 搜索，选择需要的图片。修改后点击「保存修改」或按 `⌘S`。不想保留时点击「撤销修改」。未保存就切换图片时会提示确认。另一个窗口已改过同一张图时，保存会提示冲突。记下当前改动、刷新图库后再编辑。
 
-只允许修改 `tag` 与 `series`。ID、likes、原图和 thumbnail 不会改动。已入库图片的保存直接写入 SQLite，不会回写最初的 manifest。重新导入相同文件不会覆盖馆藏标注。公开 Mock API 仍读取 seed data。
+只允许修改 `tag` 与 `series`。ID、likes、原图和 thumbnail 不会改动。已入库图片的保存直接写入 SQLite，不会回写最初的 manifest。重新导入相同文件不会覆盖馆藏标注。真实 API 在下一次请求读取新 metadata。Mock API 独立使用临时样例。
 
 | 快捷键 | 作用 |
 | --- | --- |

@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.0.0 · Phase 0**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.0.0 · Phase 2**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
 这份文档覆盖首版 9 个操作。所有例子都来自同一套 24 条虚拟档案。图片是带编号和尺寸的测试图。首版仅有标签和系列，没有登录、独立收藏、投稿、时间筛选或专题接口。
 
@@ -19,7 +19,7 @@ const cards = first.data.map((item: { id: number }) => ({
 
 奇偶编号只用于定位静态样图。接入 API 后统一调用图片接口，不拼文件后缀。静态 JSON 是固定快照，不会根据请求参数改变。需要交互时使用下面的本地服务。
 
-**调试筛选、无限滚动和点赞时**，按 [README](../README.md) 在本机启动 FastAPI。打开 [Swagger UI](http://127.0.0.1:8000/docs) 可以直接试请求。也可以把 [openapi.json](./openapi.json) 导入支持 OpenAPI 3.1 的工具，设置服务器根地址为 `http://127.0.0.1:8000`。路径已含 `/api/v1`。
+**调试筛选、无限滚动和点赞时**，按 [README](../README.md) 在 VS Code 启动 FastAPI。选择 `Naiwa: API (SQLite)` 对接本机图库，选择 `Naiwa: API (Mock)` 复现文档样例。两个 task 使用相同 base URL，同一时间只启动一个。打开 [Swagger UI](http://127.0.0.1:8000/docs) 可以直接试请求。也可以把 [openapi.json](./openapi.json) 导入支持 OpenAPI 3.1 的工具，设置服务器根地址为 `http://127.0.0.1:8000`。路径已含 `/api/v1`。
 
 把 [naiwa.ts](../frontend/naiwa.ts) 复制到前端项目。以下示例使用同一个客户端实例，执行环境为浏览器。
 
@@ -33,11 +33,11 @@ const [latest, hot, tags] = await Promise.all([
   api.list({ sort: 'likes', limit: 5 }),
   api.tags(),
 ])
-const firstImage = api.image(latest.data[0].id, 640)
+const firstImage = latest.data.length ? api.image(latest.data[0].id, 640) : null
 const hotTags = tags.data.slice(0, 5)
 ```
 
-本地服务使用单进程内存，**重启后点赞数恢复为初始值**。没有线上地址，双方各自在本机运行即可。
+真实 API 默认读取本机 storage，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。切换模式时建议使用独立浏览器 profile，防止匿名 Cookie 互相覆盖。
 
 ## 2. 页面与接口速查
 

@@ -1,6 +1,6 @@
 # Phase 1 · SQLite 与 batch import
 
-供图库维护者本地使用。此阶段只负责入库。FastAPI 仍使用 Phase 0 Mock，导入真实图片不会改变前端联调结果。没有公开 upload endpoint。
+供图库维护者本地使用。使用同一 storage 的真实 API 会在下一次请求读到新图，独立的 Mock API 不受影响。没有公开 upload endpoint。
 
 ## 1. 先在临时图库试跑
 
