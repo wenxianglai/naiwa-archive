@@ -6,13 +6,14 @@ from httpx import ASGITransport, AsyncClient
 from jsonschema import Draft202012Validator
 from PIL import Image
 
-from app.main import create_app
+from app.mock import create_mock_app
 from scripts.export_contract import DOCS, artifacts
 
 
 class TestContract(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.app = create_app()
+        self.app = create_mock_app()
+        await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
         self.transport = ASGITransport(app=self.app)
         self.base = "http://localhost/api/v1/"
         self.api = AsyncClient(transport=self.transport, base_url=self.base)

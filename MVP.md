@@ -2,7 +2,7 @@
 
 面向中国大陆年轻用户的简体中文奶蛙图库，以手机访问为主。先做好图片存储、搜索、筛选和点赞。预计初期收录几百张，后续上千张。
 
-项目仓库为 [wenxianglai/naiwa-archive](https://github.com/wenxianglai/naiwa-archive)。后端由项目发起人负责，视觉设计与前端实现由前端伙伴负责。后端采用 Python 3.11、FastAPI、SQLite、SQLAlchemy、Alembic 和 Pillow。服务器与域名尚未选定。
+项目仓库为 [wenxianglai/naiwa-archive](https://github.com/wenxianglai/naiwa-archive)。后端由项目发起人负责，视觉设计与前端实现由前端伙伴负责。后端采用 Python 3.11、FastAPI、PostgreSQL、SQLAlchemy、Alembic 和 Pillow。服务器与域名尚未选定。
 
 Phase 0 已确定 [API v1.0.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
 
@@ -22,7 +22,7 @@ Phase 0 已确定 [API v1.0.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [
 | 已点赞的奶蛙 | 当前用户点赞过的奶蛙，取消点赞后从列表移除 |
 | 奶蛙详情 | 原图、点赞、保存原图、复制图片、档案信息、标签、相关奶蛙 |
 
-点赞兼作收藏。标签内容暂用占位词。首版不做独立收藏夹、首次出现时间、时间筛选或溯源。
+统一使用「已点赞」，取消点赞即从列表移除。标签内容暂用占位词。首版不做首次出现时间、时间筛选或溯源。
 
 ### 图片数据
 
@@ -77,7 +77,13 @@ Phase 0 已确定 [API v1.0.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [
 - 搜索支持精确编号、标签和系列名。多选标签默认全部匹配，系列条件与标签条件同时生效。空标签用 `[]`，无系列统一返回 `null`。
 - 相关奶蛙优先展示同系列图片，再按共有标签数量排序。排除自身，两个空系列不算同系列。
 
-### 点赞
+### 用户系统（Phase 3.2）
+
+- 注册时由 PostgreSQL 分配从 1 开始的唯一数字 User ID。username 可重复，多名用户可以选同一官方头像。登录用 User ID 和密码，注册后明确展示 ID。
+- 无需邮箱、手机号或公开主页。计划以 User ID 和 Recovery Code 找回账号。访客可浏览、搜索、下载和复制，正式接入账号后登录才能点赞或查看自己的已点赞列表。
+- Phase 3.0 仅预留 users 和 avatars，沿用现有 API contract。
+
+### 点赞（过渡期）
 
 - `likes` 只表示总数。服务端另存匿名访客标识与图片 ID 的对应关系，组合唯一。匿名模式无法保证跨设备同步，清除站点数据后可能失去原有点赞记录的访问权。
 - 重复点赞、重复取消都不重复计数。仅在点赞关系发生变化时同步更新计数，两者在同一事务内完成。

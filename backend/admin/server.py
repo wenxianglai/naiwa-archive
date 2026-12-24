@@ -1,0 +1,138 @@
+"""Loopback-only management API, deliberately separate from the public ASGI app."""
+from contextlib import asynccontextmanager
+from hashlib import sha256
+from pathlib import Path
+from urllib.parse import unquote
+
+from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, ValidationError
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app.database import begin_request, check_schema, database
+from admin.manage import describe, routes
+from app.services.labels import set_labels
+from app.models import ArchiveItem
+from app.schemas.archive import Size
+from app.services.ingest import Metadata, decode, ingest, lock_writes
+
+STATIC = Path(__file__).parent / "static"
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    previous: Metadata
+    metadata: Metadata
+
+
+def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
+    engine = engine or database()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            check_schema(engine)
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        # Never accept a form post or a request initiated by a different website.
+        if request.method not in ("GET", "HEAD"):
+            origin = request.headers.get("origin")
+            if (request.headers.get("x-naiwa-admin") != "1" or
+                    (origin and origin != str(request.base_url).rstrip("/"))):
+                return JSONResponse({"detail": "仅限本机管理页面操作"}, 403)
+        result = await call_next(request)
+        result.headers.update({
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        })
+        return result
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+    app.include_router(routes(root, engine))
+
+    @app.get("/")
+    def home():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/library")
+    def library():
+        with Session(engine) as db:
+            begin_request(db, write=False)
+            rows = db.scalars(select(ArchiveItem).order_by(ArchiveItem.id.desc()))
+            data = {"items": [], "trash": [], "storage": str(root)}
+            for row in rows:
+                data["trash" if row.deleted_at else "items"].append(describe(row))
+            return data
+
+    @app.get("/library/{item_id}/image")
+    def image(item_id: int, size: Size = "original"):
+        with Session(engine) as db:
+            row = db.get(ArchiveItem, item_id)
+            if row is None:
+                raise HTTPException(404, "找不到这条档案")
+            path = root / row.media_key(size)
+            if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+                raise HTTPException(404, "图片文件缺失")
+            return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
+
+    @app.put("/library/{item_id}")
+    def edit(item_id: int, change: Edit):
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            row = db.get(ArchiveItem, item_id, with_for_update=True)
+            if row is None or row.deleted_at is not None:
+                raise HTTPException(404, "这条档案已不存在")
+            if row.tag != change.previous.tag or row.series != change.previous.series:
+                raise HTTPException(409, "其他窗口已修改此图。请记下当前修改并刷新页面后再试。")
+            set_labels(db, row, change.metadata.tag, change.metadata.series)
+            return describe(row)
+
+    @app.post("/inspect")
+    def inspect_image(raw: bytes = Body(media_type="application/octet-stream")):
+        digest = sha256(raw).hexdigest()
+        with Session(engine) as db:
+            row = db.scalar(select(ArchiveItem).where(ArchiveItem.sha256 == digest))
+            if row:
+                return {"digest": digest, "existing": describe(row)}
+        try:
+            ext, decoded = decode(raw)
+            with decoded:
+                return {"digest": digest, "extension": ext, "width": decoded.width, "height": decoded.height}
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
+                Image.DecompressionBombWarning) as exc:
+            raise HTTPException(422, "无法读取，请使用完整的静态 JPEG 或 PNG") from exc
+
+    @app.post("/import")
+    def import_image(x_digest: str = Header(), x_metadata: str = Header(),
+                     raw: bytes = Body(media_type="application/octet-stream")):
+        if sha256(raw).hexdigest() != x_digest:
+            raise HTTPException(409, "文件已改变，请重新选择")
+        try:
+            metadata = Metadata.model_validate_json(unquote(x_metadata))
+        except ValidationError as exc:
+            raise HTTPException(422, "请检查标签和系列，单项长度为 1–40 个字符") from exc
+        try:
+            return ingest(raw, metadata, root, engine)
+        except FileExistsError as exc:
+            raise HTTPException(409, "目标文件已存在，请检查 storage") from exc
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
+                Image.DecompressionBombWarning) as exc:
+            raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
+
+    return app

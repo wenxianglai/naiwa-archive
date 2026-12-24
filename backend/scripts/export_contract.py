@@ -5,7 +5,7 @@ from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
 
-from app.main import create_app
+from app.mock import create_mock_app
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 
@@ -15,9 +15,11 @@ def encode(data) -> bytes:
 
 
 async def artifacts() -> dict[str, bytes]:
-    app = create_app()
+    app = create_mock_app()
     files = {"openapi.json": encode(app.openapi())}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost/api/v1/") as api:
+    async with app.router.lifespan_context(app), AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+    ) as api:
         async def sample(name, path, method="GET", status=200):
             response = await api.request(method, path)
             assert response.status_code == status, response.text

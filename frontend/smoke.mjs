@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createNaiwa, ApiError } from './naiwa.ts'
 
 const raw = globalThis.fetch
+const spec = await (await raw('http://127.0.0.1:8000/openapi.json')).json()
+assert.match(spec.info.description, /本地 Mock/, '请先启动 Naiwa: API (Mock)，避免修改真实图库')
 let cookie = ''
 globalThis.fetch = async (url, init) => {
   const headers = new Headers({Origin: 'http://127.0.0.1:5173'})

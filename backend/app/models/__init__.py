@@ -1,1 +1,121 @@
-"""Phase 1 放置 SQLAlchemy 持久化模型。对外四字段结构见 app.schemas.archive。"""
+"""Relational storage. The public v1 Meme keeps the same four fields."""
+from datetime import datetime
+from typing import Literal
+
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Integer, String, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.schemas.archive import Meme, Size
+
+ID = BigInteger().with_variant(Integer, "sqlite")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Created:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Tag(Created, Base):
+    __tablename__ = "tags"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), unique=True)
+
+
+class Series(Created, Base):
+    __tablename__ = "series"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), unique=True)
+
+
+class MemeTag(Base):
+    __tablename__ = "meme_tags"
+    meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id"), primary_key=True, index=True)
+    position: Mapped[int]
+    label: Mapped[Tag] = relationship(lazy="joined")
+
+
+class ArchiveItem(Created, Base):
+    __tablename__ = "memes"
+    __table_args__ = (
+        CheckConstraint("likes >= 0", name="ck_likes"),
+        CheckConstraint("width > 0 AND height > 0 AND file_size > 0", name="ck_dimensions"),
+        CheckConstraint("extension IN ('jpg', 'png')", name="ck_extension"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id"), index=True)
+    collection: Mapped[Series | None] = relationship(lazy="selectin")
+    labels: Mapped[list[MemeTag]] = relationship(
+        order_by=MemeTag.position, lazy="selectin", cascade="all, delete-orphan"
+    )
+    likes: Mapped[int] = mapped_column(server_default="0")
+    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    extension: Mapped[Literal["jpg", "png"]] = mapped_column(String(3))
+    width: Mapped[int]
+    height: Mapped[int]
+    media_version: Mapped[str | None] = mapped_column(String(32))
+    file_size: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def tag(self) -> list[str]:
+        return [link.label.name for link in self.labels]
+
+    @property
+    def series(self) -> str | None:
+        return self.collection.name if self.collection else None
+
+    def as_meme(self) -> Meme:
+        return Meme.model_validate(self, from_attributes=True)
+
+    def media_key(self, size: Size) -> str:
+        folder = "original" if size == "original" or max(self.width, self.height) <= int(size) else size
+        suffix = f"-{self.media_version}" if self.media_version else ""
+        return f"{folder}/{self.id}{suffix}.{self.extension}"
+
+
+class Avatar(Base):
+    __tablename__ = "avatars"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(40))
+    filename: Mapped[str] = mapped_column(unique=True)
+    is_active: Mapped[bool] = mapped_column(server_default="true")
+    sort_order: Mapped[int] = mapped_column(server_default="0")
+
+
+class User(Created, Base):
+    """Phase 3.2 will use ID + password. Both display fields may be shared."""
+    __tablename__ = "users"
+    __table_args__ = ({"sqlite_autoincrement": True},)
+    id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    username: Mapped[str] = mapped_column(String(20))
+    avatar_id: Mapped[int | None] = mapped_column(ForeignKey("avatars.id"))
+    password_hash: Mapped[str]
+    recovery_code_hash: Mapped[str | None]
+    role: Mapped[str] = mapped_column(String(20), server_default="user")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Visitor(Base):
+    __tablename__ = "visitors"
+    visitor_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class VisitorLike(Base):
+    __tablename__ = "visitor_likes"
+    visitor_hash: Mapped[str] = mapped_column(
+        ForeignKey("visitors.visitor_hash", ondelete="CASCADE"), primary_key=True
+    )
+    meme_id: Mapped[int] = mapped_column(
+        ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True
+    )

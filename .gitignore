@@ -16,3 +16,7 @@ dist/
 storage/**
 !storage/**/
 !storage/**/.gitkeep
+
+storage/backups/
+storage/postgres/
+*.dump
