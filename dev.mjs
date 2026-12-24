@@ -12,7 +12,7 @@ const uv = ['uv', 'run', '--python', '3.11', '--with-requirements', 'backend/req
 if (Bun.spawnSync([...uv, '--offline', 'python', '-V']).success) uv.push('--offline')
 
 const backend = Bun.spawn([
-  ...uv, 'python', '-m', 'uvicorn', 'app.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000',
+  ...uv, 'python', '-m', 'uvicorn', 'app.mock:create_mock_app', '--factory', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000',
 ], { stdio: ['inherit', 'inherit', 'inherit'] })
 
 // 后端也会收到 Ctrl+C，给它 3 秒收尾，之后由 --no-orphans 强制结束。

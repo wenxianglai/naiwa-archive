@@ -1,22 +1,41 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.engine import Engine
 from starlette.exceptions import HTTPException
 
 from app.api.routes import router
+from app.database import check_schema, database, storage_root
 from app.schemas.archive import Error, Failure
-from app.services.archive import InvalidCursor, MissingMeme, MockArchive
+from app.services.archive import InvalidCursor, MissingMeme
 
 
-def create_app() -> FastAPI:
+def create_app(root: Path | None = None, *, engine: Engine | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.root = (root or storage_root()).resolve()
+        app.state.engine = engine or database()
+        try:
+            check_schema(app.state.engine)
+            yield
+        finally:
+            app.state.engine.dispose()
+            if hasattr(app.state, "temp_storage"):
+                app.state.temp_storage.cleanup()
+
     app = FastAPI(
         title="奶蛙档案馆 API",
         version="1.0.0",
-        description="Phase 0 · 本地 Mock。首次点赞设置匿名 Cookie，重启后还原。所有编号与图片均为测试数据。",
+        description="PostgreSQL 图库。首次点赞设置匿名 Cookie，重启后保留点赞。",
+        lifespan=lifespan,
         redoc_url=None,
     )
-    app.state.archive = MockArchive()
+    app.state.root = root
+    app.state.engine = engine  # Mock can seed its injected engine before startup.
     app.add_middleware(
         CORSMiddleware, allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
         allow_credentials=True, allow_methods=["GET", "PUT", "DELETE"],

@@ -1,0 +1,127 @@
+"""Shared ingestion path for maintainers and, later, approved submissions."""
+import hashlib
+import os
+import warnings
+from uuid import uuid4
+from io import BytesIO
+from pathlib import Path
+from typing import Literal
+
+from PIL import Image, ImageOps
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from app.database import begin_request
+from app.models import ArchiveItem
+from app.services.labels import set_labels
+from app.schemas.archive import Label
+
+
+class Metadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tag: list[Label] = []
+    series: Label | None = None
+
+    @field_validator("tag")
+    @classmethod
+    def unique_tags(cls, labels: list[str]) -> list[str]:
+        return list(dict.fromkeys(labels))
+
+
+class Result(BaseModel):
+    status: Literal["imported", "duplicate", "ready", "error"]
+    id: int | None = None
+    message: str | None = None
+
+
+def decode(raw: bytes) -> tuple[str, Image.Image]:
+    # Validate the actual stream, including PNG checksums, then force pixel decoding.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
+            if getattr(source, "is_animated", False):
+                raise ValueError("暂不支持动画")
+            source.verify()
+        with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
+            ext = "jpg" if source.format == "JPEG" else "png"
+            image = ImageOps.exif_transpose(source)
+            image.load()
+            return ext, image
+
+
+def preview(image: Image.Image, ext: str, limit: int) -> bytes:
+    # Convert palette transparency before resizing to avoid jagged alpha edges.
+    alpha = "A" in image.getbands() or "transparency" in image.info
+    with image.convert("RGBA" if alpha and ext == "png" else "RGB") as thumb:
+        thumb.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+        thumb.info.clear()
+        output = BytesIO()
+        if ext == "jpg":
+            thumb.save(output, "JPEG", quality=88)
+        else:
+            thumb.save(output, "PNG")
+        return output.getvalue()
+
+
+def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[str, bytes]]:
+    ext, image = decode(raw)
+    with image:
+        item = ArchiveItem(file_size=len(raw), extension=ext, width=image.width,
+                           height=image.height, sha256=digest)
+        files = {"original": raw}
+        for limit in (320, 640):
+            if max(image.size) > limit:
+                files[str(limit)] = preview(image, ext, limit)
+    return item, files
+
+
+def lock_writes(db: Session) -> None:
+    begin_request(db, write=True)
+    if db.get_bind().dialect.name == "postgresql":
+        db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
+
+
+def publish(root: Path, item: ArchiveItem, files: dict[str, bytes]) -> None:
+    # Leave unknown files untouched, including orphans from a killed writer.
+    if any(os.path.lexists(root / item.media_key(size)) for size in files):
+        item.media_version = uuid4().hex
+    created = []
+    try:
+        for size, contents in files.items():
+            path = root / item.media_key(size)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as output:
+                created.append(path)
+                output.write(contents)
+                output.flush()
+                os.fsync(output.fileno())
+    except BaseException:
+        # No COMMIT has been attempted yet. Only remove files we created.
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
+    # Never unlink after this point. If COMMIT is interrupted its outcome may
+    # be unknown. A later retry can reuse the row or publish to a fresh path.
+
+
+def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_run: bool = False) -> Result:
+    digest = hashlib.sha256(raw).hexdigest()
+    with Session(engine) as db:
+        existing = db.scalar(select(ArchiveItem.id).where(ArchiveItem.sha256 == digest))
+    if existing is not None:
+        return Result(status="duplicate", id=existing)
+    item, files = prepare(raw, digest)
+    if dry_run:
+        return Result(status="ready")
+    with Session(engine, expire_on_commit=False) as db, db.begin():
+        lock_writes(db)
+        existing = db.scalar(select(ArchiveItem.id).where(ArchiveItem.sha256 == digest))
+        if existing is not None:
+            return Result(status="duplicate", id=existing)
+        set_labels(db, item, metadata.tag, metadata.series)
+        db.add(item)
+        db.flush()
+        publish(root, item, files)
+    return Result(status="imported", id=item.id)
