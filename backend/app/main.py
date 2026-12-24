@@ -8,8 +8,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 from starlette.exceptions import HTTPException
 
+from app.api.accounts import router as account_routes
+from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
-from app.database import check_schema, database, storage_root
+from app.database import check_schema, database, setting, storage_root
 from app.schemas.archive import Error, Failure
 from app.services.archive import InvalidCursor, MissingMeme
 
@@ -29,24 +31,48 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
 
     app = FastAPI(
         title="奶蛙档案馆 API",
-        version="1.0.0",
-        description="PostgreSQL 图库。首次点赞设置匿名 Cookie，重启后保留点赞。",
+        version="1.1.0",
+        description="PostgreSQL 图库。登录后可点赞或管理自己的账号。",
         lifespan=lifespan,
         redoc_url=None,
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
+    app.state.throttle = Throttle()
+    app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
+    default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
+                               for port in (3000, 5173, 8000))
+    origins = {s.strip() for s in setting("NAIWA_ORIGINS", default_origins).split(",") if s.strip()}
+    if "*" in origins or "null" in origins:
+        raise ValueError("NAIWA_ORIGINS 必须是明确的前端来源")
     app.add_middleware(
-        CORSMiddleware, allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
-        allow_credentials=True, allow_methods=["GET", "PUT", "DELETE"],
-        allow_headers=["Content-Type"], expose_headers=["Content-Disposition"],
+        CORSMiddleware, allow_origins=sorted(origins), allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+        allow_headers=["Content-Type"], expose_headers=["Content-Disposition", "Retry-After"],
     )
 
     @app.middleware("http")
     async def private_responses(request: Request, call_next):
-        response = await call_next(request)
-        if request.url.path.startswith("/api/v1/"):
-            response.headers["Cache-Control"] = "private, no-store"
+        if not request.url.path.startswith("/api/v1/"):
+            return await call_next(request)
+        origin = request.headers.get("origin")
+        # Write operations are JSON or non-simple HTTP methods. Reject cross-origin
+        # browser forms even when they omit Content-Type or target login/logout.
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and (
+            (origin is not None and origin not in origins) or
+            (origin is None and request.headers.get("sec-fetch-site") == "cross-site")
+        ):
+            response = failure(403, "FORBIDDEN", "请求来源不允许")
+        else:
+            response = await call_next(request)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.exception_handler(AccountError)
+    async def account_error(request, exc):
+        response = failure(exc.status, exc.code, exc.message)
+        if exc.status == 429:
+            response.headers["Retry-After"] = "60"
         return response
 
     def failure(status: int, code: str, message: str) -> JSONResponse:
@@ -79,6 +105,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
         return failure(500, "INTERNAL_ERROR", "服务暂时不可用")
 
     app.include_router(router)
+    app.include_router(account_routes)
     return app
 
 

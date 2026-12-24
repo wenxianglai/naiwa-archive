@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from admin.server import create_app as create_admin
 from tests.stores import store
+from tests.auth_helpers import signup
 from app.main import create_app
-from app.models import ArchiveItem, VisitorLike
+from app.models import ArchiveItem, UserLike, UserSession
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
@@ -46,6 +47,8 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         # Only the human-readable mode description differs from the fixture.
         live["info"]["description"] = contract["info"]["description"]
         assert live == contract
+        assert not self.api.cookies
+        await signup(self.api)
         for path in ("memes", "me/likes"):
             assert (await self.api.get(path)).json() == {
                 "data": [], "liked_ids": [], "total": 0, "next_cursor": None,
@@ -53,7 +56,6 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         for path in ("tags", "series"):
             assert (await self.api.get(path)).json() == {"data": []}
         assert (await self.api.put("memes/1/like")).status_code == 404
-        assert not self.api.cookies
         assert (await self.api.get("http://localhost/library")).status_code == 404
 
     async def test_admin_import_and_edit_are_immediately_visible(self):
@@ -76,6 +78,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             assert (await self.api.get("memes/1/image?size=320")).content == (self.root / "320/1.png").read_bytes()
             assert (await self.api.get("memes/1/image?size=640")).content == (self.root / "640/1.png").read_bytes()
             assert (await self.api.get("memes?q=a_%25")).json()["total"] == 1
+            await signup(self.api)
             await self.api.put("memes/1/like")
             edit = await manager.put("/library/1", json={"previous": before, "metadata": after})
             assert edit.status_code == 200
@@ -90,14 +93,16 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         self.add_image()
         self.add_image("2.png")
         url = "memes/1/like"
+        await signup(self.api)
         first = await self.api.put(url)
         assert first.json()["data"] == {"id": 1, "likes": 1, "liked": True}
-        token = self.api.cookies["naiwa_visitor"]
+        token = self.api.cookies["naiwa_session"]
         second_app = create_app(self.root, engine=self.engine)
         async with second_app.router.lifespan_context(second_app), client(
             second_app, self.api.cookies
         ) as same, client(second_app) as other:
             assert (await same.get("me/likes")).json()["liked_ids"] == [1]
+            await signup(other)
             assert (await other.get("me/likes")).json()["liked_ids"] == []
             await other.put(url)
             for verb, count in (("PUT", 2), ("DELETE", 1), ("PUT", 2)):
@@ -113,11 +118,13 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             page2 = (await same.get("me/likes", params={"cursor": page["next_cursor"]})).json()
             assert page2["liked_ids"] == [1]
         with Session(self.app.state.engine) as db:
-            owners = db.scalars(select(VisitorLike.visitor_hash)).all()
-            assert len(owners) == 3 and token not in owners
+            owners = db.scalars(select(UserLike.user_id)).all()
+            assert sorted(owners) == [1, 1, 2]
+            assert token not in db.scalars(select(UserSession.token_hash)).all()
 
     async def test_more_writes_than_worker_slots(self):
         self.add_image()
+        await signup(self.api)
         path = "memes/1/like"
         await self.api.put(path)
         # Queued requests must not hold locks while waiting for the handler.

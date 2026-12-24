@@ -2,13 +2,13 @@
 import base64
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
-from secrets import token_urlsafe
 
 from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, MemeTag, Series, Tag, Visitor, VisitorLike
+from app.models import ArchiveItem as Item, MemeTag, Series, Tag, UserLike
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size,
 )
@@ -52,10 +52,10 @@ def cursor_id(key: str, value: str) -> int:
 
 
 class Archive:
-    def __init__(self, db: Session, root: Path, visitor: str | None):
+    def __init__(self, db: Session, root: Path, user_id: int | None):
         self.db = db
         self.root = root
-        self.visitor = digest(visitor) if visitor else None
+        self.user_id = user_id
 
     def get(self, item_id: int, *, lock: bool = False) -> Item:
         item = self.db.get(Item, item_id, with_for_update=lock) if item_id <= MAX_ID else None
@@ -64,10 +64,10 @@ class Archive:
         return item
 
     def liked_ids(self, ids: list[int]) -> list[int]:
-        if not ids or not self.visitor:
+        if not ids or not self.user_id:
             return []
-        liked = set(self.db.scalars(select(VisitorLike.meme_id).where(
-            VisitorLike.visitor_hash == self.visitor, VisitorLike.meme_id.in_(ids)
+        liked = set(self.db.scalars(select(UserLike.meme_id).where(
+            UserLike.user_id == self.user_id, UserLike.meme_id.in_(ids)
         )))
         return [i for i in ids if i in liked]
 
@@ -136,28 +136,21 @@ class Archive:
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
 
     def favorites(self, query: PageQuery) -> MemePage:
-        stmt = select(VisitorLike.meme_id).join(Item).where(
-            VisitorLike.visitor_hash == self.visitor, Item.deleted_at.is_(None)
-        ).order_by(VisitorLike.meme_id.desc())
-        return self.page(stmt, query, "me/likes")
+        stmt = select(UserLike.meme_id).join(Item).where(
+            UserLike.user_id == self.user_id, Item.deleted_at.is_(None)
+        ).order_by(UserLike.created_at.desc(), UserLike.meme_id.desc())
+        return self.page(stmt, query, f"me/likes/{self.user_id}")
 
-    def set_like(self, item_id: int, liked: bool) -> tuple[LikeResult, str | None]:
-        # Lock this meme before checking membership or changing its counter.
+    def set_like(self, item_id: int, liked: bool) -> LikeResult:
         item = self.get(item_id, lock=True)
-        new_cookie = None
-        if liked and (not self.visitor or self.db.get(Visitor, self.visitor) is None):
-            new_cookie = token_urlsafe(24)
-            self.visitor = digest(new_cookie)
-            self.db.add(Visitor(visitor_hash=self.visitor))
-            self.db.flush()
-        link = self.db.get(VisitorLike, (self.visitor, item_id)) if self.visitor else None
+        link = self.db.get(UserLike, (self.user_id, item_id))
         if liked and link is None:
-            self.db.add(VisitorLike(visitor_hash=self.visitor, meme_id=item_id))
+            self.db.add(UserLike(user_id=self.user_id, meme_id=item_id, created_at=datetime.now(timezone.utc)))
             item.likes += 1
         elif not liked and link is not None:
             self.db.delete(link)
             item.likes -= 1
-        return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked)), new_cookie
+        return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked))
 
     def image(self, item_id: int, size: Size) -> tuple[Path, str]:
         row = self.get(item_id)

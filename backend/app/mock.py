@@ -5,14 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import TypeAdapter
 from sqlalchemy.orm import Session
 
 from app.database import fixture_database
 from app.main import create_app
 from app.services.labels import set_labels
-from app.models import ArchiveItem, Base
+from app.models import ArchiveItem, Avatar, Base
 from app.schemas.archive import Meme
 from app.services.images import placeholder
 
@@ -22,10 +22,17 @@ def create_mock_app() -> FastAPI:
     root = Path(temp.name)
     app = create_app(root, engine=fixture_database(root))
     app.state.temp_storage = temp
-    app.description = "Phase 0 · 本地 Mock。首次点赞设置匿名 Cookie，重启后还原。所有编号与图片均为测试数据。"
+    app.description = "本地 Mock。账号、图片和点赞均为临时测试数据，重启后还原。"
     Base.metadata.create_all(app.state.engine)
     seed = Path(__file__).parent / "services" / "seed.json"
     with Session(app.state.engine) as db, db.begin():
+        folder = root / "avatars"
+        folder.mkdir()
+        for i, label in enumerate(["经典", "艺术"], 1):
+            name = f"{i}.png"
+            db.add(Avatar(id=i, name=label, filename=name, is_active=True))
+            with Image.open(BytesIO(placeholder(i, "320")[0])) as image:
+                ImageOps.fit(image, (256, 256)).save(folder / name, "PNG")
         for meme in TypeAdapter(list[Meme]).validate_json(seed.read_bytes()):
             original, _, ext = placeholder(meme.id, "original")
             with Image.open(BytesIO(original)) as image:

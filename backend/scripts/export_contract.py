@@ -39,6 +39,13 @@ async def artifacts() -> dict[str, bytes]:
         await sample("not-found", "memes/9999", status=404)
         await sample("invalid", "memes?limit=51", status=422)
         await sample("bad-cursor", "memes?cursor=expired", status=422)
+        await sample("avatars", "avatars")
+        await sample("unauthorized", "me/likes", status=401)
+        signup = await api.post("auth/register", json={
+            "username": "测试用户", "password": "mock-pass-123", "avatar_id": 1,
+        })
+        signup.raise_for_status()
+        await sample("me", "me")
         await sample("like", "memes/1/like", "PUT")
         await sample("liked-detail", "memes/1")
         await sample("liked", "me/likes")

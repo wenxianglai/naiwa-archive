@@ -91,7 +91,7 @@ class Avatar(Base):
 
 
 class User(Created, Base):
-    """Phase 3.2 will use ID + password. Both display fields may be shared."""
+    """Log in with ID + password. Both display fields may be shared."""
     __tablename__ = "users"
     __table_args__ = ({"sqlite_autoincrement": True},)
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
@@ -116,6 +116,21 @@ class VisitorLike(Base):
     visitor_hash: Mapped[str] = mapped_column(
         ForeignKey("visitors.visitor_hash", ondelete="CASCADE"), primary_key=True
     )
+    meme_id: Mapped[int] = mapped_column(
+        ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
+class UserSession(Created, Base):
+    __tablename__ = "sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class UserLike(Created, Base):
+    __tablename__ = "user_likes"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     meme_id: Mapped[int] = mapped_column(
         ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True
     )

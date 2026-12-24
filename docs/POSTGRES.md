@@ -60,7 +60,7 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0002` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0003` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 
@@ -75,7 +75,7 @@ ORDER BY id DESC LIMIT 10;
 ```
 
 4. 打开 [图片列表](http://127.0.0.1:8000/api/v1/memes)。若首张图 ID 为 1，可点 [详情](http://127.0.0.1:8000/api/v1/memes/1)、[320 预览](http://127.0.0.1:8000/api/v1/memes/1/image?size=320)、[原图](http://127.0.0.1:8000/api/v1/memes/1/image)。其他 ID 替换 URL 中的数字。
-5. 在 Local Admin 的「已入库」修改一个 tag，按 ⌘S，重新运行 [练习 4](queries.sql) 并刷新详情页。API 和 pgAdmin 应同时显示新标签。用 [Swagger UI](http://127.0.0.1:8000/docs) 的 PUT like 点赞两次，重新查询 likes 应仅增加一次。DELETE like 可取消本次点赞。
+5. 在 Local Admin 的「已入库」修改一个 tag，按 ⌘S，重新运行 [练习 4](queries.sql) 并刷新详情页。API 和 pgAdmin 应同时显示新标签。用 [Swagger UI](http://127.0.0.1:8000/docs) 登录，再用 PUT like 点赞两次，重新查询 likes 应仅增加一次。DELETE like 可取消本次点赞。
 
 若只想检查旧图能否被读取，从 VS Code 项目根目录运行以下命令。它不写入图片或 database。正式导入方法见 [Batch Import](IMPORT.md)。
 
@@ -92,8 +92,9 @@ cd backend
 | series | 每个系列一行。memes.series_id 引用这里的 id，可为空 |
 | tags | 每个标签一行，相同名称复用 |
 | meme_tags | 每一行关联一张图和一个 tag。position 保留标签顺序 |
-| visitors、visitor_likes | Phase 3.0 暂时兼容现有匿名点赞 API |
-| users、avatars | 预留用户和官方头像。允许同名和共享头像，登录接口尚未开放 |
+| visitors、visitor_likes | 保留旧访客关系，账号 API 不再使用 |
+| users、avatars | 用户和官方头像，允许同名和共享头像 |
+| sessions、user_likes | Session 摘要和账号点赞，见 [账号指南](ACCOUNTS.md) |
 | alembic_version | 当前 database revision，由 Alembic 管理 |
 
 例如，图片 1 有两个 tag，memes 有一行，meme_tags 有两行。**Primary Key** 唯一标识一行，**Foreign Key** 用另一张表的 ID 建立关系。**JOIN** 按这些 ID 拼接信息。下面这条查询会让每个标签单独占一行，适合看清关联关系。

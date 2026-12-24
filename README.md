@@ -1,8 +1,8 @@
 # 奶蛙档案馆 · Naiwa Archive
 
-面向简体中文手机用户的奶蛙图库。**Phase 3.1 · API v1.0.0** 的 9 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
+面向简体中文手机用户的奶蛙图库。**Phase 3.2 · API v1.1.0** 的 20 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
 
-[PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [API 清单](docs/API-QUICKSTART.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md) · [部署计划](docs/DEPLOYMENT.md)
+[PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [User System 计划](docs/PHASE-3.2.md) · [账号 API 与测试](docs/ACCOUNTS.md) · [API 清单](docs/API-QUICKSTART.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md) · [部署计划](docs/DEPLOYMENT.md)
 
 ## 在 VS Code 启动
 
@@ -36,23 +36,23 @@ py -3.11 -m venv .venv
 | `Naiwa: Run Tests (PostgreSQL)` | 本地开发库中的独立临时 schema，结束时自动清理 |
 | `Naiwa: Run Tests` | 使用临时目录和测试数据运行 pytest |
 
-两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免访客身份被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
+两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免登录状态被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
 
-升级到 Phase 3.1 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。新版 Local Admin 的「批量整理」支持多选、分类管理、回收站、替换图片和官方头像。详见 [操作指南](docs/ADMIN.md)。
+升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。新版 Local Admin 的「批量整理」支持多选、分类管理、回收站、替换图片和官方头像。详见 [操作指南](docs/ADMIN.md)。
 
 ### 验证真实图库
 
 1. 启动 `Naiwa: API (PostgreSQL)`，打开 [图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)。新图库返回空列表，绝不会自动填入样图。
 2. 同时启动 `Naiwa: Local Admin`。在 [本机管理页面](http://127.0.0.1:8765/) 导入图片或修改 tag 和 series。重新请求列表、分类或详情即可看到变化，无需重启。
-3. 用 [Swagger UI](http://127.0.0.1:8000/docs) 点赞同一张图两次，检查 [已点赞列表](http://127.0.0.1:8000/api/v1/me/likes)。保持同一浏览器和 Cookie，重启真实 API 后应仍可看到记录。
+3. 用 [Swagger UI](http://127.0.0.1:8000/docs) 注册并保存数字 ID 和恢复码，点赞同一张图两次，检查 [已点赞列表](http://127.0.0.1:8000/api/v1/me/likes)。保持同一浏览器和 Cookie，重启真实 API 后应仍可看到记录。
 
-前端继续使用 `http://127.0.0.1:8000/api/v1` 或同源代理 `/api/v1`。使用 `credentials: 'include'`。本地联调不要混用 localhost 和 127.0.0.1。未增加公网 upload、管理或登录接口。请勿对外转发 Local Admin 端口。
+前端继续使用 `http://127.0.0.1:8000/api/v1` 或同源代理 `/api/v1`。使用 `credentials: 'include'`。本地联调不要混用 localhost 和 127.0.0.1。新增账号和头像接口，仍未开放公开上传和管理接口。请勿对外转发 Local Admin 端口。
 
 ### 数据与升级
 
 首次运行真实图库先按 [PostgreSQL 指南](docs/POSTGRES.md) 设置根目录 `.env`。项目账号为 `naiwa_app`，默认 database 为 `naiwa_archive`。图片目录默认 `storage/postgres/{original,320,640}/`。修改 `NAIWA_STORAGE` 只会更改媒体目录，请同时核对 database。
 
-从 Phase 2 切换时使用全新的空 PostgreSQL database。保留旧 SQLite 和原图，需要时可重新导入。备份需同时保存 PostgreSQL dump 和图片文件。Phase 3.0 仍沿用访客 Cookie 点赞，账号登录将在 Phase 3.2 接入。
+从 Phase 2 切换时使用全新的空 PostgreSQL database。保留旧 SQLite 和原图，需要时可重新导入。备份需同时保存 PostgreSQL dump 和图片文件。pg_0003 保留历史点赞总数和旧记录，新账号的已点赞为空。旧访客 Cookie 不再用于认证。
 
 ## Integrated Terminal 备用命令
 
@@ -90,11 +90,11 @@ docker run --rm -p 127.0.0.1:8000:8000 naiwa-mock
 | 路径 | 内容 |
 | --- | --- |
 | `backend/admin/` | 本地标注、入库和 metadata 编辑 |
-| `backend/app/api/` | API routes、PostgreSQL transactions 和匿名 Cookie |
+| `backend/app/api/` | API routes、PostgreSQL transactions 和Session Cookie |
 | `backend/app/schemas/` | v1 请求与响应结构 |
 | `backend/app/services/` | 搜索、筛选、排序、分页、点赞与媒体处理 |
 | `backend/app/models/`、`backend/migrations/` | SQLAlchemy models 和 Alembic migrations |
 | `backend/scripts/`、`backend/tests/` | CLI、导出规范、生成样例和测试 |
 | `frontend/`、`docs/` | 示例客户端、接入文档与静态样例 |
 
-在 backend 目录运行 `../.venv/bin/python -m pytest -q`。需要更新静态样例时才运行 `../.venv/bin/python -m scripts.export_contract`，该命令只使用临时 Mock 数据并重写 docs 下的样例和规范。前端 smoke test 仅在 Mock API 运行时，从项目根目录用 Node.js 24 执行 `node frontend/smoke.mjs`。不兼容的 API 变更需使用新版本路径。
+在 backend 目录运行 `../.venv/bin/python -m pytest -q`。需要更新静态样例时才运行 `../.venv/bin/python -m scripts.export_contract`，该命令只使用临时 Mock 数据并重写 docs 下的样例和规范。前端 smoke test 仅在 Mock API 运行时，从项目根目录用 Node.js 24 执行 `node frontend/smoke.mjs`。本次保留 /api/v1 路径，点赞、取消点赞及已点赞列表新增 401 登录要求，需同步升级 client。

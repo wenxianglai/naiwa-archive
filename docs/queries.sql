@@ -52,3 +52,19 @@ ORDER BY mt.meme_id DESC;
 -- 8. 排行榜，同赞数按新收录优先。
 SELECT id, likes FROM public.memes
 WHERE deleted_at IS NULL ORDER BY likes DESC, id DESC LIMIT 10;
+
+-- 9. Phase 3.2 已点赞列表。把 l.user_id = 1 中的 1 换成要核对的 User ID。
+SELECT l.user_id, l.meme_id,
+       ARRAY(
+           SELECT t.name
+           FROM public.meme_tags mt
+           JOIN public.tags t ON t.id = mt.tag_id
+           WHERE mt.meme_id = m.id
+           ORDER BY mt.position
+       ) AS tag,
+       s.name AS series, m.likes, l.created_at AS liked_at
+FROM public.user_likes l
+JOIN public.memes m ON m.id = l.meme_id
+LEFT JOIN public.series s ON s.id = m.series_id
+WHERE l.user_id = 1 AND m.deleted_at IS NULL
+ORDER BY l.created_at DESC, l.meme_id DESC;

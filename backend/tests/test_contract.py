@@ -7,6 +7,7 @@ from jsonschema import Draft202012Validator
 from PIL import Image
 
 from app.mock import create_mock_app
+from tests.auth_helpers import signup, PASSWORD, NEW
 from scripts.export_contract import DOCS, artifacts
 
 
@@ -28,17 +29,36 @@ class TestContract(IsolatedAsyncioTestCase):
                 with Image.open(DOCS / filename) as saved, Image.open(BytesIO(contents)) as source:
                     self.assertEqual((saved.size, saved.format), (source.size, source.format))
         spec = self.app.openapi()
-        for path, handlers in spec["paths"].items():
-            for method, meta in handlers.items():
-                with self.subTest(path=path, method=method):
-                    res = await self.api.request(method, "http://localhost" + path.format(id=1))
-                    assert res.status_code == 200
-                    formats = meta["responses"]["200"]["content"]
-                    mime = res.headers["content-type"]
-                    assert mime in formats
-                    if mime == "application/json":
-                        schema = dict(formats[mime]["schema"], components=spec["components"])
-                        Draft202012Validator(schema).validate(res.json())
+        await signup(self.api)
+        calls = [(path, method, None) for path, handlers in spec["paths"].items()
+                 if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]]
+        calls.extend([
+            ("/api/v1/auth/register","post",{"username":"同名", "password":PASSWORD}),
+            ("/api/v1/auth/logout","post",None),
+            ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
+            ("/api/v1/me","patch",{"username":"新的名字"}),
+            ("/api/v1/me/recovery-code","post",{"current_password":PASSWORD}),
+            ("/api/v1/me/password","put",{"current_password":PASSWORD,"new_password":NEW}),
+            ("/api/v1/auth/reset-password","post",{"user_id":2,"new_password":PASSWORD}),
+            ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
+            ("/api/v1/me","delete",{"current_password":PASSWORD}),
+        ])
+        assert {(p,m) for p,m,_ in calls} == {(p,m) for p,v in spec["paths"].items() for m in v}
+        for path, method, body in calls:
+            meta = spec["paths"][path][method]
+            with self.subTest(path=path, method=method):
+                if path.endswith("reset-password"):
+                    body["recovery_code"] = code
+                res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body)
+                if path.endswith("recovery-code"):
+                    code = res.json()["recovery_code"]
+                assert res.status_code == 200
+                formats = meta["responses"]["200"]["content"]
+                mime = res.headers["content-type"]
+                assert mime in formats
+                if mime == "application/json":
+                    schema = dict(formats[mime]["schema"], components=spec["components"])
+                    Draft202012Validator(schema).validate(res.json())
 
     async def test_full_pagination(self):
         for sort in ("newest", "oldest", "likes"):
@@ -67,6 +87,7 @@ class TestContract(IsolatedAsyncioTestCase):
             assert [row["id"] for row in rows] == expected
 
     async def test_cursor_scope(self):
+        await signup(self.api)
         first = (await self.api.get("memes?limit=1&tag=艺术&tag=经典")).json()
         token = first["next_cursor"]
         second = await self.api.get(f"memes?tag=经典&tag=艺术&cursor={token}")
@@ -75,13 +96,15 @@ class TestContract(IsolatedAsyncioTestCase):
             res = await self.api.get(f"{path}&cursor={token}")
             assert res.json()["error"]["code"] == "INVALID_CURSOR"
 
-    async def test_visitors_and_idempotency(self):
+    async def test_accounts_and_idempotency(self):
         url = "memes/24/like"
-        assert (await self.api.delete(url)).json()["data"]["likes"] == 0
         assert not self.api.cookies
+        await signup(self.api)
+        assert (await self.api.delete(url)).json()["data"]["likes"] == 0
         for _ in range(2):
             assert (await self.api.put(url)).json()["data"] == {"id": 24, "liked": True, "likes": 1}
         async with AsyncClient(transport=self.transport, base_url=self.base) as other:
+            await signup(other)
             assert (await other.get("me/likes")).json()["total"] == 0
             assert (await other.get("memes/24")).json()["liked_ids"] == []
             assert (await other.delete(url)).json()["data"]["likes"] == 1

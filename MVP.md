@@ -4,7 +4,7 @@
 
 项目仓库为 [wenxianglai/naiwa-archive](https://github.com/wenxianglai/naiwa-archive)。后端由项目发起人负责，视觉设计与前端实现由前端伙伴负责。后端采用 Python 3.11、FastAPI、PostgreSQL、SQLAlchemy、Alembic 和 Pillow。服务器与域名尚未选定。
 
-Phase 0 已确定 [API v1.0.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
+Phase 3.2 [API v1.1.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
 
 ## 已确定的需求
 
@@ -79,13 +79,13 @@ Phase 0 已确定 [API v1.0.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [
 
 ### 用户系统（Phase 3.2）
 
-- 注册时由 PostgreSQL 分配从 1 开始的唯一数字 User ID。username 可重复，多名用户可以选同一官方头像。登录用 User ID 和密码，注册后明确展示 ID。
-- 无需邮箱、手机号或公开主页。计划以 User ID 和 Recovery Code 找回账号。访客可浏览、搜索、下载和复制，正式接入账号后登录才能点赞或查看自己的已点赞列表。
-- Phase 3.0 仅预留 users 和 avatars，沿用现有 API contract。
+- 注册时由 PostgreSQL 分配从 1 开始的唯一数字 User ID。username 可重复，多名用户可以选同一官方头像。登录用 User ID 和密码，注册后明确展示 ID。用户名显示为 `username#ID`，设置新密码时接受 6–15 个字符。
+- 无需邮箱、手机号或公开主页。以 User ID 和 Recovery Code 找回账号。访客可浏览、搜索、下载和复制，登录才能点赞或查看自己的已点赞列表。
+- 参见 [账号和头像 API](docs/ACCOUNTS.md)。
 
-### 点赞（过渡期）
+### 账号点赞
 
-- `likes` 只表示总数。服务端另存匿名访客标识与图片 ID 的对应关系，组合唯一。匿名模式无法保证跨设备同步，清除站点数据后可能失去原有点赞记录的访问权。
+- `likes` 只表示总数。用户 ID 和图片 ID 的组合唯一，支持跨设备登录。保留历史总数，旧匿名记录不分配给账号。
 - 重复点赞、重复取消都不重复计数。仅在点赞关系发生变化时同步更新计数，两者在同一事务内完成。
 
 ### 首版 API 概览
@@ -100,11 +100,11 @@ Phase 0 已确定 [API v1.0.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [
 | `GET /memes/{id}/related` | 相关奶蛙 |
 | `GET /tags` | 全部标签及图片数，可取前几项作为热门标签 |
 | `GET /series` | 系列列表 |
-| `GET /me/likes` | 当前访客已点赞的奶蛙 |
+| `GET /me/likes` | 当前用户已点赞的奶蛙 |
 | `PUT /memes/{id}/like` | 点赞 |
 | `DELETE /memes/{id}/like` | 取消点赞 |
 
-列表和详情响应在图片对象外附带本次结果中已点赞的 ID，避免每张图单独查询。点赞和取消接口返回最新总数与当前访客的点赞状态。
+列表和详情响应在图片对象外附带本次结果中已点赞的 ID，避免每张图单独查询。点赞和取消接口返回最新总数与当前用户的点赞状态。
 
 ```http
 GET /api/v1/memes?sort=newest&limit=20
