@@ -1,8 +1,8 @@
 # 奶蛙档案馆 · Naiwa Archive
 
-面向简体中文手机用户的奶蛙图库。**Phase 3.0 · API v1.0.0** 的 9 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
+面向简体中文手机用户的奶蛙图库。**Phase 3.1 · API v1.0.0** 的 9 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
 
-[PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md)
+[PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [API 清单](docs/API-QUICKSTART.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md) · [部署计划](docs/DEPLOYMENT.md)
 
 ## 在 VS Code 启动
 
@@ -31,11 +31,14 @@ py -3.11 -m venv .venv
 | `Naiwa: API (PostgreSQL)` | 默认 API，监听 127.0.0.1:8000，重启后保留图库和点赞 |
 | `Naiwa: Local Admin` | 独立的本机管理页面，监听 127.0.0.1:8765 |
 | `Naiwa: API (Mock)` | 临时 SQLite 和 24 张测试图，重启后恢复初始状态，无需初始化正式图库 |
+| `Naiwa: Backup Archive` | 备份 PostgreSQL 和本地媒体并生成校验清单，恢复见 [Admin 指南](docs/ADMIN.md#backup) |
 | `Naiwa: Database Status` | 核对 database、schema、版本、图片数量及目录 |
 | `Naiwa: Run Tests (PostgreSQL)` | 本地开发库中的独立临时 schema，结束时自动清理 |
 | `Naiwa: Run Tests` | 使用临时目录和测试数据运行 pytest |
 
 两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免访客身份被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
+
+升级到 Phase 3.1 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。新版 Local Admin 的「批量整理」支持多选、分类管理、回收站、替换图片和官方头像。详见 [操作指南](docs/ADMIN.md)。
 
 ### 验证真实图库
 

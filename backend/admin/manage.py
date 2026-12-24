@@ -1,0 +1,205 @@
+"""Local-only collection operations. No routes are mounted on the public application."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Body, Header, HTTPException
+from fastapi.responses import FileResponse
+from PIL import Image, ImageOps
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from sqlalchemy import func, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from app.models import ArchiveItem as Item, Avatar, MemeTag, Series, Tag
+from app.schemas.archive import Label
+from app.services.ingest import Metadata, decode, lock_writes, prepare, publish
+from app.services.labels import resolve, assign_labels
+
+
+class Command(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Snapshot(Command):
+    id: PositiveInt
+    digest: str
+    previous: Metadata
+
+
+class Batch(Command):
+    rows: list[Snapshot] = Field(min_length=1, max_length=5000)
+    action: Literal["edit", "trash", "restore"]
+    add: list[Label] = []
+    remove: list[Label] = []
+    # Omitted means unchanged, explicit null means clear.
+    series: Label | None = None
+
+
+class Vocabulary(Command):
+    kind: Literal["tag", "series"]
+    action: Literal["create", "rename", "delete"]
+    name: Label
+    new_name: Label | None = None
+
+
+class AvatarChange(Command):
+    active: bool
+
+
+def describe(row: Item) -> dict:
+    return {**row.as_meme().model_dump(), "width": row.width, "height": row.height,
+            "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
+            "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
+
+
+@contextmanager
+def validated_image():
+    try:
+        yield
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
+            Image.DecompressionBombError) as exc:
+        raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
+
+
+def routes(root: Path, engine: Engine):
+    router = APIRouter()
+
+    @router.post("/batch")
+    def batch(change: Batch):
+        previous = {r.id: r for r in change.rows}
+        if (len(previous) != len(change.rows) or set(change.add).intersection(change.remove)
+                or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
+            raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            items = db.scalars(select(Item).where(Item.id.in_(previous)).order_by(Item.id)
+                               .with_for_update()).all()
+            if len(items) != len(previous):
+                raise HTTPException(409, "档案数量已改变，请刷新后重试")
+            for row in items:
+                old = previous[row.id]
+                if ((row.deleted_at is not None) != (change.action == "restore")
+                        or row.sha256 != old.digest or row.tag != old.previous.tag
+                        or row.series != old.previous.series):
+                    raise HTTPException(409, f"#{row.id} 已改变，整批未修改，请刷新后重试")
+            now = datetime.now(timezone.utc)
+            if change.action == "edit":
+                labels = resolve(db, Tag, list(set(change.add)))
+                series = resolve(db, Series, [change.series])[change.series] if change.series else None
+            for row in items:
+                if change.action == "edit":
+                    kept = [link.label for link in row.labels if link.label.name not in change.remove]
+                    mapping = {label.name: label for label in kept}
+                    mapping.update((name, labels[name]) for name in change.add)
+                    assign_labels(row, list(mapping.values()),
+                                  series if "series" in change.model_fields_set else row.collection)
+                else:
+                    row.deleted_at = now if change.action == "trash" else None
+            return {"count": len(items)}
+
+    @router.get("/vocabulary")
+    def vocabulary():
+        with Session(engine) as db:
+            def entries(model, reference):
+                stmt = (select(model.name, func.count(reference)).outerjoin(reference.class_,
+                        model.id == reference).group_by(model.id, model.name).order_by(model.name))
+                return [{"name": name, "count": count} for name, count in db.execute(stmt)]
+            return {"tag": entries(Tag, MemeTag.tag_id), "series": entries(Series, Item.series_id)}
+
+    @router.post("/vocabulary")
+    def update(change: Vocabulary):
+        model, ref = (Tag, MemeTag.tag_id) if change.kind == "tag" else (Series, Item.series_id)
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            row = db.scalar(select(model).where(model.name == change.name).with_for_update())
+            if change.action == "create":
+                if row:
+                    raise HTTPException(409, "名称已存在")
+                db.add(model(name=change.name))
+            elif not row:
+                raise HTTPException(409, "名称已改变，请刷新")
+            elif change.action == "rename":
+                if not change.new_name:
+                    raise HTTPException(422, "请输入新名称")
+                if db.scalar(select(model.id).where(model.name == change.new_name)):
+                    raise HTTPException(409, "名称已存在，请选择其他名称")
+                row.name = change.new_name
+            else:
+                if db.scalar(select(ref).where(ref == row.id).limit(1)):
+                    raise HTTPException(409, "仍有图片引用此项（包含回收站），无法删除")
+                db.delete(row)
+            return {"ok": True}
+
+    @router.put("/library/{item_id}/image")
+    def replace(item_id: int, x_previous_digest: str = Header(),
+                raw: bytes = Body(media_type="application/octet-stream")):
+        digest = sha256(raw).hexdigest()
+        with validated_image():
+            new, files = prepare(raw, digest)
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            item = db.get(Item, item_id, with_for_update=True)
+            if item is None or item.deleted_at is not None:
+                raise HTTPException(404, "找不到这张图片")
+            if item.sha256 != x_previous_digest:
+                raise HTTPException(409, "图片已被替换，请刷新后重试")
+            if db.scalar(select(Item.id).where(Item.sha256 == digest)):
+                raise HTTPException(409, "文件已在图库或回收站中")
+            for attr in ("sha256", "extension", "width", "height", "file_size"):
+                setattr(item, attr, getattr(new, attr))
+            # Previous files stay readable for in-flight requests and recovery.
+            item.media_version = uuid4().hex
+            publish(root, item, files)
+            return describe(item)
+
+    @router.get("/avatars")
+    def avatars():
+        with Session(engine) as db:
+            return [{"id": a.id, "name": a.name, "active": a.is_active}
+                    for a in db.scalars(select(Avatar).order_by(Avatar.sort_order, Avatar.id))]
+
+    @router.get("/avatars/{avatar_id}/image")
+    def avatar_image(avatar_id: int):
+        with Session(engine) as db:
+            avatar = db.get(Avatar, avatar_id)
+            if avatar:
+                path = root / "avatars" / avatar.filename
+                if path.is_file() and path.resolve().is_relative_to(root.resolve()):
+                    return FileResponse(path, media_type="image/png")
+            raise HTTPException(404, "找不到头像")
+
+    @router.post("/avatars")
+    def add_avatar(name: Label, raw: bytes = Body(media_type="application/octet-stream")):
+        with validated_image():
+            _, picture = decode(raw)
+            with picture, picture.convert("RGBA") as rgba, ImageOps.fit(rgba, (256, 256)) as square:
+                square.info.clear()
+                output = BytesIO()
+                square.save(output, format="PNG")
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            avatar = Avatar(name=name, filename=uuid4().hex + ".png", is_active=True)
+            db.add(avatar)
+            db.flush()
+            folder = root / "avatars"
+            folder.mkdir(exist_ok=True, parents=True)
+            with (folder / avatar.filename).open("xb") as f:
+                f.write(output.getvalue())
+            return {"id": avatar.id}
+
+    @router.put("/avatars/{avatar_id}")
+    def activate(avatar_id: int, change: AvatarChange):
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            row = db.get(Avatar, avatar_id)
+            if row is None:
+                raise HTTPException(404, "找不到头像")
+            row.is_active = change.active
+            return {"active": row.is_active}
+
+    return router

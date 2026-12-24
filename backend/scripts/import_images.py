@@ -77,6 +77,9 @@ def main() -> int:
     try:
         return run(args.source.resolve(), storage_root(), Metadata(tag=args.tag, series=args.series),
                    args.manifest.resolve() if args.manifest else None, args.dry_run)
+    except KeyboardInterrupt:
+        print("导入已中断。请重新执行同一命令，已提交的图片将自动跳过。", file=sys.stderr)
+        return 130
     except (OSError, ValueError, RuntimeError, SQLAlchemyError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

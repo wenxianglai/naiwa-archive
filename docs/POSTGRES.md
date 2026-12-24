@@ -60,7 +60,7 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0001` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0002` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 
@@ -134,6 +134,8 @@ SELECT count(*) FROM public.memes;
 
 ## 7. 备份和排错
 
+Phase 3.1 推荐使用 [Backup Archive 和隔离恢复](ADMIN.md#backup)。下方是手动操作方法。
+
 **备份要同时保存 database 和图片。** 停止所有写入，保留 PostgreSQL 运行。pgAdmin 中右键 naiwa_archive → Backup…，选择 Custom 格式和新的文件名，再执行 Backup。复制完整的 `storage/postgres/` 到同一备份批次。也可用 [pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html)。从项目根目录的新 Terminal 执行以下命令，适用于默认媒体目录。
 
 ```sh
@@ -145,7 +147,7 @@ cp -R storage/postgres "$backup/media" &&
 pg_restore --list "$backup/archive.dump"
 ```
 
-列表可读只能确认备份目录可以解析。恢复演练请在 pgAdmin 用管理员连接创建另一个空 database，例如 `naiwa_restore_check`，Owner 设为 `naiwa_app`。右键新库 → Restore…，选择同一批次的 Custom dump。查验条数，并按 id、extension 核对 media/original 里的文件。不要在当前图库上直接演练。正式恢复时 database 与媒体目录必须匹配。
+列表可读只能确认备份目录可以解析。恢复演练请在 pgAdmin 用管理员连接创建另一个空 database，例如 `naiwa_restore_check`，Owner 设为 `naiwa_app`。右键新库 → Restore…，选择同一批次的 Custom dump。查验条数，核对 media/original 中的文件。正常文件名是 id.extension，有 media_version 时使用 id-media_version.extension。不要在当前图库上直接演练。正式恢复时 database 与媒体目录必须匹配。
 
 | 现象 | 检查方向 |
 | --- | --- |

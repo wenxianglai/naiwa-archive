@@ -48,3 +48,43 @@ cd backend
 ## 4. 数据位置与维护
 
 图片默认在项目的 `storage/postgres/` 下，原图、两种预览分别在 `original/`、`320/` 和 `640/`。点击右上角的问号查看实际目录。运行 `Naiwa: Database Status` 确认连接和数量。旧版 `storage/original/` 的文件不会自动入库。备份、恢复和排错见 [PostgreSQL 指南](POSTGRES.md)。
+
+## 5. Phase 3.1 批量整理
+
+初次升级请先停止旧的 Admin 和 API，备份后运行 **Naiwa: Migrate Database**，再启动两个 task 并刷新浏览器。新版本仍只使用本机 8765。外部网站及 Railway 部署不要公开 Admin。
+
+![批量整理和多选，使用 Mock 图片](admin-batch.png)
+
+**整理一批未分类的图**
+
+1. 待导入时可直接入库，未填写的 tag 为 `[]`，series 为 `null`。
+2. 点击顶部「批量整理」。筛选「无标签」会找到标签为空的图片，即使已经有系列。支持关键词、系列和标签组合筛选。选择「无系列」可以补齐系列。
+3. 点击卡片勾选，按住 Shift 选择连续范围，⌘A / Ctrl+A 全选当前筛选结果，Esc 取消，按 / 进入搜索框。切换筛选会清空选择。
+4. 在右侧填写要添加或移除的标签。多个用中英文逗号分隔。原有的其他标签保留。系列可选保持、统一设置或移除。检查确认框中的数量再应用。有并发改动时整批取消，请刷新并核对。
+5. 单选可跳转到逐张编辑，或替换原图。替换保留 ID、标签、系列和点赞，按新尺寸重新生成预览。旧文件仍在磁盘上。新文件使用带版本号的文件名，网站仍使用同一个图片 API。
+6. 「移入回收站」隐藏选中的图片。切换图库筛选至「回收站」，勾选后点「恢复所选图片」。文件与点赞关系保留。不提供永久删除。
+7. 无选择时导出当前筛选结果，有选择时只导出选中项目。得到的 manifest.json 以现有原图文件名为 key，仅含 tag 和 series。要重新导入，请把对应的原图和 manifest 复制到图库外的空目录，不要把整个存储目录当作待导入文件夹。
+
+**标签与系列** 支持新建、重命名和删除未使用项。改名对已入库及回收站内的档案生效，浏览器内待导入的草稿不会自动更名。清单数量包括回收站。**官方头像** 可新增静态图片，自动裁切至 256 × 256 PNG，支持启用与停用。网站账号入口尚未开放。
+
+<a id="backup"></a>
+## 6. 备份与隔离恢复
+
+使用项目专用本地 PostgreSQL。先暂停写入，在 VS Code 运行 **Naiwa: Backup Archive**。成功后复制整个输出目录到另一块磁盘。包括 public schema 的 archive.dump、media 目录和 checksums.json。备份含非公开数据，不要提交到 Git。媒体包括被替换的旧版本。校验用于检测文件变化，不证明来源可信。
+
+仅恢复自己创建的可信备份。先在 pgAdmin 用管理员连接创建独立空 database，例如 `naiwa_restore_check`，Owner 选 `naiwa_app`。在项目根目录新开 VS Code Terminal，将示例路径替换为实际输出目录。
+
+```sh
+cd backend
+backup="../storage/backups/pg-实际时间戳"
+../.venv/bin/python -m scripts.backup verify "$backup"
+../.venv/bin/python -m scripts.backup restore "$backup" naiwa_restore_check
+```
+
+恢复只接受独立的本机 `naiwa_restore_*` 空库和未使用的 `storage/同名目录`，不改当前 .env。若失败，请保留输出用于检查，换一个空目标再试。可在 pgAdmin 检查恢复库，也可在 backend 目录临时核对配置。
+
+```sh
+NAIWA_DB_NAME=naiwa_restore_check NAIWA_STORAGE=storage/naiwa_restore_check ../.venv/bin/python -m scripts.db_status
+```
+
+若决定切换图库，停止服务后将根目录 .env 中 NAIWA_DB_NAME 和 NAIWA_STORAGE 同时指向验证过的恢复库和媒体目录，再运行 migration 并重启。请保留旧库直到验证完成。

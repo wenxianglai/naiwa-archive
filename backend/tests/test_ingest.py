@@ -90,18 +90,22 @@ def test_bad_files_do_not_consume_ids(archive, tmp_path, capsys):
         assert not (root / "320").exists()
 
 
-def test_rollback_and_no_overwrite(archive):
+def test_orphan_does_not_block_or_overwrite(archive):
     root, engine = archive
     path = root / "640/1.png"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"existing")
-    with pytest.raises(FileExistsError):
-        ingest(sample((801, 601)), Metadata(), root, engine)
+    raw = sample((801, 601))
+    result = ingest(raw, Metadata(), root, engine)
+    assert result.status == "imported"
     assert path.read_bytes() == b"existing"
     assert not (root / "original/1.png").exists()
     assert not (root / "320/1.png").exists()
     with Session(engine) as session:
-        assert session.scalar(select(ArchiveItem)) is None
+        row = session.get(ArchiveItem, result.id)
+        assert row.media_version
+        assert (root / row.media_key("original")).read_bytes() == raw
+        assert (root / row.media_key("640")).read_bytes() != b"existing"
 
 
 def test_manifest_fails_before_writes(archive, tmp_path):

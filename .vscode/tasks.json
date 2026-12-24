@@ -93,6 +93,15 @@
       "problemMatcher": []
     },
     {
+      "label": "Naiwa: Backup Archive",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "windows": { "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe" },
+      "args": ["-m", "scripts.backup", "create"],
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "problemMatcher": []
+    },
+    {
       "label": "Naiwa: Run Tests (PostgreSQL)",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",

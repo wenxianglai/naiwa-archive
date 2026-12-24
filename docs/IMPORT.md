@@ -1,4 +1,4 @@
-# Phase 3.0 · PostgreSQL 与 Batch Import
+# Phase 3.1 · PostgreSQL 与 Batch Import
 
 本工具与真实 API、Local Admin 共享 database 和媒体目录。不开放公开 upload endpoint。
 
@@ -65,4 +65,4 @@ python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" \
 
 PostgreSQL 的 memes、series、tags 和 meme_tags 保存业务字段和内部 metadata（SHA-256、扩展名、文件大小、显示宽高）。`original/{id}.jpg` 或 `.png` 保留原始字节。按 EXIF 方向计算显示尺寸，仅当最长边超过 320 或 640 px 时，才在对应子目录生成等比 thumbnail。使用 `ArchiveItem.media_key(size)` 定位应返回的文件。无需为小图复制文件。
 
-每张图使用独立 transaction。普通写入异常会 rollback 并清理本次新建的文件。强制结束进程或断电仍可能留下孤立文件。出现文件冲突时请先核对 database 和备份，不要直接覆盖。备份时停止写入，保存 PostgreSQL dump 和完整媒体目录。正式图库和 database 不进入 Git。
+每张图使用独立 transaction。Ctrl+C 中断后直接重跑同一命令，已提交的图片按 hash 跳过。文件写入阶段出错只清理本次新建的文件。提交一旦开始，即使结果不确定也不会删除刚写好的图片。强制结束或断电可能留下孤立文件。已有同名文件时新图使用 `{id}-{media_version}.{ext}`，保留原文件，不阻塞后续导入。替换图片也使用这个格式。读取请使用图片 API。回收站里的图片仍参与去重，需从回收站恢复。备份时停止写入，保存 PostgreSQL dump 和完整媒体目录。正式图库和 database 不进入 Git。

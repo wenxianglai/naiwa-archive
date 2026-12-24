@@ -49,7 +49,9 @@ def fixture_database(root: Path) -> Engine:
 
 def check_schema(engine: Engine) -> None:
     from app.models import Base
-    if not set(Base.metadata.tables).issubset(inspect(engine).get_table_names()):
+    inspector = inspect(engine)
+    if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
+            "media_version" not in {c["name"] for c in inspector.get_columns("memes")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 

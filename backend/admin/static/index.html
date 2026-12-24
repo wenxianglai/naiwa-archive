@@ -14,6 +14,7 @@
   <nav>
     <button id="pending" aria-pressed="true"><i data-icon="inbox"></i>待导入 <b id="nNew">0</b></button>
     <button id="stored" aria-pressed="false"><i data-icon="archive"></i>已入库 <b id="nOld">0</b></button>
+    <button id="organize" aria-pressed="false">批量整理</button>
   </nav>
   <div class="tools"><span id="connection">连接中</span><button id="help" title="操作说明" aria-label="操作说明"><i data-icon="help"></i></button></div>
 </header>
@@ -80,6 +81,63 @@
     <button id="export" class="outline"><i data-icon="download"></i>导出 manifest</button>
     <button id="import" class="primary"><i data-icon="archive"></i><span id="importText">批量入库</span></button>
   </footer>
+<section id="organizer" hidden>
+  <div class="orgTitle">
+    <div><h1>批量整理</h1><p id="summary"></p></div>
+    <div class="row">
+      <button class="outline" id="vocabBtn">标签与系列</button>
+      <button class="outline" id="avatarsBtn">官方头像</button>
+      <button class="outline" id="exportLibrary">导出标注</button>
+    </div>
+  </div>
+  <div class="orgGrid">
+    <section class="panel gallery">
+      <div class="filters">
+        <label class="search"><i data-icon="search"></i><input id="ofind" type="search" placeholder="搜索编号、标签、系列" aria-label="搜索图库"></label>
+        <select id="ostate" aria-label="图库筛选">
+          <option value="all">全部图片</option><option value="untagged">无标签</option>
+          <option value="noseries">无系列</option><option value="trash">回收站</option>
+        </select>
+        <select id="otag" aria-label="按标签筛选"></select>
+        <select id="oseries" aria-label="按系列筛选"></select>
+        <button id="orefresh" class="icon" title="刷新图库并清空选择" aria-label="刷新图库"><i data-icon="reload"></i></button>
+      </div>
+      <div class="selection"><label><input id="checkAll" type="checkbox">全选结果</label><span id="results"></span><button id="clearPicked">取消选择</button></div>
+      <div id="cards"></div>
+    </section>
+    <aside class="panel operations">
+      <h2 id="pickedText" aria-live="polite">已选 0 张</h2>
+      <small id="pickHelp">点击选图，按住 Shift 连选。切换筛选会清空选择。</small>
+      <div id="batchFields">
+        <label for="plusTags">添加标签</label>
+        <div class="inputRow"><input id="plusTags" list="orgTags" placeholder="多个用逗号分隔"></div>
+        <label for="minusTags">移除标签</label>
+        <div class="inputRow"><input id="minusTags" list="orgTags" placeholder="保留其他标签"></div>
+        <datalist id="orgTags"></datalist>
+        <label for="seriesAction">系列</label>
+        <select id="seriesAction"><option value="keep">保持原系列</option><option value="set">统一设置</option><option value="clear">移除系列</option></select>
+        <div class="inputRow" id="seriesBox" hidden><input id="batchSeries" list="orgSeries" placeholder="选择或输入系列"></div>
+        <datalist id="orgSeries"></datalist>
+        <button id="applyBatch" class="primary">应用修改</button>
+        <hr>
+        <div class="row"><button id="editOne" class="outline">逐张编辑</button><button id="replaceBtn" class="outline">替换原图</button></div>
+        <input type="file" id="replacement" accept="image/jpeg,image/png,.img" hidden>
+        <button id="trashBtn" class="danger">移入回收站</button>
+      </div>
+      <button id="restoreBtn" class="primary" hidden>恢复所选图片</button>
+      <p id="feedback" role="alert"></p>
+    </aside>
+  </div>
+</section>
+<dialog id="manager" aria-labelledby="managerTitle">
+  <div class="orgTitle"><h2 id="managerTitle">标签与系列</h2><button id="closeManager" class="icon" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div id="manageTabs" class="row"><button id="tabTag">标签</button><button id="tabSeries">系列</button></div>
+  <div class="row createName"><div class="inputRow"><input id="newName" placeholder="输入新名称" aria-label="新名称"></div><button class="primary" id="createName">新建</button></div>
+  <input type="file" id="avatarFile" accept="image/jpeg,image/png" hidden>
+  <small id="manageHelp"></small>
+  <p id="manageError" role="alert"></p>
+  <div id="names"></div>
+</dialog>
 </main>
 <input id="folder" type="file" webkitdirectory multiple hidden>
 <input id="files" type="file" multiple accept="image/jpeg,image/png,.img" hidden>

@@ -15,10 +15,11 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import begin_request, check_schema, database
+from admin.manage import describe, routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.ingest import Metadata, decode, ingest
+from app.services.ingest import Metadata, decode, ingest, lock_writes
 
 STATIC = Path(__file__).parent / "static"
 
@@ -27,11 +28,6 @@ class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     previous: Metadata
     metadata: Metadata
-
-
-def describe(row: ArchiveItem) -> dict:
-    return {**row.as_meme().model_dump(), "width": row.width, "height": row.height,
-            "extension": row.extension}
 
 
 def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
@@ -66,6 +62,8 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
+    app.include_router(routes(root, engine))
+
     @app.get("/")
     def home():
         return FileResponse(STATIC / "index.html")
@@ -75,14 +73,18 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
     @app.get("/library")
     def library():
         with Session(engine) as db:
-            rows = db.scalars(select(ArchiveItem).where(ArchiveItem.deleted_at.is_(None)).order_by(ArchiveItem.id.desc()))
-            return {"items": [describe(row) for row in rows], "storage": str(root)}
+            begin_request(db, write=False)
+            rows = db.scalars(select(ArchiveItem).order_by(ArchiveItem.id.desc()))
+            data = {"items": [], "trash": [], "storage": str(root)}
+            for row in rows:
+                data["trash" if row.deleted_at else "items"].append(describe(row))
+            return data
 
     @app.get("/library/{item_id}/image")
     def image(item_id: int, size: Size = "original"):
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
-            if row is None or row.deleted_at is not None:
+            if row is None:
                 raise HTTPException(404, "找不到这条档案")
             path = root / row.media_key(size)
             if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
@@ -92,7 +94,7 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
     @app.put("/library/{item_id}")
     def edit(item_id: int, change: Edit):
         with Session(engine) as db, db.begin():
-            begin_request(db, write=True)
+            lock_writes(db)
             row = db.get(ArchiveItem, item_id, with_for_update=True)
             if row is None or row.deleted_at is not None:
                 raise HTTPException(404, "这条档案已不存在")

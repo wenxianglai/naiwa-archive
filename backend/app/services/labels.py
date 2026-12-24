@@ -28,11 +28,16 @@ def resolve(db: Session, model, names: list[str]):
 
 def set_labels(db: Session, item: ArchiveItem, tags: list[str], series: str | None):
     labels = resolve(db, Tag, tags)
-    item.collection = resolve(db, Series, [series])[series] if series else None
+    collection = resolve(db, Series, [series])[series] if series else None
+    assign_labels(item, [labels[name] for name in tags], collection)
+
+
+def assign_labels(item: ArchiveItem, labels: list[Tag], collection: Series | None):
+    item.collection = collection
     previous = {link.label.name: link for link in item.labels}
     links = []
-    for index, name in enumerate(tags):
-        link = previous.get(name) or MemeTag(label=labels[name])
+    for index, label in enumerate(labels):
+        link = previous.get(label.name) or MemeTag(label=label)
         link.position = index
         links.append(link)
     item.labels = links

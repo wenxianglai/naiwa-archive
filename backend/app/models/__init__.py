@@ -58,6 +58,7 @@ class ArchiveItem(Created, Base):
     extension: Mapped[Literal["jpg", "png"]] = mapped_column(String(3))
     width: Mapped[int]
     height: Mapped[int]
+    media_version: Mapped[str | None] = mapped_column(String(32))
     file_size: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
@@ -76,7 +77,8 @@ class ArchiveItem(Created, Base):
 
     def media_key(self, size: Size) -> str:
         folder = "original" if size == "original" or max(self.width, self.height) <= int(size) else size
-        return f"{folder}/{self.id}.{self.extension}"
+        suffix = f"-{self.media_version}" if self.media_version else ""
+        return f"{folder}/{self.id}{suffix}.{self.extension}"
 
 
 class Avatar(Base):

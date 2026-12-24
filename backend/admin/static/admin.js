@@ -29,6 +29,8 @@ const el = (type, text, cls = '') => {
   node.className = cls
   return node
 }
+import {organizer} from './organize.js'
+let trash = []
 let mode = 'new', pending = [], library = [], current = null, visible = [], draft = null
 let busy = false, storage = '', timer, draftFailed = false, folderName = ''
 const isNew = () => mode === 'new'
@@ -68,7 +70,7 @@ function ask(title, text, ok, cancel = '取消', alternate = false) {
 }
 function lock(value) {
   busy = value
-  $('workspace').inert = $('empty').inert = $('batch').inert = document.querySelector('header').inert = busy
+  $('organizer').inert = $('workspace').inert = $('empty').inert = $('batch').inert = document.querySelector('header').inert = busy
 }
 async function api(path, method = 'GET', body, extra = {}) {
   const headers = {'X-Naiwa-Admin': '1', ...extra}
@@ -82,7 +84,14 @@ async function api(path, method = 'GET', body, extra = {}) {
 }
 async function refresh() {
   const res = await api('/library')
+  if (!Array.isArray(res.trash)) throw Error('请先在 VS Code 停止并重启旧版 Local Admin 和 API，再刷新页面。')
   library = res.items
+  trash = res.trash
+  const byId = new Map([...library,...trash].map(r => [r.id,r]))
+  for (const row of pending) {
+    const saved = byId.get(row.id)
+    if (saved && saved.digest === row.digest) Object.assign(row,meta(saved),{deleted:saved.deleted})
+  }
   storage = res.storage
   $('connection').textContent = '本地图库'
   $('connection').title = storage
@@ -180,6 +189,7 @@ function choose(row) {
   $('info').textContent = row?.note || ''
   $('includeLabel').hidden = !isNew() || !editable()
   $('include').checked = !!row?.include
+  $('original').textContent = row?.deleted ? '前往批量整理，在回收站恢复' : '编辑已入库的原图'
   $('original').hidden = !isNew() || !row?.id
   $('save').hidden = $('revert').hidden = isNew() || !row
   for (const id of ['tag','add','series','clearSeries']) $(id).disabled = !editable()
@@ -188,6 +198,16 @@ function choose(row) {
 }
 function render(target) {
   document.body.dataset.mode = mode
+  $('organizer').hidden = mode !== 'organize'
+  $('organize').setAttribute('aria-pressed', mode === 'organize')
+  if (mode === 'organize') {
+    $('pending').setAttribute('aria-pressed', false)
+    $('stored').setAttribute('aria-pressed', false)
+    $('workspace').hidden = $('empty').hidden = $('batch').hidden = true
+    current = draft = null
+    $('tag').value = ''
+    return grid.render()
+  }
   $('pending').setAttribute('aria-pressed', isNew())
   $('stored').setAttribute('aria-pressed', !isNew())
   $('workspace').hidden = !items().length
@@ -296,8 +316,9 @@ async function switchMode(next, id) {
   try {
     if (next === 'old') await refresh()
     mode = next
+    if (mode === 'organize') grid.reset(!!id)
     setFilters()
-    render(id ? library.find(r => r.id === id) : null)
+    await render(id ? library.find(r => r.id === id) : null)
   } catch (e) { warn(e.message) }
   finally { lock(false) }
 }
@@ -452,10 +473,11 @@ $('picture').onerror = () => {
 $('zoom').onclick = $('picture').onclick = showImage
 $('close').onclick = () => $('viewer').close()
 $('help').onclick = () => ask('操作说明',
-  '选择文件夹后，图片只发送到本机。支持读取同层 manifest.json，同一浏览器保存的草稿优先。\n\nEnter 添加标签，点标签可移除。系列可新建、选择或清空。离开输入框后用 ← / → 切换图片。\n\n待导入：标注自动保存在本浏览器。重新选择同一批文件可恢复。入库范围以勾选为准，不受筛选影响。\n\n已入库：按 ⌘ / Ctrl + S 保存修改。不修改图片、编号或点赞数。\n\n图库位置：' + storage,'知道了',null)
+  '选择文件夹后，图片只发送到本机。支持读取同层 manifest.json，同一浏览器保存的草稿优先。\n\nEnter 添加标签，点标签可移除。系列可新建、选择或清空。离开输入框后用 ← / → 切换图片。\n\n待导入：标注自动保存在本浏览器。重新选择同一批文件可恢复。入库范围以勾选为准，不受筛选影响。\n\n已入库：按 ⌘ / Ctrl + S 保存修改。不修改图片、编号或点赞数。\n\n批量整理：Shift 连选，⌘ / Ctrl + A 全选筛选结果，Esc 取消。回收站位于筛选菜单中。\n\n图库位置：' + storage,'知道了',null)
 $('pending').onclick = () => { if (!isNew()) switchMode('new') }
-$('stored').onclick = () => { if (isNew()) switchMode('old') }
-$('original').onclick = () => switchMode('old', current.id)
+$('stored').onclick = () => { if (mode !== 'old') switchMode('old') }
+$('original').onclick = () => switchMode(current.deleted ? 'organize' : 'old', current.id)
+$('organize').onclick = () => { if (mode !== 'organize') switchMode('organize') }
 $('change').onclick = async () => {
   if (!isNew()) return switchMode('old',current?.id)
   if (await ask('选择新批次','可以选择文件夹，也可以单独选择多张图片。按 Esc 关闭。','选择文件夹','选择图片', true)) $('folder').click()
@@ -506,6 +528,7 @@ $('query').oninput = $('filter').onchange = () => {
 }
 window.addEventListener('keydown', e => {
   if (busy || e.isComposing || document.querySelector('dialog[open]')) return
+  if (mode === 'organize') return grid.keydown(e)
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (isNew()) { if (finish() && editable() && !draftFailed) toast('草稿自动保存到本浏览器') }
@@ -531,4 +554,6 @@ async function start() {
   catch (e) { warn(e.message); $('connection').textContent = '未连接' }
   finally { setFilters(); render(); lock(false) }
 }
+const grid = organizer({$, api, ask, el, toast, lock, refresh, meta, imageUrl, switchMode,
+  data: () => ({library, trash})})
 start()

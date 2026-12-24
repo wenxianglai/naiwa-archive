@@ -1,0 +1,112 @@
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+
+from httpx import AsyncClient, ASGITransport
+from PIL import Image
+
+from admin.server import create_app
+from app.main import create_app as public
+from app.services.ingest import Metadata, ingest
+from scripts.export_contract import DOCS
+from tests.stores import store
+
+
+def raw(name):
+    return (DOCS / "mock/images" / name).read_bytes()
+
+
+def snapshot(row):
+    return dict(id=row["id"], digest=row["digest"],
+                previous=dict(tag=row["tag"], series=row["series"]))
+
+
+class TestManage(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = self.enterContext(TemporaryDirectory())
+        self.root = Path(tmp)
+        self.engine = self.enterContext(store(self.root))
+        for name, labels in [("1.jpg", ["笑", "经典"]), ("2.png", ["笑"]), ("3.jpg", [])]:
+            ingest(raw(name), Metadata(tag=labels, series="旧"), self.root, self.engine)
+        app = create_app(self.root, engine=self.engine)
+        self.admin = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}))
+        api = public(self.root, engine=self.engine)
+        await self.enterAsyncContext(api.router.lifespan_context(api))
+        self.api = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=api), base_url="http://localhost/api/v1/"))
+        self.rows = [snapshot(r) for r in await self.items()]
+
+    async def items(self, group="items"):
+        return sorted((await self.admin.get("/library")).json()[group], key=lambda r:r["id"])
+
+    async def test_batch_atomic_edit(self):
+        body = dict(action="edit", rows=self.rows[:2], add=["经典", "新"], remove=["笑"])
+        assert (await self.admin.post("/batch", json=body)).status_code == 200
+        a,b,c = await self.items()
+        assert a["tag"] == b["tag"] == ["经典", "新"]
+        assert a["series"] == b["series"] == c["series"] == "旧"
+        stale = dict(action="edit", rows=[snapshot(a), self.rows[1]], series="新系列")
+        assert (await self.admin.post("/batch", json=stale)).status_code == 409
+        assert await self.items() == [a,b,c]
+        for series in ["系列", None]:
+            body = dict(action="edit", rows=[snapshot(r) for r in await self.items()], series=series)
+            assert (await self.admin.post("/batch", json=body)).status_code == 200
+            assert all(r["series"] == series for r in await self.items())
+        assert (await self.admin.post("/batch", json={**body,"rows":[]})).status_code == 422
+        assert (await self.api.get("memes?tag=新&tag=经典")).json()["total"] == 2
+
+    async def test_trash_and_restore(self):
+        await self.api.put("memes/1/like")
+        body = dict(action="trash",rows=self.rows[:1])
+        assert (await self.admin.post("/batch", json=body)).status_code == 200
+        assert len(await self.items()) == 2
+        assert (await self.items("trash"))[0]["deleted"]
+        for path in ["memes/1", "memes/1/image", "memes/1/related"]:
+            assert (await self.api.get(path)).status_code == 404
+        assert not (await self.api.get("me/likes")).json()["total"]
+        assert (await self.api.get("tags")).json()["data"] == [{"name":"笑","count":1}]
+        assert (await self.admin.post("/batch", json=body)).status_code == 409
+        assert (await self.admin.post("/batch", json={**body, "action":"restore"})).status_code == 200
+        assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
+        assert (await self.api.get("memes/1/image")).content == raw("1.jpg")
+
+    async def test_rename_and_delete(self):
+        for kind,name in [("tag","笑"), ("series","旧")]:
+            change = dict(kind=kind, name=name, action="delete")
+            assert (await self.admin.post("/vocabulary", json=change)).status_code == 409
+            change.update(action="rename",new_name="艺术")
+            assert (await self.admin.post("/vocabulary", json=change)).status_code == 200
+            for op in ["create","delete"]:
+                response = await self.admin.post("/vocabulary", json=dict(action=op,kind=kind,name="闲置"))
+                assert response.status_code == 200
+        vocab = (await self.admin.get("/vocabulary")).json()
+        assert vocab["series"] == [{"name":"艺术","count":3}]
+        assert (await self.api.get("memes?tag=艺术&series=艺术")).json()["total"] == 2
+
+    async def test_replace(self):
+        await self.api.put("memes/1/like")
+        url = "/library/1/image"
+        headers = {"X-Previous-Digest":self.rows[0]["digest"], "Content-Type":"application/octet-stream"}
+        for data, status in [(b"invalid",422),(raw("2.png"),409),(raw("4.png"),200),(raw("5.jpg"),409)]:
+            assert (await self.admin.put(url, content=data, headers=headers)).status_code == status
+        assert (await self.api.get("memes/1/image")).content == raw("4.png")
+        assert (self.root/"original/1.jpg").read_bytes() == raw("1.jpg")
+        row = (await self.items())[0]
+        assert row["tag"] == ["笑","经典"] and row["likes"] == 1 and row["series"] == "旧"
+        assert row["filename"].endswith(".png")
+        assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
+
+    async def test_avatars_and_admin_scope(self):
+        response = await self.admin.post("/avatars?name=笑",content=raw("1.jpg"),
+                                         headers={"Content-Type":"application/octet-stream"})
+        assert response.status_code == 200
+        image = await self.admin.get("/avatars/1/image")
+        with Image.open(BytesIO(image.content)) as im:
+            assert im.size == (256,256)
+        assert (await self.admin.put("/avatars/1",json={"active":False})).status_code == 200
+        assert (await self.admin.get("/avatars")).json()[0]["active"] is False
+        for path in ["avatars", "vocabulary", "batch"]:
+            assert (await self.api.get(path)).status_code == 404
+        assert (await self.admin.post("/batch",headers={"Origin":"https://example.org"})).status_code == 403
