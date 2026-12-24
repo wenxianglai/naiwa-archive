@@ -1,0 +1,150 @@
+/* 七个页面共用的基础样式：颜色、浏览器默认样式的重置、文字样式和图标。
+   颜色和文字样式的用法见 design_system.md。 */
+
+:root {
+  --ink: #1D1D1F; /* 标题、正文、选中的导航 */
+  --muted: #6A6A6F; /* 次要文字、没选中的导航 */
+  --panel: #F2F2F7; /* 搜索框、标签和空状态的底色 */
+  --line: #C7C7CC; /* 边框 */
+  --line-soft: rgba(199, 199, 204, .6); /* 分隔线、浅色边框 */
+  --accent: #F5C518; /* 第一名、图片上的操作按钮 */
+  --red: #BA1A1A; /* 已点赞、填错 */
+}
+
+/* ---------- 重置 ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border: 0 solid;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  background-color: #FFFFFF;
+  color: var(--ink);
+  font-family: TencentSans, 'Noto Sans SC', Inter, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+  font: inherit;
+}
+
+button,
+input,
+textarea {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+a:focus-visible,
+button:focus-visible,
+h2:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+input:focus,
+textarea:focus {
+  outline: none;
+}
+
+/* ---------- 文字样式，名字和 design_system.md 里的一致 ---------- */
+
+.headline-lg {
+  font-size: 24px;
+  line-height: 30px;
+  letter-spacing: -.4px;
+  font-weight: 700;
+}
+
+.headline-md {
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -.25px;
+  font-weight: 600;
+}
+
+.title-md {
+  font-size: 16px;
+  line-height: 22px;
+  letter-spacing: -.1px;
+  font-weight: 600;
+}
+
+.body-lg {
+  font-size: 15px;
+  line-height: 22px;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.body-md {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.label-lg {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.label-md {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: .1px;
+  font-weight: 500;
+}
+
+/* 数字等宽，数值变化时文字不会左右跳动 */
+.number {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 图标，形状在 components/Icon.tsx 里 ---------- */
+
+.icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  fill: currentColor;
+}

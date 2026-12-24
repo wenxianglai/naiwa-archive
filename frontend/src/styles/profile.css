@@ -1,0 +1,779 @@
+.page-profile {
+/* 个人主页：资料、点赞记录和它的空状态，以及“编辑资料”对话框。
+   前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
+
+/* ---------- 个人资料 ---------- */
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  overflow-wrap: anywhere;
+}
+
+.who-divided {
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(199, 199, 204, .5);
+}
+
+.who-id {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 320px;
+  align-items: center;
+  gap: 16px;
+}
+
+.photo-box {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.photo-edit {
+  display: block;
+  border-radius: 9999px;
+}
+
+.photo {
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9999px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+  object-fit: cover;
+}
+
+.badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #FFFFFF;
+  border-radius: 9999px;
+  background-color: var(--accent);
+}
+
+.badge .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.who-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.who-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+
+.who-name h1 {
+  font-size: 24px;
+  line-height: 30px;
+  letter-spacing: -.4px;
+  font-weight: 700;
+}
+
+.handle,
+.bio {
+  color: var(--muted);
+}
+
+.bio {
+  max-width: 36rem;
+  font-size: 15px;
+  line-height: 22px;
+  text-wrap: pretty;
+}
+
+/* 看起来是一行文字，点的范围有 44px 高 */
+.bio-empty {
+  position: relative;
+  text-align: left;
+}
+
+.bio-empty::before {
+  position: absolute;
+  inset: -13px -8px;
+  content: '';
+}
+
+.who-actions {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.who-actions .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* 点了“分享主页”以后，在按钮下面显示的提示 */
+.share-note {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  margin-top: 6px;
+  color: var(--muted);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ---------- 点赞记录 ---------- */
+
+.liked-title {
+  margin-bottom: 12px;
+}
+
+/* 标题后面的张数 */
+.liked-count {
+  margin-left: 4px;
+  color: var(--muted);
+}
+
+/* ---------- 还没有点赞：八个位置的图片轮流出现 ---------- */
+
+.empty {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  height: 430px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background-color: var(--panel);
+  text-align: center;
+}
+
+.empty-text {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px;
+}
+
+.empty h2 {
+  font-size: 28px;
+  line-height: 36px;
+  letter-spacing: -.5px;
+  font-weight: 500;
+}
+
+.empty p {
+  max-width: 24rem;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 22px;
+  text-wrap: pretty;
+}
+
+.empty .button {
+  margin-top: 8px;
+}
+
+.spots {
+  position: absolute;
+  inset: 0;
+}
+
+/* --blur 是停留时的模糊程度，有两个位置一直带点模糊 */
+.spot {
+  --blur: 0px;
+  position: absolute;
+}
+
+/* 每个位置两张图片，错开半个周期（18 秒的一半），一张淡出后另一张淡入。--delay 写在 style 属性里 */
+.spot img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  filter: blur(var(--blur));
+  object-fit: cover;
+  animation: drift 18s ease-in-out var(--delay) infinite;
+}
+
+.spot img + img {
+  opacity: 0; /* 设置了“减少动态效果”时没有动画，靠它只露出第一张 */
+  animation-delay: calc(var(--delay) - 9s);
+}
+
+.spot:nth-child(1) {
+  top: 15%;
+  left: 5.6%;
+  width: 142px;
+  height: 189px;
+}
+
+.spot:nth-child(2) {
+  top: -22px;
+  left: 24.5%;
+  width: 108px;
+  height: 108px;
+}
+
+.spot:nth-child(3) {
+  --blur: 5px;
+  bottom: 17%;
+  left: 21.5%;
+  width: 92px;
+  height: 92px;
+}
+
+.spot:nth-child(4) {
+  bottom: -34px;
+  left: 3.4%;
+  width: 122px;
+  height: 122px;
+}
+
+.spot:nth-child(5) {
+  --blur: 6px;
+  top: 16%;
+  right: 26%;
+  width: 80px;
+  height: 80px;
+}
+
+.spot:nth-child(6) {
+  top: 7%;
+  right: 7%;
+  width: 122px;
+  height: 122px;
+}
+
+.spot:nth-child(7) {
+  right: 21.5%;
+  bottom: 9%;
+  width: 136px;
+  height: 102px;
+}
+
+.spot:nth-child(8) {
+  right: 4.8%;
+  bottom: 10%;
+  width: 124px;
+  height: 161px;
+}
+
+/* ---------- 编辑资料：宽屏是居中的对话框，手机从屏幕底部升起 ---------- */
+
+.edit {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  overflow-y: auto;
+  padding: 24px 16px;
+}
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(29, 29, 31, .6);
+  cursor: default;
+}
+
+/* --side 是对话框里内容到左右两边的距离，--rise 是出现时往上移多远 */
+.sheet {
+  --side: 24px;
+  --rise: 12px;
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background-color: #FFFFFF;
+  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .18);
+  animation: sheet-rise 220ms cubic-bezier(.2, 0, 0, 1);
+}
+
+/* 三列：返回，标题，关闭或保存。没有返回按钮时标题也在正中 */
+.sheet-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 84px;
+  align-items: center;
+  padding: 10px calc(var(--side) - 10px) 6px;
+  background-color: #FFFFFF;
+}
+
+.sheet-top h2 {
+  grid-column: 2;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.sheet-button {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+}
+
+.sheet-back .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.sheet-close {
+  justify-self: end;
+  color: var(--muted);
+}
+
+.sheet-close .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.save {
+  min-width: 68px;
+  height: 38px;
+  justify-self: end;
+  padding: 0 16px;
+  border: 1px solid var(--ink);
+  border-radius: 9999px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.save:disabled {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+/* 切换画面时对话框不会忽高忽低 */
+.sheet-body {
+  min-height: 302px;
+}
+
+/* ---------- 编辑资料的第一个画面：四项资料，每行一项 ---------- */
+
+.row {
+  display: block;
+  width: 100%;
+  padding-left: var(--side);
+  font-size: 16px;
+  line-height: 24px;
+  text-align: left;
+}
+
+.row:last-child {
+  margin-bottom: 12px;
+}
+
+.row:hover {
+  background-color: var(--panel);
+}
+
+.row:focus-visible {
+  border-radius: 12px;
+  outline-offset: -3px;
+}
+
+/* 分隔线从文字开始，不顶到左边 */
+.row-line {
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  gap: 8px;
+  padding-right: calc(var(--side) - 6px);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.row-avatar .row-line {
+  min-height: 96px;
+}
+
+.row:last-child .row-line {
+  border-bottom: 0;
+}
+
+.row-label {
+  flex-shrink: 0;
+  padding-right: 16px;
+}
+
+.row-value {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  color: var(--muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-line > .icon {
+  width: 22px;
+  height: 22px;
+  color: #8E8E93;
+}
+
+/* 圆形头像 */
+.portrait {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  margin-left: auto;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+/* ---------- 编辑资料的其他画面：换头像，改昵称、用户名和简介 ---------- */
+
+.avatar-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 16px var(--side) 28px;
+}
+
+.avatar-form .portrait {
+  width: 120px;
+  height: 120px;
+  margin: 0;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.choices button {
+  overflow: hidden;
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  background-color: var(--panel);
+}
+
+.choices [aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--ink);
+}
+
+.choices img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.upload {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  height: 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.upload .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* 透明的文件输入框盖满按钮，点哪里都能选文件 */
+.upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.text-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px var(--side) 24px;
+}
+
+.field {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 2px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background-color: var(--panel);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.field-tall {
+  padding: 12px 14px;
+}
+
+.field-prefix {
+  color: var(--muted);
+}
+
+.field input,
+.field textarea {
+  width: 100%;
+  min-width: 0;
+  resize: none;
+}
+
+.field:focus-within,
+.upload:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
+.note {
+  min-height: 18px;
+  align-self: flex-end;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.note[data-error="true"] {
+  color: var(--red);
+}
+
+.avatar-form .note {
+  align-self: stretch;
+  text-align: center;
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  /* 资料居中，排成一列 */
+  .who,
+  .who-id,
+  .who-name {
+    flex-flow: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .who {
+    padding-top: 8px;
+    text-align: center;
+  }
+
+  .who-divided {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .who-id {
+    flex: none;
+  }
+
+  .photo {
+    width: 80px;
+    height: 80px;
+  }
+
+  .who-text {
+    align-items: center;
+  }
+
+  .who-name {
+    gap: 4px;
+  }
+
+  .who-name h1 {
+    font-size: 20px;
+    line-height: 26px;
+    letter-spacing: -.25px;
+    font-weight: 600;
+  }
+
+  .bio {
+    max-width: 20rem;
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .who-actions {
+    gap: 8px;
+  }
+
+  /* 分享按钮只剩图标 */
+  .who-actions .share {
+    width: 44px;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .share-name {
+    display: none;
+  }
+
+  .empty {
+    height: 328px;
+  }
+
+  .empty h2 {
+    font-size: 22px;
+    line-height: 28px;
+    letter-spacing: -.4px;
+  }
+
+  .empty p {
+    max-width: 12rem;
+    font-size: 14px;
+    line-height: 20px;
+    text-wrap: balance;
+  }
+
+  .spot:nth-child(1) {
+    top: -14px;
+    left: 20px;
+    width: 84px;
+    height: 112px;
+  }
+
+  .spot:nth-child(2) {
+    display: none;
+  }
+
+  .spot:nth-child(3) {
+    --blur: 4px;
+    top: 156px;
+    bottom: auto;
+    left: 14px;
+    width: 48px;
+    height: 48px;
+  }
+
+  .spot:nth-child(4) {
+    bottom: -20px;
+    left: 14px;
+    width: 88px;
+    height: 88px;
+  }
+
+  .spot:nth-child(5) {
+    --blur: 4px;
+    top: 28px;
+    right: auto;
+    left: 42%;
+    width: 56px;
+    height: 56px;
+  }
+
+  .spot:nth-child(6) {
+    top: 16px;
+    right: 22px;
+    width: 88px;
+    height: 88px;
+  }
+
+  .spot:nth-child(7) {
+    right: auto;
+    bottom: 20px;
+    left: 36%;
+    width: 100px;
+    height: 75px;
+  }
+
+  .spot:nth-child(8) {
+    right: 16px;
+    bottom: 6px;
+    width: 78px;
+    height: 102px;
+  }
+
+  .edit {
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 0;
+  }
+
+  .sheet {
+    --side: 20px;
+    --rise: 24px;
+    overflow-y: auto;
+    max-height: 92%;
+    margin: 0 auto;
+    padding-bottom: env(safe-area-inset-bottom);
+    border: 0;
+    border-radius: 24px 24px 0 0;
+    box-shadow: 0 -8px 40px -8px rgba(0, 0, 0, .18);
+  }
+
+  .save {
+    height: 44px;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .spot img,
+  .sheet {
+    animation: none;
+  }
+}
+}
+
+@keyframes drift {
+  0%,
+  48%,
+  100% {
+    opacity: 0;
+    filter: blur(16px);
+    transform: scale(.96);
+  }
+
+  14%,
+  36% {
+    opacity: 1;
+    filter: blur(var(--blur));
+    transform: none;
+  }
+}
+
+@keyframes sheet-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise));
+  }
+}
