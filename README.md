@@ -4,6 +4,16 @@
 
 **前端伙伴从 [中文 API 接入指南](docs/API.md) 开始。** 另附 [OpenAPI 3.1](docs/openapi.json)、[TypeScript 示例客户端](frontend/naiwa.ts) 和 [首版需求](MVP.md)。
 
+## 同时启动前端和后端
+
+先安装 [Bun](https://bun.sh/) 1.4 或更高版本和 [uv](https://docs.astral.sh/uv/)，再在项目根目录运行以下命令。
+
+```sh
+bun run dev
+```
+
+打开 [首页](http://127.0.0.1:5173/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。首次启动会自动下载 Python 3.11 和后端依赖，由 uv 保存在项目目录之外。按 Ctrl+C 同时结束两个服务。
+
 ## 直接使用 Mock 数据
 
 无需安装 Python。将 [docs/mock/](docs/mock/) 复制到前端项目的静态资源目录。先读取 `/mock/page-1.json` 和 `/mock/page-2.json`，或从 `/mock/all.json` 读取 24 条样例。配套的编号测试图在 `/mock/images/`。筛选、点赞前后和各种错误都有独立 JSON 快照。
