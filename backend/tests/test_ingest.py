@@ -1,15 +1,12 @@
 from io import BytesIO
 import json
-from pathlib import Path
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import database
+from tests.stores import store
 from app.models import ArchiveItem
 from app.services.ingest import Metadata, ingest
 from scripts.import_images import run
@@ -25,14 +22,8 @@ def sample(size=(320, 220), mode="RGBA", codec="PNG", **opts):
 @pytest.fixture()
 def archive(tmp_path):
     root = tmp_path / "archive"
-    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    config.attributes["storage_root"] = root
-    command.upgrade(config, "head")
-    engine = database(root)
-    try:
+    with store(root) as engine:
         yield root, engine
-    finally:
-        engine.dispose()
 
 
 def test_import_and_reopen(archive, tmp_path, capsys):
@@ -49,11 +40,11 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     manifest.write_text('{"2.png":{"tag":[" 艺术 ","艺术"],"series":null}}')
     defaults = Metadata(tag=["经典"], series="画廊")
 
-    assert run(source, root, defaults, manifest, True) == 0
+    assert run(source, root, defaults, manifest, True, engine=engine) == 0
     assert not (root / "original").exists()
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["summary"] == {"ready": 2, "duplicate": 1}
-    assert run(source, root, defaults, manifest, False) == 0
-    assert run(source, root, defaults, manifest, False) == 0
+    assert run(source, root, defaults, manifest, False, engine=engine) == 0
+    assert run(source, root, defaults, manifest, False, engine=engine) == 0
     with Session(engine) as session:
         first, second = session.scalars(select(ArchiveItem).order_by(ArchiveItem.id)).all()
         assert first.as_meme().model_dump() == {"id": 1, "tag": ["艺术"], "series": None, "likes": 0}
@@ -91,7 +82,7 @@ def test_bad_files_do_not_consume_ids(archive, tmp_path, capsys):
     (source / "gif.jpg").write_bytes(sample(mode="RGB", codec="GIF"))
     (source / "multi.png").write_bytes(sample(save_all=True, append_images=[Image.new("RGBA", (320, 220), "red")]))
     (source / "ok").write_bytes(sample())
-    assert run(source, root, Metadata(), None, False) == 1
+    assert run(source, root, Metadata(), None, False, engine=engine) == 1
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["summary"] == {"error": 3, "imported": 1}
     with Session(engine) as session:
         row = session.scalars(select(ArchiveItem)).one()
@@ -102,7 +93,7 @@ def test_bad_files_do_not_consume_ids(archive, tmp_path, capsys):
 def test_rollback_and_no_overwrite(archive):
     root, engine = archive
     path = root / "640/1.png"
-    path.parent.mkdir()
+    path.parent.mkdir(parents=True)
     path.write_bytes(b"existing")
     with pytest.raises(FileExistsError):
         ingest(sample((801, 601)), Metadata(), root, engine)
@@ -122,7 +113,7 @@ def test_manifest_fails_before_writes(archive, tmp_path):
     for bad in ['{"a.png":{"likes":77}}', '{"missing.jpg":{}}', '{"a.png":{"tag":[" "]}}']:
         manifest.write_text(bad)
         with pytest.raises(ValueError):
-            run(source, root, Metadata(), manifest, False)
+            run(source, root, Metadata(), manifest, False, engine=engine)
     assert not (root / "original").exists()
 
 

@@ -11,7 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from app.database import begin_request
 from app.models import ArchiveItem
+from app.services.labels import set_labels
 from app.schemas.archive import Label
 
 
@@ -61,15 +63,19 @@ def preview(image: Image.Image, ext: str, limit: int) -> bytes:
         return output.getvalue()
 
 
-def store_files(root: Path, engine: Engine, item: ArchiveItem, files: dict[str, bytes]) -> Result:
+def store_files(root: Path, engine: Engine, item: ArchiveItem, metadata: Metadata,
+                files: dict[str, bytes]) -> Result:
     created = []
     with Session(engine, expire_on_commit=False) as session:
         try:
             # Serialize the duplicate check and ID allocation across CLI processes.
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            begin_request(session, write=True)
+            if engine.dialect.name == "postgresql":
+                session.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
             existing = session.scalar(select(ArchiveItem.id).where(ArchiveItem.sha256 == item.sha256))
             if existing is not None:
                 return Result(status="duplicate", id=existing)
+            set_labels(session, item, metadata.tag, metadata.series)
             session.add(item)
             session.flush()
             for size, contents in files.items():
@@ -96,7 +102,7 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
 
     ext, image = decode(raw)
     with image:
-        item = ArchiveItem(**metadata.model_dump(), extension=ext, width=image.width,
+        item = ArchiveItem(file_size=len(raw), extension=ext, width=image.width,
                            height=image.height, sha256=digest)
         files = {"original": raw}
         for limit in (320, 640):
@@ -104,4 +110,4 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
                 files[str(limit)] = preview(image, ext, limit)
     if dry_run:
         return Result(status="ready")
-    return store_files(root, engine, item, files)
+    return store_files(root, engine, item, metadata, files)

@@ -1,4 +1,4 @@
-"""Run v1 against migrated SQLite stores, including edits from another process."""
+"""Run v1 against isolated stores, including edits from another process."""
 import asyncio
 from hashlib import sha256
 import json
@@ -7,24 +7,16 @@ from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from urllib.parse import quote
 
-from alembic import command
-from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from admin.server import create_app as create_admin
-from app.database import database
+from tests.stores import store
 from app.main import create_app
 from app.models import ArchiveItem, VisitorLike
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
-
-
-def migrate(root: Path, revision="head"):
-    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    config.attributes["storage_root"] = root
-    command.upgrade(config, revision)
 
 
 def client(app, cookies=None):
@@ -36,8 +28,8 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        migrate(self.root)
-        self.app = create_app(self.root)
+        self.engine = self.enterContext(store(self.root))
+        self.app = create_app(self.root, engine=self.engine)
         lifespan = self.app.router.lifespan_context(self.app)
         await self.enterAsyncContext(lifespan)
         self.api = await self.enterAsyncContext(client(self.app))
@@ -68,7 +60,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         raw = (DOCS / "mock/images/2.png").read_bytes()
         before = {"tag": ["A_%", "模式"], "series": "系列A"}
         after = {"tag": ["经典", "大笑"], "series": None}
-        admin = create_admin(self.root)
+        admin = create_admin(self.root, engine=self.engine)
         async with admin.router.lifespan_context(admin), AsyncClient(
             transport=ASGITransport(app=admin), base_url="http://localhost",
             headers={"X-Naiwa-Admin": "1"},
@@ -101,7 +93,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         first = await self.api.put(url)
         assert first.json()["data"] == {"id": 1, "likes": 1, "liked": True}
         token = self.api.cookies["naiwa_visitor"]
-        second_app = create_app(self.root)
+        second_app = create_app(self.root, engine=self.engine)
         async with second_app.router.lifespan_context(second_app), client(
             second_app, self.api.cookies
         ) as same, client(second_app) as other:
@@ -143,23 +135,21 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             assert response.json()["error"]["code"] == "NOT_FOUND"
         assert (await self.api.get("memes?q=" + "9" * 30)).json()["total"] == 0
 
-    async def test_upgrade_preserves_existing_rows_without_seed_data(self):
-        older = self.root / "old"
-        migrate(older, "0001_archive")
-        engine = database(older)
-        raw = (DOCS / "mock/images/1.jpg").read_bytes()
-        ingest(raw, Metadata(tag=["保留"]), older, engine)
-        with Session(engine) as db, db.begin():
-            db.get(ArchiveItem, 1).likes = 7
-        engine.dispose()
-        missing = create_app(older)
+    async def test_related_and_literal_filters(self):
+        self.add_image(tags=["大笑", "经典"], series="画廊")
+        self.add_image("2.png", tags=["大笑", "经典"])
+        self.add_image("3.jpg", series="画廊")
+        self.add_image("4.png", tags=["大笑"])
+        response = await self.api.get("memes/1/related")
+        assert [row["id"] for row in response.json()["data"]] == [3, 2, 4]
+        response = await self.api.get("memes", params={"series": "画廊", "tag": "经典"})
+        assert response.json()["total"] == 1
+        assert (await self.api.get("memes?q=%25")).json()["total"] == 0
+
+    async def test_missing_schema_blocks_startup(self):
+        from app.database import fixture_database
+        empty = fixture_database(self.root / "empty")
+        missing = create_app(self.root, engine=empty)
         with self.assertRaisesRegex(RuntimeError, "Migrate Database"):
             async with missing.router.lifespan_context(missing):
                 pass
-        migrate(older)
-        new = create_app(older)
-        async with new.router.lifespan_context(new), client(new) as api:
-            page = (await api.get("memes")).json()
-            assert page["data"] == [{"id": 1, "tag": ["保留"], "series": None, "likes": 7}]
-            assert (await api.get("memes/1/image")).content == raw
-            assert (await api.put("memes/1/like")).json()["data"]["likes"] == 8

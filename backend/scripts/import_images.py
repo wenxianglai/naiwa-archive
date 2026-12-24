@@ -9,10 +9,10 @@ from pathlib import Path
 
 from PIL import Image
 from pydantic import TypeAdapter
-from sqlalchemy import inspect
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import database, storage_root
+from app.database import check_schema, database, storage_root
 from app.services.ingest import Metadata, Result, ingest
 
 
@@ -21,7 +21,8 @@ def natural_key(path: Path):
     return ([int(s) if i % 2 else s for i, s in enumerate(parts)], path.name)
 
 
-def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry_run: bool) -> int:
+def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry_run: bool,
+        *, engine: Engine | None = None) -> int:
     if not source.is_dir():
         raise ValueError("请指定有效的输入目录")
     if source == root or root in source.parents:
@@ -34,15 +35,12 @@ def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry
         unknown = set(overrides) - {p.name for p in files}
         if unknown:
             raise ValueError(f"manifest 中的文件不存在或已跳过: {sorted(unknown)}")
-    if not (root / "archive.sqlite3").is_file():
-        raise ValueError("请先在 backend 下运行 python -m alembic upgrade head")
-
-    engine = database(root)
+    own_engine = engine is None
+    engine = engine or database()
     stats = Counter()
     seen = set()
     try:
-        if not inspect(engine).has_table("memes"):
-            raise ValueError("请先运行 python -m alembic upgrade head")
+        check_schema(engine)
         for path in files:
             try:
                 raw = path.read_bytes()
@@ -62,7 +60,8 @@ def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry
             stats[result.status] += 1
             print(json.dumps({"file": path.name, **result.model_dump(exclude_none=True)}, ensure_ascii=False))
     finally:
-        engine.dispose()
+        if own_engine:
+            engine.dispose()
     print(json.dumps({"summary": dict(stats), "total": len(files)}))
     return 1 if stats["error"] else 0
 
@@ -78,7 +77,7 @@ def main() -> int:
     try:
         return run(args.source.resolve(), storage_root(), Metadata(tag=args.tag, series=args.series),
                    args.manifest.resolve() if args.manifest else None, args.dry_run)
-    except (OSError, ValueError, SQLAlchemyError) as exc:
+    except (OSError, ValueError, RuntimeError, SQLAlchemyError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 

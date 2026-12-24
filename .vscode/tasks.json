@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Naiwa: API (SQLite)",
+      "label": "Naiwa: API (PostgreSQL)",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",
       "windows": {
@@ -59,6 +59,7 @@
       "command": "${workspaceFolder}/.venv/bin/python",
       "windows": { "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe" },
       "args": ["-m", "admin", "--open"],
+      "dependsOn": "Naiwa: Migrate Database",
       "options": { "cwd": "${workspaceFolder}/backend" },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
@@ -71,6 +72,33 @@
       "args": ["-m", "pytest", "-q"],
       "options": { "cwd": "${workspaceFolder}/backend" },
       "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Naiwa: Setup PostgreSQL",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "windows": { "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe" },
+      "args": ["-m", "scripts.setup_postgres"],
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Naiwa: Database Status",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "windows": { "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe" },
+      "args": ["-m", "scripts.db_status"],
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Naiwa: Run Tests (PostgreSQL)",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "windows": { "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe" },
+      "args": ["-m", "pytest", "-q"],
+      "options": { "cwd": "${workspaceFolder}/backend", "env": { "NAIWA_TEST_POSTGRES": "1" } },
       "problemMatcher": []
     },
     {

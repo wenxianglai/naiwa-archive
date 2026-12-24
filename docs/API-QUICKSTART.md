@@ -1,0 +1,36 @@
+# 奶蛙档案馆 · Frontend API 清单
+
+**Phase 3.0 · v1.0.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+
+从项目根目录按 [README](../README.md) 安装依赖。只做前端联调时，用 VS Code → Tasks: Run Task → **Naiwa: API (Mock)**，无需安装 PostgreSQL。24 条样例重启还原。真实数据使用 **Naiwa: API (PostgreSQL)**，两个 task 共用 8000，同时只开一个。8765 仅供本机管理，不供前端调用。
+
+- 本地 Base URL 为 `http://127.0.0.1:8000/api/v1`，同源代理用 `/api/v1`。本机 [Swagger UI](http://127.0.0.1:8000/docs) 可试请求。线上地址待部署。
+- 下列 9 个操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
+- 页面统一写「已点赞」。当前依赖访客 Cookie。账号、头像、投稿 API 尚未开放。
+
+| Method | Path | 参数 | 用途与返回 |
+|---|---|---|---|
+| GET | `/memes` | q, tag, series, sort, limit, cursor | 首页、搜索、筛选、排行 · Page |
+| GET | `/memes/{id}` | — | 详情 · Detail |
+| GET | `/memes/{id}/image` | size, download | 预览、复制、保存 · JPEG 或 PNG |
+| GET | `/memes/{id}/related` | limit, cursor | 相关奶蛙 · Page |
+| GET | `/tags` | — | 全部标签，按图片数降序 · Facets |
+| GET | `/series` | — | 全部系列，按图片数降序 · Facets |
+| GET | `/me/likes` | limit, cursor | 已点赞，按收录 ID 降序 · Page |
+| PUT | `/memes/{id}/like` | — | 点赞 · LikeResult |
+| DELETE | `/memes/{id}/like` | — | 取消点赞 · LikeResult |
+
+```ts
+type Meme = { id: number; tag: string[]; series: string | null; likes: number }
+type Page = { data: Meme[]; liked_ids: number[]; total: number; next_cursor: string | null }
+type Detail = { data: Meme; liked_ids: number[] }
+type Facets = { data: { name: string; count: number }[] }
+type LikeResult = { data: { id: number; liked: boolean; likes: number } }
+```
+
+1. 首页默认 `sort=newest`，另有 `oldest` 和 `likes`。总榜用 `/memes?sort=likes&limit=10`，同票按 ID 降序。热门标签取 /tags 前 N 项。
+2. q 纯数字精确查 ID，其余查标签和系列子串。标签与系列精确匹配，重复 tag 取交集，例如 `/memes?tag=经典&tag=艺术&series=画廊`。空条件省略。
+3. limit 为 1–50，默认 20。下一页原样传回 next_cursor 作为 cursor，null 代表结束。切换条件时从第一页开始。
+4. size 可选 320（搜索）、640（首页）、original（默认，详情及复制）。不放大小图。保存用 `?size=original&download=true`。复制由前端处理。
+5. 用 liked_ids 判断当前页的点赞状态，用写请求返回的 likes、liked 更新对应 ID。写请求串行发送，重复操作不累加。请勿共享缓存个性化响应。
+6. 失败读取 `error.code` 和 `error.message`。404 NOT_FOUND、405 METHOD_NOT_ALLOWED、422 INVALID_ARGUMENT / INVALID_CURSOR、500 INTERNAL_ERROR。游标失效则刷新第一页。

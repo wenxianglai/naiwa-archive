@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 from secrets import token_urlsafe
 
-from sqlalchemy import Select, and_, func, or_, select, true
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, Visitor, VisitorLike
+from app.models import ArchiveItem as Item, MemeTag, Series, Tag, Visitor, VisitorLike
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size,
 )
@@ -51,19 +51,15 @@ def cursor_id(key: str, value: str) -> int:
     return item_id
 
 
-def tags_of_item():
-    return func.json_each(Item.tag).table_valued("value")
-
-
 class Archive:
     def __init__(self, db: Session, root: Path, visitor: str | None):
         self.db = db
         self.root = root
         self.visitor = digest(visitor) if visitor else None
 
-    def get(self, item_id: int) -> Item:
-        item = self.db.get(Item, item_id) if item_id <= MAX_ID else None
-        if item is None:
+    def get(self, item_id: int, *, lock: bool = False) -> Item:
+        item = self.db.get(Item, item_id, with_for_update=lock) if item_id <= MAX_ID else None
+        if item is None or item.deleted_at is not None:
             raise MissingMeme
         return item
 
@@ -80,7 +76,7 @@ class Archive:
 
     def page(self, ordered_ids: Select, query: PageQuery, scope: str) -> MemePage:
         # Only materialize IDs for counting and locating the v1 cursor, then fetch
-        # at most 50 records. All queries share the same SQLite read snapshot.
+        # at most 50 records. All queries share the same read snapshot.
         ids = self.db.scalars(ordered_ids).all()
         key = cursor_key(query, scope)
         start = 0
@@ -99,23 +95,22 @@ class Archive:
         )
 
     def search(self, query: SearchQuery) -> MemePage:
-        stmt = select(Item.id)
+        stmt = select(Item.id).where(Item.deleted_at.is_(None))
         if query.series:
-            stmt = stmt.where(Item.series == query.series)
-        tags = tags_of_item()
+            stmt = stmt.where(Item.collection.has(Series.name == query.series))
         for label in sorted(set(query.tag)):
-            stmt = stmt.where(select(1).select_from(tags).where(tags.c.value == label).exists())
+            stmt = stmt.where(Item.labels.any(MemeTag.label.has(Tag.name == label)))
         if query.q:
-            term = query.q.casefold()
+            term = query.q.lower()
             if term.isascii() and term.isdecimal():
                 number = int(term)
                 stmt = stmt.where(Item.id == number if number <= MAX_ID else False)
             else:
-                # instr treats % and _ as literal characters, unlike SQL LIKE.
-                tag_match = select(1).select_from(tags).where(
-                    func.instr(func.casefold(tags.c.value), term) > 0
-                )
-                stmt = stmt.where(or_(func.instr(func.casefold(Item.series), term) > 0, tag_match.exists()))
+                # Treat '%' and '_' literally on both backends.
+                def matches(name):
+                    return func.lower(name).contains(term, autoescape=True)
+                stmt = stmt.where(or_(Item.collection.has(matches(Series.name)),
+                                      Item.labels.any(MemeTag.label.has(matches(Tag.name)))))
         if query.sort == "likes":
             stmt = stmt.order_by(Item.likes.desc())
         stmt = stmt.order_by(Item.id.asc() if query.sort == "oldest" else Item.id.desc())
@@ -123,38 +118,32 @@ class Archive:
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
-        same = and_(Item.series.is_not(None), Item.series == item.series)
-        tags = tags_of_item()
-        source = func.json_each(json.dumps(item.tag)).table_valued("value")
-        common = select(func.count()).select_from(tags).where(
-            tags.c.value.in_(select(source.c.value))
+        same = and_(Item.series_id.is_not(None), Item.series_id == item.series_id)
+        common = select(func.count()).select_from(MemeTag).where(
+            MemeTag.meme_id == Item.id, MemeTag.tag_id.in_([link.tag_id for link in item.labels])
         ).scalar_subquery()
-        stmt = select(Item.id).where(Item.id != item_id, or_(same, common > 0)).order_by(
-            same.desc(), common.desc(), Item.likes.desc(), Item.id.desc()
-        )
+        stmt = select(Item.id).where(
+            Item.deleted_at.is_(None), Item.id != item_id, or_(same, common > 0)
+        ).order_by(same.desc(), common.desc(), Item.likes.desc(), Item.id.desc())
         return self.page(stmt, query, f"related/{item_id}")
 
     def facets(self, *, series: bool) -> Facets:
-        tags = tags_of_item()
-        name = Item.series if series else tags.c.value
-        stmt = select(name, func.count()).select_from(Item)
-        if series:
-            stmt = stmt.where(Item.series.is_not(None))
-        else:
-            stmt = stmt.join(tags, true())
-        counts = self.db.execute(stmt.group_by(name).order_by(func.count().desc(), name))
+        name = Series.name if series else Tag.name
+        stmt = select(name, func.count()).select_from(Item).where(Item.deleted_at.is_(None))
+        stmt = stmt.join(Item.collection) if series else stmt.join(Item.labels).join(MemeTag.label)
+        # Python codepoint order is independent of the PostgreSQL database locale.
+        counts = sorted(self.db.execute(stmt.group_by(name)), key=lambda pair: (-pair[1], pair[0]))
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
 
     def favorites(self, query: PageQuery) -> MemePage:
-        stmt = select(VisitorLike.meme_id).where(
-            VisitorLike.visitor_hash == self.visitor
+        stmt = select(VisitorLike.meme_id).join(Item).where(
+            VisitorLike.visitor_hash == self.visitor, Item.deleted_at.is_(None)
         ).order_by(VisitorLike.meme_id.desc())
         return self.page(stmt, query, "me/likes")
 
     def set_like(self, item_id: int, liked: bool) -> tuple[LikeResult, str | None]:
-        # BEGIN IMMEDIATE in the request transaction serializes the membership
-        # check and the counter update, including across different processes.
-        item = self.get(item_id)
+        # Lock this meme before checking membership or changing its counter.
+        item = self.get(item_id, lock=True)
         new_cookie = None
         if liked and (not self.visitor or self.db.get(Visitor, self.visitor) is None):
             new_cookie = token_urlsafe(24)

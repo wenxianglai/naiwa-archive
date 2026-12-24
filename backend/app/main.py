@@ -5,41 +5,37 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import inspect
+from sqlalchemy.engine import Engine
 from starlette.exceptions import HTTPException
 
 from app.api.routes import router
-from app.database import database, storage_root
-from app.models import Base
+from app.database import check_schema, database, storage_root
 from app.schemas.archive import Error, Failure
 from app.services.archive import InvalidCursor, MissingMeme
 
 
-def create_app(root: Path | None = None) -> FastAPI:
-    root = (root or storage_root()).resolve()
-    engine = database(root)
-
+def create_app(root: Path | None = None, *, engine: Engine | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
+        app.state.root = (root or storage_root()).resolve()
+        app.state.engine = engine or database()
         try:
-            if (not (root / "archive.sqlite3").is_file() or
-                    not set(Base.metadata.tables).issubset(inspect(engine).get_table_names())):
-                raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
+            check_schema(app.state.engine)
             yield
         finally:
-            engine.dispose()
+            app.state.engine.dispose()
             if hasattr(app.state, "temp_storage"):
                 app.state.temp_storage.cleanup()
 
     app = FastAPI(
         title="奶蛙档案馆 API",
         version="1.0.0",
-        description="SQLite 图库。首次点赞设置匿名 Cookie，重启后保留点赞。",
+        description="PostgreSQL 图库。首次点赞设置匿名 Cookie，重启后保留点赞。",
         lifespan=lifespan,
         redoc_url=None,
     )
     app.state.root = root
-    app.state.engine = engine
+    app.state.engine = engine  # Mock can seed its injected engine before startup.
     app.add_middleware(
         CORSMiddleware, allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
         allow_credentials=True, allow_methods=["GET", "PUT", "DELETE"],

@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · Local Admin Tool
 
-从 **VS Code → File → Open Folder…** 打开项目根目录（含 `.vscode`、`backend`、`docs` 的「奶蛙」文件夹）。当前 Mac 上已经有 Python 3.11 virtual environment 和 SQLite database。
+从 **VS Code → File → Open Folder…** 打开项目根目录（含 `.vscode`、`backend`、`docs` 的「奶蛙」文件夹）。使用 Python 3.11 virtual environment，先按 [PostgreSQL 指南](POSTGRES.md) 初始化本机 database。
 
 ![待导入页面，截图使用 Mock Data](admin-preview.png)
 
@@ -10,7 +10,7 @@
 2. 选择 **Naiwa: Local Admin**。浏览器会打开 [本地管理页面](http://127.0.0.1:8765/)。若没有自动打开，点击链接即可。
 3. 使用期间保持 VS Code 里的 task 运行。结束时在对应的 Integrated Terminal 按 `Ctrl+C`，或运行 `Tasks: Terminate Task`。
 
-启动不依赖 npm、VS Code extension 或第三方服务。没有修改公开网站的 API contract。管理工具与图库 API 是两个独立进程，分别使用 8765、8000 端口。只在自己的电脑使用，不要做 port forwarding 或对外部署。
+启动需要本机 PostgreSQL 在线。没有修改公开网站的 API contract。管理工具与图库 API 是两个独立进程，分别使用 8765、8000 端口。只在自己的电脑使用，不要做 port forwarding 或对外部署。
 
 若想用 VS Code → Terminal → New Terminal 启动，以下命令从项目根目录执行，效果与 task 相同。两种方式选一种即可。
 
@@ -19,7 +19,7 @@ cd backend
 ../.venv/bin/python -m admin --open
 ```
 
-端口被占用时可以加 `--port 8766`。切换浏览器、主机名或端口会切换草稿所在的 localStorage，请先导出 manifest。
+端口被占用时先检查 8765 是否已有 Local Admin 在运行。切换浏览器、主机名或端口会切换草稿所在的 localStorage，请先导出 manifest。
 
 ## 2. 给新图设置 tag 和 series
 
@@ -36,7 +36,7 @@ cd backend
 
 点击「已入库」，用编号、tag 或 series 搜索，选择需要的图片。修改后点击「保存修改」或按 `⌘S`。不想保留时点击「撤销修改」。未保存就切换图片时会提示确认。另一个窗口已改过同一张图时，保存会提示冲突。记下当前改动、刷新图库后再编辑。
 
-只允许修改 `tag` 与 `series`。ID、likes、原图和 thumbnail 不会改动。已入库图片的保存直接写入 SQLite，不会回写最初的 manifest。重新导入相同文件不会覆盖馆藏标注。真实 API 在下一次请求读取新 metadata。Mock API 独立使用临时样例。
+只允许修改 `tag` 与 `series`。ID、likes、原图和 thumbnail 不会改动。已入库图片的保存直接写入 PostgreSQL，不会回写最初的 manifest。重新导入相同文件不会覆盖馆藏标注。真实 API 在下一次请求读取新 metadata。Mock API 独立使用临时样例。
 
 | 快捷键 | 作用 |
 | --- | --- |
@@ -47,16 +47,4 @@ cd backend
 
 ## 4. 数据位置与维护
 
-默认使用项目的 `storage/archive.sqlite3`、`storage/original/`、`storage/320/` 和 `storage/640/`。点击右上角的问号可以查看实际目录。备份请先停止写入，再复制完整的 storage 目录。若想试用独立空库，可在 VS Code Integrated Terminal 运行下面的命令，使用不同端口，结束后 Ctrl+C。
-
-```sh
-(
-  export NAIWA_STORAGE="$(mktemp -d)"
-  echo "$NAIWA_STORAGE"
-  cd backend
-  ../.venv/bin/python -m alembic upgrade head
-  ../.venv/bin/python -m admin --port 8766 --open
-)
-```
-
-新环境需要先按 [README](../README.md) 安装依赖。然后用 `Tasks: Run Task → Naiwa: Migrate Database` 初始化 database，再运行 Local Admin。若要运行 `Naiwa: Run Tests`，先在根目录的 Integrated Terminal 里运行 `.venv/bin/python -m pip install -r backend/requirements-dev.txt`。Tests 使用独立临时目录。
+图片默认在项目的 `storage/postgres/` 下，原图、两种预览分别在 `original/`、`320/` 和 `640/`。点击右上角的问号查看实际目录。运行 `Naiwa: Database Status` 确认连接和数量。旧版 `storage/original/` 的文件不会自动入库。备份、恢复和排错见 [PostgreSQL 指南](POSTGRES.md)。

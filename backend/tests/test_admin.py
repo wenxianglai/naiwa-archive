@@ -5,14 +5,12 @@ from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from urllib.parse import quote
 
-from alembic import command
-from alembic.config import Config
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
-from app.database import database
+from tests.stores import store
 from app.models import ArchiveItem
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -26,10 +24,8 @@ class TestAdmin(IsolatedAsyncioTestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-        config.attributes["storage_root"] = self.root
-        command.upgrade(config, "head")
-        self.server = create_app(self.root)
+        self.engine = self.enterContext(store(self.root))
+        self.server = create_app(self.root, engine=self.engine)
         self.client = AsyncClient(transport=ASGITransport(app=self.server), base_url=ORIGIN,
                                   headers={"X-Naiwa-Admin": "1", "Origin": ORIGIN})
         self.addAsyncCleanup(self.client.aclose)
@@ -77,14 +73,13 @@ class TestAdmin(IsolatedAsyncioTestCase):
 
     async def test_edit_preserves_files_likes_and_id(self):
         await self.insert()
-        engine = database(self.root)
+        engine = self.engine
         with Session(engine) as db, db.begin():
             db.get(ArchiveItem, 1).likes = 17
-        engine.dispose()
         snapshots = {p: p.read_bytes() for p in self.root.glob("*/*.png")}
         response = await self.client.put("/library/1", json={"previous": ORIGINAL, "metadata": CHANGE})
         assert response.status_code == 200
-        async with AsyncClient(transport=ASGITransport(app=create_app(self.root)), base_url=ORIGIN) as other:
+        async with AsyncClient(transport=ASGITransport(app=create_app(self.root, engine=self.engine)), base_url=ORIGIN) as other:
             item, = (await other.get("/library")).json()["items"]
         assert (item["id"], item["tag"], item["series"], item["likes"]) == (1, ["艺术", "经典"], None, 17)
         assert len(snapshots) == 3
@@ -100,3 +95,12 @@ class TestAdmin(IsolatedAsyncioTestCase):
         assert (await self.client.put("/library/1", json=body)).status_code == 200
         response = await self.client.put("/library/1", json={**body, "metadata": ORIGINAL})
         assert response.status_code == 409
+
+    async def test_reorder_existing_tags(self):
+        await self.insert()
+        new = {"tag": ["大笑", "经典"], "series": "黑板前"}
+        result = await self.client.put("/library/1", json={"previous": ORIGINAL, "metadata": new})
+        assert result.status_code == 200
+        item, = (await self.client.get("/library")).json()["items"]
+        assert item["tag"] == new["tag"]
+        assert item["series"] == new["series"]

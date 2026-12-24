@@ -1,39 +1,29 @@
-# Phase 1 · SQLite 与 batch import
+# Phase 3.0 · PostgreSQL 与 Batch Import
 
-供图库维护者本地使用。使用同一 storage 的真实 API 会在下一次请求读到新图，独立的 Mock API 不受影响。没有公开 upload endpoint。
+本工具与真实 API、Local Admin 共享 database 和媒体目录。不开放公开 upload endpoint。
 
-## 1. 先在临时图库试跑
+## 1. 先检查目标
 
-在项目根目录按 [README](../README.md) 准备 Python 3.11 virtual environment。下面的命令在一个临时目录创建独立的 SQLite database、原图和 thumbnail，重复运行最后一条 import 命令不会增加记录数。
+按 [PostgreSQL 指南](POSTGRES.md) 初始化本机 database。在项目根目录的 VS Code Terminal 执行以下命令。
 
 ```sh
 source .venv/bin/activate
 cd backend
-(
-  export NAIWA_STORAGE="$(mktemp -d)"
-  echo "$NAIWA_STORAGE"
-  python -m alembic upgrade head
-  python -m scripts.import_images ../docs/mock/images --tag 经典 --dry-run
-  python -m scripts.import_images ../docs/mock/images --tag 经典
-  python -m scripts.import_images ../docs/mock/images --tag 经典
-)
+python -m alembic upgrade head
+python -m scripts.db_status
 ```
-
-预期先得到 24 条 ready，再得到 24 条 imported，最后得到 24 条 duplicate。括号内的环境变量只在本次试跑生效。临时目录保留以便检查。请将样例和正式数据分开。
 
 ## 2. 导入正式图片
 
-保持在 `backend/`。默认根目录是项目内的 `storage/`。若需改到其他位置，请在 migration 和 import 前设置同一个绝对路径 `NAIWA_STORAGE`。以下示例将输入目录设为 `~/Pictures/naiwa-inbox`，请按实际位置调整。
+保持在 `backend/`。默认媒体目录是项目内的 `storage/postgres/`。以下示例将输入目录设为 `~/Pictures/naiwa-inbox`，请按实际位置调整。
 
 ```sh
-python -m alembic upgrade head
-python -m alembic current
 python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" --dry-run
 python -m scripts.import_images "$HOME/Pictures/naiwa-inbox"
 ```
 
-- 仅处理输入目录的第一层普通文件，跳过隐藏项、子目录和 symlink。输入目录不能放在 storage 内。不会修改源文件。
-- 按自然顺序处理文件名，例如 2.png 先于 10.png。只给成功写入的档案分配 ID，从 1 开始，删除后不复用。
+- 仅处理输入目录的第一层普通文件，跳过隐藏项、子目录和 symlink。输入目录不能放在当前媒体目录（默认 storage/postgres/）内。不会修改源文件。
+- 按自然顺序处理文件名，例如 2.png 先于 10.png。ID 从 1 开始递增，删除后不复用。写入失败回滚时可能跳号。
 - 通过内容识别 JPEG 和静态 PNG，包括实际内容符合要求的 .img 和无扩展名文件。GIF、APNG 动画、损坏或无法识别的图片会报错。保留原图的全部字节和 metadata，正式公开前请检查敏感信息。
 - SHA-256 完全相同则跳过，保留已有 ID、标签和系列。压缩、改图或更改 metadata 后可能得到不同文件。相同 ID 的已有文件不会被覆盖。
 - `--dry-run` 需要已经初始化的 database。验证格式、解码、预览生成和去重，不写入图片或记录，不预留 ID，也不保证正式写入时的空间及权限。
@@ -73,6 +63,6 @@ python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" \
 | 1 | 有文件失败，其他成功项已保留。按 error 行排查并重跑 |
 | 2 | 参数、配置或 database 错误，停止导入。检查路径、manifest 和 migration |
 
-`storage/archive.sqlite3` 保存四个业务字段和内部 metadata（SHA-256、扩展名、显示宽高）。`original/{id}.jpg` 或 `.png` 保留原始字节。按 EXIF 方向计算显示尺寸，仅当最长边超过 320 或 640 px 时，才在对应子目录生成等比 thumbnail。使用 `ArchiveItem.media_key(size)` 定位应返回的文件。无需为小图复制文件。
+PostgreSQL 的 memes、series、tags 和 meme_tags 保存业务字段和内部 metadata（SHA-256、扩展名、文件大小、显示宽高）。`original/{id}.jpg` 或 `.png` 保留原始字节。按 EXIF 方向计算显示尺寸，仅当最长边超过 320 或 640 px 时，才在对应子目录生成等比 thumbnail。使用 `ArchiveItem.media_key(size)` 定位应返回的文件。无需为小图复制文件。
 
-每张图使用独立 transaction。普通写入异常会 rollback 并清理本次新建的文件。强制结束进程或断电仍可能留下孤立文件。出现文件冲突时请先核对 database 和备份，不要直接覆盖。备份时停止写入并一起保存整个 storage 目录。正式图库和 database 不进入 Git。
+每张图使用独立 transaction。普通写入异常会 rollback 并清理本次新建的文件。强制结束进程或断电仍可能留下孤立文件。出现文件冲突时请先核对 database 和备份，不要直接覆盖。备份时停止写入，保存 PostgreSQL dump 和完整媒体目录。正式图库和 database 不进入 Git。

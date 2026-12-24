@@ -6,6 +6,7 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.database import begin_request
 from app.schemas.archive import Detail, Facets, Failure, LikeResult, MemePage, PageQuery, SearchQuery, Size
 from app.services.archive import Archive
 
@@ -25,7 +26,7 @@ def archive(request: Request) -> Iterator[Archive]:
     state = request.app.state
     with Session(state.engine) as db, db.begin():
         write = request.method in {"PUT", "DELETE"}
-        db.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+        begin_request(db, write=write)
         yield Archive(db, state.root, request.cookies.get(COOKIE))
 
 

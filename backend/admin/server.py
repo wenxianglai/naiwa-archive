@@ -10,10 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.database import database
+from app.database import begin_request, check_schema, database
+from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, ingest
@@ -32,13 +34,16 @@ def describe(row: ArchiveItem) -> dict:
             "extension": row.extension}
 
 
-def create_app(root: Path) -> FastAPI:
-    engine = database(root)
+def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
+    engine = engine or database()
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        engine.dispose()
+        try:
+            check_schema(engine)
+            yield
+        finally:
+            engine.dispose()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -70,14 +75,14 @@ def create_app(root: Path) -> FastAPI:
     @app.get("/library")
     def library():
         with Session(engine) as db:
-            rows = db.scalars(select(ArchiveItem).order_by(ArchiveItem.id.desc()))
+            rows = db.scalars(select(ArchiveItem).where(ArchiveItem.deleted_at.is_(None)).order_by(ArchiveItem.id.desc()))
             return {"items": [describe(row) for row in rows], "storage": str(root)}
 
     @app.get("/library/{item_id}/image")
     def image(item_id: int, size: Size = "original"):
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
-            if row is None:
+            if row is None or row.deleted_at is not None:
                 raise HTTPException(404, "找不到这条档案")
             path = root / row.media_key(size)
             if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
@@ -87,14 +92,13 @@ def create_app(root: Path) -> FastAPI:
     @app.put("/library/{item_id}")
     def edit(item_id: int, change: Edit):
         with Session(engine) as db, db.begin():
-            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-            row = db.get(ArchiveItem, item_id)
-            if row is None:
+            begin_request(db, write=True)
+            row = db.get(ArchiveItem, item_id, with_for_update=True)
+            if row is None or row.deleted_at is not None:
                 raise HTTPException(404, "这条档案已不存在")
             if row.tag != change.previous.tag or row.series != change.previous.series:
                 raise HTTPException(409, "其他窗口已修改此图。请记下当前修改并刷新页面后再试。")
-            row.tag = change.metadata.tag
-            row.series = change.metadata.series
+            set_labels(db, row, change.metadata.tag, change.metadata.series)
             return describe(row)
 
     @app.post("/inspect")
