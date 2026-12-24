@@ -1,0 +1,58 @@
+# 批量下载原图
+
+只在自己的电脑上运行。下载器与 PostgreSQL、Local Admin 相互独立。安装项目的 `backend/requirements-dev.txt` 后即可运行，不需要启动服务器。
+
+## 在 VS Code 里使用
+
+1. 在项目根目录按 `⇧⌘P`（Windows 用 `Ctrl+Shift+P`），选择 **Tasks: Run Task → Naiwa: Download Images**。
+2. 在终端粘贴奶蛙 Hub 的分类、搜索结果或详情页网址，也可以直接输入下表中的筛选词。
+3. 回车使用默认格式。批量下载默认选静态 JPG 和 PNG，单张详情页默认保留原格式。希望批量下载时包含 GIF、WebP 和动画 PNG 可输入 `y`。
+4. 核对候选数量、编号和预计大小，输入 `y` 确认，直接回车即可取消。完成后在 [Local Admin 的「待导入」](ADMIN.md) 选择 `storage/inbox/images/`，核对内容、标签和授权后再入库。下载不会自动发布。
+
+| 输入示例 | 选择范围 |
+| --- | --- |
+| `https://naiwahub.com/zh/topics/belly-laugh` | 「捧腹大笑」分类网页已加载的条目 |
+| `https://naiwahub.com/zh/memes?q=捧腹大笑` | 站内搜索结果网页已加载的条目 |
+| `https://naiwahub.com/zh/memes/dot-naiwa-0325` | 这张 GIF 原件，保存在 extras |
+| `捧腹大笑` | 在整份公开索引中查找关键词，可用空格分隔多个必须同时出现的词 |
+| `系列=奶蛙`、`心情=开心`、`标签=经典表情` | 在整份公开索引中按一个分类精确筛选 |
+
+### 如何获取更多结果
+
+奶蛙 Hub 的列表通常只在首屏 HTML 中提供前 100 项。程序会提示已加载数和可识别的总数。要保留站内搜索或主题的精确范围，可以在 Chrome 中展开所需的「再看」结果，按 `⌘S` 或 `Ctrl+S`，选「网页，全部」保存。把保存的 `.html` 文件完整路径贴到工具中，核对读取到的条目数。工具只解析其中的图库编号，不执行网页脚本。若浏览器没有保留动态加载的条目，请改用关键词、角色、心情或标签筛选公开索引。
+
+工具从公开网页读取条目编号，按编号匹配[奶蛙 Hub 的公开仓库](https://github.com/fisher-byte/NaiwaHub)，只下载 `originals/` 下的图片，逐份核对字节数与 SHA-256。它不请求该站 [robots.txt](https://naiwahub.com/robots.txt) 限制的下载接口。公开仓库与实时网站的更新、标签及检索方式可能不同。未匹配的条目会跳过，最多列出 10 个编号。隐藏条目、转换预览、修复副本和视频不在下载范围。
+
+## 文件与重跑
+
+- `storage/inbox/images/` 存放校验通过的静态 JPEG、PNG 原始字节。原件以内容的 SHA-256 命名，同一内容只存一份。
+- `storage/inbox/extras/` 单独存放 GIF、WebP、动画 PNG。当前正式图库不接收这些格式。
+- `storage/inbox/sources.jsonl` 每行一条来源记录。奶蛙 Hub 条目包含详情页、原文件网址、编号、文件名、标签和索引提供的权利信息。目录默认不进 Git，分享前请检查网址是否包含私人参数。
+- 请求按顺序执行，间隔至少一秒。单个文件最大 25 MiB。按 `Ctrl+C` 可中断，重新运行会校验并跳过已完成文件。删除的原件会重新下载。同名文件损坏时先移出目录再重跑。遇到 401、403 或 429 会停止。
+- 已有文件会保留在相同目录中。希望不同批次分开时请使用下方的 `--output`。数据不自动传入正式图库。
+
+按[网站使用条款](https://naiwahub.com/zh/terms)和[公开仓库的权利说明](https://github.com/fisher-byte/NaiwaHub/blob/main/RIGHTS.md)，下载不代表取得在其他网站公开分发的许可。公开前请逐项核实来源、作者和许可。系列和标题由来源站提供，可能混有仅含奶龙等不符合收录范围的图片。
+
+## 命令行
+
+从项目根目录执行。Windows 可将 `../.venv/bin/python` 替换为 `..\.venv\Scripts\python.exe`。默认只预览，添加 `--download` 才保存文件。
+
+```sh
+cd backend
+../.venv/bin/python -m scripts.download_images 'https://naiwahub.com/zh/topics/belly-laugh'
+../.venv/bin/python -m scripts.download_images --query 大笑 --series 奶蛙 --limit 10 --download
+../.venv/bin/python -m scripts.download_images --tag 经典表情 --formats jpg png gif webp --output ../storage/classic --download
+../.venv/bin/python -m scripts.download_images --help
+```
+
+`--limit` 按筛选后的候选顺序计数，包含已下载项。第二次运行时提高或去掉上限即可继续。`--formats png` 显式选择 PNG 时也包括动画 PNG。
+
+### 其他公开网站
+
+通用模式只解析静态 HTML。请确认网站允许自动下载，并遵守频率和使用范围限制。把示例网址替换为目标网址。
+
+```sh
+../.venv/bin/python -m scripts.download_images --gallery 'https://example.org/gallery' --pages 2
+```
+
+默认识别带 download 属性的链接及 JPG、JPEG、PNG 直链，只保存实际可解码的静态 JPEG 和 PNG。`--pages` 沿 rel=next 翻页。`--inline` 改为读取网页 img 标签，可能包含图标和缩略图。默认仅访问输入域名的标准 HTTP 或 HTTPS 端口，需使用独立图片域名时加 `--allow-host cdn.example.org`。通用模式不执行 JavaScript，不自动登录，无自动识别原件或授权状态的保证。

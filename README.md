@@ -26,6 +26,7 @@ py -3.11 -m venv .venv
 
 | Task | 何时用 |
 | --- | --- |
+| `Naiwa: Download Images` | [批量下载原图](docs/DOWNLOAD.md)，粘贴奶蛙 Hub 分类或搜索链接，预览后保存到待选目录，无需启动数据库 |
 | `Naiwa: Setup PostgreSQL` | 仅首次配置本机 5432，需已有 PostgreSQL 和 postgres 密码。只用 Mock 可跳过 |
 | `Naiwa: Migrate Database` | 创建或升级 PostgreSQL tables。真实 API 和 Local Admin 启动前自动执行 |
 | `Naiwa: API (PostgreSQL)` | 默认 API，监听 127.0.0.1:8000，重启后保留图库和点赞 |
