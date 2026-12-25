@@ -51,10 +51,20 @@ class AvatarChange(Command):
     active: bool
 
 
+def as_utc(value: datetime) -> datetime:
+    """SQLite gives naive datetimes that mean UTC; PostgreSQL gives aware ones. Normalize both."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def to_iso(value: datetime) -> str:
+    return as_utc(value).isoformat()
+
+
 def describe(row: Item) -> dict:
     return {**row.as_meme().model_dump(), "width": row.width, "height": row.height,
             "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
-            "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
+            "filename": Path(row.media_key("original")).name, "bytes": row.file_size,
+            "created_at": to_iso(row.created_at)}
 
 
 @contextmanager

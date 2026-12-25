@@ -9,7 +9,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .outline{border-color:#d6ded7;background:white;box-shadow:0 1px 2px #172e2010}
 .icon,#help{width:32px;height:32px;flex:none;color:var(--sub)}
 header{height:76px;background:white;border-bottom:1px solid var(--line);justify-content:space-between;padding:0 clamp(18px,3.4vw,68px)}
-.brand{font-size:18px;font-weight:750;line-height:1.3;letter-spacing:1px}.brand img{width:45px}.brand small{font-size:9px;display:block;letter-spacing:2px;color:var(--sub);margin-top:3px}
+.brand{color:inherit;text-decoration:none;font-size:18px;font-weight:750;line-height:1.3;letter-spacing:1px}.brand img{width:45px}.brand small{font-size:9px;display:block;letter-spacing:2px;color:var(--sub);margin-top:3px}
 nav{height:100%;gap:28px}nav button{height:100%;padding:0 7px;position:relative;color:var(--sub);border-radius:0;font-size:15px}
 nav button[aria-pressed=true]{color:var(--green);font-weight:700}
 nav button[aria-pressed=true]::after{content:"";height:3px;background:var(--green);position:absolute;bottom:0;left:0;right:0}
