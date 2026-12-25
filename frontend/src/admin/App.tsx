@@ -9,6 +9,7 @@ import { CategoriesPage } from './pages/CategoriesPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PicturesPage } from './pages/PicturesPage';
 import { ReviewPage } from './pages/ReviewPage';
+import { ServerPage } from './pages/ServerPage';
 import { UsersPage } from './pages/UsersPage';
 
 /**
@@ -35,6 +36,7 @@ function Pages() {
       <Route path="/trends" element={<CategoriesPage kind="tag" />} />
       <Route path="/users/:tab?" element={<UsersPage />} />
       <Route path="/activity" element={<ActivityPage />} />
+      <Route path="/server" element={<ServerPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

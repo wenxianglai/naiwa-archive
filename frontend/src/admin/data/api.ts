@@ -1,4 +1,4 @@
-// 后台的所有请求都在这里。接口在 backend/admin/ 的 server.py、manage.py、dashboard.py 和 inbox.py。
+// 后台的所有请求都在这里。接口在 backend/admin/ 的 server.py、manage.py、dashboard.py、inbox.py 和 checks.py。
 // 地址都是相对的，因为后台有时在 / 下面，有时在 /admin/ 下面。
 
 export interface Labels {
@@ -95,6 +95,43 @@ export interface OfficialAvatar {
   readonly name: string;
   /** 停用的不能再选，已经选了的人还留着 */
   readonly active: boolean;
+}
+
+/** 服务器页测的网站 */
+export interface Website {
+  /** 例如 127.0.0.1:8000 */
+  readonly website: string;
+  /** 那里有没有网站在运行 */
+  readonly running: boolean;
+  /** 能不能测会改数据的接口。只有示例图库可以 */
+  readonly writes: boolean;
+}
+
+/** 网站的一个接口回答了什么 */
+export interface Answer {
+  /** 0 是没有回答。网站回答了 200，内容却和约定的不一样时，是 502 */
+  readonly code: number;
+  readonly ms: number;
+  /** 回答不是 JSON 时是 null，例如一张图片 */
+  readonly body: unknown;
+}
+
+/** 网站的搜索和相关奶蛙给的一页图片 */
+export interface FoundPage {
+  readonly data: readonly { readonly id: number }[];
+  readonly total: number;
+  readonly next_cursor: string | null;
+}
+
+export type ImportStep = 'hash' | 'lookup' | 'decode' | 'previews' | 'lock' | 'labels' | 'files' | 'commit';
+
+/** 在一个临时图库里试着收录，测出来的结果 */
+export interface ImportTest {
+  readonly checks: Readonly<Record<'disk' | 'duplicate' | 'previews' | 'undone', boolean>>;
+  /** 最新的几张图片里，原图不见了或者坏了的编号 */
+  readonly damaged: readonly number[];
+  /** 收录一张图片时，每一步用了几毫秒 */
+  readonly steps: Readonly<Record<ImportStep, number>>;
 }
 
 /** 连不上后台。一件一件地做很多事时，遇到它就先停下，后面的也不会成功 */
@@ -222,6 +259,17 @@ export const api = {
   deleteUser: (user: User) => request<unknown>(`users/${user.id}`, { method: 'DELETE' }),
   /** 近 12 周所有用户做的事，新的在最后 */
   activity: () => request<readonly Action[]>('activity'),
+
+  website: () => request<Website>('checks'),
+  /** 当作没有登录的访客，向网站的接口发一个 GET。path 例如 /memes/42 */
+  call: (path: string) => request<Answer>(`checks/call?path=${encodeURIComponent(path)}`),
+  /** 注册一个测试账号，把要用账号的接口都测一遍，再注销它。返回的名字就是 calls.ts 里的 id */
+  callWithAccount: (picture: number, avatar: number | null) =>
+    request<Readonly<Record<string, Answer>>>(
+      `checks/account?picture=${picture}${avatar === null ? '' : `&avatar=${avatar}`}`,
+      { method: 'POST' },
+    ),
+  testImport: () => request<ImportTest>('checks/import', { method: 'POST' }),
 
   avatars: () => request<readonly OfficialAvatar[]>('avatars'),
   addAvatar: (name: string, file: File) =>

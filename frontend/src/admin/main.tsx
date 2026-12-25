@@ -9,6 +9,7 @@ import './styles/upload.css';
 import './styles/categories.css';
 import './styles/users.css';
 import './styles/activity.css';
+import './styles/server.css';
 
 // 页面里的图片也能拖，松手时浏览器给的也是一个文件，小图就会被当成新图片。所以不让它们拖起来。
 // 拖选中的文字时，target 不是元素

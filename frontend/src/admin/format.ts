@@ -6,6 +6,10 @@ export const codeOf = (id: number) => `NW-${String(id).padStart(6, '0')}`;
 /** 8123 → 8,123 */
 export const count = (number: number) => number.toLocaleString('en-US');
 
+/** 地方很窄时用：34210 → 3.4万 */
+export const shortCount = (number: number) =>
+  number < 10_000 ? count(number) : number.toLocaleString('zh-CN', { notation: 'compact' });
+
 /** 2026.12.24 */
 export function dateOf(time: string): string {
   const date = new Date(time);

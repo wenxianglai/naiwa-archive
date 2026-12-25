@@ -1,4 +1,5 @@
-import { Link, NavLink } from 'react-router-dom';
+import { useLayoutEffect, useRef } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { waiting } from '../data/waiting';
 import { count } from '../format';
 import logo from '../images/logo.svg';
@@ -13,10 +14,18 @@ const LINKS = [
   { to: '/trends', text: '趋势' },
   { to: '/users', text: '用户' },
   { to: '/activity', text: '动态' },
+  { to: '/server', text: '服务器' },
 ];
 
 export function Header() {
   const waitingCount = waiting.use();
+  const { pathname } = useLocation();
+  const linksRef = useRef<HTMLElement>(null);
+
+  // 手机上这一排放不下时，把现在的页面移到看得到的地方。旁边的数字来了以后，它又会被挤出去
+  useLayoutEffect(() => {
+    linksRef.current!.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [pathname, waitingCount]);
 
   // replace 是 false 时，按已经打开的页面也会重新打开它
   return (
@@ -25,7 +34,7 @@ export function Header() {
         <img src={logo} alt="奶蛙档案馆" />
         后台
       </Link>
-      <nav className="links" aria-label="后台导航">
+      <nav className="links" aria-label="后台导航" ref={linksRef}>
         {LINKS.map(({ to, text }) => (
           <NavLink key={to} to={to} end={to === '/'} replace={false}>
             {text}
