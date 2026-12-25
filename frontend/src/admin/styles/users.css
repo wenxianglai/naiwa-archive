@@ -1,0 +1,114 @@
+.page-users {
+/* 用户页：用户的表格、官方头像和它们的弹窗 */
+
+.users th:first-child {
+  width: 40%;
+}
+
+.table tr:hover .avatar {
+  background: var(--page);
+}
+
+.user {
+  display: grid;
+  gap: 24px;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.profile h3 {
+  overflow-wrap: anywhere;
+}
+
+/* 最近点赞的三张图片，连成一块 */
+.liked {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+.liked img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  object-position: 50% 20%;
+}
+
+.user-actions {
+  display: flex;
+  gap: 12px;
+}
+
+/* 官方头像 */
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 16px;
+}
+
+.avatar-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: 20px;
+  text-align: center;
+}
+
+.avatar-card b {
+  overflow-wrap: anywhere;
+}
+
+/* 停用的变淡，按钮不变 */
+.avatar-card[data-active='false'] :is(.avatar, b) {
+  opacity: .5;
+}
+
+/* 有的多一行“已停用”，按钮还是排成一行 */
+.avatar-card .button {
+  margin-top: auto;
+}
+
+/* 添加头像：圆形预览和下面的字是同一个按钮，按下去选图片 */
+.avatar-form {
+  display: grid;
+  gap: 16px;
+}
+
+.avatar-pick {
+  display: grid;
+  justify-items: center;
+  justify-self: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.avatar-pick:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 拖着图片经过弹窗 */
+.dialog[data-over] .avatar {
+  outline: 2px dashed var(--ink);
+  outline-offset: 4px;
+}
+
+.avatar-form .button {
+  width: 100%;
+}
+
+@media (max-width: 860px) {
+  .users {
+    min-width: 620px;
+  }
+}
+}

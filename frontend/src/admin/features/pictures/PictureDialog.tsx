@@ -1,0 +1,194 @@
+// 图片页的编辑弹窗：改一张图片的合集和标签，换到下一张，替换图片，下架或上架。
+import { useEffect, useRef, useState } from 'react';
+import { createStore } from '../../../data/store';
+import { CloseButton, Dialog } from '../../components/Dialog';
+import { LabelEditor } from '../../components/LabelEditor';
+import { PressButton } from '../../components/PressButton';
+import { ReadyImage } from '../../components/ReadyImage';
+import type { Picture } from '../../data/api';
+import { api, imageOf, labelsOf } from '../../data/api';
+import { chooseFiles } from '../../data/files';
+import { names, pictureWith, readLibrary } from '../../data/library';
+import { codeOf, count, dateOf, weightOf } from '../../format';
+import { useArrowKeys, useKeys } from '../../hooks';
+import { formOf, labelsIn } from '../../labels';
+import { attempt, say } from '../../messages';
+
+interface PictureDialogProps {
+  readonly first: Picture;
+  /** 表格现在的顺序，方向键照着它走，改了标签以后表格变了也一样 */
+  readonly ids: readonly number[];
+  readonly onShow: (id: number) => void;
+  /** 关上了，id 是最后看的那一张 */
+  readonly onClosed: (id: number) => void;
+}
+
+function largeImage(picture: Picture): HTMLImageElement {
+  const image = new Image();
+  image.src = imageOf(picture.id, 640, picture.digest);
+  image.alt = codeOf(picture.id);
+  return image;
+}
+
+/** 读好了再换上去。不然慢的时候，画面上还是上一张，标签就会写错图片 */
+async function loadImage(picture: Picture): Promise<HTMLImageElement> {
+  const image = largeImage(picture);
+  await image.decode().catch(() => {}); // 坏了的图片也要能打开
+  return image;
+}
+
+const isSame = (one: object, other: object) => JSON.stringify(one) === JSON.stringify(other);
+
+export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const labelsRef = useRef<HTMLDivElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const isMovingRef = useRef(false);
+  // 画面上的图片和写着的合集、标签。存和读都要等一会儿，等完以后要用最新的，所以不用 useState。
+  // picture 是打开时的样子，存的时候告诉后台。所以别的窗口先改了，后台就会拒绝，不会悄悄盖掉它
+  const [shown] = useState(() =>
+    createStore({ picture: first, image: largeImage(first), form: formOf(first), number: 1, wasWriting: false }),
+  );
+  const { picture, image, form, number, wasWriting } = shown.use();
+  const allNames = names.use();
+  const code = codeOf(picture.id);
+  const list = ids.includes(first.id) ? ids : [first.id]; // 从地址打开的，可能不在筛选里
+
+  useEffect(() => onShow(picture.id), [picture.id]);
+
+  function show(next: Picture, nextImage: HTMLImageElement) {
+    shown.set({
+      picture: next,
+      image: nextImage,
+      form: formOf(next),
+      number: shown.get().number + 1,
+      wasWriting: labelsRef.current?.contains(document.activeElement) ?? false,
+    });
+  }
+
+  /** 存好以后做 goOn：关上弹窗，或者换到下一张 */
+  async function save(goOn: () => void) {
+    const { picture: old, form: written } = shown.get();
+    const saved = await api.saveLabels(old, labelsIn(written));
+    await readLibrary();
+    goOn();
+    say(`${codeOf(old.id)} 已保存`, async () => {
+      await api.saveLabels(saved, labelsOf(old));
+      await readLibrary();
+      const now = pictureWith(old.id);
+      if (now && dialogRef.current?.open && shown.get().picture.id === old.id) show(now, largeImage(now)); // 又走回来了
+    });
+  }
+
+  /** 改过的先存好，再换到下一张 */
+  async function move(step: 1 | -1) {
+    const next = pictureWith(list[list.indexOf(shown.get().picture.id) + step] ?? 0);
+    if (!next || isMovingRef.current) return;
+    isMovingRef.current = true;
+    try {
+      const nextImage = await loadImage(next);
+      const goOn = () => {
+        if (dialogRef.current?.open) show(next, nextImage);
+      };
+      const now = shown.get();
+      if (isSame(labelsIn(now.form), labelsOf(now.picture))) goOn();
+      else await save(goOn);
+    } finally {
+      isMovingRef.current = false;
+    }
+  }
+  useArrowKeys((step) => attempt(() => move(step)));
+  useKeys((event) => {
+    if (event.key.toLowerCase() !== 's' || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault(); // 不要打开浏览器的“另存为”
+    saveRef.current?.click();
+  });
+
+  async function flip() {
+    const [act, actBack] = picture.deleted ? [api.putUp, api.takeDown] : [api.takeDown, api.putUp];
+    await act([picture]);
+    await readLibrary();
+    dialogRef.current?.close();
+    say(`${code} 已${picture.deleted ? '上架' : '下架'}`, () => actBack([picture]).then(readLibrary));
+  }
+
+  /** 换了原图以后，还在写的合集和标签都不动 */
+  async function showReplaced(replaced: Picture) {
+    await readLibrary();
+    const nextImage = await loadImage(replaced);
+    const now = shown.get();
+    if (now.picture.id !== replaced.id) return; // 已经走到别的图片了
+    shown.set({ ...now, picture: { ...replaced, ...labelsOf(now.picture) }, image: nextImage });
+  }
+  async function replace() {
+    const {
+      files: [file],
+    } = await chooseFiles({ many: false });
+    if (!file) return;
+    const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
+    const replaced = await api.replaceOriginal(picture, file);
+    await showReplaced(replaced);
+    say(`${code} 换了图片`, oldFile ? async () => showReplaced(await api.replaceOriginal(replaced, oldFile)) : undefined);
+  }
+
+  return (
+    <Dialog
+      className="dialog dialog-picture"
+      aria-labelledby="picture-title"
+      ref={dialogRef}
+      onClosed={() => onClosed(shown.get().picture.id)}
+    >
+      <div className="dialog-head">
+        <h2 className="number" id="picture-title">
+          {code}
+        </h2>
+        <CloseButton />
+      </div>
+      <div className="dialog-body edit-layout">
+        <div className="edit-picture">
+          <ReadyImage className="shot" image={image} href={imageOf(picture.id, 'original', picture.digest)} />
+          {!picture.deleted && (
+            <PressButton className="text-button" onPress={replace}>
+              替换图片
+            </PressButton>
+          )}
+        </div>
+        <div className="edit-side">
+          <div ref={labelsRef}>
+            <LabelEditor
+              key={number}
+              names={allNames}
+              form={form}
+              disabled={picture.deleted}
+              autoFocus={wasWriting}
+              onChange={(next) => shown.set({ ...shown.get(), form: next })}
+            />
+          </div>
+          {picture.deleted && <p className="muted">先把图片上架，才能修改合集和标签。</p>}
+          <dl className="facts">
+            <dt>收录时间</dt>
+            <dd>{dateOf(picture.created_at)}</dd>
+            <dt>点赞</dt>
+            <dd>{count(picture.likes)}</dd>
+            <dt>尺寸</dt>
+            <dd>
+              {picture.width}×{picture.height}
+            </dd>
+            <dt>大小</dt>
+            <dd>{weightOf(picture.bytes)}</dd>
+          </dl>
+          <div className="button-pair">
+            <PressButton className="button button-quiet" onPress={flip}>
+              {picture.deleted ? '上架' : '下架'}
+            </PressButton>
+            {!picture.deleted && (
+              <PressButton className="button" ref={saveRef} onPress={() => save(() => dialogRef.current?.close())}>
+                保存
+              </PressButton>
+            )}
+          </div>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

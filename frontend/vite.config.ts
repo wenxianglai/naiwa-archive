@@ -1,11 +1,44 @@
 import { defineConfig } from 'vite';
+import type { Plugin, ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// 页面请求自己网址下的 /api/v1，由 Vite 转给后端。所以浏览器只和一个网址打交道，登录的 Cookie 才有用
-const proxy = { '/api/v1': 'http://127.0.0.1:8000' };
+const BACKEND = 'http://127.0.0.1:8000';
+
+/** 后台的接口和图片。后端没有在运行时就断开连接，页面才知道是连不上 */
+const admin: ProxyOptions = {
+  target: BACKEND,
+  configure(proxy) {
+    proxy.on('error', (_error, _request, response) => {
+      response.destroy();
+    });
+  },
+};
+
+// 页面请求自己网址下的 /api/v1，由 Vite 转给后端。所以浏览器只和一个网址打交道，登录的 Cookie 才有用。
+// /admin/ 是后台的页面，由 Vite 给，它下面的其余地址都转给后端
+const proxy = { '/api/v1': BACKEND, '^/admin(?!/(index\\.html)?(\\?|$))': admin };
+
+/**
+ * 后台的安全规则写在 backend/admin/server.py 里，这里用差不多一样的，不然有的东西在这里好好的，打包以后就不见了，
+ * 例如写在 CSS 里的 data: 图片。只多放行 Vite 自己写进页面的脚本和样式
+ */
+const adminRules: Plugin = {
+  name: 'admin-rules',
+  // 小的图片，Vite 会直接写进代码里。后台的要留着文件
+  config: () => ({ build: { assetsInlineLimit: (file) => (file.includes('/src/admin/') ? false : undefined) } }),
+  configureServer(server) {
+    server.middlewares.use('/admin/', (_request, response, next) => {
+      response.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:",
+      );
+      next();
+    });
+  },
+};
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), adminRules],
   server: { host: '127.0.0.1', port: 5173, proxy },
   preview: { host: '127.0.0.1', port: 5173, proxy },
 });

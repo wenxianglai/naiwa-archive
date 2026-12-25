@@ -45,8 +45,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
             "X-Metadata": quote(json.dumps(metadata, ensure_ascii=False))})
 
     async def test_admin_is_separate_and_local(self):
-        assert (await self.client.get("/")).status_code == 200
-        assert (await self.client.get("/scripts/shell.js")).status_code == 200
+        assert (await self.client.get("/status")).status_code == 200
         assert (await self.client.get("/api/v1/memes")).status_code == 404
         assert (await self.client.get("/library", headers={"Host": "example.com"})).status_code == 400
         for extra in ({"Origin": "https://example.com"}, {"X-Naiwa-Admin": ""}):

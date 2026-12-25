@@ -27,7 +27,7 @@ VS Code Tasks
 | 首次配置 | Naiwa: Setup PostgreSQL | 已完成并显示「已连接」即可跳过 |
 | 建表或升级 | Naiwa: Migrate Database | 运行 Alembic。重复执行会跳过已应用的 revision |
 | 检查 | Naiwa: Database Status | 查看 host、port、database、schema、媒体目录、revision 和已收录数量 |
-| 日常使用 | Naiwa: Local Admin | 自动执行 migration，在 8765 启动并打开页面 |
+| 日常使用 | Naiwa: Local Admin | 自动执行 migration，打包后台的页面，在 8765 启动并打开。要先装好前端的包，见 [Admin 指南](ADMIN.md) |
 | 前端联调 | Naiwa: API (PostgreSQL) | 自动执行 migration，在 8000 启动 |
 | 验证代码 | Naiwa: Run Tests (PostgreSQL) | 在本机开发库使用随机临时 schema 和临时媒体目录，结束时清理。不要针对生产库运行 |
 

@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
@@ -163,6 +164,38 @@ class TestUsers(_AdminCase):
         by_id = {u["id"]: u for u in (await self.admin.get("/users")).json()}
         assert by_id[alice]["likes"] == 1
         assert (await self.admin.get(f"/users/{alice}/likes")).json() == [p1]
+
+    async def test_deleting_a_user_takes_the_likes_back_and_ends_the_login(self):
+        picture = self.ingest_picture(1)
+        bob = (await signup(self.api, username="bob"))["data"]["id"]
+        assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
+        alice = (await signup(self.api, username="alice"))["data"]["id"]
+        assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
+
+        assert (await self.admin.delete(f"/users/{alice}")).status_code == 200
+        assert [user["id"] for user in (await self.admin.get("/users")).json()] == [bob]
+        assert (await self.admin.get("/overview")).json()["totals"]["likes"] == 1
+        assert [action["user"] for action in (await self.admin.get("/activity")).json()] == [bob]
+        assert (await self.api.put(f"memes/{picture}/like")).status_code == 401
+        for gone in (alice, 999999):
+            assert (await self.admin.delete(f"/users/{gone}")).status_code == 404
+
+
+class TestActivity(_AdminCase):
+    async def test_twelve_weeks_of_likes_with_the_newest_last(self):
+        pictures = [self.ingest_picture(number) for number in range(4)]
+        user = (await signup(self.api, username="alice"))["data"]["id"]
+        for picture, days_ago in zip(pictures, (0, 84, 83, 5)):
+            assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
+            with Session(self.engine) as db, db.begin():
+                db.get(UserLike, (user, picture)).created_at = _local_noon(days_ago)
+        today, too_old, oldest, taken_down = pictures
+        await self.trash(taken_down)
+
+        actions = (await self.admin.get("/activity")).json()
+        assert [action["picture"] for action in actions] == [oldest, today]
+        assert {(action["user"], action["kind"]) for action in actions} == {(user, "like")}
+        assert [datetime.fromisoformat(action["at"]) for action in actions] == [_local_noon(83), _local_noon(0)]
 
 
 class TestInbox(IsolatedAsyncioTestCase):
@@ -393,10 +426,18 @@ class TestServing(IsolatedAsyncioTestCase):
         self.engine = self.enterContext(store(self.root))
         self.app = create_app(self.root, engine=self.engine, inbox=tmp / "inbox")
 
-    async def test_pages_are_served(self):
-        async with AsyncClient(transport=ASGITransport(app=self.app), base_url=ORIGIN) as client:
-            for page in ("", "review.html", "pictures.html", "categories.html", "users.html"):
-                assert (await client.get(f"/{page}")).status_code == 200
+    async def test_the_built_page_is_served(self):
+        pages = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("admin.server.PAGES", pages))
+        app = create_app(self.root, engine=self.engine)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+            missing = await client.get("/")
+            assert missing.status_code == 503 and "npm run build:admin" in missing.text
+            (pages / "assets").mkdir()
+            (pages / "index.html").write_text("<title>后台</title>", encoding="utf-8")
+            (pages / "assets/index.js").write_text("1", encoding="utf-8")
+            assert (await client.get("/")).text == "<title>后台</title>"
+            assert (await client.get("/assets/index.js")).text == "1"
 
     async def test_write_under_a_mount_prefix_checks_origin_by_host_not_path(self):
         outer = FastAPI()

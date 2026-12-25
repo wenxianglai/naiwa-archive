@@ -1,0 +1,303 @@
+// 合集和趋势：给一种名字改名、换封面、新建和删除，一次改一个。趋势就是标签。
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Icon } from '../../components/Icon';
+import { PageData } from '../components/PageData';
+import { PressButton } from '../components/PressButton';
+import type { Kind, Picture } from '../data/api';
+import { api, imageOf } from '../data/api';
+import { chooseCovers, copyCovers, COVER_COUNT, coversAmong } from '../data/covers';
+import { names, readLibrary } from '../data/library';
+import { CoverCandidates } from '../features/categories/CoverCandidates';
+import { CoverDialog } from '../features/categories/CoverDialog';
+import { useCategories, useOnline } from '../features/categories/useCategories';
+import { codeOf, count } from '../format';
+import { useTitle } from '../hooks';
+import { LONGEST_NAME } from '../labels';
+import { say } from '../messages';
+
+const TITLE = { series: '合集', tag: '趋势' };
+const WORD = { series: '合集', tag: '标签' };
+
+export function CategoriesPage({ kind }: { kind: Kind }) {
+  useTitle(TITLE[kind]);
+  return <PageData read={readLibrary}>{() => <Categories kind={kind} />}</PageData>;
+}
+
+function Categories({ kind }: { kind: Kind }) {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const online = useOnline();
+  const categories = useCategories(kind, online);
+  const formRef = useRef<HTMLFormElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const showRef = useRef<HTMLButtonElement>(null);
+  const galleryRef = useRef<HTMLElement>(null);
+  // 打开的名字。'' 是正在新建，还没有保存过，null 是一个名字也没有
+  const [open, setOpen] = useState(() => {
+    const isKnown = categories.some(({ name }) => name === params.get(kind));
+    return isKnown ? params.get(kind) : (categories[0]?.name ?? null);
+  });
+  const [text, setText] = useState(open ?? '');
+  const [problem, setProblem] = useState('');
+  const [drafted, setDrafted] = useState<readonly number[]>([]); // 新建时选的封面，是图片的编号
+  const [slot, setSlot] = useState<number | null>(null); // 正在换第几格封面
+  const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const word = WORD[kind];
+  const category = categories.find(({ name }) => name === open);
+  const covers = category ? category.covers : coversAmong(kind, drafted, online, []);
+
+  function show(name: string | null) {
+    setOpen(name);
+    setText(name ?? '');
+    setProblem('');
+    setDrafted([]);
+    setIsGalleryOpen(false);
+    if (name) navigate({ search: `?${kind}=${encodeURIComponent(name)}` }, { replace: true });
+  }
+  function handleOpen(name: string) {
+    if (name === open) return; // 已经打开了，不要打断正在打的字
+    flushSync(() => show(name));
+    formRef.current?.scrollIntoView({ block: 'nearest' }); // 窄屏幕表单在列表上面，按一下要能看见它
+  }
+  function handleCreate() {
+    if (open !== '') flushSync(() => show(''));
+    inputRef.current?.focus();
+  }
+  function handleRevert() {
+    setText(open!);
+    setProblem('');
+    setDrafted([]);
+  }
+  function handleShowGallery() {
+    flushSync(() => setIsGalleryOpen(true));
+    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    galleryRef.current?.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth' });
+  }
+  function handleHideGallery() {
+    setIsGalleryOpen(false);
+    showRef.current?.focus(); // 回到打开它的地方，不然手机上会停在所有名字的最下面
+  }
+
+  /** 后台做好以后：重新读图库，打开 name，再告诉用户 */
+  async function finish(name: string | null, said: string, undo?: () => Promise<void>) {
+    await readLibrary();
+    show(name ?? names.get()[kind][0]?.name ?? null);
+    say(said, undo);
+  }
+
+  async function save() {
+    const name = text.trim();
+    if (!name) return setProblem('请输入名称');
+    if ([...name].length > LONGEST_NAME) return setProblem(`最多 ${LONGEST_NAME} 个字符`);
+    if (name === open) return say(`「${name}」已保存`); // 名称没有改
+    try {
+      if (!open) {
+        await api.createName(kind, name);
+        chooseCovers(kind, name, drafted);
+        await finish(name, `「${name}」已保存`);
+        return;
+      }
+      await api.rename(kind, open, name);
+      copyCovers(kind, open, name);
+      await finish(name, `「${name}」已保存`, async () => {
+        await api.rename(kind, name, open);
+        await finish(open, `「${open}」已还原`);
+      });
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  }
+
+  async function remove() {
+    const name = open!;
+    try {
+      await api.deleteName(kind, name);
+      await finish(null, `「${name}」已删除`, async () => {
+        await api.createName(kind, name);
+        await finish(name, `「${name}」已还原`);
+      });
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  }
+
+  return (
+    <main className="page page-categories" data-kind={kind}>
+      <div className="split">
+        <section aria-label={TITLE[kind]}>
+          <div className="head">
+            <h1 className="title">{TITLE[kind]}</h1>
+            <button className="button button-small button-quiet" type="button" id="create" onClick={handleCreate}>
+              <Icon name="plus" />
+              新建{word}
+            </button>
+          </div>
+          {categories.length === 0 && <p className="muted">还没有{word}</p>}
+          {categories.length > 0 && kind === 'series' && (
+            <ul className="category-list">
+              {categories.map(({ name, shown, covers }) => (
+                <li key={name}>
+                  <button
+                    className="category-row"
+                    type="button"
+                    aria-pressed={name === open}
+                    onClick={() => handleOpen(name)}
+                  >
+                    <span className="trio">
+                      {covers.map((picture) => (
+                        <Cover key={picture.id} picture={picture} />
+                      ))}
+                    </span>
+                    <span className="category-name">
+                      <b>{name}</b>
+                      <small>{count(shown.length)} 项</small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {categories.length > 0 && kind === 'tag' && (
+            <div className="chips">
+              {categories.map(({ name, covers: [first] }) => (
+                <button
+                  className="chip"
+                  key={name}
+                  type="button"
+                  aria-pressed={name === open}
+                  onClick={() => handleOpen(name)}
+                >
+                  {first && <Cover picture={first} />}
+                  <span>{name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {open === null ? (
+          <section className="empty" id="editor-empty">
+            <h2 className="title-large">还没有{word}</h2>
+            <p>新建一个{word}，就能在这里改名字或删除。</p>
+          </section>
+        ) : (
+          <form
+            className="edit-form"
+            id="editor"
+            aria-label={open ? `编辑${word}` : `新建${word}`}
+            ref={formRef}
+            onSubmit={(event) => event.preventDefault()} // 在名称里按回车，浏览器会按“保存”。不用真的提交
+          >
+            <div className="field">
+              <label className="label" htmlFor="name">
+                名称
+              </label>
+              <input
+                className="input"
+                id="name"
+                type="text"
+                autoComplete="off"
+                ref={inputRef}
+                aria-invalid={problem !== ''}
+                value={text}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setProblem('');
+                }}
+              />
+              {problem && (
+                <p className="problem" id="name-problem" role="alert">
+                  {problem}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <span className="label">封面</span>
+              <div className="covers">
+                {Array.from({ length: COVER_COUNT[kind] }, (_, index) => {
+                  const picture = covers[index];
+                  if (!picture) return <span key={index} />;
+                  if (!open) return <Cover key={index} picture={picture} />; // 新建时在下面的候选图片里选
+                  return (
+                    <button
+                      className="cover-slot"
+                      key={index}
+                      type="button"
+                      title="点击更换封面"
+                      aria-label={kind === 'tag' ? '更换封面' : `更换第 ${index + 1} 张封面`}
+                      onClick={() => setSlot(index)}
+                    >
+                      <Cover key={picture.id} picture={picture} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="form-actions">
+              {open && kind === 'series' && (
+                <button className="text-button" id="view-link" type="button" ref={showRef} onClick={handleShowGallery}>
+                  查看这个合集的图片
+                </button>
+              )}
+              {category?.total === 0 && (
+                <PressButton className="text-button" id="delete" onPress={remove}>
+                  删除
+                </PressButton>
+              )}
+              <div className="button-pair">
+                <button className="button button-quiet button-small" type="button" id="revert" onClick={handleRevert}>
+                  还原
+                </button>
+                <PressButton className="button button-small" type="submit" id="save" onPress={save}>
+                  保存
+                </PressButton>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {category && isGalleryOpen && (
+        <section className="inline-gallery" aria-labelledby="gallery-title" ref={galleryRef}>
+          <div className="head">
+            <h2 className="title" id="gallery-title">
+              {category.name}（{count(category.shown.length)} 张）
+            </h2>
+            <button className="button button-small button-quiet" type="button" onClick={handleHideGallery}>
+              收起
+            </button>
+          </div>
+          <div className="gallery-grid">
+            {category.shown.map(({ id, digest }) => (
+              <Link className="gallery-card" key={id} to={`/pictures/${codeOf(id)}`}>
+                <img src={imageOf(id, 640, digest)} alt={codeOf(id)} loading="lazy" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {open === '' && online.length > 0 && (
+        <CoverCandidates kind={kind} pictures={online} chosen={drafted} onChoose={setDrafted} />
+      )}
+
+      {category && slot !== null && (
+        <CoverDialog
+          kind={kind}
+          category={category}
+          pictures={category.shown.length > 0 ? category.shown : online}
+          slot={slot}
+          onClosed={() => setSlot(null)}
+        />
+      )}
+    </main>
+  );
+}
+
+const Cover = ({ picture: { id, digest } }: { picture: Picture }) => (
+  <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
+);

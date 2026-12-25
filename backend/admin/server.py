@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -23,7 +23,8 @@ from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, ingest, lock_writes
 
-PAGES = Path(__file__).parent / "pages"
+# The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
+PAGES = Path(__file__).parent / "dist"
 
 
 class Edit(BaseModel):
@@ -135,7 +136,12 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
                 Image.DecompressionBombWarning) as exc:
             raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
 
-    # The pages last: a mount at "/" matches every path, so it must not hide the routes above.
-    app.mount("/", StaticFiles(directory=PAGES, html=True), name="pages")
+    @app.get("/")
+    def page():
+        if not (PAGES / "index.html").is_file():
+            return PlainTextResponse("后台的页面还没有打包。先在 frontend/ 文件夹运行 npm run build:admin，再刷新这里。", 503)
+        return FileResponse(PAGES / "index.html")
+
+    app.mount("/assets", StaticFiles(directory=PAGES / "assets", check_dir=False))
 
     return app

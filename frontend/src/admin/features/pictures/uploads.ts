@@ -1,0 +1,228 @@
+// 图片页的上传：每个文件一行，写好合集和标签，然后一起上架。画面在 UploadDialog.tsx。
+// 上架几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
+import { createStore } from '../../../data/store';
+import type { Labels, Picture } from '../../data/api';
+import { api, NoConnection } from '../../data/api';
+import { dropDraft, readDraft, replaceDraft } from '../../data/drafts';
+import type { FileSelection } from '../../data/files';
+import { isPicture, NO_FILES, sortFiles } from '../../data/files';
+import { names } from '../../data/library';
+import { count } from '../../format';
+import { splitTags } from '../../labels';
+import { attempt, dismiss, doEach, tell } from '../../messages';
+
+const CHECKED_TOGETHER = 4;
+
+/** 一个文件 */
+export interface UploadRow {
+  readonly key: number;
+  readonly file: File;
+  readonly url: string;
+  /** manifest.json 或者草稿里的合集和标签 */
+  readonly labels: Labels;
+  /** 标签的输入框里写着的 */
+  readonly tags: string;
+  /** 选好的合集，'' 是没有合集 */
+  readonly series: string;
+  /** 正在写的新合集。没有在写就是 null */
+  readonly newSeries: string | null;
+  /** 在这里写过合集或标签 */
+  readonly isEdited: boolean;
+  /** 检查过才有 */
+  readonly digest: string;
+  /** locked 是怎么改也收不了 */
+  readonly state: 'checking' | 'ready' | 'locked';
+  /** 已经发出去了，等它完成以前不能移除 */
+  readonly isSending: boolean;
+  readonly problem: string;
+  /** 馆里已经有的那一张 */
+  readonly known: { readonly id: number; readonly deleted?: boolean } | null;
+}
+
+interface UploadState {
+  readonly rows: readonly UploadRow[];
+  /** 可以选的合集，新写的排在后面 */
+  readonly series: readonly string[];
+  readonly isSending: boolean;
+}
+
+export type Upload = ReturnType<typeof createUpload>;
+
+/** 打开着的上传弹窗。上一个还在上架时，可以再开一个 */
+export const openUploads = createStore<readonly Upload[]>([]);
+
+export const showUpload = (upload: Upload) => {
+  if (!openUploads.get().includes(upload)) openUploads.set([...openUploads.get(), upload]);
+};
+export const hideUpload = (upload: Upload) => openUploads.set(openUploads.get().filter((other) => other !== upload));
+
+/** 打开一个上传弹窗。selection 是拖进页面的文件 */
+export function startUpload(selection: FileSelection = NO_FILES): void {
+  const upload = createUpload();
+  showUpload(upload);
+  void attempt(() => upload.addFiles(selection));
+}
+
+const textOf = (tags: readonly string[]) => tags.join('，');
+
+/** 一行里现在写着的合集和标签。标签没有改过就用原来的，因为 manifest.json 里的标签自己可以有逗号 */
+function labelsIn({ labels, tags, series, newSeries }: UploadRow): Labels {
+  return {
+    tag: tags === textOf(labels.tag) ? labels.tag : splitTags(tags),
+    series: (newSeries ?? series).trim() || null,
+  };
+}
+
+const withLabels = (labels: Labels) => ({ labels, tags: textOf(labels.tag), series: labels.series ?? '' });
+
+let nextKey = 1;
+
+const newRow = (file: File, labels: Labels = { tag: [], series: null }): UploadRow => ({
+  key: nextKey++,
+  file,
+  url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
+  ...withLabels(labels),
+  newSeries: null,
+  isEdited: false,
+  digest: '',
+  state: 'checking',
+  isSending: false,
+  problem: '',
+  known: null,
+});
+
+function createUpload() {
+  const state = createStore<UploadState>({
+    rows: [],
+    series: names.get().series.map(({ name }) => name),
+    isSending: false,
+  });
+  const find = (key: number) => state.get().rows.find((row) => row.key === key);
+
+  function addSeries(...added: string[]) {
+    const { series } = state.get();
+    state.set({ ...state.get(), series: [...new Set([...series, ...added.filter(Boolean)])] });
+  }
+  function change(key: number, next: Partial<UploadRow>) {
+    const { rows } = state.get();
+    state.set({ ...state.get(), rows: rows.map((row) => (row.key === key ? { ...row, ...next } : row)) });
+  }
+  function remove(key: number) {
+    state.set({ ...state.get(), rows: state.get().rows.filter((row) => row.key !== key) });
+  }
+
+  /** 用户在这一行里写了什么。每改一下就存成草稿，关掉窗口再选这个文件时还在 */
+  function edit(key: number, next: Partial<UploadRow>) {
+    change(key, { ...next, isEdited: true });
+    const row = find(key);
+    if (row?.digest) replaceDraft(row.digest, labelsIn(row));
+  }
+  /** 新合集写完了。什么都没有写，就是没有合集 */
+  function finishSeries(key: number) {
+    const name = find(key)?.newSeries?.trim() ?? '';
+    addSeries(name);
+    change(key, { series: name, newSeries: null });
+  }
+
+  /** 问后台能不能收这个文件。连不上后台时，这一行什么也不改 */
+  async function check({ key, file }: UploadRow): Promise<void> {
+    try {
+      if (!(await isPicture(file))) throw new Error('只收 JPG 和 PNG');
+      const { digest, existing } = await api.inspect(file);
+      if (existing) {
+        change(key, { state: 'locked', known: existing });
+        return;
+      }
+      const row = find(key);
+      if (!row) return; // 已经移除了
+      const draft = readDraft(digest); // 在这里或者审核页写过的，比 manifest.json 里的要紧
+      if (row.isEdited) replaceDraft(digest, labelsIn(row));
+      else if (draft?.series) addSeries(draft.series);
+      change(key, { digest, state: 'ready', ...(draft && !row.isEdited && withLabels(draft)) });
+    } catch (error) {
+      if (error instanceof NoConnection) throw error;
+      change(key, { state: 'locked', problem: (error as Error).message });
+    }
+  }
+
+  async function checkAll(added: readonly UploadRow[]): Promise<void> {
+    const left = [...added];
+    const checkNext = async () => {
+      for (let row = left.shift(); row; row = left.shift()) await check(row);
+    };
+    try {
+      await Promise.all(Array.from({ length: CHECKED_TOGETHER }, checkNext));
+    } finally {
+      // 连不上后台时，还有没检查的。让它们也能按“上架”，那时再检查
+      const keys = new Set(added.map(({ key }) => key));
+      const { rows } = state.get();
+      if (rows.some((row) => row.state === 'checking' && keys.has(row.key))) {
+        state.set({
+          ...state.get(),
+          rows: rows.map((row) => (row.state === 'checking' && keys.has(row.key) ? { ...row, state: 'ready' } : row)),
+        });
+      }
+    }
+  }
+
+  async function addFiles({ files, folders }: FileSelection): Promise<void> {
+    if (files.length === 0 && folders === 0) return; // 在系统的窗口里按了取消
+    dismiss();
+    const { files: sorted, labels } = await sortFiles(files);
+    const added = sorted.map((file) => newRow(file, labels.get(file.name)));
+    addSeries(...added.map(({ series }) => series));
+    state.set({ ...state.get(), rows: [...state.get().rows, ...added] });
+    if (folders > 0) tell(`里面的 ${count(folders)} 个文件夹没有读`);
+    void attempt(() => checkAll(added));
+  }
+
+  /** 上架一行。成功时返回新的图片，这一行就不见了。连不上后台时，这一行什么也不改 */
+  async function sendRow(key: number) {
+    if (!find(key)!.digest) await check(find(key)!);
+    const row = find(key);
+    if (!row || row.state === 'locked') return null;
+    const labels = labelsIn(row);
+    change(key, { isSending: true });
+    try {
+      const { status, id } = await api.add(row.file, row.digest, labels);
+      dropDraft(row.digest); // 合集和标签已经在图库里了
+      if (status === 'duplicate') {
+        change(key, { state: 'locked', known: { id } });
+        return null;
+      }
+      remove(key);
+      return { id, digest: row.digest, ...labels };
+    } catch (error) {
+      if (error instanceof NoConnection) throw error;
+      change(key, { problem: (error as Error).message });
+      return null;
+    } finally {
+      change(key, { isSending: false });
+    }
+  }
+
+  /** 一起上架。返回上架好的，还有几张没有，和做到一半连不上后台时的错误 */
+  async function send() {
+    const sending = state.get().rows.filter((row) => row.state === 'ready');
+    const uploaded: Pick<Picture, 'id' | 'digest' | 'tag' | 'series'>[] = [];
+    let lost: NoConnection | undefined;
+    dismiss();
+    state.set({ ...state.get(), isSending: true });
+    try {
+      await doEach(sending, '正在上架', async ({ key }) => {
+        if (!find(key)) return; // 还没有轮到它，就被移除了
+        const picture = await sendRow(key);
+        if (picture) uploaded.push(picture);
+      });
+    } catch (error) {
+      if (!(error instanceof NoConnection)) throw error;
+      lost = error;
+    } finally {
+      state.set({ ...state.get(), isSending: false });
+    }
+    const left = sending.filter(({ key }) => find(key)); // 上架好的那些行已经不见了
+    return { uploaded, failed: left.length, lost };
+  }
+
+  return { key: nextKey++, state, edit, finishSeries, remove, addFiles, send };
+}
