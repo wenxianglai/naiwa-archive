@@ -4,6 +4,16 @@
 
 [PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [User System 计划](docs/PHASE-3.2.md) · [账号 API 与测试](docs/ACCOUNTS.md) · [API 清单](docs/API-QUICKSTART.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md) · [部署计划](docs/DEPLOYMENT.md)
 
+## 同时启动前端和后端
+
+先安装 [Bun](https://bun.sh/) 1.4 或更高版本和 [uv](https://docs.astral.sh/uv/)，再在项目根目录运行以下命令。
+
+```sh
+bun run dev
+```
+
+打开 [首页](http://127.0.0.1:5173/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。后端是独立的 Mock API，不需要 PostgreSQL。首次启动会自动下载 Python 3.11 和后端依赖，由 uv 保存在项目目录之外。按 Ctrl+C 同时结束两个服务。
+
 ## 在 VS Code 启动
 
 用 File → Open Folder 打开含有 `.vscode` 和 `backend` 的项目根目录。首次 clone 时先用 Terminal → New Terminal 安装 Python 3.11 环境。已安装依赖可直接开始下一步。
