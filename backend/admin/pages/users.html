@@ -14,36 +14,52 @@
 
   <main class="page" hidden>
     <div class="tools">
-      <h1 class="title">用户 <span class="badge" id="total"></span></h1>
-      <label class="search">
+      <div class="tabs" role="tablist" aria-label="用户">
+        <button type="button" role="tab" aria-selected="true" data-tab="users">用户<span class="badge"></span></button>
+        <button type="button" role="tab" aria-selected="false" data-tab="avatars">官方头像<span class="badge"></span></button>
+      </div>
+      <label class="search" id="search-box">
         <svg class="icon" aria-hidden="true"><use href="images/icons.svg#search"></use></svg>
         <input id="search" type="search" placeholder="搜索用户名、ID" aria-label="搜索用户">
       </label>
+      <button class="button button-small" type="button" id="add-avatar" hidden>添加头像</button>
     </div>
 
-    <div class="scroll" id="found">
-      <table class="table users">
-        <thead>
-          <tr>
-            <th scope="col">用户</th>
-            <th scope="col">点赞</th>
-            <th scope="col">加入时间</th>
-            <th scope="col">上次登录</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
+    <div id="users-panel">
+      <div class="scroll" id="found">
+        <table class="table users">
+          <thead>
+            <tr>
+              <th scope="col">用户</th>
+              <th scope="col">点赞</th>
+              <th scope="col">加入时间</th>
+              <th scope="col">上次登录</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+
+      <section class="empty" id="nobody" hidden>
+        <h2 class="title-large">还没有人注册</h2>
+        <p>有人在网站上注册以后，会出现在这里。</p>
+      </section>
+
+      <section class="empty" id="not-found" hidden>
+        <h2 class="title-large">没有找到这个人</h2>
+        <p>换个用户名或 ID 试试。</p>
+      </section>
     </div>
 
-    <section class="empty" id="nobody" hidden>
-      <h2 class="title-large">还没有人注册</h2>
-      <p>有人在网站上注册以后，会出现在这里。</p>
-    </section>
+    <div id="avatars-panel" hidden>
+      <div class="avatar-grid" id="avatars"></div>
 
-    <section class="empty" id="not-found" hidden>
-      <h2 class="title-large">没有找到这个人</h2>
-      <p>换个用户名或 ID 试试。</p>
-    </section>
+      <section class="empty" id="no-avatars" hidden>
+        <h2 class="title-large">还没有头像</h2>
+        <p>添加的头像，注册的人就可以在网站上选用。</p>
+        <button class="button" type="button" id="empty-add-avatar">添加头像</button>
+      </section>
+    </div>
   </main>
 
   <template id="user-row">
@@ -88,6 +104,40 @@
           <span class="label">最近点赞</span>
           <div class="liked" data-part="pictures"></div>
         </div>
+      </div>
+    </dialog>
+  </template>
+
+  <template id="avatar-card">
+    <div class="avatar-card">
+      <span class="avatar avatar-large" data-part="picture" aria-hidden="true"></span>
+      <b data-part="name"></b>
+      <small class="muted" data-part="stopped" hidden>已停用</small>
+      <button class="button button-quiet button-small" type="button" data-part="toggle"></button>
+    </div>
+  </template>
+
+  <template id="avatar-dialog">
+    <dialog class="dialog" aria-labelledby="avatar-title">
+      <div class="dialog-head">
+        <h2 id="avatar-title">添加头像</h2>
+        <button class="icon-button" type="button" aria-label="关闭" data-close>
+          <svg class="icon" aria-hidden="true"><use href="images/icons.svg#close"></use></svg>
+        </button>
+      </div>
+      <div class="dialog-body avatar-form">
+        <button type="button" class="avatar-pick" data-part="pick">
+          <span class="avatar avatar-large" data-part="preview">
+            <svg class="icon" aria-hidden="true"><use href="images/icons.svg#plus"></use></svg>
+          </span>
+          <span data-part="pickText">选图片</span>
+        </button>
+        <div>
+          <label class="label" for="avatar-name">名字</label>
+          <input class="input" id="avatar-name" type="text" maxlength="40" autocomplete="off" data-part="name">
+        </div>
+        <p class="problem" role="alert" data-part="problem" hidden></p>
+        <button class="button" type="button" data-part="send">添加</button>
       </div>
     </dialog>
   </template>
