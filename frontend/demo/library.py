@@ -1,6 +1,7 @@
 """示例图库：和 Mock API 一样的临时后端，但是里面是页面自己的 40 张奶蛙，看页面时用。
 
 图片在 frontend/public/images/，标签、系列和点赞数在旁边的 library.json。
+那里的名字、日期和作者，还有 comments.json 和 faces/，接口都不提供，由页面自己读，见 src/data/samples.ts。
 重启以后，注册的账号和点的赞都会还原。命令见 frontend/README.md。
 """
 import json

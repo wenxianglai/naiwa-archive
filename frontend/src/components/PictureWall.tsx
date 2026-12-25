@@ -1,4 +1,4 @@
-// 图片墙：探索、分类和个人主页共用。下一张图片总是放进最短的那一列，所以越靠前的图片越在上面。
+// 图片墙：探索、分类、图片详情和个人主页共用。下一张图片总是放进最短的那一列，所以越靠前的图片越在上面。
 // 不用 CSS 的 columns，因为那样每次接着载入，前面的图片都会换到别的列
 import type { ReactNode, RefObject } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
