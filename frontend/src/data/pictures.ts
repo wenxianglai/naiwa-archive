@@ -1,0 +1,386 @@
+// 图片，和页面上的图片列表。每个页面都从这里拿图片，内容来自接口，见 docs/API.md。
+// 每张图片只存一份，所以在详情里点赞，卡片和排行里的数字也一起变
+import { useEffect, useRef, useState } from 'react';
+import { useNavigationType } from 'react-router-dom';
+import type { Meme, Page, Pagination, Search } from '../../naiwa';
+import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
+import { api, isError } from './api';
+import { createStore, keepOverReload } from './store';
+
+export interface PictureItem {
+  readonly id: number;
+  /** 编号，例如 NW-000029。接口里的图片没有标题，所以页面上用编号称呼它 */
+  readonly code: string;
+  readonly href: string;
+  readonly tags: readonly string[];
+  /** 有的图片不属于任何系列 */
+  readonly series: string | null;
+  readonly likes: number;
+  /** 没有点成时，点赞按钮上代替数字的话。过一会儿就没有了 */
+  readonly likeNote: string | null;
+  readonly liked: boolean;
+  readonly heart: 'heart' | 'heart-filled';
+  /** 读屏软件念的名字 */
+  readonly label: string;
+  readonly toggleLiked: () => void;
+}
+
+/** 页面上的一个列表。图片按接口给的顺序排 */
+interface PictureList {
+  readonly ids: readonly number[];
+  /** 一共有多少张，不只是已经取到的 */
+  readonly total: number;
+  /** 从哪里接着取下一页，是接口给的。null 表示已经到底 */
+  readonly cursor: string | null;
+  readonly status: 'loading' | 'ready' | 'failed';
+  /** 是第几个账号的时候取的，见 accountTurn */
+  readonly turn: number;
+}
+
+/** 从哪里取图片。key 相同的是同一个列表 */
+export interface Source {
+  readonly key: string;
+  /** 第一次取多少张 */
+  readonly first: number;
+  readonly getPage: (page: Pagination) => Promise<Page>;
+}
+
+const PAGE = 40; // 接口一次最多给 50 张
+const NO_PICTURES: PictureList = { ids: [], total: 0, cursor: null, status: 'loading', turn: -1 };
+
+export function allPictures(search: Omit<Search, 'limit' | 'cursor'> = {}, first = PAGE): Source {
+  return {
+    key: 'all ' + JSON.stringify(search),
+    first,
+    getPage: (page) => api.list({ ...search, ...page }),
+  };
+}
+
+export const relatedPictures = (id: number): Source => ({
+  key: `related ${id}`,
+  first: 3,
+  getPage: (page) => api.related(id, page),
+});
+
+const LIKED = 'liked';
+// 个人主页里的搜索要在全部点赞里找，所以一次取完
+export const likedPictures: Source = {
+  key: LIKED,
+  first: Infinity,
+  getPage: (page) => asMember(api.liked(page)),
+};
+
+export const codeOf = (id: number): string => 'NW-' + String(id).padStart(6, '0');
+
+/** 网址里打开的是哪一张图片，例如 #NW-000029 是 29。不是图片就返回 null */
+export function pictureIdFrom(hash: string): number | null {
+  const id = Number(/^#NW-(\d{6,15})$/.exec(hash)?.[1]);
+  return id > 0 && '#' + codeOf(id) === hash ? id : null;
+}
+
+/** 接口给的图片。tag 只读，这样页面里的图片也能传进来 */
+type Record = Omit<Meme, 'tag'> & { readonly tag: readonly string[] };
+
+function describePicture({ id, tag, series, likes }: Record, liked: boolean, likeNote: string | null = null): PictureItem {
+  const code = codeOf(id);
+  return {
+    id,
+    code,
+    href: '#' + code,
+    tags: tag,
+    series,
+    likes,
+    likeNote,
+    liked,
+    heart: liked ? 'heart-filled' : 'heart',
+    label: [code, tag.join('、'), liked && '已点赞'].filter(Boolean).join('，'),
+    toggleLiked: () => toggleLiked(id),
+  };
+}
+
+// ---------- 存下来的图片和列表 ----------
+
+interface Archive {
+  readonly pictures: ReadonlyMap<number, PictureItem>;
+  readonly lists: ReadonlyMap<string, PictureList>;
+}
+
+const archive = createStore<Archive>({ pictures: new Map(), lists: new Map() });
+
+function putPictures(changed: readonly PictureItem[]): void {
+  const pictures = new Map(archive.get().pictures);
+  for (const picture of changed) pictures.set(picture.id, picture);
+  archive.set({ ...archive.get(), pictures });
+}
+
+function putList(key: string, changes: Partial<PictureList>): void {
+  const lists = new Map(archive.get().lists);
+  lists.set(key, { ...(lists.get(key) ?? NO_PICTURES), ...changes });
+  archive.set({ ...archive.get(), lists });
+}
+
+const saved = keepOverReload('naiwa-pictures', () => ({
+  owner: getAccount()?.id ?? null,
+  pictures: [...archive.get().pictures.values()].map(
+    ({ id, tags, series, likes, liked }): [Record, boolean] => [{ id, tag: tags, series, likes }, liked],
+  ),
+  // 取到一半的列表不存，回来以后重新取
+  lists: [...archive.get().lists].filter(([, list]) => list.ids.length > 0),
+}));
+// 换过账号的话，存下来的是别人点的赞
+if (saved && saved.owner === (getAccount()?.id ?? null)) {
+  archive.set({
+    pictures: new Map(saved.pictures.map(([meme, liked]) => [meme.id, describePicture(meme, liked)])),
+    // turn 是 -1，所以显示以后还会向接口取一次新的
+    lists: new Map(saved.lists.map(([key, list]) => [key, { ...list, status: 'ready', turn: -1 }])),
+  });
+}
+
+// ---------- 换账号 ----------
+
+// 每换一次账号加一。接口的回答如果是换账号以前要的，就不能用，因为里面是前一个人点的赞
+let accountTurn = 0;
+
+onAccountSwitch(() => {
+  accountTurn += 1;
+  const { pictures, lists } = archive.get();
+  // 图片留着，红心都去掉。其他列表的 turn 旧了，再用到时会重新取
+  archive.set({
+    pictures: new Map(
+      [...pictures.values()].map(({ id, tags, series, likes }) => {
+        const known = presses.get(id)?.before.likes ?? likes; // 刚点的赞还没有回音，不算
+        return [id, describePicture({ id, tag: tags, series, likes: known }, false)];
+      }),
+    ),
+    lists: new Map([...lists].filter(([key]) => key !== LIKED)),
+  });
+  presses.clear();
+});
+
+// ---------- 取列表 ----------
+
+// 每件和点赞有关的事都占一个数，用来比较先后
+let clock = 0;
+const likesChangedAt = new Map<number, number>();
+
+/** 记下接口给的图片。since 是什么时候要的：那以后访客又点了赞，就以访客点的为准 */
+function keepPage(page: Page, since: number): number[] {
+  const { pictures } = archive.get();
+  putPictures(
+    page.data.map((meme) => {
+      const known = pictures.get(meme.id);
+      const isOutdated = known && (likesChangedAt.get(meme.id) ?? 0) > since;
+      return isOutdated
+        ? describePicture({ ...meme, likes: known.likes }, known.liked, known.likeNote)
+        : describePicture(meme, page.liked_ids.includes(meme.id));
+    }),
+  );
+  return page.data.map((meme) => meme.id);
+}
+
+// 每个列表最近一次是哪个请求。先前的请求后到时，不用它的回答
+const latestRequests = new Map<string, symbol>();
+
+/** 从第一页开始重新取，至少取到 wanted 张。取完以前，页面上还是原来的图片 */
+async function reload(source: Source, wanted: number): Promise<void> {
+  const { key, getPage } = source;
+  const turn = accountTurn;
+  const request = Symbol();
+  latestRequests.set(key, request);
+  putList(key, { status: 'loading', turn });
+  const wasEmpty = archive.get().lists.get(key)?.ids.length === 0;
+
+  const isLate = () => latestRequests.get(key) !== request || turn !== accountTurn;
+  const ids = new Set<number>(); // 翻页时别人也在点赞，同一张图片可能出现两次
+  let cursor: string | null = null;
+  let isDone = false;
+  try {
+    while (!isDone) {
+      const since = clock;
+      const page: Page = await getPage({ limit: Math.min(wanted - ids.size, 50), cursor });
+      if (isLate()) return;
+      keepPage(page, since).forEach((id) => ids.add(id));
+      cursor = page.next_cursor;
+      isDone = !cursor || ids.size >= wanted;
+      if (isDone) putList(key, { ids: [...ids], total: page.total, cursor, status: 'ready' });
+      else if (wasEmpty) putList(key, { ids: [...ids], total: page.total }); // 先看到前面的
+    }
+  } catch {
+    if (!isLate()) putList(key, { status: 'failed' });
+  }
+}
+
+/** 接着取下一页 */
+async function loadMore(source: Source): Promise<void> {
+  const { key, getPage } = source;
+  const list = archive.get().lists.get(key);
+  if (!list?.cursor || list.status === 'loading') return;
+  const request = Symbol();
+  latestRequests.set(key, request);
+  putList(key, { status: 'loading' });
+
+  const isLate = () => latestRequests.get(key) !== request || list.turn !== accountTurn;
+  try {
+    const since = clock;
+    const page = await getPage({ limit: PAGE, cursor: list.cursor });
+    if (isLate()) return;
+    const ids = [...new Set([...list.ids, ...keepPage(page, since)])];
+    putList(key, { ids, total: page.total, cursor: page.next_cursor, status: 'ready' });
+  } catch (error) {
+    if (isLate()) return;
+    // 图片有变动，接不上了，就从第一页重新取
+    if (isError(error, 'INVALID_CURSOR')) await reload(source, list.ids.length + PAGE);
+    else putList(key, { status: 'failed' });
+  }
+}
+
+/** 页面上显示的一个列表 */
+export interface ShownPictures<Shown extends Source = Source> {
+  /** 正在显示的是哪一个。换了列表以后，新的图片来到以前，还是原来那个 */
+  readonly source: Shown;
+  readonly pictures: readonly PictureItem[];
+  readonly total: number;
+  /** 还有没取到的 */
+  readonly hasMore: boolean;
+  readonly status: PictureList['status'];
+  readonly loadMore: () => void;
+  readonly retry: () => void;
+}
+
+/** 在页面里用一个列表。没有取过就去取 */
+export function usePictures<Shown extends Source>(source: Shown): ShownPictures<Shown> {
+  const { pictures, lists } = archive.use();
+  const navigationType = useNavigationType();
+  const shownRef = useRef(source);
+  const asked = lists.get(source.key) ?? NO_PICTURES;
+  const isWaiting = asked.status === 'loading' && asked.ids.length === 0;
+  if (!isWaiting) shownRef.current = source;
+  const shown = shownRef.current;
+  const list = lists.get(shown.key) ?? NO_PICTURES;
+
+  // 点链接来的，从第一页重新取。返回、前进和刷新时留着原来的，页面才能回到原来滚动到的地方
+  useEffect(() => {
+    if (navigationType === 'PUSH') void reload(source, source.first);
+  }, []);
+
+  // 没有取过，或者那以后换过账号
+  useEffect(() => {
+    const now = archive.get().lists.get(source.key) ?? NO_PICTURES;
+    if (now.turn !== accountTurn) void reload(source, Math.max(source.first, now.ids.length));
+  }, [source.key, accountTurn]);
+
+  return {
+    source: shown,
+    pictures: list.ids.flatMap((id) => pictures.get(id) ?? []),
+    total: list.total,
+    hasMore: list.cursor !== null,
+    status: isWaiting ? 'loading' : list.status,
+    loadMore: () => void loadMore(shown),
+    retry: () => void (list.cursor ? loadMore(shown) : reload(shown, Math.max(shown.first, list.ids.length))),
+  };
+}
+
+/** 一张图片，用在详情里。先显示已经知道的，再向接口要最新的 */
+export function usePicture(id: number | null) {
+  const { pictures } = archive.use();
+  const [problem, setProblem] = useState<'missing' | 'failed' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (id === null) return;
+    setProblem(null);
+    let isLate = false;
+    const since = clock;
+    api.detail(id).then(
+      ({ data, liked_ids }) => {
+        if (!isLate) keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
+      },
+      (error: unknown) => {
+        if (!isLate) setProblem(isError(error, 'NOT_FOUND') ? 'missing' : 'failed');
+      },
+    );
+    return () => {
+      isLate = true; // 换了一张图片，或者换了账号
+    };
+  }, [id, attempt, accountTurn]);
+
+  const known = id === null ? undefined : pictures.get(id);
+  return {
+    picture: problem === 'missing' ? undefined : known,
+    isMissing: problem === 'missing',
+    hasFailed: problem === 'failed' && !known,
+    retry: () => setAttempt((count) => count + 1),
+  };
+}
+
+// ---------- 点赞 ----------
+
+/** 点了还没有回音的赞。before 是接口上次说的，没有点成就变回去 */
+interface Press {
+  count: number;
+  before: { readonly liked: boolean; readonly likes: number };
+}
+const presses = new Map<number, Press>();
+
+function showLikes(id: number, { liked, likes }: Press['before'], likeNote?: string): void {
+  const picture = archive.get().pictures.get(id);
+  if (!picture) return;
+  const { tags, series } = picture;
+  putPictures([describePicture({ id, tag: tags, series, likes }, liked, likeNote)]);
+  // 新点赞的排在个人主页的最前面。取消的先留在列表里，页面不会显示它，再点赞时还在原来的地方
+  const likedList = archive.get().lists.get(LIKED);
+  if (liked && likedList && !likedList.ids.includes(id)) {
+    putList(LIKED, { ids: [id, ...likedList.ids], total: likedList.total + 1 });
+  }
+}
+
+/** 按钮马上变，再告诉接口。接口按先后一个一个处理，所以连着点几下，最后和页面上的一样 */
+async function setLiked(id: number, liked: boolean): Promise<void> {
+  const picture = archive.get().pictures.get(id);
+  if (!picture) return;
+  const turn = accountTurn;
+  const press = presses.get(id) ?? { count: 0, before: { liked: picture.liked, likes: picture.likes } };
+  presses.set(id, press);
+  press.count += 1;
+  const count = press.count;
+  const { before } = press;
+  likesChangedAt.set(id, Infinity); // 等到回音以前，都以访客点的为准
+  showLikes(id, { liked, likes: before.likes + Number(liked) - Number(before.liked) });
+
+  let hasFailed = false;
+  try {
+    press.before = (await asMember(api.setLiked(id, liked))).data;
+  } catch (error) {
+    if (isError(error, 'AUTH_REQUIRED')) askToLogIn(id);
+    else hasFailed = true;
+  }
+  if (turn !== accountTurn || count !== press.count) return; // 换了账号，或者后面又点了一下
+
+  presses.delete(id);
+  likesChangedAt.set(id, ++clock);
+  showLikes(id, press.before, hasFailed ? '没有成功' : undefined);
+  if (hasFailed) {
+    window.setTimeout(() => {
+      if (!presses.has(id) && turn === accountTurn) showLikes(id, press.before);
+    }, 1600);
+  }
+}
+
+/** 点赞，再点一次取消。访客要先登录。刚打开网站、还没有问到是谁时，先点了再说 */
+function toggleLiked(id: number): void {
+  const picture = archive.get().pictures.get(id);
+  if (getAccount() === null) askToLogIn(id);
+  else if (picture) void setLiked(id, !picture.liked);
+}
+
+/** 访客点赞时去登录了。登录以后先看这个账号有没有点过，没有才点，不然会变成取消 */
+export async function likeAfterLogin(id: number): Promise<void> {
+  try {
+    const since = clock;
+    const { data, liked_ids } = await api.detail(id);
+    keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
+    if (liked_ids.length === 0) await setLiked(id, true);
+  } catch {
+    // 图片已经移走，或者没有连上。回到页面以后，访客看得到有没有点上
+  }
+}

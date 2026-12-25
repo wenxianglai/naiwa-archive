@@ -1,0 +1,140 @@
+/* 登录、注册和“编辑资料”共用的表单：输入框、填错时的提示，和恢复码。
+   输入框由 features/auth/fields.tsx 画，恢复码由 RecoveryCard.tsx 画。 */
+
+/* ---------- 输入框 ---------- */
+
+.field-label {
+  display: block;
+  padding-bottom: 6px;
+}
+
+.field {
+  display: block;
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background-color: var(--panel);
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.field[aria-invalid="true"] {
+  outline: 2px solid var(--red);
+}
+
+/* Edge 自带的显示密码按钮，页面已经有自己的了 */
+.field::-ms-reveal {
+  display: none;
+}
+
+/* 没有提示时高度是 0，有提示时慢慢展开 */
+.problem {
+  height: 24px;
+  overflow: hidden;
+  color: var(--red);
+  font-size: 13px;
+  line-height: 24px;
+  transition: height 200ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.problem:empty {
+  height: 0;
+}
+
+.password {
+  position: relative;
+}
+
+.password .field {
+  padding-right: 52px;
+}
+
+.password button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--muted);
+}
+
+.password svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- 用户 ID 和恢复码 ---------- */
+
+.recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.recovery dl {
+  margin: 0;
+  padding: 16px;
+  border-radius: 16px;
+  background-color: var(--panel);
+}
+
+.recovery dt {
+  color: var(--muted);
+}
+
+.recovery dd {
+  margin: 0;
+  word-break: break-all; /* 恢复码里有横线，不然会在横线那里换行，前一行空出一大截 */
+  user-select: all; /* 点一下就选中整个 */
+}
+
+.recovery .recovery-id {
+  margin-bottom: 8px;
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 700;
+}
+
+.recovery-code {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+
+.recovery-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.recovery-note {
+  color: var(--muted);
+  text-align: center;
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  .field {
+    height: 52px;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .problem {
+    transition: none;
+  }
+}
