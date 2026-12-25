@@ -1,5 +1,5 @@
 // 每个页面都有的部分：顶栏、屏幕下方的提示和弹窗。
-import { api } from './api.js';
+import { api, NoConnection } from './api.js';
 import { count } from './format.js';
 
 const SITE = 'http://127.0.0.1:5173/'; // 网站上线以后，换成正式的网址
@@ -17,7 +17,6 @@ header.innerHTML = `
     <a href="categories.html">分类</a>
     <a href="users.html">用户</a>
   </nav>
-  <a class="out" href="static/" title="导入整个文件夹、批量改标签、替换原图、官方头像">批量工具</a>
   <a class="out" href="${SITE}">查看网站<svg class="icon" aria-hidden="true"><use href="images/icons.svg#out"></use></svg></a>
   <span class="library" hidden></span>
 `;
@@ -35,10 +34,10 @@ export function showWaiting(number) {
 }
 
 async function showLibrary() {
-  const { library, temporary, waiting } = await api.status();
+  const { library, temporary, storage, waiting } = await api.status();
   const name = header.querySelector('.library');
   name.textContent = temporary ? '示例图库' : '正式图库';
-  name.title = temporary ? '重启以后，这里的改动都会还原' : `PostgreSQL 数据库 ${library}`;
+  name.title = temporary ? '重启以后，这里的改动都会还原' : `PostgreSQL 数据库 ${library}，图片在 ${storage}`;
   name.dataset.temporary = temporary;
   name.hidden = false;
   showWaiting(waiting);
@@ -83,44 +82,112 @@ export async function start(load) {
 
 const message = document.createElement('div');
 message.className = 'message';
-message.innerHTML = '<span></span><button class="text-button" type="button"></button>';
-const [messageText, messageButton] = message.children;
-let hideLater;
-let whenPressed;
+let hideTimer;
+let isProgress = false; // 提示说的是还没做完的事
+let pressed = Promise.resolve(); // 提示里刚按过的按钮正在做的事
+const later = []; // 后台做完的事，等现在的提示消失了再说
 
-messageButton.addEventListener('click', () => {
-  message.remove();
-  void attempt(whenPressed);
-});
-
-function show(text, { button = '', action = () => {}, isProblem = false } = {}) {
-  clearTimeout(hideLater);
-  messageText.textContent = text;
-  messageButton.textContent = button;
-  messageButton.hidden = !button;
-  whenPressed = action;
+/** buttons 是 [[文字, 按下时要做的事], …] */
+function show(text, { buttons = [], isProblem = false } = {}) {
+  clearTimeout(hideTimer);
+  isProgress = false;
+  const words = document.createElement('span');
+  words.textContent = text;
+  message.replaceChildren(words, ...buttons.map(([label, action]) => createMessageButton(label, action)));
   message.dataset.problem = isProblem;
   message.setAttribute('role', isProblem ? 'alert' : 'status');
   // 弹窗开着时，只有弹窗里面的东西能按，所以提示要放进去
   (document.querySelector('dialog[open]:last-of-type') ?? document.body).append(message);
 }
 
-/** 告诉用户做完了。undo 是按“撤销”时要做的事，没有就不显示“撤销” */
-export function say(text, undo) {
-  show(text, undo && { button: '撤销', action: undo });
-  hideLater = setTimeout(() => message.remove(), MESSAGE_TIME);
+/** 用户又开始做别的事了，就收起上一个提示，不然看不到新的进度 */
+export function dismiss() {
+  clearTimeout(hideTimer);
+  message.remove();
 }
 
-/** 告诉用户哪里不对，按“知道了”才消失 */
-function warn(text) {
-  show(text, { button: '知道了', isProblem: true });
+function showNext() {
+  if (!message.isConnected) later.shift()?.();
 }
 
-async function attempt(action) {
+function createMessageButton(label, action) {
+  const button = document.createElement('button');
+  button.className = 'text-button';
+  button.type = 'button';
+  button.textContent = label;
+  button.addEventListener('click', (event) => {
+    if (event.detail > 1) return; // 双击“下架”时，第二下可能正好落在刚出来的“撤销”上
+    dismiss();
+    pressed = act(label, action).then(showNext);
+  });
+  return button;
+}
+
+/** 连不上后台时，同一个按钮还能再按，不然就没有机会撤销了 */
+async function act(label, action) {
   try {
     await action();
   } catch (error) {
-    warn(error.message);
+    tell(error.message, { buttons: error instanceof NoConnection ? [[label, action]] : [], isProblem: true });
+  }
+}
+
+/** 告诉用户做完了，过一会儿就消失。undo 是按“撤销”时要做的事，没有就不显示“撤销” */
+export function say(text, undo) {
+  show(text, { buttons: undo ? [['撤销', undo]] : [] });
+  hideTimer = setTimeout(() => {
+    dismiss();
+    showNext();
+  }, MESSAGE_TIME);
+}
+
+/** 告诉用户一件要看清楚的事，按了一个按钮才消失。最后总有“知道了” */
+export function tell(text, { buttons = [], isProblem = false } = {}) {
+  show(text, { buttons: [...buttons, ['知道了', () => {}]], isProblem });
+}
+
+/**
+ * 说后台做完的事。用户还在看别的提示，就等它消失，不然它的“撤销”会不见。
+ * 轮到的时候叫 show，它用 say 或 tell 说
+ */
+export function afterMessage(show) {
+  void pressed.then(() => {
+    if (message.isConnected && !isProgress) later.push(show);
+    else show();
+  });
+}
+
+function showProgress(text) {
+  if (message.isConnected && !isProgress) return; // 上一个提示还没消失，不要盖住它
+  if (message.isConnected) message.firstElementChild.textContent = text; // 不要每一步都重新弹出来
+  else show(text);
+  isProgress = true;
+}
+
+let jobs = 0; // 现在有几件事正在一步一步地做
+
+/** 一个一个地做完 items，提示里说做到哪里了，例如“正在加入 12 / 40”。做完以前关掉页面，浏览器会先问一声 */
+export async function doEach(items, doing, action) {
+  jobs += 1;
+  try {
+    for (const [index, item] of items.entries()) {
+      showProgress(`${doing} ${index + 1} / ${items.length}`);
+      await action(item);
+    }
+  } finally {
+    jobs -= 1;
+  }
+}
+window.addEventListener('beforeunload', (event) => {
+  if (jobs > 0) event.preventDefault();
+});
+
+/** 做 action，失败时告诉用户原因。按钮用 onPress，它会叫这个 */
+export async function attempt(action) {
+  try {
+    await action();
+  } catch (error) {
+    tell(error.message, { isProblem: true });
   }
 }
 
@@ -140,17 +207,47 @@ export function onPress(button, action) {
   });
 }
 
+/**
+ * 按 ← 时做 move(-1)，按 → 时做 move(1)。输入框里有字的时候不算，因为那时是在移动光标。
+ * options 和 addEventListener 的一样，例如 { signal }
+ */
+export function onArrowKeys(move, options) {
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      const isShortcut = event.altKey || event.ctrlKey || event.metaKey; // Alt 加 ← 是浏览器的后退
+      if (!step || isShortcut || event.target.closest('select') || event.target.value) return;
+      event.preventDefault(); // 不要同时左右滚动
+      move(step);
+    },
+    options,
+  );
+}
+
 /* ---------- 弹窗 ---------- */
 
 /** 打开一个 <dialog>。按 Esc、按弹窗旁边或按带 data-close 的按钮时关上，关上以后删掉 */
 export function openDialog(dialog) {
+  // 双击打开弹窗时，第二下会落在弹窗里，不能让它按到什么。在弹窗里按过第一下以后，双击才算数
+  let isUsed = false;
+  dialog.addEventListener(
+    'click',
+    (event) => {
+      if (event.detail < 2) isUsed = true;
+      if (isUsed) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    { capture: true },
+  );
   // 在输入框里选文字，松手时常常已经在弹窗外面。从旁边按下去的才算
   let pressedBeside = false;
   dialog.addEventListener('pointerdown', (event) => {
     pressedBeside = event.target === dialog;
   });
   dialog.addEventListener('click', (event) => {
-    const isBeside = event.target === dialog && pressedBeside && event.detail < 2; // 双击打开时，第二下会落在旁边
+    const isBeside = event.target === dialog && pressedBeside;
     if (isBeside || event.target.closest('[data-close]')) dialog.close();
   });
   dialog.addEventListener('close', () => {

@@ -105,7 +105,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             return describe(row)
 
     @app.post("/inspect")
-    def inspect_image(raw: bytes = Body(media_type="application/octet-stream")):
+    def inspect_image(raw: bytes = Body(b"", media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
         with Session(engine) as db:
             row = db.scalar(select(ArchiveItem).where(ArchiveItem.sha256 == digest))

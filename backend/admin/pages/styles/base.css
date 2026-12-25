@@ -259,6 +259,24 @@ select:focus-visible {
   padding: 24px 24px 96px;
 }
 
+/* 拖着文件经过页面时盖在上面的提示。文字写在 <main> 的 data-drop 里 */
+html[data-over] .page::after {
+  position: fixed;
+  inset: 16px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--ink);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, .92);
+  box-shadow: 0 0 0 40px rgba(255, 255, 255, .92); /* 虚线外面的一圈也盖住 */
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 700;
+  content: attr(data-drop);
+  pointer-events: none;
+}
+
 /* 表格上方的一行：左边是标题或标签页，右边是搜索和按钮 */
 .tools {
   display: flex;
@@ -387,6 +405,12 @@ select:focus-visible {
   gap: 8px;
 }
 
+/* 一排常用的标签，比较多，所以小一点 */
+.picks-small {
+  gap: 6px;
+  padding-top: 10px;
+}
+
 .pick {
   height: 36px;
   padding: 0 16px;
@@ -405,6 +429,14 @@ select:focus-visible {
   border-color: var(--ink);
   background: var(--ink);
   color: var(--page);
+}
+
+.picks-small .pick {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* 带小图的筛选按钮 */
@@ -694,10 +726,12 @@ select:focus-visible {
 
 /* ---------- 弹窗 ---------- */
 
+/* 弹窗下面留出提示的位置，不然提示会盖住弹窗最下面的按钮 */
 .dialog {
+  inset-block: 24px 88px;
   width: calc(100% - 48px);
   max-width: 480px;
-  max-height: calc(100% - 48px);
+  max-height: calc(100% - 112px);
   padding: 0;
   border-radius: 24px;
   background: var(--page);
@@ -739,10 +773,12 @@ select:focus-visible {
   left: 50%;
   z-index: 80;
   display: flex;
+  flex-wrap: wrap; /* 文字很长时，按钮在它的下面 */
   align-items: center;
-  gap: 4px;
+  justify-content: flex-end;
+  gap: 0 4px;
   width: max-content;
-  max-width: calc(100% - 32px);
+  max-width: min(100% - 32px, 760px);
   min-height: 52px;
   padding: 4px 20px;
   border: 1px solid var(--line);
@@ -754,8 +790,13 @@ select:focus-visible {
   animation: rise 220ms cubic-bezier(.2, 0, 0, 1);
 }
 
-.message:has(button:not([hidden])) {
+.message:has(button) {
   padding-right: 8px;
+}
+
+.message span {
+  margin-right: auto; /* 按钮在下面一行时，文字还是靠左 */
+  padding: 12px 0;
 }
 
 .message .text-button {
