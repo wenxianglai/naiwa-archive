@@ -1,4 +1,4 @@
-// Bun 或 Node 24+。仅用于本机 Phase 3.2 Mock。模拟浏览器自动保存和回传 Cookie。
+// Node 24+。仅用于本机 Phase 3.2 Mock。模拟浏览器自动保存和回传 Cookie。
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createNaiwa, ApiError } from './naiwa.ts'

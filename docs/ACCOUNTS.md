@@ -77,9 +77,9 @@ await api.login(me.data.id, password)
 
 - 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2–20 个汉字、英文字母、数字或下划线，密码为 6–15 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
 - 两项都设置时，Mock 启动后在临时 SQLite 中预建 User ID 1，重启还原。打开 Swagger UI，用 `POST /api/v1/auth/login` 提交数字 `user_id` 1 和本地密码。每个浏览器都需独立登录。修改配置后重启 Mock。真实 PostgreSQL 服务不会创建这个账号。
-- 在根目录运行 `bun run backend/mock.mjs` 或使用 VS Code 的 **Naiwa: API (Mock)**，二选一。二者都读根目录 `.env`，进程环境变量优先。Bun 入口使用项目的 `.venv`。没有安装 Bun 时可继续使用 VS Code 或 Python。
-- `bun run backend/mock.mjs export` 在独立的临时 Mock 中自动登录并更新样例，不访问 8000。未配置时生成一次性账号，导出时用固定的展示样例替代账号信息。Python 等价命令是在 backend 目录运行 `../.venv/bin/python -m scripts.export_contract`。
-- Mock 运行时另开一个 Terminal，在根目录运行 `bun run frontend/smoke.mjs` 或 `node frontend/smoke.mjs`。修改密码和注销测试使用独立随机账号，保留预建账号。切勿将本机测试配置复制到线上。
+- 在 VS Code 中运行 **Naiwa: API (Mock)**，或按 [README](../README.md) 使用 Python 启动。两种方式都读取根目录 `.env`，进程环境变量优先。
+- 在 `backend` 目录运行 `../.venv/bin/python -m scripts.export_contract`，在独立的临时 Mock 中自动登录并更新样例，不访问 8000。未配置时生成一次性账号，导出时用固定的展示样例替代账号信息。
+- Mock 运行时另开一个 Terminal，在根目录运行 `node frontend/smoke.mjs`。修改密码和注销测试使用独立随机账号，保留预建账号。切勿将本机测试配置复制到线上。
 
 ## VS Code 本机测试
 
