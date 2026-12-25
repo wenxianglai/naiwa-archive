@@ -92,6 +92,8 @@ frontend/
 
 网站只放奶蛙的图片。导出包里的 `naiwa-02.webp` 和 `naiwa-33.webp` 至 `naiwa-41.webp` 已换成 `naiwa-42.webp` 至 `naiwa-51.webp`，不要再放回来。
 
+`public/images/` 里的图片都压缩过，导出包里的没有。所以只拿新增或改过的图片，不要整个覆盖。
+
 ## 接入 API
 
 按 [API 文档](../docs/API.md) 调用 [naiwa.ts](./naiwa.ts)。在 `src/` 里直接引用它，不要复制，因为接口改动时只更新这一份。本地服务地址用 `http://127.0.0.1:8000/api/v1`，同源代理用 `/api/v1`。每个页面共享一个客户端实例，跨页面保持同一个浏览器 Cookie。联调时统一使用 `127.0.0.1` 以确保访客 Cookie 生效。
