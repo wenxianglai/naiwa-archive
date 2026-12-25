@@ -142,7 +142,7 @@ export function createTagPicker(names, chosen, label = '标签') {
  * - element：要放进页面的元素。它是 <fieldset>，不能改的时候把 disabled 设成 true
  * - read()：选好的 { tag, series }。写了一半、还没按回车的名字也算
  */
-export function createLabelEditor(names, labels, onChange = () => {}) {
+function createLabelEditor(names, labels, onChange = () => {}) {
   const series = createSeriesPicker(names, labels.series);
   const tags = createTagPicker(names, labels.tag);
   const element = document.createElement('fieldset');

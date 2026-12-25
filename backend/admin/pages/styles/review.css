@@ -5,6 +5,22 @@
   width: 168px;
 }
 
+.tools .search {
+  flex: 1;
+  margin-left: auto;
+}
+
+/* 选图片、选文件夹，三个标签页都在 */
+.intake-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+#empty-intake {
+  width: 100%;
+  max-width: 360px;
+}
+
 .desk {
   display: grid;
   grid-template-columns: 268px minmax(0, 1fr) 348px;
@@ -55,12 +71,25 @@
   gap: 12px;
 }
 
+/* 按大图就看原图 */
+.stage a {
+  flex: 1;
+  min-height: 0;
+  max-width: 100%;
+  border-radius: 24px;
+}
+
 .stage img {
   height: 100%;
   max-height: 100%;
   border-radius: 24px;
   background: var(--panel);
   object-fit: contain;
+}
+
+.stage:has(#similar:not([hidden])) a {
+  flex: none;
+  width: 100%;
 }
 
 .stage:has(#similar:not([hidden])) img {

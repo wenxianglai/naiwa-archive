@@ -1,11 +1,15 @@
-// 审核：一张一张地看 inbox/ 里的图片，写好合集和标签后通过，或者退回。
-import { api, imageOf, waitingImageOf } from './api.js';
+// 审核：一张一张地看 inbox/ 里的图片，写好合集和标签后通过，或者退回。也在这里收新图片。
+import { api, imageOf, NoConnection, waitingImageOf } from './api.js';
 import { copy, replaceRows } from './dom.js';
 import { codeOf, count, weightOf } from './format.js';
-import { onPress, say, showWaiting, start } from './shell.js';
-import { createLabelEditor } from './labels.js';
+import { afterMessage, dismiss, onPress, onArrowKeys, say, showWaiting, start, tell } from './shell.js';
+import { showLabelEditor } from './labels.js';
+import { readDraft, keepDraft, dropDraft, onOtherWindow } from './drafts.js';
+import { chooseFiles, onDrop } from './files.js';
+import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake.js';
 
 const tabs = [...document.querySelectorAll('.tabs button')];
+const search = document.getElementById('search');
 const desk = document.getElementById('desk');
 const queue = document.getElementById('queue');
 const picture = document.getElementById('picture');
@@ -19,6 +23,8 @@ const reasonButtons = [...document.querySelectorAll('#reasons button')];
 const reasonProblem = document.getElementById('reason-problem');
 const empty = document.getElementById('empty');
 const emptyTitle = document.getElementById('empty-title');
+const clearSearch = document.getElementById('clear-search');
+const labelsBox = document.getElementById('labels');
 
 let entries = []; // inbox/ 里的所有图片，三个标签页的都在里面
 let folder = '';
@@ -32,9 +38,20 @@ let editor; // 画面上这张图片的合集和标签
 
 const listOf = (state) => entries.filter((entry) => entry.state === state);
 
+/** 队列里的图片：打开的标签页里的，正在搜索时只有找到的 */
+function listShown() {
+  const words = search.value.trim().toLowerCase();
+  return listOf(tab).filter((entry) => {
+    const { tag = [], series } = readDraft(entry.digest) ?? {};
+    const code = entry.meme && codeOf(entry.meme);
+    const texts = [entry.name, code, entry.reason, entry.similar && '可能重复', series, ...tag]; // 没有的，join 会留空
+    return texts.join(' ').toLowerCase().includes(words);
+  });
+}
+
 /** 决定以后打开的图片：下一张，没有下一张就是上一张 */
 function neighborOf({ digest }) {
-  const list = listOf(tab);
+  const list = listShown();
   const at = list.findIndex((entry) => entry.digest === digest);
   return list[at + 1] ?? list[at - 1];
 }
@@ -52,7 +69,10 @@ async function read() {
 function noteOf(entry) {
   if (entry.state === 'accepted') return codeOf(entry.meme);
   if (entry.state === 'rejected') return entry.reason;
-  return entry.similar ? '可能重复' : weightOf(entry.bytes);
+  if (entry.similar) return '可能重复'; // 比草稿要紧
+  const draft = readDraft(entry.digest); // 草稿里的合集和标签连成一行，代替还没确定的大小
+  const parts = draft && [draft.series, draft.tag.join('、')].filter(Boolean);
+  return parts?.length ? parts.join(' · ') : weightOf(entry.bytes);
 }
 
 function buildRow(entry) {
@@ -66,23 +86,34 @@ function buildRow(entry) {
   return parts.root;
 }
 
-function showEmpty() {
-  const [title, text] = {
-    waiting: ['都审核完了', `新图片放进 ${folder} 文件夹，就会出现在这里。`],
-    accepted: ['还没有通过的图片', '通过的图片会马上在网站上展示。'],
-    rejected: ['还没有退回的图片', '退回的图片不会删除，可以重新审核。'],
-  }[tab];
-  emptyTitle.textContent = title;
-  document.getElementById('empty-text').textContent = text;
+/** 别的地方改了草稿以后，更新队列里这张图片的说明 */
+function drawNote(entry) {
+  const note = queue.querySelector(`[data-id="${entry.digest}"] [data-part="note"]`);
+  if (note) note.textContent = noteOf(entry);
 }
 
-/** 画标签页和队列，再打开 digests 里第一张在这个标签页的图片。都不在时，打开最前面的一张 */
+function showEmpty() {
+  const isSearching = listOf(tab).length > 0; // 有图片，只是没有找到
+  const [title, text] = isSearching
+    ? ['没有找到图片', '换一个词再试。']
+    : {
+        waiting: ['都审核完了', `选几张图片或一个文件夹，也可以直接拖进来。放进 ${folder} 的图片也会出现在这里。`],
+        accepted: ['还没有通过的图片', '通过的图片会马上在网站上展示。'],
+        rejected: ['还没有退回的图片', '退回的图片不会删除，可以重新审核。'],
+      }[tab];
+  emptyTitle.textContent = title;
+  document.getElementById('empty-text').textContent = text;
+  document.getElementById('empty-intake').hidden = isSearching || tab !== 'waiting';
+  clearSearch.hidden = !isSearching;
+}
+
+/** 画标签页和队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
 async function draw(...digests) {
   for (const button of tabs) {
     button.setAttribute('aria-selected', button.dataset.tab === tab);
     button.querySelector('.badge').textContent = count(listOf(button.dataset.tab).length);
   }
-  const list = listOf(tab);
+  const list = listShown();
   desk.hidden = list.length === 0;
   empty.hidden = list.length > 0;
   if (list.length === 0) showEmpty();
@@ -92,11 +123,44 @@ async function draw(...digests) {
   await openEntry(found.find(Boolean) ?? list[0]);
 }
 
-/** 打开的图片可能排在很后面，让队列滚动到它那一行 */
-function scrollToRow() {
-  const row = queue.querySelector('[aria-pressed="true"]');
-  if (row) queue.scrollTo(row.offsetLeft - queue.offsetLeft, row.offsetTop - queue.offsetTop);
+/** 打开一张图片，它在哪个标签页都可以。搜索可能会挡住它，所以先清空 */
+async function goTo(digest) {
+  tab = entries.find((entry) => entry.digest === digest)?.state ?? tab;
+  search.value = '';
+  await draw(digest);
 }
+
+const openRow = () => queue.querySelector('[aria-pressed="true"]');
+
+/** 打开的图片可能排在很后面，让队列滚动到它那一行。整行都看得见就不动，不然刚点的一行会跑掉 */
+function scrollToRow() {
+  const row = openRow();
+  if (!row) return;
+  const left = row.offsetLeft - queue.offsetLeft;
+  const top = row.offsetTop - queue.offsetTop;
+  const isInWidth = left >= queue.scrollLeft && left + row.offsetWidth <= queue.scrollLeft + queue.clientWidth;
+  const isInHeight = top >= queue.scrollTop && top + row.offsetHeight <= queue.scrollTop + queue.clientHeight;
+  if (!isInWidth || !isInHeight) queue.scrollTo(left, top);
+}
+
+/* ---------- 合集和标签 ---------- */
+
+/** 换上画面上这张图片的合集和标签。每改一下就存成草稿 */
+function showLabels() {
+  const entry = shown;
+  editor = showLabelEditor(labelsBox, names, readDraft(entry.digest) ?? { tag: [], series: null }, (labels) => {
+    keepDraft(entry.digest, labels);
+    drawNote(entry);
+  });
+}
+
+/** 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的 */
+function showDraft(digest) {
+  const entry = entries.find((other) => other.digest === digest);
+  if (entry) drawNote(entry);
+  if (shown?.digest === digest && shown.state === 'waiting') showLabels();
+}
+onOtherWindow(showDraft);
 
 /* ---------- 打开一张图片 ---------- */
 
@@ -136,19 +200,25 @@ async function openEntry(entry) {
   history.replaceState(null, '', entry ? `#${entry.digest}` : location.pathname);
   if (!entry) return;
   for (const row of queue.children) row.setAttribute('aria-pressed', row.dataset.id === entry.digest);
-  showImages(...loading);
+  scrollToRow();
+  showImages(entry, ...loading);
   showForm(entry);
   const next = neighborOf(entry);
   if (next) loadImages(next);
 }
 
-function showImages(image, similarImage) {
-  picture.querySelector('img').replaceWith(image);
+function showImage(figure, image, original) {
+  figure.querySelector('img').replaceWith(image);
+  figure.querySelector('a').href = original;
+}
+
+function showImages(entry, image, similarImage) {
+  showImage(picture, image, waitingImageOf(entry.digest));
   picture.querySelector('figcaption').hidden = !similarImage;
   picture.querySelector('span').textContent = image.alt;
   similar.hidden = !similarImage;
   if (similarImage) {
-    similar.querySelector('img').replaceWith(similarImage);
+    showImage(similar, similarImage, imageOf(entry.similar, 'original'));
     similar.querySelector('b').textContent = similarImage.alt;
   }
 }
@@ -164,8 +234,7 @@ function showForm(entry) {
   } else {
     const { naturalWidth, naturalHeight } = picture.querySelector('img');
     document.getElementById('warning').hidden = !entry.similar;
-    editor = createLabelEditor(names, { tag: [], series: null });
-    document.getElementById('labels').replaceChildren(editor.element);
+    showLabels();
     document.getElementById('fact-name').textContent = entry.name;
     document.getElementById('fact-size').textContent = naturalWidth ? `${naturalWidth}×${naturalHeight}` : '打不开';
     document.getElementById('fact-bytes').textContent = weightOf(entry.bytes);
@@ -189,15 +258,25 @@ async function decide(action) {
   }
 }
 
-/** 按过的按钮会和上一张图片一起不见，所以把键盘的焦点交给 button。都审核完了，就交给标题 */
-function moveFocus(button) {
-  (shown ? button : emptyTitle).focus({ preventScroll: true });
+/**
+ * 按过的按钮不见了，就把键盘的焦点交给 button。没有图片了，就交给标题。
+ * 焦点还在别的地方就不动它，不然正在写标签的人按一下空格，就会通过下一张
+ */
+function keepFocus(button) {
+  const { activeElement } = document;
+  if (activeElement !== document.body && activeElement.checkVisibility()) return;
+  ((shown && button) || emptyTitle).focus({ preventScroll: true });
 }
 
 onPress(acceptButton, async () => {
   if (!isReady()) return;
-  const { status, id } = await decide(() => api.accept(shown, editor.read()));
-  moveFocus(acceptButton);
+  const entry = shown;
+  const { status, id } = await decide(async () => {
+    const result = await api.accept(entry, editor.read());
+    dropDraft(entry.digest); // 合集和标签已经在图库里了
+    return result;
+  });
+  keepFocus(acceptButton);
   if (status === 'duplicate') say(`${codeOf(id)} 已经在图库里了`);
   else say(`${codeOf(id)} 已通过`, () => undoAccept(id));
 });
@@ -244,42 +323,119 @@ onPress(document.getElementById('confirm-reject'), async () => {
   }
   const entry = shown;
   await decide(() => api.reject(entry, reason));
-  moveFocus(rejectButton);
+  keepFocus(rejectButton);
   say(`${entry.name} 已退回`, () => reopen(entry));
 });
 
 async function reopen(entry) {
   await api.reopen(entry);
   await read();
-  tab = 'waiting';
-  await draw(entry.digest);
-  moveFocus(rejectButton);
+  await goTo(entry.digest);
+  keepFocus(rejectButton);
 }
 onPress(document.getElementById('reopen'), async () => {
   if (isReady()) await reopen(shown);
 });
 
-/* ---------- 打开页面 ---------- */
+/* ---------- 收新图片 ---------- */
+
+let queued = Promise.resolve(); // 一批一批地加，后面的等前面的做完，没有谁被漏掉
+
+function enqueue(work) {
+  const job = queued.then(work);
+  queued = job.catch(() => {}); // 这批不管成不成，下一批都要能接着加
+  return job;
+}
+
+async function pickFiles(selection) {
+  if (selection.files.length === 0 && selection.folders === 0) return; // 在系统的窗口里按了取消
+  dismiss();
+  await enqueue(async () => addBatch(await prepareBatch(selection)));
+}
+
+/** 加一批文件，再打开新来的第一张 */
+async function addBatch(batch) {
+  const before = wanted;
+  try {
+    await addToInbox(batch, showDraft);
+    await read();
+  } catch (error) {
+    if (!(error instanceof NoConnection)) throw error;
+    const goOn = () => enqueue(() => addBatch(batch));
+    const text = `${describeBatch(batch)}。${error.message}`;
+    afterMessage(() => tell(text, { buttons: [['再试一次', goOn]], isProblem: true }));
+    return;
+  }
+
+  // 一个文件夹要加好一会儿。这时去看了别的图片，或者正在搜索、写标签、选退回的原因，就留在那里
+  const isWriting = document.activeElement.closest('#labels, .search') !== null;
+  const isBusy = wanted !== before || isWriting || rejectPanel.checkVisibility();
+  const first = batch.pictures.find(({ added }) => added) ?? batch.pictures.find(({ state }) => state === 'waiting');
+  if (first && !isBusy) await goTo(first.digest);
+  else await draw(wanted);
+  keepFocus(openRow());
+
+  const undo = ['撤销', () => undoBatch(batch, before)];
+  const buttons = batch.pictures.some(({ added }) => added) ? [undo] : [];
+  afterMessage(() => tell(describeBatch(batch), { buttons, isProblem: batch.refused.length > 0 }));
+}
+
+/** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
+async function undoBatch(batch, before) {
+  const number = await takeBack(batch, showDraft);
+  await read();
+  await draw(wanted, before);
+  keepFocus(openRow());
+
+  const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
+  const left = listOf('waiting').filter(({ digest }) => added.includes(digest)).length;
+  const text = `从队列里拿走了 ${count(number)} 张`;
+  if (left === 0) say(text);
+  else {
+    tell(`${text}，还有 ${count(left)} 张没有拿走。可以再试一次，或者从 inbox 文件夹里删除`, {
+      buttons: [['再试一次', () => undoBatch(batch, before)]],
+      isProblem: true,
+    });
+  }
+}
+
+for (const button of document.querySelectorAll('[data-pick="files"]')) {
+  onPress(button, async () => pickFiles(await chooseFiles({ folder: false })));
+}
+for (const button of document.querySelectorAll('[data-pick="folder"]')) {
+  onPress(button, async () => pickFiles(await chooseFiles({ folder: true })));
+}
+onDrop(document.documentElement, pickFiles);
+
+/* ---------- 标签页、搜索、键盘和打开页面 ---------- */
 
 for (const button of tabs) {
   button.addEventListener('click', async () => {
     lastOpen[tab] = wanted;
     tab = button.dataset.tab;
     await draw(lastOpen[tab]);
-    scrollToRow();
   });
 }
 
-/** 打开地址里 # 后面的图片，它在哪个标签页都可以 */
-async function openFromAddress() {
-  const digest = location.hash.slice(1);
-  tab = entries.find((entry) => entry.digest === digest)?.state ?? tab;
-  await draw(digest);
-}
-window.addEventListener('hashchange', () => openFromAddress().then(scrollToRow));
+search.addEventListener('input', () => draw(wanted));
+clearSearch.addEventListener('click', async () => {
+  search.value = '';
+  search.focus(); // 这个按钮马上就不见了
+  await draw(wanted);
+});
+
+onArrowKeys((step) => {
+  const list = listShown();
+  const target = list[list.findIndex((entry) => entry.digest === wanted) + step];
+  if (target) void openEntry(target);
+});
+
+/** 打开地址里 # 后面的图片 */
+const openFromAddress = () => goTo(location.hash.slice(1));
+window.addEventListener('hashchange', openFromAddress);
 
 await start(async () => {
   await read();
   await openFromAddress();
 });
-scrollToRow();
+scrollToRow(); // start() 打开 <main> 以前，滚动是白做的：这里再做一次
