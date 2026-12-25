@@ -6,13 +6,18 @@
 
 ## 同时启动前端和后端
 
-先安装 [Bun](https://bun.sh/) 1.4 或更高版本和 [uv](https://docs.astral.sh/uv/)，再在项目根目录运行以下命令。
+先安装 [Bun](https://bun.sh/) 1.4 或更高版本和 [Node.js](https://nodejs.org/) 24，在 `frontend/` 里运行一次 `npm ci`，再在项目根目录运行以下命令。
 
 ```sh
 bun run dev
 ```
 
-打开 [首页](http://127.0.0.1:5173/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。后端是独立的 Mock API，不需要 PostgreSQL。首次启动会自动下载 Python 3.11 和后端依赖，由 uv 保存在项目目录之外。按 Ctrl+C 同时结束两个服务。
+打开 [首页](http://127.0.0.1:5173/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。按 Ctrl+C 同时结束两个服务。
+
+后端是独立的 Mock API，不需要 PostgreSQL。
+
+- **Python。** 有 `.venv` 就直接使用，创建方法见下一节。没有的话，请先安装 [uv](https://docs.astral.sh/uv/)，首次启动会自动下载 Python 3.11 和后端依赖，保存在项目目录之外。
+- **测试账号。** 在根目录 `.env` 里设置 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`，启动后可以在 Swagger UI 里用 ID 1 登录，详见[账号配置](docs/ACCOUNTS.md#mock-account)。
 
 ## 在 VS Code 启动
 
