@@ -43,12 +43,22 @@
   width: max-content;
   gap: 8px;
   padding-right: 8px;
-  animation: slide 120s linear infinite;
+  animation: slide calc(var(--topics) * 13s) linear infinite;
 }
 
 .trend-row:last-child .trend-track {
-  animation-duration: 160s;
+  animation-duration: calc(var(--topics) * 18s);
   animation-direction: reverse;
+}
+
+/* 话题很少，一排就放得下，所以不移动。开头没有藏着别的话题，左边不用淡出 */
+.trends[data-few="true"] {
+  mask-image: linear-gradient(to right, black calc(100% - var(--fade)), transparent);
+}
+
+.trends[data-few="true"] .trend-track {
+  padding-right: var(--fade);
+  animation: none;
 }
 
 .trends[data-still="true"] .trend-track,
@@ -79,6 +89,7 @@
   height: 2.5rem;
   border-radius: 9999px;
   background-color: #FFFFFF;
+  object-fit: cover;
 }
 
 /* ---------- 分类合集：横着滑的一条，宽屏两侧有箭头 ---------- */
@@ -125,11 +136,6 @@
   aspect-ratio: 4 / 5;
   background-color: var(--panel);
   object-fit: cover;
-}
-
-/* 这张图里有两只奶蛙，靠右裁切才完整露出一只 */
-.collection-pictures img[src$="naiwa-03.webp"] {
-  object-position: right;
 }
 
 .collection[aria-pressed="true"] .collection-pictures {
@@ -193,16 +199,14 @@
   height: 16px;
 }
 
-/* 五个合集全部放得下，不用滑动，也就不要箭头和淡出 */
-@media (min-width: 129rem) {
-  .strip {
-    padding-right: 4px;
-    mask-image: none;
-  }
+/* 全部放得下，不用滑动，也就不要箭头和淡出 */
+.collections[data-all-visible="true"] .strip {
+  padding-right: 4px;
+  mask-image: none;
+}
 
-  .arrow {
-    display: none;
-  }
+.collections[data-all-visible="true"] .arrow {
+  display: none;
 }
 
 /* ---------- 图片 ---------- */
@@ -244,11 +248,11 @@
   }
 
   .trend-track {
-    animation-duration: 220s;
+    animation-duration: calc(var(--topics) * 24s);
   }
 
   .trend-row:last-child .trend-track {
-    animation-duration: 295s;
+    animation-duration: calc(var(--topics) * 33s);
   }
 
   /* 负的外边距抵消页面两侧的 16px，合集可以滑到屏幕边缘 */
@@ -308,9 +312,9 @@
 }
 }
 
-/* 每排放四遍同样的话题，移动四分之一正好接上开头 */
+/* 每排放几遍同样的话题（--rounds），移动一遍的宽度正好接上开头 */
 @keyframes slide {
   to {
-    transform: translateX(-25%);
+    transform: translateX(calc(-100% / var(--rounds)));
   }
 }

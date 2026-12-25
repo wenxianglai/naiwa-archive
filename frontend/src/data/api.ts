@@ -1,0 +1,27 @@
+// 和后端的唯一连接。所有页面共用这一个客户端，点赞、改资料这些写入才会排队，一个做完再做下一个。
+// 地址是 /api/v1。开发时 Vite 把它转给 127.0.0.1:8000，见 vite.config.ts
+import { ApiError, createNaiwa } from '../../naiwa';
+
+export const api = createNaiwa();
+
+export function isError(error: unknown, code: string): boolean {
+  return error instanceof ApiError && error.code === code;
+}
+
+// 接口的 message 有的是写给开发者的，所以这里换成给访客看的话
+const EXPLANATIONS: Record<string, string> = {
+  AUTH_REQUIRED: '登录已经过期，请重新登录',
+  INVALID_CREDENTIALS: '密码不对',
+  INVALID_RECOVERY: 'ID 或恢复码不对',
+  INVALID_AVATAR: '这个头像不能用了，换一个试试',
+  INVALID_ARGUMENT: '有的内容填得不对，检查一下再试',
+  RATE_LIMITED: '试得太频繁了，过一分钟再来',
+  FORBIDDEN: '这个网址不能提交，请从档案馆的正式网址打开',
+  NOT_FOUND: '没有找到，可能已经移走了',
+};
+
+/** 出错以后告诉访客的话 */
+export function explain(error: unknown): string {
+  if (!(error instanceof ApiError)) return '没有连上档案馆，看看网络再试一次';
+  return EXPLANATIONS[error.code] ?? '档案馆暂时打不开，过一会儿再试';
+}

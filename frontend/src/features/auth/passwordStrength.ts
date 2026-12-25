@@ -1,3 +1,5 @@
+import { checkNewPassword } from './authValidation';
+
 export interface StrengthResult {
   /** 亮起几格 */
   readonly level: 1 | 2 | 3;
@@ -6,7 +8,8 @@ export interface StrengthResult {
 
 export function passwordStrength(password: string): StrengthResult | null {
   if (!password) return null;
-  if (password.length < 8) return { level: 1, tip: '弱 · 密码至少 8 位' };
+  const problem = checkNewPassword(password);
+  if (problem) return { level: 1, tip: problem };
 
   // 小写字母、大写字母、数字、符号，每用到一类得一分。满 12 位再加一分
   const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((kind) => kind.test(password));

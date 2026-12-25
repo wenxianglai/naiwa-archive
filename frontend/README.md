@@ -1,41 +1,67 @@
 # 前端（React + TypeScript + Vite）
 
-奶蛙档案馆的前端应用，共 7 个页面路由，同时适配桌面与手机端（`< 768px`）。目前内置 40 张示例奶蛙与浏览器本地账号状态（`localStorage`），**尚未接入后端 API**。
+奶蛙档案馆的前端应用，共 7 个页面，同时适配桌面和手机（宽度小于 768px 时是手机布局）。图片、搜索、分类、排行、点赞和账号都来自后端的 `/api/v1`。
 
 ## 启动与构建
 
-在 `frontend/` 目录下安装依赖后即可开发或构建：
+在项目根目录运行 `bun run dev`，页面和一个测试用的后端会一起启动。然后打开 <http://127.0.0.1:5173/>。它启动下表里的哪一个后端，写在 `dev.mjs` 的第一行。
+
+也可以分开启动。先启动一个后端，三个里选一个，它们都用 8000 端口：
+
+| 后端 | 里面有什么 | 怎么启动 |
+| --- | --- | --- |
+| 示例图库 | 页面自己的 40 张奶蛙、5 个头像和一个示例账号。重启后还原 | 下面的第一条命令 |
+| Mock API | 24 张写着编号的测试图片。重启后还原 | VS Code 的任务 `Naiwa: API (Mock)` |
+| 真实图库 | PostgreSQL 里的图片。刚建好时是空的 | VS Code 的任务 `Naiwa: API (PostgreSQL)` |
+
+```sh
+# 示例图库，在项目根目录运行
+uv run --python 3.11 --with-requirements backend/requirements.txt python -m uvicorn library:create_demo_app --factory --app-dir frontend/demo --port 8000
+```
+
+再启动页面：
 
 ```sh
 cd frontend
 npm install
-npm run dev       # http://127.0.0.1:5173/（已配置 /api/v1 -> 127.0.0.1:8000 代理）
-npm run typecheck # TypeScript 类型检查（tsc --noEmit）
-npm run build     # 类型检查并打包到 frontend/dist/
+npm run dev       # http://127.0.0.1:5173/
+npm run typecheck # 检查 TypeScript 类型
+npm run build     # 检查类型，再打包到 frontend/dist/
+npm run preview   # 看打包好的网站，也在 5173 端口
 ```
 
-页面还没有接入 API，所以只启动前端就能看到全部内容。
+- **示例账号。** ID 是 1。仓库是公开的，所以密码不在代码里。在项目根目录的 `.env` 里写好 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`，示例图库和 Mock API 都用它们。没有写的话，示例图库每次启动换一个新密码，写在终端里，Mock API 没有账号。也可以注册一个新账号。
+- **`.env` 只放在项目根目录。** Git 不会上传它。要用真实图库的话，先运行 VS Code 的任务 `Naiwa: Setup PostgreSQL`，它会建好这个文件，再往里面加别的。如果先有一个没有数据库密码的 `.env`，这个任务会停下来。
+- **前端没有 `.env`。** 页面请求自己网址下的 `/api/v1`，Vite 把它转给 `127.0.0.1:8000`，见 `vite.config.ts`。写进前端的设置，访客都看得到，所以不要放密码和密钥。
+- **一直用 `127.0.0.1`，不要换成 `localhost`。** 它们的 Cookie 不通用，换了就像没有登录。
+- **页面换了网址或端口，就不能点赞和登录了。** 后端只接受它认识的网址，用 `NAIWA_ORIGINS` 告诉它新的，见 [ACCOUNTS.md](../docs/ACCOUNTS.md)。
 
-## 路由与页面
+## 页面和用到的接口
 
-为兼容原型阶段的 `.html` 链接，所有路由同时支持无后缀路径和 `.html` 别名：
+| 页面 | 路由 | 组件 | 接口 |
+| --- | --- | --- | --- |
+| 首页 | `/` | [LandingPage.tsx](./src/pages/LandingPage.tsx) | 没有，图片和视频在 `public/` 里 |
+| 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/tags` 和 `/series` |
+| 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
+| 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
+| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars` 和 `/auth/logout` |
+| 登录 | `/login` | [LoginPage.tsx](./src/pages/LoginPage.tsx) | `/auth/login`、`/auth/logout` |
+| 找回密码 | `/login?recover` | 同上 | `/auth/reset-password` |
+| 注册 | `/signup` | [SignupPage.tsx](./src/pages/SignupPage.tsx) | `/auth/register` |
+| 图片详情 | 任何页面加上 `#NW-000029` | [PictureDetailModal.tsx](./src/components/PictureDetailModal.tsx) | `/memes/29`、`/memes/29/related`、`/memes/29/like` |
 
-| 页面 | 路由 | 组件 |
-| --- | --- | --- |
-| 首页 | `/`、`/index.html` | [LandingPage.tsx](./src/pages/LandingPage.tsx) |
-| 探索 | `/explore`、`/explore.html` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) |
-| 分类 | `/categories`、`/categories.html` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) |
-| 排行 | `/ranking`、`/ranking.html` | [RankingPage.tsx](./src/pages/RankingPage.tsx) |
-| 个人主页 | `/profile`、`/profile.html` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) |
-| 登录 | `/login`、`/login.html` | [LoginPage.tsx](./src/pages/LoginPage.tsx) |
-| 注册 | `/signup`、`/signup.html` | [SignupPage.tsx](./src/pages/SignupPage.tsx) |
+打开任何页面时，还会问一次 `/me`，看看现在是谁。
 
-## 哪些是示例
+原型阶段的 `.html` 地址也能用，例如 `/explore.html`。首页的分类、导览和合影可以直接打开，网址是 `/#albums`、`/#tour` 和 `/#lineup`。
 
-- **图片。** 一共 40 张，写在 `src/data/pictures.ts` 里。图片详情里的出现时间、收录时间和作者不是真实资料。
-- **账号。** 有两个。`/profile` 是访客自己的，第一次打开网站时用的就是它。`/profile?demo` 是示例账号“奶蛙君”，登录以后用的是它。打开其中一个地址，整个网站就换成那个账号。
-- **登录、注册和找回密码。** 只检查有没有填好，填写的内容不会发送。注册只保存昵称，以前的点赞和资料都留着。
-- **点赞和资料。** 存在浏览器里，换页面或刷新以后都还在。清除浏览器里这个网站的数据，就能恢复原样。
+## 接口决定了什么
+
+- **图片没有标题。** 接口只有编号、标签、系列和点赞数，所以页面用编号称呼图片，例如 NW-000029。
+- **登录用数字 ID。** 昵称可以重复，所以 ID 写在昵称后面，例如 小蛙#12。登录页会填好这台设备上次用的 ID。
+- **恢复码只显示一次。** 注册、找回密码和换恢复码以后，页面请访客马上存好。
+- **点赞要登录。** 访客点赞时，页面请他登录。登录以后替他点上，再回到原来的地方。
+- **趋势和分类合集就是图库里的标签和系列。** 图片多的排在前面，封面是点赞最多的图片。要改它们，就在后端改图片的标签和系列。
+- **搜索只看编号、标签和系列。** 访客会写“第 15 号”或“圣诞节快乐”，所以 `src/data/search.ts` 先换成接口找得到的。
 
 ## 目录结构
 
@@ -44,40 +70,55 @@ frontend/
 ├── index.html                  # Vite 单页入口
 ├── package.json                # React 19、React Router 7、Hazeglow、Vite、TypeScript
 ├── tsconfig.json               # 严格模式 TypeScript 配置
-├── vite.config.ts              # 开发服务器与 /api/v1 代理配置
-├── public/
-│   ├── images/                 # 全部静态图片与 SVG logo
-│   └── video/                  # 首页导览演示视频（桌面 / 手机）
-├── src/
-│   ├── main.tsx                # React 挂载入口与全局/页面样式引入
-│   ├── App.tsx                 # 路由配置、全局图标雪碧图与图片详情弹窗
-│   ├── data/
-│   │   ├── pictures.ts         # 40 张示例奶蛙、分类页的话题与合集、搜索/筛选/排序/相关推荐逻辑
-│   │   └── visitor.ts          # 访客与示例账号状态（useVisitor React hook + localStorage）
-│   ├── components/
-│   │   ├── Icon.tsx            # SVG 图标雪碧图与 <Icon /> 组件
-│   │   ├── AppShell.tsx        # 共用桌面顶栏、搜索框与手机底部导航
-│   │   └── PictureDetailModal.tsx # 全局图片详情弹窗（分享/复制 PNG/保存/下拉关闭）
-│   ├── features/
-│   │   ├── landing/            # 首页开场、滚轮切合集、3D 圆环（拖拽和键盘）、7 步视频导览、合影
-│   │   ├── auth/               # 登录/注册共用的 9 只奶蛙眼神追踪、表单校验与密码强度条
-│   │   ├── categories/         # 分类页的两排话题（趋势）和横着滑的合集
-│   │   ├── ranking/            # 排行榜领奖台 Hazeglow WebGL2 背景钩子
-│   │   └── profile/            # 个人主页空状态动画与多屏编辑资料弹层
-│   ├── pages/                  # 7 个路由页面组件
-│   └── styles/                 # base / layout / detail 全局样式及各页作用域样式
-├── naiwa.ts                    # API 客户端，页面还没有用它
+├── vite.config.ts              # 端口，以及把 /api/v1 转给后端
+├── naiwa.ts                    # API 客户端
 ├── smoke.mjs                   # 连着 Mock API 测试 naiwa.ts
-└── design_system.md            # 颜色、字体、间距与组件规范
+├── design_system.md            # 颜色、字体、间距与组件规范
+├── demo/
+│   ├── library.json            # 示例图库的图片、标签、点赞数、头像和账号
+│   └── library.py              # 用后端的代码和 library.json 启动示例图库
+├── public/
+│   ├── images/                 # 首页和示例图库的图片，SVG logo
+│   └── video/                  # 首页导览演示视频（桌面 / 手机）
+└── src/
+    ├── main.tsx                # React 挂载入口，引入全部样式
+    ├── App.tsx                 # 路由，打开页面时从哪里看起
+    ├── data/                   # 页面的内容都从这里来，只有这里请求接口
+    │   ├── api.ts              # 唯一的客户端，和出错时给访客看的话
+    │   ├── account.ts          # 现在登录的账号，登录、注册、改资料
+    │   ├── pictures.ts         # 图片、列表、翻页和点赞
+    │   ├── categories.ts       # 标签和系列的名字、张数和封面
+    │   ├── search.ts           # 搜索的文字怎么变成接口的查询
+    │   ├── sizes.ts            # 记住每张图片的宽和高，好先留位置
+    │   └── store.ts            # 上面几个文件共用：内容变了，页面就跟着变
+    ├── components/
+    │   ├── AppShell.tsx        # 顶栏、搜索框与手机底部导航
+    │   ├── PictureWall.tsx     # 图片墙，探索、分类和个人主页共用
+    │   ├── ListEnd.tsx         # 列表的结尾：接着载入，没有载入时再试一次
+    │   ├── PictureDetailModal.tsx # 打开图片的面板：打开、关闭、返回和下拉
+    │   ├── PictureDetail.tsx   # 面板里的内容：点赞、分享、保存原图、标签、相关奶蛙
+    │   ├── LoginPrompt.tsx     # 访客点赞时，请他登录
+    │   └── Icon.tsx            # SVG 图标与 <Icon /> 组件
+    ├── features/
+    │   ├── landing/            # 首页开场、滚轮切合集、3D 圆环（拖拽和键盘）、7 步视频导览、合影
+    │   ├── auth/               # 9 只奶蛙，以及表单、输入框、检查和恢复码，“编辑资料”也用它们
+    │   ├── categories/         # 分类页的两排话题（趋势）和横着滑的合集
+    │   ├── ranking/            # 排行榜领奖台 Hazeglow WebGL2 背景
+    │   └── profile/            # 登录前和登录后的个人主页，“编辑资料”和它的每个画面
+    ├── pages/                  # 7 个页面组件
+    └── styles/                 # 每页一个文件。base、layout、detail 和 forms 是共用的
 ```
 
 ## 改页面时要知道的
 
+- **只在 `src/data/` 里请求接口。** 组件用 `usePictures`、`useAccount` 这些函数拿内容，用 `explain(error)` 告诉访客哪里不对。所有写入都经过 `api.ts` 里的同一个客户端，它会排队，换账号时才不会把点赞记到别人那里。
+- **不要在页面里另外记点赞。** 每张图片只存一份，所以在详情里点赞，卡片、排行和个人主页也一起变。按钮先变，再告诉接口，没有成功就变回来。
+- **密码和恢复码不能存下来。** 不写进网址、`localStorage`、`sessionStorage` 和日志，换画面时也要清空。
+- **接口变了，先改 `naiwa.ts`。** 它在 `src/` 外面，因为测试也用它。直接引用，不要复制。
 - **打开图片用普通链接。** 写 `<a href={picture.href}>`，不要用 `navigate`。图片是否打开只看网址里的 `#NW-000029`，这样返回会关掉图片，`#` 前面的搜索和分类也都留着。
-- **选中的东西写在网址里。** 探索页的搜索是 `?q=`，话题和标签是 `?tag=`，合集是 `?series=`，完整榜单是 `?all`。刷新、返回和分享以后还是原来的样子。只有个人主页里的搜索不写进网址。
-- **点赞就是收藏。** 点过赞的图片都在个人主页里，没有另外的收藏。以前只收藏过的图片，现在也算点过赞。
+- **选中的东西写在网址里。** 探索页的搜索是 `?q=`，话题和标签是 `?tag=`，合集是 `?series=`，完整榜单是 `?all`，找回密码是 `?recover`。刷新、返回和分享以后还是原来的样子。只有个人主页里的搜索不写进网址。
+- **返回和刷新时，不要清空列表。** 点链接来的，从第一页重新取。返回、前进和刷新时先显示原来的图片，浏览器才能回到原来滚动到的地方。
 - **连点两下时，第二下可能不算。** 半秒之内连点两下，如果第一下换掉了手指下面的东西，第二下就不算。这条规则在 `PictureDetailModal.tsx` 里，对所有页面的按钮和链接都有效。分类页的话题和合集还有自己的一条，写在 `CategoriesPage.tsx` 里：连点两下只算一下，不会刚选中又放下。两个按钮轮流出现在同一个地方时，例如编辑资料里的“保存”和“关闭”，要写不同的 `key`。否则 React 会把一个改成另一个，第二下就拦不住了。
-- **换话题的图片。** 分类页的话题和合集封面都在 `src/data/pictures.ts` 里，改 `TREND_ROWS` 和 `COLLECTIONS` 就行。
 
 写代码时，让人也容易读懂：
 

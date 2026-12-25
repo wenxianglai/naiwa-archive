@@ -4,6 +4,13 @@ export type Page = { data: Meme[]; liked_ids: number[]; total: number; next_curs
 export type Detail = { data: Meme; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
+export type Profile = { id: number; username: string; readonly display_name: string; avatar_id: number | null }
+export type Me = { data: Profile }
+export type WithRecovery = Me & { recovery_code: string }
+export type AvatarList = { data: { id: number; name: string }[] }
+export type Registration = { username: string; password: string; avatar_id?: number | null }
+export type UpdateProfile = { username?: string; avatar_id?: number | null }
+export type Success = { ok: boolean }
 export type Pagination = { limit?: number; cursor?: string | null }
 export type Search = Pagination & {
   q?: string
@@ -24,14 +31,17 @@ export class ApiError extends Error {
 
 export function createNaiwa(base = '/api/v1') {
   const root = base.replace(/\/+$/, '')
-  async function request<T>(path: string, method = 'GET', params: Search = {}): Promise<T> {
+  async function request<T>(path: string, method = 'GET', params: Search = {}, payload?: object): Promise<T> {
     const qs = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value == null || value === '') continue
       for (const part of Array.isArray(value) ? value : [value]) qs.append(key, String(part))
     }
     const url = root + path + (qs.toString() ? '?' + qs : '')
-    const response = await fetch(url, { method, credentials: 'include' })
+    const response = await fetch(url, {
+      method, credentials: 'include',
+      ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
+    })
     const body = await response.json().catch(() => null)
     if (!response.ok || !body) {
       throw new ApiError(response.status, body?.error?.code ?? 'HTTP_ERROR',
@@ -40,16 +50,29 @@ export function createNaiwa(base = '/api/v1') {
     return body as T
   }
 
-  // 首次写入会建立访客 Cookie，串行提交以避免快速点击造成会话竞争。
+  // 同一实例串行写入，确保切换账号时不会把前一个账号的操作写给下一个账号。
   let writes = Promise.resolve()
-  function setLiked(id: number, liked: boolean) {
-    const result = writes.then(() => request<LikeResult>(
-      '/memes/' + id + '/like', liked ? 'PUT' : 'DELETE'))
+  function write<T>(path: string, method: string, payload?: object) {
+    const result = writes.then(() => request<T>(path, method, {}, payload))
     writes = result.then(() => undefined, () => undefined)
     return result
   }
 
   return {
+    register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields),
+    login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}),
+    logout: () => write<Success>('/auth/logout', 'POST'),
+    me: () => request<Me>('/me'),
+    updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
+    changePassword: (current_password: string, new_password: string) =>
+      write<Success>('/me/password', 'PUT', {current_password, new_password}),
+    renewRecoveryCode: (current_password: string) =>
+      write<WithRecovery>('/me/recovery-code', 'POST', {current_password}),
+    resetPassword: (user_id: number, recovery_code: string, new_password: string) =>
+      write<WithRecovery>('/auth/reset-password', 'POST', {user_id, recovery_code, new_password}),
+    deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}),
+    avatars: () => request<AvatarList>('/avatars'),
+    avatarImage: (id: number) => root + '/avatars/' + id + '/image',
     list: (query: Search = {}) => request<Page>('/memes', 'GET', query),
     detail: (id: number) => request<Detail>('/memes/' + id),
     related: (id: number, query: Pagination = {}) =>
@@ -57,7 +80,8 @@ export function createNaiwa(base = '/api/v1') {
     tags: () => request<Facets>('/tags'),
     series: () => request<Facets>('/series'),
     liked: (query: Pagination = {}) => request<Page>('/me/likes', 'GET', query),
-    setLiked,
+    setLiked: (id: number, liked: boolean) =>
+      write<LikeResult>('/memes/' + id + '/like', liked ? 'PUT' : 'DELETE'),
     image: (id: number, size: Size = 'original', download = false) =>
       root + '/memes/' + id + '/image?size=' + size + (download ? '&download=true' : ''),
   }

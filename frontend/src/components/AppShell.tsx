@@ -1,7 +1,7 @@
 import type { FormEvent, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useVisitor } from '../data/visitor';
+import { avatarOf, useAccount } from '../data/account';
 import { Icon } from './Icon';
 
 export type NavSection = 'explore' | 'categories' | 'ranking' | 'profile';
@@ -29,7 +29,7 @@ export function AppShell({
   onSearchChange,
   children,
 }: AppShellProps) {
-  const visitor = useVisitor();
+  const account = useAccount();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -102,12 +102,12 @@ export function AppShell({
 
           <div className="account">
             <Link
-              to={visitor.page}
-              aria-label={`${visitor.name}的个人主页`}
+              to={account === null ? '/login' : '/profile'}
+              aria-label={account ? `${account.display_name}的个人主页` : undefined}
               aria-current={activeNav === 'profile' ? 'page' : undefined}
             >
-              <img className="avatar" src={visitor.avatar} alt="" />
-              <span className="account-name">{visitor.name}</span>
+              <img className="avatar" src={avatarOf(account)} alt="" />
+              <span className="account-name">{account === null ? '登录' : (account?.display_name ?? '我的')}</span>
             </Link>
           </div>
         </div>
@@ -129,8 +129,8 @@ export function AppShell({
             <Icon name={activeNav === 'ranking' ? 'ranking-filled' : 'ranking'} />
             排行
           </Link>
-          <Link to={visitor.page} aria-current={activeNav === 'profile' ? 'page' : undefined}>
-            <img className="avatar" src={visitor.avatar} alt="" />
+          <Link to="/profile" aria-current={activeNav === 'profile' ? 'page' : undefined}>
+            <img className="avatar" src={avatarOf(account)} alt="" />
             我的
           </Link>
         </nav>

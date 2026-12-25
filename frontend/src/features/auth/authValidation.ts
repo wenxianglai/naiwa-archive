@@ -1,11 +1,29 @@
-/** 返回要显示的提示。没有问题就返回空字符串 */
-export function checkAccount(text: string): string {
-  const account = text.normalize('NFKC').trim();
-  if (!account) return '请填写手机号或邮箱';
-  // 手机自动填写的号码常常带着 +86 和空格
-  const isPhone = /^(\+?86|0086)?1\d{10}$/.test(account.replace(/[\s()-]/g, ''));
-  const isEmail = /^\S+@\S+\.\S+$/.test(account);
-  return isPhone || isEmail ? '' : '手机号或邮箱格式不对';
+// 填表单时的检查，规则和接口的一样，见 docs/ACCOUNTS.md。返回要显示的提示，没有问题就返回空字符串
+
+/** 用户 ID 是昵称后面的数字，所以“12”和“小蛙#12”都是 12。看不出是几号时返回 null */
+export function parseUserId(text: string): number | null {
+  const digits = /^(?:.*#)?\s*(\d{1,15})$/.exec(text.normalize('NFKC').trim())?.[1];
+  return Number(digits) || null;
+}
+
+export function checkUserId(text: string): string {
+  if (!text.trim()) return '请填写用户 ID';
+  return parseUserId(text) ? '' : 'ID 是一个数字，例如 小蛙#12 里的 12';
+}
+
+export function checkNickname(text: string): string {
+  const nickname = text.trim();
+  if (!nickname) return '先取个昵称吧';
+  if (!/^[\u4e00-\u9fff\w]+$/.test(nickname)) return '只能用汉字、字母、数字和下划线';
+  return nickname.length < 2 || nickname.length > 20 ? '昵称要有 2 到 20 个字' : '';
+}
+
+// 登录时不检查长度，因为以前的密码可能更长。空格也算，所以不要去掉
+export function checkNewPassword(password: string): string {
+  if (!password) return '请填写密码';
+  const { length } = [...password]; // 一个表情也只算一位
+  if (length < 6) return '密码至少 6 位';
+  return length > 15 ? '密码最多 15 位' : '';
 }
 
 /** 换画面以后调用 */

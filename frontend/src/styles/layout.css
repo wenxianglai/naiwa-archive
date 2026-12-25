@@ -1,4 +1,4 @@
-/* 探索、分类、排行和个人主页共用的页面框架：顶栏、内容区、图片瀑布流和手机底部导航。
+/* 探索、分类、排行和个人主页共用的页面框架：顶栏、内容区、图片墙和手机底部导航。
    前半部分是宽屏布局，文件末尾是手机布局（宽度小于 768px）和“减少动态效果”。 */
 
 /* 页面铺满整个手机屏幕（viewport-fit=cover），横着拿时左右要避开刘海 */
@@ -6,7 +6,7 @@ body {
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
-/* 让 Chrome 记住滚动的距离，而不是某张图片。在分成几列的瀑布流里它会算错，刷新以后跳到别处 */
+/* 让 Chrome 记住滚动的距离，而不是某张图片。图片墙里的图片会一起挪动，它会算错，刷新以后跳到别处 */
 html {
   overflow-anchor: none;
 }
@@ -183,33 +183,64 @@ html {
   text-wrap: balance;
 }
 
-/* 图片瀑布流。每列至少 240px 宽，屏幕越宽列数越多 */
+/* 图片墙。每列至少 240px 宽，屏幕越宽列数越多 */
 .gallery {
-  columns: 240px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   gap: 16px;
 }
 
-/* 图片载入之前，先显示一层很淡的颜色。--tint 写在 style 属性里 */
+/* 在第几列、离顶部多远、有多高，由 components/PictureWall.tsx 算好写在 style 属性里 */
 .gallery article {
-  position: relative;
+  position: absolute;
+  right: 0;
+  left: 0;
   overflow: hidden;
-  margin-bottom: 16px;
   border-radius: 16px;
-  background-color: rgba(var(--tint), .12);
+  background-color: var(--panel);
   box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
-  break-inside: avoid;
 }
 
-/* 高度由 width 和 height 属性的比例算出来，图片载入时页面不会跳动 */
 .gallery img {
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 图片来到以前先占位置。等一会儿才显示，网速快时就不会闪一下 */
+.placeholder {
+  border-radius: 16px;
+  background-color: var(--panel);
+  aspect-ratio: 1;
+  animation: placeholder-appear 200ms 200ms both;
+}
+
+@keyframes placeholder-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 列表的结尾：正在加载，或者没有加载出来 */
+.list-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  color: var(--muted);
+}
+
+.list-end .button {
+  color: var(--ink);
 }
 
 /* 整张图片是一个链接或者按钮 */
 .card {
   display: block;
   width: 100%;
+  height: 100%;
   touch-action: manipulation; /* 连着点两下不会放大页面 */
   transition: transform 280ms cubic-bezier(.22, 1, .36, 1);
 }
@@ -250,6 +281,72 @@ html {
   border: 1px solid var(--line);
   border-radius: 9999px;
   background-color: #FFFFFF;
+}
+
+/* ---------- 请访客登录，见 components/LoginPrompt.tsx ---------- */
+
+.login-prompt {
+  width: calc(100% - 32px);
+  max-width: 360px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background-color: #FFFFFF;
+  color: var(--ink);
+  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .18);
+}
+
+.login-prompt::backdrop {
+  background-color: rgba(29, 29, 31, .6);
+}
+
+.login-prompt-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 24px 24px;
+  text-align: center;
+}
+
+.login-prompt-body p {
+  margin-bottom: 12px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.login-prompt-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--muted);
+}
+
+.login-prompt-heart {
+  width: 32px;
+  height: 32px;
+  color: var(--red);
+}
+
+.login-prompt-body a {
+  width: 100%;
+  height: 48px;
+}
+
+.login-prompt-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background-color: var(--ink);
+  color: #FFFFFF;
 }
 
 /* ---------- 手机底部导航 ---------- */
@@ -305,12 +402,8 @@ html {
 
   /* 至少两列，屏幕够宽时自动变成三列 */
   .gallery {
-    columns: min(220px, 40vw);
+    grid-template-columns: repeat(auto-fill, minmax(min(220px, 40vw), 1fr));
     gap: 12px;
-  }
-
-  .gallery article {
-    margin-bottom: 12px;
   }
 
   .button {
