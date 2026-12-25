@@ -1,17 +1,19 @@
-"""Scans the inbox folder, matches waiting pictures against the library, and triages them.
+"""Adds pictures to the inbox folder, matches the waiting ones against the library, and triages them.
 
 An entry is identified by the SHA-256 of its bytes, not by its path, so the PUT route
 never builds a path from client input: it looks the digest up among the files on disk.
 """
 import hashlib
 import os
+import re
 from dataclasses import dataclass, replace
 from io import BytesIO
+from itertools import chain, count
 from pathlib import Path
 from threading import Lock
 from typing import Literal, get_args
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
@@ -19,14 +21,17 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from admin.manage import validated_image
 from app.database import begin_request
 from app.models import ArchiveItem as Item
+from app.services.ingest import decode
 from scripts.import_images import natural_key
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REJECTED = "退回"
 Reason = Literal["不是奶蛙", "重复了", "太模糊", "带广告", "不合适"]
 REASONS: tuple[str, ...] = get_args(Reason)
+FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
 # Keyed by (path, size, mtime), so an edited or replaced file is read again.
 _CACHE: dict[tuple[str, int, float], tuple[str, int | None]] = {}
@@ -35,6 +40,11 @@ _CACHE: dict[tuple[str, int, float], tuple[str, int | None]] = {}
 class Triage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: Reason | None = None
+
+
+class Undo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digests: list[str]
 
 
 @dataclass(frozen=True)
@@ -149,12 +159,36 @@ def _media_type(path: Path) -> str:
     return "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
 
 
+def _free_path(folder: Path, name: str, digest: str) -> Path:
+    """The name itself, or the first free one after it. Another file never gets overwritten."""
+    stem, suffix = os.path.splitext(name)
+    longer = f"{stem}-{digest[:8]}"
+    stems = chain([stem, longer], (f"{longer}-{number}" for number in count(2)))
+    return next(path for free in stems if not (path := folder / f"{free}{suffix}").exists())
+
+
+def _file_name(name: str, extension: str) -> str:
+    """The name of an added file, without what could lead out of the folder or hide it from `_is_picture`."""
+    stem, suffix = os.path.splitext(name)
+    if suffix.lower() not in PICTURE_SUFFIXES:
+        suffix = f".{extension}"
+    stem = FORBIDDEN.sub("_", stem).strip(" .")[:100]
+    return f"{stem or '图片'}{suffix}"
+
+
+def _write(raw: bytes, target: Path) -> None:
+    part = target.with_name(f".{target.name}.part")  # The dot keeps a half-written file out of the queue.
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(raw)
+        os.replace(part, target)
+    except OSError as exc:
+        raise HTTPException(409, "存不进 inbox 文件夹，请检查磁盘空间和写入权限") from exc
+
+
 def _relocate(entry: Entry, reason: str | None, inbox: Path) -> Entry:
     folder = inbox if reason is None else inbox / REJECTED / reason
-    target = folder / entry.name
-    if target.exists():
-        # The name is taken by unrelated content; this name belongs to this content alone.
-        target = folder / f"{target.stem}-{entry.digest[:8]}{target.suffix}"
+    target = _free_path(folder, entry.name, entry.digest)
     try:
         folder.mkdir(parents=True, exist_ok=True)
         os.replace(entry.path, target)
@@ -172,7 +206,8 @@ def count_waiting(inbox: Path, engine: Engine) -> int:
 
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
-    moving = Lock()  # Between the check for a free name and the move, another request could take the name.
+    moving = Lock()  # Between the check for a free name and the write, another request could take the name.
+    added: dict[str, Path] = {}  # The files that `add` wrote since the server started, by digest.
 
     @router.get("/inbox")
     def listing():
@@ -183,6 +218,42 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             shown = _shown_hashes(db, root)
             pictures = [_view(entry, digest_to_id.get(entry.digest), shown) for entry in entries]
             return {"folder": str(inbox), "pictures": pictures}
+
+    @router.post("/inbox")
+    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
+        with validated_image():
+            extension, picture = decode(raw)
+            picture.close()
+        digest = hashlib.sha256(raw).hexdigest()
+        with moving, Session(engine) as db:
+            entry = _scan(inbox).get(digest)
+            item = db.scalar(select(Item).where(Item.sha256 == digest))
+            if item is not None:
+                return {"digest": digest, "state": "accepted", "added": False,
+                        "meme": item.id, "deleted": item.deleted_at is not None}
+            if entry is not None:
+                return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
+            path = _free_path(inbox, _file_name(name, extension), digest)
+            _write(raw, path)
+            added[digest] = path
+            return {"digest": digest, "state": "waiting", "added": True}
+
+    @router.post("/inbox/undo")
+    def undo(change: Undo):
+        """Deletes copies that `add` made. A file that came here another way stays, and so does a decided one."""
+        removed = []
+        with moving, Session(engine) as db:
+            begin_request(db, write=False)
+            accepted = set(db.scalars(select(Item.sha256)))
+            for digest in (added.keys() & change.digests) - accepted:
+                path = added[digest]
+                try:
+                    if _fingerprint(path, path.stat())[0] == digest:
+                        path.unlink()
+                        removed.append(digest)
+                except OSError:
+                    continue  # Moved to 退回, or in use by another program.
+        return {"removed": removed}
 
     @router.get("/inbox/{digest}/image")
     def image(digest: str):
