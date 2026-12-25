@@ -1,5 +1,6 @@
-// Node 24+。仅用于本机 Phase 3.2 Mock。模拟浏览器自动保存和回传 Cookie。
+// Bun 或 Node 24+。仅用于本机 Phase 3.2 Mock。模拟浏览器自动保存和回传 Cookie。
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { createNaiwa, ApiError } from './naiwa.ts'
 
 const raw = globalThis.fetch
@@ -25,14 +26,16 @@ assert.equal((await client.tags()).data[0].name, '经典')
 assert.equal((await client.series()).data[0].name, '画廊')
 assert.equal((await client.related(1)).data[0].id, 17)
 await assert.rejects(client.detail(999), e => e instanceof ApiError && e.code === 'NOT_FOUND')
-const password = 'mock-pass-123'
-const next = 'next-pass-456'
+// The lifecycle test changes passwords and deletes its own disposable user.
+const password = randomBytes(10).toString('base64url')
+const next = randomBytes(10).toString('base64url')
 await assert.rejects(client.liked(), e => e.status === 401 && e.code === 'AUTH_REQUIRED')
 const avatar_id = (await client.avatars()).data[0].id
-const registered = await client.register({username:'同名用户',password,avatar_id})
+const username = randomBytes(6).toString('hex')
+const registered = await client.register({username,password,avatar_id})
 const userID = registered.data.id
 assert.equal((await client.me()).data.id, userID)
-assert.equal(registered.data.display_name, `同名用户#${userID}`)
+assert.equal(registered.data.display_name, `${username}#${userID}`)
 const updated = await client.updateProfile({username:'新的名字'})
 assert.equal(updated.data.username, '新的名字')
 assert.equal(updated.data.display_name, `新的名字#${userID}`)

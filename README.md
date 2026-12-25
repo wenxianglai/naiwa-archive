@@ -71,7 +71,7 @@ cd backend
 ../.venv/bin/python -m admin --open
 ```
 
-使用 Mock API 时停止真实 API，然后运行：
+使用 Mock API 时先停止 8000 端口的真实 API。项目根目录可运行 `bun run backend/mock.mjs` 或选择 VS Code 的 **Naiwa: API (Mock)**。可在根目录 `.env` 设置仅供 Mock 使用的账号，详见[账号配置与导出](docs/ACCOUNTS.md#mock-account)。也可手动运行以下命令。
 
 ```sh
 cd backend

@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 
@@ -17,7 +18,7 @@ from app.models import ArchiveItem, Avatar, User, UserLike, UserSession, Visitor
 from app.services.accounts import hash_password
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
-from tests.auth_helpers import NEW, PASSWORD, signup
+from tests.auth_helpers import NEW, PASSWORD, USERNAME, signup
 from tests.stores import store
 
 
@@ -74,8 +75,8 @@ class Accounts(IsolatedAsyncioTestCase):
         one = await signup(self.a,avatar_id=1)
         two = await signup(self.b,avatar_id=1)
         assert one["data"]["id"] == 1 and two["data"]["id"] == 2
-        assert one["data"]["display_name"] == "测试用户#1"
-        assert two["data"]["display_name"] == "测试用户#2"
+        assert one["data"]["display_name"] == f"{USERNAME}#1"
+        assert two["data"]["display_name"] == f"{USERNAME}#2"
         assert (await self.a.get("me")).json() == {"data":one["data"]}
         assert (await self.a.get("avatars")).json() == {"data":[{"id":1,"name":"可用"}]}
         assert (await self.a.get("avatars/1/image")).headers["content-type"] == "image/png"
@@ -97,15 +98,15 @@ class Accounts(IsolatedAsyncioTestCase):
             assert len(sessions) == 2 and self.a.cookies["naiwa_session"] not in sessions
 
     async def test_password_boundaries(self):
-        short, long = "a" * 6, "b" * 15
-        for invalid in ("x" * 5, "x" * 16):
-            body = {"username": "测试用户", "password": invalid}
+        short, long = token_urlsafe(12)[:6], token_urlsafe(12)[:15]
+        for invalid in (token_urlsafe(5)[:5], token_urlsafe(12)):
+            body = {"username": USERNAME, "password": invalid}
             assert (await self.a.post("auth/register", json=body)).status_code == 422
         signup_data = await signup(self.a, password=short)
         await signup(self.b, password=long)
         change = {"current_password": short}
         reset = {"user_id": signup_data["data"]["id"], "recovery_code": signup_data["recovery_code"]}
-        for invalid in ("x" * 5, "x" * 16):
+        for invalid in (token_urlsafe(5)[:5], token_urlsafe(12)):
             assert (await self.a.put("me/password", json={**change, "new_password": invalid})).status_code == 422
             assert (await self.b.post("auth/reset-password", json={**reset, "new_password": invalid})).status_code == 422
         assert (await self.a.put("me/password", json={**change, "new_password": long})).status_code == 200
@@ -113,7 +114,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert result.status_code == 200 and result.json()["data"] == signup_data["data"]
 
     async def test_legacy_password_can_log_in_and_change(self):
-        old = "previous-long-password"
+        old = token_urlsafe(18)
         with Session(self.engine) as db, db.begin():
             db.add(User(username="旧用户", password_hash=hash_password(SecretStr(old))))
         login = await self.a.post("auth/login", json={"user_id": 1, "password": old})
@@ -177,7 +178,7 @@ class Accounts(IsolatedAsyncioTestCase):
             assert db.get(User,1).deleted_at and not db.get(User,1).recovery_code_hash
 
     async def test_invalid_registration_rate_and_origin(self):
-        for body in [{"username":"x","password":PASSWORD},{"username":"测试","password":"short"},
+        for body in [{"username":"x","password":PASSWORD},{"username":"测试","password":token_urlsafe(3)},
                      {"role":"admin","username":"测试","password":PASSWORD}]:
             r = await self.a.post("auth/register",json=body)
             assert r.status_code == 422 and body["password"] not in r.text
@@ -185,7 +186,7 @@ class Accounts(IsolatedAsyncioTestCase):
         await signup(self.a)
         r = await self.a.put("memes/1/like",headers={"Origin":"https://untrusted.test"})
         assert r.status_code == 403
-        responses = [await self.a.post("auth/login",json={"user_id":i,"password":"bad"}) for i in range(1,12)]
+        responses = [await self.a.post("auth/login",json={"user_id":i,"password":NEW}) for i in range(1,12)]
         assert responses[0].json() == responses[1].json()
         assert responses[-1].status_code == 429 and "retry-after" in responses[-1].headers
         assert "no-store" in responses[-1].headers["cache-control"]

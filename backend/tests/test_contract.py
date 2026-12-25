@@ -1,19 +1,61 @@
 import json
+import os
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
 from jsonschema import Draft202012Validator
 from PIL import Image
 
-from app.mock import create_mock_app
-from tests.auth_helpers import signup, PASSWORD, NEW
+from app.mock import configured_account, create_fixture_app, create_mock_app
+from tests.auth_helpers import signup, PASSWORD, NEW, USERNAME
 from scripts.export_contract import DOCS, artifacts
+
+
+class TestMockAccount(IsolatedAsyncioTestCase):
+    def test_optional_credentials_and_redacted_errors(self):
+        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
+            assert configured_account() is None
+        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 2)]:
+            with patch.dict(os.environ, NAIWA_MOCK_USERNAME=username, NAIWA_MOCK_PASSWORD=password):
+                with self.assertRaises(ValueError) as error:
+                    configured_account()
+                assert PASSWORD not in str(error.exception)
+                assert USERNAME not in str(error.exception)
+
+    async def test_local_dotenv_login_and_private_export(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / ".env").write_text(
+            f"NAIWA_MOCK_USERNAME={USERNAME}\nNAIWA_MOCK_PASSWORD={PASSWORD}\n", encoding="utf-8"
+        )
+        self.enterContext(patch("app.database.PROJECT", root))
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("NAIWA_MOCK_USERNAME", None)
+        os.environ.pop("NAIWA_MOCK_PASSWORD", None)
+        with patch.dict(os.environ, NAIWA_MOCK_PASSWORD=NEW):
+            assert configured_account().password.get_secret_value() == NEW
+        app = create_mock_app()
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+        ) as api:
+            assert (await api.get("me")).status_code == 401
+            assert (await api.post("auth/login", json={"user_id": 1, "password": NEW})).status_code == 401
+            login = await api.post("auth/login", json={"user_id": 1, "password": PASSWORD})
+            assert login.status_code == 200 and login.json()["data"]["username"] == USERNAME
+            assert (await api.get("me")).json() == login.json()
+        files = await artifacts()
+        for path, body in files.items():
+            if path.endswith(".json"):
+                assert USERNAME.encode() not in body and PASSWORD.encode() not in body
+                assert json.loads(body) == json.loads((DOCS / path).read_bytes()), path
 
 
 class TestContract(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.app = create_mock_app()
+        self.app = create_fixture_app()
         await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
         self.transport = ASGITransport(app=self.app)
         self.base = "http://localhost/api/v1/"
@@ -21,7 +63,8 @@ class TestContract(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.api.aclose)
 
     async def test_openapi_and_fixtures(self):
-        files = await artifacts()
+        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
+            files = await artifacts()
         for filename, contents in files.items():
             if filename.endswith(".json"):
                 self.assertEqual(json.loads(contents), json.loads((DOCS / filename).read_bytes()), filename)

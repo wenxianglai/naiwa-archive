@@ -20,3 +20,5 @@ storage/**
 storage/backups/
 storage/postgres/
 *.dump
+
+/图片/

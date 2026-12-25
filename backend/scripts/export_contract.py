@@ -2,10 +2,12 @@
 import asyncio
 import json
 from pathlib import Path
+from secrets import token_hex, token_urlsafe
 
 from httpx import ASGITransport, AsyncClient
 
-from app.mock import create_mock_app
+from app.mock import configured_account, create_fixture_app
+from app.schemas.accounts import Profile, Register
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 
@@ -15,7 +17,10 @@ def encode(data) -> bytes:
 
 
 async def artifacts() -> dict[str, bytes]:
-    app = create_mock_app()
+    account = configured_account() or Register(
+        username=token_hex(6), password=token_urlsafe(10), avatar_id=1,
+    )
+    app = create_fixture_app(account)
     files = {"openapi.json": encode(app.openapi())}
     async with app.router.lifespan_context(app), AsyncClient(
         transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
@@ -41,11 +46,17 @@ async def artifacts() -> dict[str, bytes]:
         await sample("bad-cursor", "memes?cursor=expired", status=422)
         await sample("avatars", "avatars")
         await sample("unauthorized", "me/likes", status=401)
-        signup = await api.post("auth/register", json={
-            "username": "测试用户", "password": "mock-pass-123", "avatar_id": 1,
+        login = await api.post("auth/login", json={
+            "user_id": 1, "password": account.password.get_secret_value(),
         })
-        signup.raise_for_status()
-        await sample("me", "me")
+        login.raise_for_status()
+        # Never export the local username, derived display name or login response.
+        me = await api.get("me")
+        me.raise_for_status()
+        profile = me.json()["data"]
+        public_profile = Profile(id=profile["id"], username=f"示例用户{profile['id']}",
+                                 avatar_id=profile["avatar_id"])
+        files["mock/me.json"] = encode({"data": public_profile.model_dump()})
         await sample("like", "memes/1/like", "PUT")
         await sample("liked-detail", "memes/1")
         await sample("liked", "me/likes")
