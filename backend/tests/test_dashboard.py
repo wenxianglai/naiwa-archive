@@ -393,11 +393,10 @@ class TestServing(IsolatedAsyncioTestCase):
         self.engine = self.enterContext(store(self.root))
         self.app = create_app(self.root, engine=self.engine, inbox=tmp / "inbox")
 
-    async def test_pages_and_old_tool_are_served(self):
+    async def test_pages_are_served(self):
         async with AsyncClient(transport=ASGITransport(app=self.app), base_url=ORIGIN) as client:
-            assert (await client.get("/")).status_code == 200
-            assert (await client.get("/static/")).status_code == 200
-            assert (await client.get("/static/admin.js")).status_code == 200
+            for page in ("", "review.html", "pictures.html", "categories.html", "users.html"):
+                assert (await client.get(f"/{page}")).status_code == 200
 
     async def test_write_under_a_mount_prefix_checks_origin_by_host_not_path(self):
         outer = FastAPI()
