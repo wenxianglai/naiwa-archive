@@ -1,12 +1,14 @@
 # 奶蛙档案馆 · Frontend API 清单
 
-**Phase 3.0 · v1.0.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+**Phase 3.2 · v1.1.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+
+账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–15 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
 
 从项目根目录按 [README](../README.md) 安装依赖。只做前端联调时，用 VS Code → Tasks: Run Task → **Naiwa: API (Mock)**，无需安装 PostgreSQL。24 条样例重启还原。真实数据使用 **Naiwa: API (PostgreSQL)**，两个 task 共用 8000，同时只开一个。8765 仅供本机管理，不供前端调用。
 
 - 本地 Base URL 为 `http://127.0.0.1:8000/api/v1`，同源代理用 `/api/v1`。本机 [Swagger UI](http://127.0.0.1:8000/docs) 可试请求。线上地址待部署。
-- 下列 9 个操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
-- 页面统一写「已点赞」。当前依赖访客 Cookie。账号、头像、投稿 API 尚未开放。
+- 共 20 个操作。下列 9 个图库操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
+- 页面统一写「已点赞」。使用账号 Session。点赞、取消及已点赞列表未登录返回 401 AUTH_REQUIRED。投稿尚未开放。
 
 | Method | Path | 参数 | 用途与返回 |
 |---|---|---|---|
@@ -19,6 +21,22 @@
 | GET | `/me/likes` | limit, cursor | 已点赞，按收录 ID 降序 · Page |
 | PUT | `/memes/{id}/like` | — | 点赞 · LikeResult |
 | DELETE | `/memes/{id}/like` | — | 取消点赞 · LikeResult |
+
+**账号和头像** · [完整字段、错误与验收步骤](ACCOUNTS.md)。所有路径沿用上面的 Base URL。
+
+| Method | Path | JSON body | 用途 |
+|---|---|---|---|
+| POST | `/auth/register` | username, password, avatar_id 可选 | 注册、自动登录，保存 ID 与恢复码 |
+| POST | `/auth/login` | user_id, password | 数字 ID 登录 |
+| POST | `/auth/logout` | — | 当前设备退出 |
+| POST | `/auth/reset-password` | user_id, recovery_code, new_password | 重置、换码、退出全部设备 |
+| GET | `/me` | — | 当前用户 |
+| PATCH | `/me` | username 或 avatar_id | 更新资料，头像传 null 可清空 |
+| PUT | `/me/password` | current_password, new_password | 改密并退出全部设备 |
+| POST | `/me/recovery-code` | current_password | 换发恢复码 |
+| DELETE | `/me` | current_password | 注销账号 |
+| GET | `/avatars` | — | 官方头像列表 |
+| GET | `/avatars/{id}/image` | — | 头像 PNG |
 
 ```ts
 type Meme = { id: number; tag: string[]; series: string | null; likes: number }

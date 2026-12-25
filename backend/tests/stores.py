@@ -14,7 +14,7 @@ from app.models import Base
 
 
 @contextmanager
-def store(root: Path):
+def store(root: Path, *, revision="head"):
     if os.getenv("NAIWA_TEST_POSTGRES") != "1":
         engine = fixture_database(root)
         try:
@@ -37,7 +37,7 @@ def store(root: Path):
                 conn.rollback()
                 config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
                 config.attributes["connection"] = conn
-                command.upgrade(config, "head")
+                command.upgrade(config, revision)
             yield engine
         finally:
             engine.dispose()

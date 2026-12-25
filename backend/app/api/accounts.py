@@ -1,0 +1,136 @@
+"""Account endpoints, separate from the loopback-only Admin application."""
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import FileResponse
+from sqlalchemy import delete, select
+
+from app.models import Avatar, User, UserSession
+from app.schemas.accounts import (
+    AvatarChoice, Avatars, ChangePassword, EditProfile, Login, Me, PasswordProof,
+    Register, ResetPassword, Success, WithRecovery,
+)
+from app.schemas.archive import Failure
+from app.services import accounts as auth
+from app.services.archive import MissingMeme
+
+router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
+    401: {"model": Failure, "description": "未登录或凭据无效"},
+    403: {"model": Failure, "description": "来源不允许"},
+    422: {"model": Failure, "description": "参数错误"},
+    429: {"model": Failure, "description": "请求过于频繁"},
+})
+
+
+@router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码")
+def register(body: Register, request: Request, response: Response) -> WithRecovery:
+    with auth.transaction(request, throttle=True) as db:
+        auth.validate_avatar(db, body.avatar_id)
+        user = User(username=body.username, avatar_id=body.avatar_id,
+                    password_hash=auth.hash_password(body.password))
+        db.add(user)
+        db.flush()
+        auth.issue_session(db, user, request, response)
+        return auth.rotate_recovery(user)
+
+
+@router.post("/auth/login", summary="使用数字用户 ID 和密码登录")
+def login(body: Login, request: Request, response: Response) -> Me:
+    with auth.transaction(request, throttle=True) as db:
+        user = auth.get_user(db, body.user_id)
+        auth.verify_password(user, body.password)
+        auth.issue_session(db, user, request, response)
+        return auth.profile(user)
+
+
+@router.post("/auth/logout", summary="退出当前设备")
+def logout(request: Request, response: Response) -> Success:
+    with auth.transaction(request) as db:
+        if auth.current(db, request, write=True, required=False):
+            db.execute(delete(UserSession).where(
+                UserSession.token_hash == auth.digest(request.cookies[auth.COOKIE])))
+        auth.forget_cookie(response)
+        return Success()
+
+
+@router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备")
+def reset(body: ResetPassword, request: Request) -> WithRecovery:
+    with auth.transaction(request, throttle=True) as db:
+        user = auth.get_user(db, body.user_id)
+        auth.verify_recovery(user, body.recovery_code)
+        user.password_hash = auth.hash_password(body.new_password)
+        auth.revoke_all(db, user)
+        return auth.rotate_recovery(user)
+
+
+@router.get("/me", summary="当前账号")
+def me(request: Request) -> Me:
+    with auth.transaction(request, write=False) as db:
+        return auth.profile(auth.current(db, request))
+
+
+@router.patch("/me", summary="更改显示名称或官方头像")
+def edit(body: EditProfile, request: Request) -> Me:
+    with auth.transaction(request) as db:
+        user = auth.current(db, request, write=True)
+        if body.username is not None:
+            user.username = body.username
+        if "avatar_id" in body.model_fields_set:
+            auth.validate_avatar(db, body.avatar_id)
+            user.avatar_id = body.avatar_id
+        return auth.profile(user)
+
+
+@router.put("/me/password", summary="修改密码并退出所有设备")
+def change(body: ChangePassword, request: Request, response: Response) -> Success:
+    with auth.transaction(request, throttle=True) as db:
+        user = auth.current(db, request, write=True)
+        auth.verify_password(user, body.current_password)
+        user.password_hash = auth.hash_password(body.new_password)
+        auth.revoke_all(db, user)
+        auth.forget_cookie(response)
+        return Success()
+
+
+@router.post("/me/recovery-code", summary="凭当前密码换发恢复码")
+def recovery(body: PasswordProof, request: Request) -> WithRecovery:
+    with auth.transaction(request, throttle=True) as db:
+        user = auth.current(db, request, write=True)
+        auth.verify_password(user, body.current_password)
+        return auth.rotate_recovery(user)
+
+
+@router.delete("/me", summary="注销当前账号，撤销所有登录及点赞")
+def remove(body: PasswordProof, request: Request, response: Response) -> Success:
+    with auth.transaction(request, throttle=True) as db:
+        user = auth.current(db, request, write=True)
+        auth.verify_password(user, body.current_password)
+        auth.remove_account(db, user)
+        auth.forget_cookie(response)
+        return Success()
+
+
+@router.get("/avatars", summary="可选官方头像")
+def avatars(request: Request) -> Avatars:
+    with auth.transaction(request, write=False) as db:
+        choices = db.scalars(select(Avatar).where(Avatar.is_active.is_(True))
+                             .order_by(Avatar.sort_order, Avatar.id))
+        return Avatars(data=[AvatarChoice(id=row.id, name=row.name) for row in choices])
+
+
+@router.get("/avatars/{id}/image", summary="官方头像图片", response_class=Response, responses={
+    200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}},
+    404: {"model": Failure, "description": "找不到头像"},
+})
+def image(id: int, request: Request):
+    with auth.transaction(request, write=False) as db:
+        avatar = db.get(Avatar, id) if 0 < id < 2**31 else None
+        if not avatar:
+            raise MissingMeme
+        if not avatar.is_active:
+            owner = auth.current(db, request, required=False)
+            if owner is None or owner.avatar_id != id:
+                raise MissingMeme
+        folder = request.app.state.root / "avatars"
+        path = folder / avatar.filename
+        if not path.is_file() or not path.resolve().is_relative_to(folder.resolve()):
+            raise MissingMeme
+        return FileResponse(path, media_type="image/png")

@@ -1,8 +1,8 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.0.0 · Phase 3.0**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.1.0 · Phase 3.2**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-这份文档覆盖首版 9 个操作。所有例子都来自同一套 24 条虚拟档案。图片是带编号和尺寸的测试图。分类只含标签和系列。点赞后图片进入「已点赞」。当前没有登录、投稿、时间筛选或专题接口。
+共 20 个操作。本文详述 9 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 ## 1. 选择接入方式
 
@@ -37,11 +37,11 @@ const firstImage = latest.data.length ? api.image(latest.data[0].id, 640) : null
 const hotTags = tags.data.slice(0, 5)
 ```
 
-真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。切换模式时建议使用独立浏览器 profile，防止匿名 Cookie 互相覆盖。
+真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。切换模式时建议使用独立浏览器 profile，防止Session Cookie 互相覆盖。
 
 ## 2. 页面与接口速查
 
-以下路径一律相对于 `/api/v1`。成功返回 `200`。除图片文件外，响应都是 UTF-8 JSON。所有请求都无需请求体，路径中的 `{id}` 替换为正整数。
+以下路径一律相对于 `/api/v1`。成功返回 `200`。除图片文件外，响应都是 UTF-8 JSON。下表的图库请求都无需请求体，路径中的 `{id}` 替换为正整数。
 
 | 页面或动作 | 方法与路径 | 客户端 | 成功响应 |
 | --- | --- | --- | --- |
@@ -62,11 +62,11 @@ type Meme = {
   id: number              // 从 1 起，按收录顺序递增，允许缺号
   tag: string[]           // 去重，允许 []，字段名为单数 tag
   series: string | null   // 最多一个系列，无系列时固定返回 null
-  likes: number           // 全部访客的点赞总数，整数且 >= 0
+  likes: number           // 含历史点赞的总数，整数且 >= 0
 }
 type Page = {
   data: Meme[]
-  liked_ids: number[]     // 仅本页中当前访客已点赞的 ID
+  liked_ids: number[]     // 仅本页中当前用户已点赞的 ID
   total: number           // 当前条件下的总数，不是本页长度
   next_cursor: string | null
 }
@@ -223,7 +223,7 @@ async function copyOnClick(id: number) {
 
 可用 #1 测横图（900 × 600）、#2 测竖图（540 × 900）、#3 测小图（240 × 240，三档相同）、#4 测中图（480 × 360，首页返回原图）。
 
-## 6. 点赞与匿名访客
+## 6. 账号点赞
 
 ### PUT /memes/{id}/like 和 DELETE /memes/{id}/like
 
@@ -236,13 +236,13 @@ async function copyOnClick(id: number) {
 | `DELETE /memes/1/like` | `{"data":{"id":1,"liked":false,"likes":128}}` |
 | 再次 DELETE | `{"data":{"id":1,"liked":false,"likes":128}}` |
 
-首次成功点赞写入 `naiwa_visitor` 这个 HttpOnly Cookie。前端无需读取、保存或提交用户 ID。所有请求使用 `credentials: 'include'`，Axios 使用 `withCredentials: true`。禁止 Cookie、切换浏览器或清除站点数据会丢失对原点赞列表的访问。未点赞即取消也返回成功，不会减少别人的点赞。
+请先注册或登录。所有请求使用 `credentials: 'include'`。未登录的点赞、取消及已点赞列表返回 401 AUTH_REQUIRED。旧匿名总数保留，历史记录不会自动认领。详见 [账号指南](ACCOUNTS.md)。
 
-本地允许 `localhost` 或 `127.0.0.1` 的开发端口跨域访问。前后端请保持同一主机名与协议，例如 `http://127.0.0.1:5173` 和 `http://127.0.0.1:8000`。避免一端用 `localhost`、另一端用 `127.0.0.1`。更简单的方式是让前端开发服务器代理 `/api` 并保留完整路径。不要直接用 `file://` 打开页面联调。
+本地允许 `localhost` 或 `127.0.0.1` 的 HTTP 3000、5173、8000 端口跨域访问。前后端请保持同一主机名与协议，例如 `http://127.0.0.1:5173` 和 `http://127.0.0.1:8000`。避免一端用 `localhost`、另一端用 `127.0.0.1`。更简单的方式是让前端开发服务器代理 `/api` 并保留完整路径。不要直接用 `file://` 打开页面联调。
 
 ### GET /me/likes
 
-返回当前访客点过赞的档案，按收录 ID 降序，非点赞操作时间。无 Cookie 或未点赞时返回空页。取消点赞后该项从此列表消失。下例对应 [liked.json](./mock/liked.json)。
+返回当前用户点过赞的档案，按点赞时间降序，同时间按收录 ID 降序。已登录但未点赞时返回空页。取消点赞后该项从此列表消失。下例对应 [liked.json](./mock/liked.json)。
 
 ```json
 {
@@ -259,7 +259,7 @@ const favorites = await api.liked()
 await api.setLiked(1, false)
 ```
 
-同一页面共享一个客户端，避免首次并发点赞产生不同访客 Cookie。示例客户端会串行发送写请求。若页面先更新按钮再请求，失败时回滚按钮和计数。详情、卡片和排行中的同一 ID 需要一起更新。
+同一页面共享一个客户端，切换账号时清空缓存并重置游标。示例客户端会串行发送写请求。若页面先更新按钮再请求，失败时回滚按钮和计数。详情、卡片和排行中的同一 ID 需要一起更新。
 
 ## 7. 错误处理
 
@@ -290,4 +290,4 @@ await api.setLiked(1, false)
 | 图片和边界状态 | [24 张样图](./mock/images/)，#24 无标签、无系列、零赞、没有相关推荐 |
 | 异常状态 | [详情不存在](./mock/not-found.json)、[参数不合法](./mock/invalid.json)、[游标失效](./mock/bad-cursor.json) |
 
-静态错误样例仅含响应体，静态服务器读取成功通常仍返回 200。测试真实 HTTP 状态和访客隔离时请使用本地 Mock 服务。
+静态错误样例仅含响应体，静态服务器读取成功通常仍返回 200。测试真实 HTTP 状态和账号隔离时请使用本地 Mock 服务。

@@ -11,6 +11,7 @@ from app.main import create_app as public
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.stores import store
+from tests.auth_helpers import signup
 
 
 def raw(name):
@@ -36,6 +37,7 @@ class TestManage(IsolatedAsyncioTestCase):
         await self.enterAsyncContext(api.router.lifespan_context(api))
         self.api = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=api), base_url="http://localhost/api/v1/"))
+        await signup(self.api)
         self.rows = [snapshot(r) for r in await self.items()]
 
     async def items(self, group="items"):
@@ -107,6 +109,9 @@ class TestManage(IsolatedAsyncioTestCase):
             assert im.size == (256,256)
         assert (await self.admin.put("/avatars/1",json={"active":False})).status_code == 200
         assert (await self.admin.get("/avatars")).json()[0]["active"] is False
-        for path in ["avatars", "vocabulary", "batch"]:
+        assert (await self.api.get("avatars")).json() == {"data": []}
+        assert (await self.api.post("avatars")).status_code == 405
+        assert (await self.api.put("avatars/1", json={"active": True})).status_code == 404
+        for path in ["vocabulary", "batch"]:
             assert (await self.api.get(path)).status_code == 404
         assert (await self.admin.post("/batch",headers={"Origin":"https://example.org"})).status_code == 403

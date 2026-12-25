@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
+from app.services.accounts import current
 from app.schemas.archive import Detail, Facets, Failure, LikeResult, MemePage, PageQuery, SearchQuery, Size
 from app.services.archive import Archive
 
@@ -15,19 +16,21 @@ router = APIRouter(prefix="/api/v1", responses={
     500: {"model": Failure, "description": "服务异常"},
 })
 MISSING = {404: {"model": Failure, "description": "档案不存在"}}
-COOKIE = "naiwa_visitor"
+PRIVATE = {401: {"model": Failure, "description": "请先登录"},
+           403: {"model": Failure, "description": "来源不允许"}}
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
 
 
 # Open and close in the same sync worker. A queued request must not hold
 # a connection or SQLite write lock while waiting for another worker.
 @contextmanager
-def archive(request: Request) -> Iterator[Archive]:
+def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
     state = request.app.state
     with Session(state.engine) as db, db.begin():
         write = request.method in {"PUT", "DELETE"}
         begin_request(db, write=write)
-        yield Archive(db, state.root, request.cookies.get(COOKIE))
+        user = current(db, request, write=write, required=required)
+        yield Archive(db, state.root, user.id if user else None)
 
 
 @router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"])
@@ -79,25 +82,19 @@ def series(request: Request) -> Facets:
         return store.facets(series=True)
 
 
-@router.get("/me/likes", summary="当前访客已点赞的奶蛙", tags=["点赞"])
+@router.get("/me/likes", summary="当前用户已点赞的奶蛙", tags=["点赞"], responses=PRIVATE)
 def favorites(query: Annotated[PageQuery, Query()], request: Request) -> MemePage:
-    with archive(request) as store:
+    with archive(request, required=True) as store:
         return store.favorites(query)
 
 
-@router.put("/memes/{id}/like", summary="点赞，重复请求不累加", tags=["点赞"],
-            responses={**MISSING, 200: {"headers": {"Set-Cookie": {
-                "description": "首次点赞时设置匿名访客 Cookie", "schema": {"type": "string"}}}}})
-def like(id: ItemId, response: Response, request: Request) -> LikeResult:
-    with archive(request) as store:
-        result, cookie = store.set_like(id, True)
-    if cookie:
-        response.set_cookie(COOKIE, cookie, httponly=True, samesite="lax", max_age=31536000, path="/api/v1")
-    return result
+@router.put("/memes/{id}/like", summary="点赞，重复请求不累加", tags=["点赞"], responses={**MISSING, **PRIVATE})
+def like(id: ItemId, request: Request) -> LikeResult:
+    with archive(request, required=True) as store:
+        return store.set_like(id, True)
 
 
-@router.delete("/memes/{id}/like", summary="取消点赞，重复请求不扣减", tags=["点赞"], responses=MISSING)
+@router.delete("/memes/{id}/like", summary="取消点赞，重复请求不扣减", tags=["点赞"], responses={**MISSING, **PRIVATE})
 def unlike(id: ItemId, request: Request) -> LikeResult:
-    with archive(request) as store:
-        result, _ = store.set_like(id, False)
-    return result
+    with archive(request, required=True) as store:
+        return store.set_like(id, False)

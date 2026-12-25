@@ -5,27 +5,57 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI
-from PIL import Image
-from pydantic import TypeAdapter
+from PIL import Image, ImageOps
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
-from app.database import fixture_database
+from app.database import fixture_database, setting
 from app.main import create_app
 from app.services.labels import set_labels
-from app.models import ArchiveItem, Base
+from app.models import ArchiveItem, Avatar, Base, User
+from app.schemas.accounts import Register
+from app.services.accounts import hash_password
 from app.schemas.archive import Meme
 from app.services.images import placeholder
 
 
+def configured_account() -> Register | None:
+    username = setting("NAIWA_MOCK_USERNAME")
+    password = setting("NAIWA_MOCK_PASSWORD")
+    if not username and not password:
+        return None
+    try:
+        return Register(username=username, password=password, avatar_id=1)
+    except ValidationError:
+        # Pydantic validation errors can include the raw credential.
+        raise ValueError("请同时设置有效的 NAIWA_MOCK_USERNAME 和 NAIWA_MOCK_PASSWORD，或同时留空") from None
+
+
 def create_mock_app() -> FastAPI:
+    return create_fixture_app(configured_account())
+
+
+def create_fixture_app(account: Register | None = None) -> FastAPI:
+    """Fresh temporary store. Tests choose explicitly whether to seed a user."""
     temp = TemporaryDirectory(prefix="naiwa-mock-")
     root = Path(temp.name)
     app = create_app(root, engine=fixture_database(root))
     app.state.temp_storage = temp
-    app.description = "Phase 0 · 本地 Mock。首次点赞设置匿名 Cookie，重启后还原。所有编号与图片均为测试数据。"
+    app.description = "本地 Mock。账号、图片和点赞均为临时测试数据，重启后还原。"
     Base.metadata.create_all(app.state.engine)
     seed = Path(__file__).parent / "services" / "seed.json"
     with Session(app.state.engine) as db, db.begin():
+        folder = root / "avatars"
+        folder.mkdir()
+        for i, label in enumerate(["经典", "艺术"], 1):
+            name = f"{i}.png"
+            db.add(Avatar(id=i, name=label, filename=name, is_active=True))
+            with Image.open(BytesIO(placeholder(i, "320")[0])) as image:
+                ImageOps.fit(image, (256, 256)).save(folder / name, "PNG")
+        if account is not None:
+            db.flush()  # Official avatars must exist before the user references one.
+            db.add(User(username=account.username, avatar_id=account.avatar_id,
+                        password_hash=hash_password(account.password)))
         for meme in TypeAdapter(list[Meme]).validate_json(seed.read_bytes()):
             original, _, ext = placeholder(meme.id, "original")
             with Image.open(BytesIO(original)) as image:
