@@ -2,7 +2,7 @@
 
 **v1.2.0 · Phase 3.3.1**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 20 个操作。本文详述 9 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 ## 1. 选择接入方式
 
@@ -49,6 +49,7 @@ const hotTags = tags.data.slice(0, 5)
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
 | 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
+| 边打字边猜搜索词 | `GET /suggestions` | `api.suggestions(q)` | `Suggestions` |
 | 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
 | 系列 | `GET /series` | `api.series()` | `Facets` |
 | 已点赞列表 | `GET /me/likes` | `api.liked(page)` | `Page` |
@@ -90,13 +91,14 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 | 查询参数 | 类型与默认值 | 规则 |
 | --- | --- | --- |
 | `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
+| `ask` | 可选字符串 | 访客写的原话，去首尾空白后 1–80 字符。[搜索模型](SEARCH.md)找到的图片排在最前面，最像的在前，不受其他条件和 `sort` 影响。纯数字是编号，不问模型。后面是符合其他条件的图片，不重复。没有 `q`、`tag` 和 `series` 时，后面是名称、标签或系列名包含 `ask` 的图片。没有启动模型时，和不传 `ask` 一样，只看其他条件 |
 | `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，所有标签必须同时存在，重复值不改变结果 |
 | `series` | 可选字符串 | 单个系列精确匹配，去首尾空白后 1–40 字符。省略表示所有系列，也包含无系列图片 |
 | `sort` | 默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，同票按 ID 降序 |
 | `limit` | 整数，默认 20 | 每页 1–50 条 |
 | `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
 
-`q`、`tag`、`series` 同时出现时取交集。无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
+`q`、`tag`、`series` 同时出现时取交集，`ask` 不参与。无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
 
 | 用途 | 请求示例 | 初始样例结果 |
 | --- | --- | --- |
@@ -139,6 +141,7 @@ if (first.next_cursor !== null) {
 
 - 不解析或自行构造游标。翻页时保留原查询。切换页面、关键词、标签、系列、排序后从第一页重取，丢弃旧请求的延迟结果。
 - 翻页期间可按 ID 去重。总榜和已点赞列表会随点赞变化，修改后建议刷新第一页。游标失效时收到 `422 INVALID_CURSOR`，清空旧游标后从第一页重试一次。
+- 搜索模型返回的在库图片或顺序变化时（包括模型超时），上一次搜索的游标也会失效。
 - `liked_ids` 只覆盖对应批次。加载更多时合并每页状态，不能用最后一页的结果覆盖已加载卡片。
 
 ## 4. 详情、相关推荐和分类
@@ -157,6 +160,19 @@ if (first.next_cursor !== null) {
 ### GET /memes/{id}/related
 
 示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+
+### GET /suggestions
+
+访客还在打字时，猜他要搜什么。`q` 必填，是搜索框里现在的文字，1–80 字符。`GET /suggestions?q=haol` 返回：
+
+```json
+{"data": ["好累", "好冷"]}
+```
+
+- 最多 8 个，最可能的在前。没有时是空数组。
+- [搜索模型](SEARCH.md)看得懂没打完的词、拼音和拼音首字母，所以“好”“hao”“haol”和“hl”都能猜到“好累”。输入法还没选好字时，也可以直接把里面的拼音发来。
+- 只返回找得到图片的词。后面补上名字里有 `q` 的标签和系列。没有模型时只有它们。
+- 纯数字是编号，不猜。
 
 ### GET /tags 和 GET /series
 

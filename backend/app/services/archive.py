@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, MemeTag, Series, Tag, UserLike
 from app.schemas.archive import (
-    Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size,
+    Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
 
 
@@ -23,6 +23,7 @@ class MissingMeme(Exception):
 
 
 MAX_ID = 2**63 - 1
+SUGGESTED = 8
 
 
 def digest(value: str) -> str:
@@ -33,6 +34,8 @@ def cursor_key(query: PageQuery, scope: str) -> str:
     filters = query.model_dump(exclude={"limit", "cursor"})
     if "tag" in filters:
         filters["tag"] = sorted(set(filters["tag"]))
+    if filters.get("ask") is None:
+        filters.pop("ask", None)  # Cursors of requests without it stay as they were.
     return digest(json.dumps([scope, filters], sort_keys=True))[:16]
 
 
@@ -74,11 +77,14 @@ class Archive:
     def detail(self, item_id: int) -> Detail:
         return Detail(data=self.get(item_id).as_meme(), liked_ids=self.liked_ids([item_id]))
 
-    def page(self, ordered_ids: Select, query: PageQuery, scope: str) -> MemePage:
+    def page(self, ordered_ids: Select, query: PageQuery, scope: str, first: list[int] | None = None) -> MemePage:
         # Only materialize IDs for counting and locating the v1 cursor, then fetch
         # at most 50 records. All queries share the same read snapshot.
         ids = self.db.scalars(ordered_ids).all()
-        key = cursor_key(query, scope)
+        if first:
+            ids = list(dict.fromkeys([*first, *ids]))
+        # 模型超时或重新排序时，即使上一页末项仍在，也不能沿用原来的位置。
+        key = cursor_key(query, scope if not first else f"{scope}/{json.dumps(first)}")
         start = 0
         if query.cursor:
             try:
@@ -94,14 +100,25 @@ class Archive:
             next_cursor=token(key, batch[-1]) if start + len(batch) < len(ids) else None,
         )
 
-    def search(self, query: SearchQuery) -> MemePage:
+    def with_hashes(self, hashes: list[str]) -> list[int]:
+        """IDs of the pictures on display with these files, in the same order."""
+        rows = self.db.execute(select(Item.sha256, Item.id).where(
+            Item.sha256.in_(hashes), Item.deleted_at.is_(None)
+        )) if hashes else []
+        ids = {sha256: item_id for sha256, item_id in rows}
+        return [ids[value] for value in hashes if value in ids]
+
+    def search(self, query: SearchQuery, found: list[str] | None = None) -> MemePage:
+        """found: file hashes from the search model for query.ask, best first. They come before the rest."""
         stmt = select(Item.id).where(Item.deleted_at.is_(None))
+        # Without any other condition, everything would follow. Look for the words themselves instead.
+        words = query.q or (None if query.tag or query.series else query.ask)
         if query.series:
             stmt = stmt.where(Item.collection.has(Series.name == query.series))
         for label in sorted(set(query.tag)):
             stmt = stmt.where(Item.labels.any(MemeTag.label.has(Tag.name == label)))
-        if query.q:
-            term = query.q.lower()
+        if words:
+            term = words.lower()
             if term.isascii() and term.isdecimal():
                 number = int(term)
                 stmt = stmt.where(Item.id == number if number <= MAX_ID else False)
@@ -114,7 +131,7 @@ class Archive:
         if query.sort == "likes":
             stmt = stmt.order_by(Item.likes.desc())
         stmt = stmt.order_by(Item.id.asc() if query.sort == "oldest" else Item.id.desc())
-        return self.page(stmt, query, "memes")
+        return self.page(stmt, query, "memes", self.with_hashes(found or []))
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
@@ -134,6 +151,23 @@ class Archive:
         # Python codepoint order is independent of the PostgreSQL database locale.
         counts = sorted(self.db.execute(stmt.group_by(name)), key=lambda pair: (-pair[1], pair[0]))
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
+
+    def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
+        """likely: from the search model. Only what finds a picture on display is offered, then names of tags and series."""
+        typed = typed.lower()
+        if typed.isascii() and typed.isdecimal():  # An ID.
+            return Suggestions(data=[])
+        here = set(self.db.scalars(select(Item.sha256).where(
+            Item.sha256.in_({value for _, values in likely for value in values}), Item.deleted_at.is_(None)
+        ))) if likely else set()
+        words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
+        names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
+        names = [name for name in names if typed in name.lower() and name.lower() != typed]
+        names.sort(key=lambda name: not name.lower().startswith(typed))
+        # 纯数字会按图片编号查询，不能作为模型词或同名标签返回。
+        valid = (word for word in [*words, *names]
+                 if 1 <= len(word) <= 80 and not (word.isascii() and word.isdecimal()))
+        return Suggestions(data=list(dict.fromkeys(valid))[:SUGGESTED])
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(UserLike.meme_id).join(Item).where(

@@ -69,6 +69,26 @@
             "description": "编号精确查询，或图片名称、标签和系列名子串查询"
           },
           {
+            "name": "ask",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面",
+              "title": "Ask"
+            },
+            "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面"
+          },
+          {
             "name": "tag",
             "in": "query",
             "required": false,
@@ -414,6 +434,62 @@
           },
           "404": {
             "description": "档案不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/suggestions": {
+      "get": {
+        "tags": [
+          "档案"
+        ],
+        "summary": "边打字边猜搜索词",
+        "operationId": "suggestions_api_v1_suggestions_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "搜索框里现在的文字。可以是没打完的词、拼音或拼音首字母",
+              "title": "Q"
+            },
+            "description": "搜索框里现在的文字。可以是没打完的词、拼音或拼音首字母"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数错误或游标无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务异常",
             "content": {
               "application/json": {
                 "schema": {
@@ -2155,6 +2231,24 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Success"
+      },
+      "Suggestions": {
+        "properties": {
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Data",
+            "description": "访客可能要写的搜索，最可能的在前。每个都找得到图片"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Suggestions"
       },
       "WithRecovery": {
         "properties": {

@@ -14,6 +14,7 @@ from app.api.routes import router
 from app.database import check_schema, database, setting, storage_root
 from app.schemas.archive import Error, Failure
 from app.services.archive import InvalidCursor, MissingMeme
+from app.services.finder import Finder
 
 
 def create_app(root: Path | None = None, *, engine: Engine | None = None) -> FastAPI:
@@ -39,6 +40,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
     app.state.throttle = Throttle()
+    app.state.finder = Finder(setting("NAIWA_SEARCH_URL"))
     app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
     default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
                                for port in (3000, 5173, 8000))
