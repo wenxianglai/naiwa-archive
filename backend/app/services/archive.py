@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, MemeTag, Series, Tag, UserLike
 from app.schemas.archive import (
-    Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size,
+    Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
 
 
@@ -23,6 +23,7 @@ class MissingMeme(Exception):
 
 
 MAX_ID = 2**63 - 1
+SUGGESTED = 8
 
 
 def digest(value: str) -> str:
@@ -149,6 +150,20 @@ class Archive:
         # Python codepoint order is independent of the PostgreSQL database locale.
         counts = sorted(self.db.execute(stmt.group_by(name)), key=lambda pair: (-pair[1], pair[0]))
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
+
+    def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
+        """likely: from the search model. Only what finds a picture on display is offered, then names of tags and series."""
+        typed = typed.lower()
+        if typed.isascii() and typed.isdecimal():  # An ID.
+            return Suggestions(data=[])
+        here = set(self.db.scalars(select(Item.sha256).where(
+            Item.sha256.in_({value for _, values in likely for value in values}), Item.deleted_at.is_(None)
+        ))) if likely else set()
+        words = [text for text, values in likely if not here.isdisjoint(values)]
+        names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
+        names = [name for name in names if typed in name.lower() and name.lower() != typed]
+        names.sort(key=lambda name: not name.lower().startswith(typed))
+        return Suggestions(data=list(dict.fromkeys([*words, *names]))[:SUGGESTED])
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(UserLike.meme_id).join(Item).where(

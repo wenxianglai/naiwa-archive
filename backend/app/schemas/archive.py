@@ -68,6 +68,17 @@ class Facets(Contract):
     data: list[Facet]
 
 
+class SuggestQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] = Field(
+        description="搜索框里现在的文字。可以是没打完的词、拼音或拼音首字母"
+    )
+
+
+class Suggestions(Contract):
+    data: list[str] = Field(description="访客可能要写的搜索，最可能的在前。每个都找得到图片")
+
+
 class LikeState(Contract):
     id: Id
     liked: bool
