@@ -9,6 +9,19 @@ from PIL import Image, ImageDraw, ImageFilter
 from scripts import restore_images
 
 
+def test_watermark_needs_visible_change_inside_the_mask():
+    torch = pytest.importorskip("torch")
+    image = torch.zeros(1, 3, 100, 100)
+    mask = torch.zeros(1, 1, 100, 100)
+    mask[:, :, :5, :20] = 1
+    assert not restore_images.has_watermark(image, image + 1 / 255, mask)
+    assert restore_images.has_watermark(image, image + 12 / 255, mask)
+    center = mask.roll(50, dims=2)
+    assert not restore_images.has_watermark(image, image + 12 / 255, center)
+    assert not restore_images.has_watermark(image, image + mask, center)
+    assert restore_images.has_watermark(image, image + center, center)
+
+
 def picture(path, side=512, *, blurred=False):
     image = Image.new("RGBA", (side, side), "white")
     draw = ImageDraw.Draw(image)
