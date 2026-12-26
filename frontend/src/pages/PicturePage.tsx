@@ -56,7 +56,8 @@ function OpenPicture({ code }: { code: string }) {
 
   // 直接打开图片的网址时，前面没有可以返回的页面，就去探索页
   const navigate = useNavigate();
-  const isFirstPage = useLocation().key === 'default';
+  const { key, state } = useLocation();
+  const isFirstPage = key === 'default' || state?.directPicture === true;
   function goBack() {
     if (isFirstPage) navigate('/explore');
     else navigate(-1);
