@@ -1,5 +1,5 @@
-/* 图片详情，结构和交互在 components/PictureDetailModal.tsx 里。
-   前半部分是宽屏上的对话框，文件末尾是手机上从底部升起的面板和“减少动态效果”。 */
+/* 图片详情：面板在 components/PictureDetailModal.tsx 里，内容在 PictureDetail.tsx 里。
+   前半部分是宽屏上的对话框，后面是手机上从底部升起的面板、横着拿的手机和“减少动态效果”。 */
 
 /* --tallest 是图片最高能有多高。矮的窗口里它跟着变小，下面的按钮才不会被挤出去 */
 .detail {
@@ -86,12 +86,15 @@
   padding: 8px 16px 20px;
 }
 
-/* 最大的宽度由脚本按图片的大小和 --tallest 写上，所以图片载入之前就留好了位置 */
+/* 最大的宽度和比例由脚本按图片的大小和 --tallest 写上，所以图片载入之前就留好了位置。
+   原图载入以前，背景是它的预览图 */
 .detail-picture {
   width: 100%;
   height: auto;
   margin: 0 auto;
   border-radius: 12px;
+  background-color: var(--panel);
+  background-size: cover;
 }
 
 .detail-actions {
@@ -139,12 +142,16 @@
   display: none;
 }
 
-/* ---------- 名字和档案信息 ---------- */
+/* ---------- 标签和系列 ---------- */
+
+.detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 .detail-tag {
   position: relative;
-  display: inline-block;
-  margin-top: 8px;
   padding: 4px 10px;
   border-radius: 9999px;
   background-color: var(--panel);
@@ -158,8 +165,13 @@
   text-underline-offset: 4px;
 }
 
-/* 看起来小，点的范围有 44px 高 */
-.detail-tag::after,
+/* 看起来小，点的范围更大。标签上下左右都挨着别的标签，所以只到间隔的一半 */
+.detail-tag::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+
 .detail-series::after {
   position: absolute;
   inset: -12px -10px;
@@ -205,7 +217,7 @@
   gap: 12px;
 }
 
-.related a {
+.related > * {
   overflow: hidden;
   aspect-ratio: 1;
   border: 1px solid var(--line-soft);
@@ -219,11 +231,30 @@
   object-fit: cover;
 }
 
+/* ---------- 没有这张图片，或者没有加载出来 ---------- */
+
+.detail-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 0;
+  text-align: center;
+}
+
+.detail-note p {
+  color: var(--muted);
+}
+
+.detail-note .button {
+  margin-top: 12px;
+}
+
 /* ---------- 手机布局 ---------- */
 
 @media (max-width: 767px) {
   .detail {
-    --tallest: 320px;
+    --tallest: clamp(160px, 92vh - 202px, 320px);
     width: 100%;
     max-width: none;
     max-height: 92%;
@@ -270,6 +301,37 @@
 
   .detail-body {
     padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- 矮的窗口，例如横着拿的手机 ---------- */
+
+/* 图片在左边，按钮和文字在右边。上下排的话，按钮会被图片挤到看不见的地方 */
+@media (min-width: 560px) and (max-height: 479px) {
+  .detail {
+    --tallest: calc(100vh - 140px);
+    max-width: 767px;
+  }
+
+  .detail-body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 24px;
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-left: max(16px, env(safe-area-inset-left));
+  }
+
+  .detail-body > * {
+    grid-column: 2;
+  }
+
+  /* 右边往下滚时，图片停在原来的地方 */
+  .detail-body > .detail-picture {
+    position: sticky;
+    top: 70px;
+    grid-row: 1 / span 6; /* 右边最多有 6 行 */
+    grid-column: 1;
+    align-self: start;
   }
 }
 

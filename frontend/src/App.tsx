@@ -9,6 +9,7 @@ import {
   useNavigationType,
 } from 'react-router-dom';
 import { IconSprite } from './components/Icon';
+import { LoginPrompt } from './components/LoginPrompt';
 import { PictureDetailModal } from './components/PictureDetailModal';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ExplorePage } from './pages/ExplorePage';
@@ -18,13 +19,34 @@ import { ProfilePage } from './pages/ProfilePage';
 import { RankingPage } from './pages/RankingPage';
 import { SignupPage } from './pages/SignupPage';
 
-/** 点了链接，就从页面的顶部开始看。返回、前进和刷新时，浏览器自己会回到原来的地方 */
-function StartAtTop() {
+/** 打开一页时从哪里看起。返回、前进和刷新时，浏览器自己会回到原来的地方 */
+function StartPlace() {
   const location = useLocation();
   const navigationType = useNavigationType();
   const address = createPath(location);
   const lastAddressRef = useRef(address);
 
+  // 直接打开 /#tour 这样的网址时，浏览器找这一节的时候，页面还是空的。所以画好以后再去那里
+  useLayoutEffect(() => {
+    const [visit] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    if (visit?.type !== 'navigate') return; // 刷新，或者从别的网站返回
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' });
+  }, []);
+
+  // 首页的滚动是平滑的（index.css）。从别的页面返回首页时，浏览器也会从顶部一路滑下去，
+  // 所以先关掉，等它回到原来的地方再打开
+  useLayoutEffect(() => {
+    if (navigationType !== 'POP') return;
+    const { style } = document.documentElement;
+    style.scrollBehavior = 'auto';
+    const timer = window.setTimeout(() => (style.scrollBehavior = ''), 100);
+    return () => {
+      window.clearTimeout(timer);
+      style.scrollBehavior = '';
+    };
+  }, [location.pathname]);
+
+  // 点了链接，就从顶部看起
   useLayoutEffect(() => {
     // 点的就是现在这一页时，网址不变，React Router 用的是 REPLACE。
     // 搜索和选话题用的也是 REPLACE，但是网址变了，那时页面留在原来的地方
@@ -41,9 +63,10 @@ export function App() {
     // 网址一变，页面马上跟着变。不关掉 useTransitions 的话要等一会儿，搜索时打字快就会丢字
     <BrowserRouter useTransitions={false}>
       <IconSprite />
-      <StartAtTop />
+      <StartPlace />
       {/* 要放在页面前面。关掉图片时，由它先把焦点还给页面；连点两下时，由它先决定第二下算不算 */}
       <PictureDetailModal />
+      <LoginPrompt />
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/index.html" element={<LandingPage />} />

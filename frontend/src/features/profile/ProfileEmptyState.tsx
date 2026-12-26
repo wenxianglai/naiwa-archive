@@ -1,5 +1,4 @@
-import type { CSSProperties } from 'react';
-import { Link } from 'react-router-dom';
+import type { CSSProperties, ReactNode } from 'react';
 
 // 轮流出现的图片，每个位置两张。delay 让各个位置错开。位置和大小在 profile.css 的 .spot 里
 const SPOTS = [
@@ -13,7 +12,8 @@ const SPOTS = [
   { first: '/images/naiwa-42.webp', second: '/images/naiwa-20.webp', delay: -5.5 },
 ] as const;
 
-export function ProfileEmptyState() {
+/** 个人主页还没有内容时：没有登录，或者还没有点过赞。文字和按钮由 children 决定 */
+export function ProfileEmptyState({ children }: { readonly children: ReactNode }) {
   return (
     <div className="empty">
       <div className="spots" aria-hidden="true">
@@ -24,13 +24,7 @@ export function ProfileEmptyState() {
           </div>
         ))}
       </div>
-      <div className="empty-text">
-        <h2>还没有点赞记录</h2>
-        <p>给奶蛙点个赞，下次就能在这里找到它。</p>
-        <Link className="button label-lg" to="/explore">
-          去探索
-        </Link>
-      </div>
+      <div className="empty-text">{children}</div>
     </div>
   );
 }

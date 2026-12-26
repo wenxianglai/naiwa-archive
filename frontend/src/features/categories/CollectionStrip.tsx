@@ -1,17 +1,35 @@
 import type { MouseEvent } from 'react';
-import { useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../components/Icon';
-import { COLLECTIONS, findPicture, listPictures } from '../../data/pictures';
+import { api } from '../../data/api';
+import type { Category } from '../../data/categories';
 
 interface CollectionStripProps {
+  readonly collections: readonly Category[];
   /** 选中的合集。空的表示没有选合集 */
   readonly chosen: string;
   readonly onChoose: (collection: string, event: MouseEvent) => void;
 }
 
 /** 分类合集：横着排成一条，宽屏两侧有箭头 */
-export function CollectionStrip({ chosen, onChoose }: CollectionStripProps) {
+export function CollectionStrip({ collections, chosen, onChoose }: CollectionStripProps) {
   const stripRef = useRef<HTMLDivElement | null>(null);
+
+  // 全部放得下时，不用滑动，也就不要箭头和淡出
+  const [isAllVisible, setIsAllVisible] = useState(false);
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const measure = () => {
+      const first = strip.firstElementChild?.getBoundingClientRect();
+      const last = strip.lastElementChild?.getBoundingClientRect();
+      if (first && last) setIsAllVisible(last.right - first.left <= strip.clientWidth - 8); // 两边各有 4px 的内边距
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [collections.length]);
 
   // 每次停在一个合集的开头。连着按两次时，第一次还没滑到，第二次就从第一次要去的地方接着走。
   // 已经到头时回到另一头，所以两个箭头一直有用
@@ -32,12 +50,12 @@ export function CollectionStrip({ chosen, onChoose }: CollectionStripProps) {
   }
 
   return (
-    <div className="collections">
+    <div className="collections" data-all-visible={isAllVisible}>
       <button className="arrow arrow-left" type="button" aria-label="向左滚动合集" onClick={() => move(-1)}>
         <Icon name="chevron-left" />
       </button>
       <div ref={stripRef} className="strip">
-        {COLLECTIONS.map(({ name, covers }) => (
+        {collections.map(({ name, count, covers }) => (
           <button
             key={name}
             className="collection"
@@ -46,8 +64,14 @@ export function CollectionStrip({ chosen, onChoose }: CollectionStripProps) {
             onClick={(event) => onChoose(name, event)}
           >
             <span className="collection-pictures">
-              {covers.map((id) => (
-                <img key={id} loading="lazy" src={findPicture(id)?.src} alt="" />
+              {/* 不够三张，或者还没有取到时，留空的位置 */}
+              {[0, 1, 2].map((index) => (
+                <img
+                  key={index}
+                  loading="lazy"
+                  src={covers[index] ? api.image(covers[index], 320) : undefined}
+                  alt=""
+                />
               ))}
             </span>
             <span className="collection-text">
@@ -55,7 +79,7 @@ export function CollectionStrip({ chosen, onChoose }: CollectionStripProps) {
               <span className="collection-about label-md">
                 @naiwa_archive
                 <Icon name="verified" />
-                <span>{listPictures({ series: name }).length} 项</span>
+                <span>{count} 项</span>
               </span>
             </span>
           </button>

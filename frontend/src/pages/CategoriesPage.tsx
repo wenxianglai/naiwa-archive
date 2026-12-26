@@ -1,10 +1,11 @@
-import type { CSSProperties, MouseEvent } from 'react';
+import type { MouseEvent } from 'react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigationType, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
-import { Icon } from '../components/Icon';
-import { listPictures } from '../data/pictures';
-import { useVisitor } from '../data/visitor';
+import { ListEnd } from '../components/ListEnd';
+import { PictureWall } from '../components/PictureWall';
+import { useCategories } from '../data/categories';
+import { allPictures, usePictures } from '../data/pictures';
 import { CollectionStrip } from '../features/categories/CollectionStrip';
 import { TrendRows } from '../features/categories/TrendRows';
 
@@ -20,7 +21,7 @@ function moveToChosen(row: HTMLElement) {
 }
 
 export function CategoriesPage() {
-  useVisitor();
+  const { topics, collections, status, retry, knownName } = useCategories();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigationType = useNavigationType();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -31,17 +32,17 @@ export function CategoriesPage() {
   }, []);
 
   // 选中的写在网址里，所以刷新、返回和分享以后还在。网址里的名字找不到图片时，显示全部
-  const asked = { series: searchParams.get('series') ?? '', tag: searchParams.get('tag') ?? '' };
-  const { series, tag } = listPictures(asked).length > 0 ? asked : { series: '', tag: '' };
-  const pictures = listPictures({ series, tag });
+  const series = knownName('series', searchParams.get('series'));
+  const tag = knownName('tags', searchParams.get('tag'));
   const names = [series, tag].filter(Boolean);
+  const list = usePictures(allPictures({ series: series || undefined, tag: tag ? [tag] : undefined }));
 
   // 从网址、链接或历史来到这里时，选中的可能在看不到的地方。
   // 在这一页点选用的是 REPLACE，那时它就在手指下面，不要动
   useLayoutEffect(() => {
     if (names.length === 0 || navigationType === 'REPLACE') return;
     document.querySelectorAll<HTMLElement>('.trend-row, .strip').forEach(moveToChosen);
-  }, [series, tag]);
+  }, [series, tag, topics.length, collections.length]);
 
   // 选了一个，就放下原来的。再点一次选中的，也放下。连点两下只算一下
   function toggle(kind: 'series' | 'tag', name: string, event: MouseEvent) {
@@ -55,6 +56,12 @@ export function CategoriesPage() {
     if (names.length > 0) setSearchParams({}, { replace: true });
   }
 
+  // 话题和图片常常一起没有取到，所以“再试一次”两样都取
+  function handleRetry() {
+    list.retry();
+    if (status === 'failed') retry();
+  }
+
   function handleShowAll() {
     showAll();
     // 按钮点过就消失了，所以把焦点接到标题上，用键盘的人才能从这里接着看
@@ -66,6 +73,7 @@ export function CategoriesPage() {
       <section className="part" aria-label="趋势">
         <h1>趋势</h1>
         <TrendRows
+          topics={topics}
           chosen={tag}
           isStill={names.length > 0}
           onChoose={(topic, event) => toggle('tag', topic, event)}
@@ -73,15 +81,22 @@ export function CategoriesPage() {
         />
       </section>
 
-      <section className="part" aria-label="分类合集">
-        <h2>分类合集</h2>
-        <CollectionStrip chosen={series} onChoose={(collection, event) => toggle('series', collection, event)} />
-      </section>
+      {collections.length > 0 && (
+        <section className="part" aria-label="分类合集">
+          <h2>分类合集</h2>
+          <CollectionStrip
+            collections={collections}
+            chosen={series}
+            onChoose={(collection, event) => toggle('series', collection, event)}
+          />
+        </section>
+      )}
 
       <section className="part" aria-label="图片">
         <div className="results">
           <h2 ref={headingRef} tabIndex={-1} aria-live="polite">
-            {names.join(' · ') || '全部图片'} <span className="count">{pictures.length} 张</span>
+            {names.join(' · ') || '全部图片'}{' '}
+            {list.total > 0 && <span className="count">{list.total} 张</span>}
           </h2>
           {names.length > 0 && (
             <button className="button label-lg" type="button" onClick={handleShowAll}>
@@ -89,22 +104,14 @@ export function CategoriesPage() {
             </button>
           )}
         </div>
-        <div className="gallery">
-          {pictures.map((picture) => (
-            <article key={picture.id} style={{ '--tint': picture.tint } as CSSProperties}>
-              <a className="card" href={picture.href} aria-label={picture.label}>
-                <img
-                  loading="lazy"
-                  src={picture.src}
-                  alt={`${picture.title} ${picture.tag}`}
-                  width={picture.width}
-                  height={picture.height}
-                />
-              </a>
-              {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
-            </article>
-          ))}
-        </div>
+        <PictureWall list={list} label={names.join(' · ') || '全部图片'}>
+          {(picture, image) => (
+            <a className="card" href={picture.href} aria-label={picture.label}>
+              {image}
+            </a>
+          )}
+        </PictureWall>
+        <ListEnd list={{ ...list, retry: handleRetry }} />
       </section>
     </AppShell>
   );

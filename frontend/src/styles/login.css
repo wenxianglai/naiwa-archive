@@ -1,9 +1,9 @@
 .page-auth {
-/* 登录页和注册页共用的样式。颜色、重置和 .label-lg 这些文字样式在 base.css 里。
+/* 登录页和注册页共用的样式。输入框和恢复码在 forms.css 里，颜色和 .label-lg 这些文字样式在 base.css 里。
 
    画面分两层：九只奶蛙（.frogs，由 FrogCrowd.tsx 画）散在四周，标题和表单（.middle）在中间。
    脚本把页面的状态写在 <main class="stage"> 上：
-     data-form     true 正在填表单，false 已经填完
+     data-form     true 正在填表单，或者在看恢复码。false 中间只有欢迎语
      data-welcome  true 登录或注册成功了
      data-peek     true 密码显示出来了 */
 
@@ -30,7 +30,7 @@
 .pink    { --x: 76%;   --y: 78%; --width: 15;   --turn: 6deg; }
 .classic { --x: 11%;   --y: 83%; --width: 13;   --turn: -8deg; }
 
-/* 填完以后，中间空出来，奶蛙站得近一些 */
+/* 只有欢迎语时，中间空出来，奶蛙站得近一些 */
 &[data-form="false"] .blue    { --x: 2.5%;  --y: 48%; --width: 18.5; --turn: 90deg; }
 &[data-form="false"] .void    { --x: 97.2%; --y: 55%; --width: 19.5; --turn: -90deg; }
 &[data-form="false"] .zongzi  { --x: 23%;   --y: 16%; --width: 14.5; --turn: -10deg; }
@@ -51,6 +51,12 @@
   .egg     { --x: 38%;  --y: 89.5%; --width: 16.5; --turn: 10deg; }
   .pink    { --x: 62%;  --y: 88.5%; --width: 25;   --turn: 4deg; }
   .classic { --x: 56%;  --y: 9.5%;  --width: 20;   --turn: 0deg; }
+
+  /* 看恢复码时，屏幕底部有按钮，下排的奶蛙站高一些 */
+  &:has(.recovery) .mouse   { --y: 79.5%; }
+  &:has(.recovery) .rooster { --y: 79%; }
+  &:has(.recovery) .egg     { --y: 81%; }
+  &:has(.recovery) .pink    { --y: 80%; }
 
   [data-form="false"] .blue    { --x: 3%;  --y: 41%;   --width: 40; --turn: 90deg; }
   [data-form="false"] .void    { --x: 98%; --y: 56.5%; --width: 43; --turn: -90deg; }
@@ -214,77 +220,6 @@
   font-size: 64px;
 }
 
-.fields label {
-  display: block;
-  padding-bottom: 6px;
-}
-
-.field {
-  display: block;
-  width: 100%;
-  height: 48px;
-  padding: 0 16px;
-  border-radius: 16px;
-  background-color: var(--panel);
-  font-size: 16px;
-  line-height: 22px;
-}
-
-.field[aria-invalid="true"] {
-  outline: 2px solid var(--red);
-}
-
-/* Edge 自带的显示密码按钮，页面已经有自己的了 */
-.field::-ms-reveal {
-  display: none;
-}
-
-/* 没有提示时高度是 0，有提示时慢慢展开 */
-.problem {
-  height: 24px;
-  overflow: hidden;
-  color: var(--red);
-  font-size: 13px;
-  line-height: 24px;
-  transition: height 200ms cubic-bezier(.2, 0, 0, 1);
-}
-
-.problem:empty {
-  height: 0;
-}
-
-.password {
-  position: relative;
-}
-
-.password .field {
-  padding-right: 52px;
-}
-
-.password button {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  display: flex;
-  width: 44px;
-  height: 44px;
-  margin-top: -22px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  color: var(--muted);
-}
-
-.password svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .pill {
   display: flex;
   width: 100%;
@@ -304,11 +239,16 @@
   transform: scale(.985);
 }
 
+/* 正在等接口回答 */
+.pill[aria-disabled="true"] {
+  color: var(--muted);
+}
+
 .fields .pill {
   margin-top: 6px;
 }
 
-/* 按钮下面的文字链接。两个时分在左右，一个时居中 */
+/* 按钮下面的文字链接。几个时分开排，一个时居中 */
 .links {
   display: flex;
   justify-content: space-between;
@@ -327,7 +267,7 @@
   margin: 0 auto;
 }
 
-/* 填完以后的欢迎语和按钮 */
+/* 欢迎语和按钮 */
 .hello {
   display: flex;
   flex-direction: column;
@@ -342,6 +282,13 @@
   line-height: 1.5;
   text-align: center;
   text-wrap: balance;
+}
+
+/* 下面还有恢复码时，字小一点 */
+.fields .note {
+  max-width: none;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .enter {
@@ -457,12 +404,8 @@
     font-size: 16px;
   }
 
-  .field,
   .pill {
     height: 52px;
-  }
-
-  .pill {
     font-size: 17px;
   }
 }
@@ -507,7 +450,6 @@
   .pupil,
   .lid,
   .lash,
-  .problem,
   .pill {
     transition: none;
   }
