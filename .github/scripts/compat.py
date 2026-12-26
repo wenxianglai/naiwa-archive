@@ -36,6 +36,14 @@ def test_explore(engine, device, width):
                 "[document.documentElement.scrollWidth, document.documentElement.clientWidth]"
             )
             assert content <= viewport
+            if width == 767:
+                page.get_by_role("link", name="详细").click()
+                related = page.get_by_role("region", name="相似的奶蛙").get_by_role("link")
+                expect(related).to_have_count(12)
+                page.set_viewport_size({"width": 768, "height": 900})
+                expect(related).to_have_count(15)
+                page.set_viewport_size({"width": 767, "height": 900})
+                expect(related).to_have_count(12)
             assert not errors, errors
         except Exception:
             page.screenshot(path=f"screenshots/{engine}-{device or width}.png")
