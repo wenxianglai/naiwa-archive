@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import {
   BrowserRouter,
   createPath,
@@ -10,11 +10,12 @@ import {
 } from 'react-router-dom';
 import { IconSprite } from './components/Icon';
 import { LoginPrompt } from './components/LoginPrompt';
-import { PictureDetailModal } from './components/PictureDetailModal';
+import { pictureIdFrom } from './data/pictures';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
+import { PicturePage } from './pages/PicturePage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RankingPage } from './pages/RankingPage';
 import { SignupPage } from './pages/SignupPage';
@@ -25,6 +26,7 @@ function StartPlace() {
   const navigationType = useNavigationType();
   const address = createPath(location);
   const lastAddressRef = useRef(address);
+  const lastPathRef = useRef(location.pathname);
 
   // 直接打开 /#tour 这样的网址时，浏览器找这一节的时候，页面还是空的。所以画好以后再去那里
   useLayoutEffect(() => {
@@ -55,6 +57,21 @@ function StartPlace() {
     if (navigationType === 'PUSH' || isSamePage) window.scrollTo({ top: 0, behavior: 'instant' });
   }, [location, navigationType]);
 
+  // 用“返回”离开一张图片，回到别的地址时，把焦点还给打开它的链接或者卡片。
+  // 下一帧才找，因为图片墙要到第二次渲染才会摆好图片
+  useEffect(() => {
+    const lastPath = lastPathRef.current;
+    lastPathRef.current = location.pathname;
+    if (navigationType !== 'POP' || lastPath === location.pathname) return;
+    const code = lastPath.startsWith('/picture/') ? lastPath.slice('/picture/'.length) : '';
+    if (pictureIdFrom(code) === null) return;
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(`main :is(a[href="/picture/${code}"], .card[data-code="${code}"]):not([tabindex="-1"])`)
+        ?.focus({ preventScroll: true });
+    });
+  }, [location.pathname, navigationType]);
+
   return null;
 }
 
@@ -64,8 +81,6 @@ export function App() {
     <BrowserRouter useTransitions={false}>
       <IconSprite />
       <StartPlace />
-      {/* 要放在页面前面。关掉图片时，由它先把焦点还给页面；连点两下时，由它先决定第二下算不算 */}
-      <PictureDetailModal />
       <LoginPrompt />
       <Routes>
         <Route path="/" element={<LandingPage />} />
@@ -79,6 +94,8 @@ export function App() {
 
         <Route path="/ranking" element={<RankingPage />} />
         <Route path="/ranking.html" element={<RankingPage />} />
+
+        <Route path="/picture/:code" element={<PicturePage />} />
 
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/profile.html" element={<ProfilePage />} />

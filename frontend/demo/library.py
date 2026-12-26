@@ -1,6 +1,7 @@
 """示例图库：和 Mock API 一样的临时后端，但是里面是页面自己的 40 张奶蛙，看页面时用。
 
-图片在 frontend/public/images/，标签、系列和点赞数在旁边的 library.json。
+图片在 frontend/public/images/，名字、标签、系列、点赞数和收录的日期在旁边的 library.json。
+接口还没有评论，所以 comments.json 和 faces/ 由页面自己读，见 src/data/samples.ts。
 重启以后，注册的账号和点的赞都会还原。命令见 frontend/README.md。
 """
 import json
@@ -83,7 +84,8 @@ def create_demo_app() -> FastAPI:
             db.add(Avatar(id=number, name=avatar["name"], filename=f"{number}.png", is_active=True))
 
         for picture, (row, files) in zip(pictures, converted):
-            row.id, row.likes = picture["id"], picture["likes"]
+            row.id, row.name, row.likes = picture["id"], picture["name"], picture["likes"]
+            row.created_at = datetime.fromisoformat(library["addedOn"])
             set_labels(db, row, picture["tag"], picture["series"])
             db.add(row)
             db.flush()

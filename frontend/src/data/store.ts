@@ -1,4 +1,4 @@
-// 页面共用的内容都放在这样的小仓库里：账号、图片、分类。内容变了以后，用到它的组件会重新显示
+// 页面共用的内容都放在这样的小仓库里：账号、图片、分类和评论。内容变了以后，用到它的组件会重新显示
 import { useSyncExternalStore } from 'react';
 
 export interface Store<Value> {
@@ -31,20 +31,25 @@ const [visit] = performance.getEntriesByType('navigation') as PerformanceNavigat
 /** 是刷新，或者从别的网站返回。浏览器要回到原来滚动到的地方，那时图片就得已经在页面上 */
 const isReturning = visit?.type === 'reload' || visit?.type === 'back_forward';
 
-/** 刷新以后还在：离开页面时存下来，回来时读一次。只在这个标签页里，关掉就没有了 */
-export function keepOverReload<Saved>(key: string, save: () => Saved): Saved | null {
-  let saved: Saved | null = null;
-  try {
-    if (isReturning) saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Saved | null;
-  } catch {
-    // 存的内容坏了，或者浏览器不让读，就重新向接口取
-  }
+/**
+ * 刷新以后还在：离开页面时存下来，回来时读一次。只在这个标签页里，关掉就没有了。
+ * save 拿到的 last 是上一次存的。访客在这个标签页里输入网址，打开了本站的另一页时，那是前一页的内容。
+ * 返回前一页时还要用，所以 save 要把它一起留下
+ */
+export function keepOverReload<Saved>(key: string, save: (last: Saved | null) => Saved): Saved | null {
+  const read = () => {
+    try {
+      return JSON.parse(sessionStorage.getItem(key) ?? 'null') as Saved | null;
+    } catch {
+      return null; // 存的内容坏了，或者浏览器不让读，就重新向接口取
+    }
+  };
   window.addEventListener('pagehide', () => {
     try {
-      sessionStorage.setItem(key, JSON.stringify(save()));
+      sessionStorage.setItem(key, JSON.stringify(save(read())));
     } catch {
       // 存不下，或者浏览器不让存
     }
   });
-  return saved;
+  return isReturning ? read() : null;
 }

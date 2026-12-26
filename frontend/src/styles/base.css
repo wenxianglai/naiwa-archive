@@ -1,4 +1,4 @@
-/* 七个页面共用的基础样式：颜色、浏览器默认样式的重置、文字样式和图标。
+/* 八个页面共用的基础样式：颜色、浏览器默认样式的重置、文字样式和图标。
    颜色和文字样式的用法见 design_system.md。 */
 
 :root {
@@ -7,7 +7,7 @@
   --panel: #F2F2F7; /* 搜索框、标签和空状态的底色 */
   --line: #C7C7CC; /* 边框 */
   --line-soft: rgba(199, 199, 204, .6); /* 分隔线、浅色边框 */
-  --accent: #F5C518; /* 第一名、图片上的操作按钮 */
+  --accent: #F5C518; /* 排行榜的第一名 */
   --red: #BA1A1A; /* 已点赞、填错 */
 }
 
@@ -70,10 +70,13 @@ a {
 img {
   display: block;
   max-width: 100%;
+  -webkit-user-drag: none;
+  user-select: none;
 }
 
 a:focus-visible,
 button:focus-visible,
+h1:focus-visible,
 h2:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;

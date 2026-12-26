@@ -18,7 +18,7 @@ export function SignupPage() {
 
   const account = useAccount();
   const navigate = useNavigate();
-  // 从点赞来的，注册以后替他点上，再回到原来的页面
+  // 从点赞或者评论来的，注册以后替他点上赞（评论没有要点的图片），再回到原来的页面
   const errand = useLocation().state as LoginErrand | null;
 
   const { valueOf, field, passwordField, isSending, isPasswordShown, submit, forgetSecrets } = useAuthForm(
@@ -48,7 +48,7 @@ export function SignupPage() {
       { nickname: checkNickname(username), password: checkNewPassword(password) },
       async () => {
         setRecoveryCode(await signUp({ username, password }));
-        if (errand) void likeAfterLogin(errand.like);
+        if (errand?.like !== undefined) void likeAfterLogin(errand.like);
       },
       (error) => ({ password: explain(error) }),
     );
