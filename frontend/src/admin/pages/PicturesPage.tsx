@@ -1,0 +1,359 @@
+// 图片：所有图片的表格，筛选、排序、选中很多张一起改，和上传。
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Icon } from '../../components/Icon';
+import { PageData } from '../components/PageData';
+import { PressButton } from '../components/PressButton';
+import type { Picture } from '../data/api';
+import { api } from '../data/api';
+import { pictures, pictureWith, readLibrary } from '../data/library';
+import { BatchDialog } from '../features/pictures/BatchDialog';
+import type { Filter, Sort } from '../features/pictures/filter';
+import { isFound, NO_FILTER, readFilter, sortPictures, writeFilter } from '../features/pictures/filter';
+import { SeriesChips, StatusFilter } from '../features/pictures/FilterBar';
+import { PictureDialog } from '../features/pictures/PictureDialog';
+import { PictureTable } from '../features/pictures/PictureTable';
+import { startUpload } from '../features/pictures/uploads';
+import { codeOf, count } from '../format';
+import { useDrop, useTitle } from '../hooks';
+import { say } from '../messages';
+
+const PAGE = 30; // 一次多显示几张
+
+export function PicturesPage() {
+  useTitle('图片');
+  return <PageData read={readLibrary}>{() => <Library />}</PageData>;
+}
+
+/** 画好以后，把键盘的焦点交给一张图片的那一行 */
+interface FocusGoal {
+  readonly id: number;
+  /** 表格原来的顺序。这张图片不在筛选里了，就用它后面的一张代替，没有就用前面的 */
+  readonly ids: readonly number[];
+  readonly on: 'input' | '.row-button';
+}
+
+function nearest({ id, ids }: FocusGoal, found: readonly Picture[]): number {
+  const at = Math.max(ids.indexOf(id), 0); // 从地址打开的，可能本来就不在里面
+  const isStillThere = (other: number) => found.some((picture) => picture.id === other);
+  const next = [...ids.slice(at), ...ids.slice(0, at).reverse()].find(isStillThere);
+  return found.findIndex((picture) => picture.id === next);
+}
+
+function Library() {
+  const all = pictures.use();
+  const { code } = useParams();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const filter = useMemo(() => readFilter(params), [params]);
+  const [words, setWords] = useState(filter.q); // 搜索框里的字，地址里的去掉了两边的空格
+  const [sort, setSort] = useState<Sort>({ key: 'date', direction: -1 });
+  const [shown, setShown] = useState(PAGE);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [isEditingMany, setIsEditingMany] = useState(false);
+  const [goal, setGoal] = useState<FocusGoal | null>(null);
+  const firstChipRef = useRef<HTMLButtonElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
+
+  const found = useMemo(
+    () => sortPictures(all.filter((picture) => isFound(picture, filter)), sort),
+    [all, filter, sort],
+  );
+  const ids = found.map(({ id }) => id);
+  const rows = found.slice(0, shown);
+  const chosen = all.filter(({ id }) => selected.has(id));
+  const isExpanded = shown > PAGE && rows.length > PAGE;
+
+  // 弹窗里的图片，和打开它时表格的顺序。地址里可以写着一张，例如 #/pictures/NW-000042
+  const [open, setOpen] = useState(() => openWith(Number(code?.replace('NW-', ''))));
+  function openWith(id: number) {
+    const picture = pictureWith(id);
+    return picture ? { picture, ids } : null;
+  }
+
+  // 筛不中的图片不能还选着，不然会跟着一起下架。改了名称、合集或标签以后，也可能不在筛选里了
+  const visible = chosen.filter((picture) => isFound(picture, filter));
+  if (visible.length < chosen.length) setSelected(new Set(visible.map(({ id }) => id)));
+
+  useDrop((selection) => {
+    if (!document.querySelector('dialog[open]')) startUpload(selection); // 拖到了别的弹窗上，就不算
+  });
+
+  useLayoutEffect(() => {
+    if (!goal) return;
+    const at = nearest(goal, found);
+    if (at >= shown) {
+      setShown(at + 1); // 用方向键走得很远时，那一行还没有显示出来。显示了再来一次
+      return;
+    }
+    const row = document.getElementById('rows')?.children[at];
+    const target = row?.querySelector<HTMLElement>(goal.on) ?? clearRef.current;
+    target?.focus({ preventScroll: goal.on === 'input' }); // 操作条收起来的时候，页面不要跟着跳
+    setGoal(null);
+  }, [goal, shown]);
+
+  /** code 是打开的图片 */
+  function writeAddress(next: Filter, openCode = '') {
+    const pathname = openCode ? `/pictures/${openCode}` : '/pictures';
+    navigate({ pathname, search: writeFilter(next).toString() }, { replace: true });
+  }
+  /** 筛选变了以后，从头翻页 */
+  function changeFilter(change: Partial<Filter>) {
+    setShown(PAGE);
+    writeAddress({ ...filter, ...change });
+  }
+  function clearFilter() {
+    setWords('');
+    changeFilter(NO_FILTER);
+    firstChipRef.current?.focus(); // 刚按的按钮马上就不见了，会把键盘的焦点一起带走
+  }
+
+  function select(some: readonly number[], isSelected: boolean) {
+    const next = new Set(selected);
+    for (const id of some) {
+      if (isSelected) next.add(id);
+      else next.delete(id);
+    }
+    setSelected(next);
+  }
+
+  /** 清空选择，操作条就收起来了。焦点交还给最后选的那一行 */
+  async function finishBatch(refresh?: () => Promise<void>) {
+    const last = [...selected].at(-1)!;
+    setSelected(new Set());
+    await refresh?.();
+    setGoal({ id: last, ids, on: 'input' });
+  }
+
+  function backToTop() {
+    const isAtTop = window.scrollY === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: isAtTop ? 'auto' : 'smooth' });
+    // 滚动完再收起多出来的行。有的浏览器没有 scrollend
+    const timer = window.setTimeout(finish, isAtTop ? 0 : 600);
+    window.addEventListener('scrollend', finish);
+    function finish() {
+      window.clearTimeout(timer);
+      window.removeEventListener('scrollend', finish);
+      setShown(PAGE);
+    }
+  }
+
+  return (
+    <main className="page page-pictures" data-drop="松手，上传这些图片">
+      <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
+
+      <div className="tools">
+        <div className="filters">
+          <label className="search">
+            <Icon name="search" />
+            <input
+              id="search"
+              type="search"
+              placeholder="搜索名称、编号、标签、合集"
+              aria-label="搜索图片"
+              value={words}
+              onChange={(event) => {
+                setWords(event.target.value);
+                changeFilter({ q: event.target.value.trim() });
+              }}
+            />
+          </label>
+          <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
+          <button className="button button-quiet" type="button" id="open-upload" onClick={() => startUpload()}>
+            上传图片
+            <Icon name="plus" />
+          </button>
+        </div>
+      </div>
+
+      {filter.tag && (
+        <div className="active-tag" id="active-tag">
+          <span>
+            标签<b>{filter.tag}</b>
+          </span>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label="去掉标签筛选"
+            onClick={() => {
+              changeFilter({ tag: '' });
+              firstChipRef.current?.focus();
+            }}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      )}
+
+      {found.length > 0 && (
+        <PictureTable
+          rows={rows}
+          sort={sort}
+          selected={selected}
+          onSort={setSort}
+          onSelect={select}
+          onOpen={(id) => setOpen(openWith(id))}
+        />
+      )}
+
+      {(found.length > rows.length || isExpanded) && (
+        <div className="more">
+          {found.length > rows.length && (
+            <button
+              className="button button-quiet button-small"
+              type="button"
+              id="more"
+              onClick={() => setShown(shown + PAGE)}
+            >
+              查看更多
+              <Icon name="chevron-down" />
+            </button>
+          )}
+          {isExpanded && (
+            <button
+              className="button button-quiet button-small back-top"
+              type="button"
+              id="back-top"
+              onClick={backToTop}
+            >
+              跳转上方
+              <Icon name="chevron-down" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {all.length === 0 && (
+        <section className="empty" id="library-empty">
+          <h2 className="title-large">还没有图片</h2>
+          <p>上传的图片会马上在网站上展示。</p>
+          <button className="button" type="button" onClick={() => startUpload()}>
+            上传图片
+          </button>
+        </section>
+      )}
+      {all.length > 0 && found.length === 0 && (
+        <section className="empty" id="no-results">
+          <h2 className="title-large">没有找到图片</h2>
+          <p>换个词，或者清除筛选再试试。</p>
+          <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>
+            清除筛选
+          </button>
+        </section>
+      )}
+
+      {visible.length > 0 && (
+        <BatchBar
+          selected={visible}
+          total={found.length}
+          onSelectAll={() => select(ids, true)}
+          onEdit={() => setIsEditingMany(true)}
+          onFinish={finishBatch}
+        />
+      )}
+
+      {isEditingMany && (
+        <BatchDialog
+          selected={visible}
+          onSaved={() => finishBatch(readLibrary)}
+          onClosed={() => setIsEditingMany(false)}
+        />
+      )}
+      {open && (
+        <PictureDialog
+          first={open.picture}
+          ids={open.ids}
+          onShow={(id) => writeAddress(filter, codeOf(id))}
+          onClosed={(id) => {
+            setOpen(null);
+            writeAddress(filter);
+            setGoal({ id, ids: open.ids, on: '.row-button' });
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+interface BatchBarProps {
+  readonly selected: readonly Picture[];
+  /** 筛选出来的一共有几张 */
+  readonly total: number;
+  readonly onSelectAll: () => void;
+  readonly onEdit: () => void;
+  /** 做完了，收起操作条。给了 refresh 就先等它做完 */
+  readonly onFinish: (refresh?: () => Promise<void>) => Promise<void>;
+}
+
+/** 选中一些图片以后，屏幕下方浮出的操作条 */
+function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarProps) {
+  const editRef = useRef<HTMLButtonElement>(null);
+  const exportRef = useRef<HTMLButtonElement>(null);
+  const shown = selected.filter(({ deleted }) => !deleted);
+  const down = selected.filter(({ deleted }) => deleted);
+
+  function selectAll() {
+    flushSync(onSelectAll);
+    (editRef.current?.disabled ? exportRef : editRef).current?.focus(); // 都选上以后，这个按钮就不见了
+  }
+  async function takeDown() {
+    await api.takeDown(shown);
+    await onFinish(readLibrary);
+    say(`${count(shown.length)} 张图片已下架`, () => api.putUp(shown).then(readLibrary));
+  }
+  async function putUp() {
+    await api.putUp(down);
+    await onFinish(readLibrary);
+    say(`${count(down.length)} 张图片已上架`, () => api.takeDown(down).then(readLibrary));
+  }
+
+  return (
+    <div className="batch" id="batch-bar" role="group" aria-label="批量操作">
+      <span id="batch-count">已选 {count(selected.length)} 张</span>
+      {selected.length < total && (
+        <button className="text-button" type="button" id="batch-all" onClick={selectAll}>
+          选全部 {count(total)} 张
+        </button>
+      )}
+      <button
+        className="text-button"
+        type="button"
+        id="batch-edit"
+        ref={editRef}
+        disabled={shown.length === 0}
+        onClick={onEdit}
+      >
+        改合集和标签
+      </button>
+      <button
+        className="text-button"
+        type="button"
+        id="batch-export"
+        ref={exportRef}
+        onClick={() => exportLabels(selected)}
+      >
+        导出标注
+      </button>
+      <PressButton className="text-button" id="batch-off" disabled={shown.length === 0} onPress={takeDown}>
+        下架
+      </PressButton>
+      <PressButton className="text-button" id="batch-on" disabled={down.length === 0} onPress={putUp}>
+        上架
+      </PressButton>
+      <button className="icon-button" type="button" aria-label="取消选择" onClick={() => onFinish()}>
+        <Icon name="close" />
+      </button>
+    </div>
+  );
+}
+
+/** 下载一个 manifest.json，写着这些图片的名称、合集和标签。格式和 docs/IMPORT.md 里的一样 */
+function exportLabels(selected: readonly Picture[]): void {
+  const table = Object.fromEntries(selected.map(({ filename, name, tag, series }) => [filename, { name, tag, series }]));
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(table, null, 2)], { type: 'application/json' }));
+  link.download = 'manifest.json';
+  link.click();
+  say(`${count(selected.length)} 张图片的标注已导出到 manifest.json`);
+}
