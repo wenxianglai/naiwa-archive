@@ -123,8 +123,8 @@ export function TourSection({
       hasSwiped = false;
     }
 
-    function onMove(event: Event) {
-      if (event instanceof TouchEvent && event.targetTouches) {
+    function onMove(event: Event & { targetTouches?: TouchList }) {
+      if (event.targetTouches) {
         isTouching = event.targetTouches.length > 0;
       }
       if (event.type === 'touchmove' || event.type === 'wheel') isByHand = true;
