@@ -79,6 +79,26 @@ test('点赞卡住期间换账号，不把排队的赞发给新账号', { timeou
   assert.deepEqual(writes, ['/api/v1/memes/1/like', '/api/v1/memes/3/like'])
 })
 
+test('切换账号尚未返回时排队的旧赞不能发给新账号', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { api } = await page.load('data/api.ts')
+  const likes = []
+  let user
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    if (url.endsWith('/login')) user = JSON.parse(body).user_id
+    else likes.push([user, url])
+    return Response.json({ data: { ...me.data, id: user } })
+  })
+  await account.logIn(1, 'test-only')
+  const login = account.logIn(2, 'test-only')
+  const old = account.asMember(api.setLiked(1, true))
+  await login
+  await assert.rejects(old, { code: 'ACCOUNT_CHANGED' })
+  await account.asMember(api.setLiked(2, true))
+  assert.deepEqual(likes, [[2, '/api/v1/memes/2/like']])
+})
+
 test('写入超时后重新查询当前账号', { timeout: 3000 }, async (t) => {
   const page = await openPage(t)
   const account = await page.load('data/account.ts')
