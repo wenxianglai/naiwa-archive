@@ -110,12 +110,17 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     saveRef.current?.click();
   });
 
+  /** 下架或者上架，再关上弹窗。改过的也先存好 */
   async function flip() {
-    const [act, actBack] = picture.deleted ? [api.putUp, api.takeDown] : [api.takeDown, api.putUp];
-    await act([picture]);
+    const { picture: old, form: written } = shown.get();
+    const isChanged = !isSame(labelsIn(written), labelsOf(old));
+    const now = isChanged ? await api.saveLabels(old, labelsIn(written)) : old;
+    shown.set({ ...shown.get(), picture: now }); // 存好了、下架没有做成时，还可以再按一次
+    const [act, actBack] = now.deleted ? [api.putUp, api.takeDown] : [api.takeDown, api.putUp];
+    await act([now]);
     await readLibrary();
     dialogRef.current?.close();
-    say(`${mention(picture)}已${picture.deleted ? '上架' : '下架'}`, () => actBack([picture]).then(readLibrary));
+    say(`${mention(now)}已${now.deleted ? '上架' : '下架'}`, () => actBack([now]).then(readLibrary));
   }
 
   /** 换了原图以后，还在写的都不动 */
