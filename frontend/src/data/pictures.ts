@@ -155,6 +155,7 @@ onAccountSwitch(() => {
     lists: new Map([...lists].filter(([key]) => key !== LIKED)),
   });
   presses.clear();
+  likesChangedAt.clear(); // 不清掉的话，还没有回音的赞会一直是 Infinity，接口给的就都不算了
 });
 
 // ---------- 取列表 ----------
