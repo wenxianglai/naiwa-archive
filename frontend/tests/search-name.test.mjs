@@ -12,6 +12,15 @@ const pictures = [
   { id: 2, name: '晚安', tags: [] },
 ];
 
+test('只有首次非编号搜索询问模型，后续步骤仍按编号或标签筛选', () => {
+  const names = { tags: [{ name: '经典' }], series: [] };
+  const queries = (text) => planSearch(text, names).map(({ search }) => search);
+  assert.deepEqual(queries('经典 2'), [{ q: '经典 2', ask: '经典 2' }, { tag: ['经典'], q: '2' }]);
+  assert.deepEqual(queries('第 2 号'), [{ q: '第 2 号' }, { q: '2' }]);
+  assert.deepEqual(queries('奶蛙'), [{ q: '奶蛙', ask: '奶蛙' }]);
+  assert.deepEqual(queries('  '), [{}]);
+});
+
 test('完整名称只有通用词时仍要筛选，空白才返回全部', () => {
   assert.deepEqual(searchIn(pictures, ' 奶蛙 ').found, [pictures[0]]);
   assert.deepEqual(searchIn(pictures, '  ').found, pictures);
