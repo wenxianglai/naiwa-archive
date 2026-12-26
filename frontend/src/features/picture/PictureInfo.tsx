@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { api } from '../../data/api';
 import { allPictures, usePictures, type PictureItem } from '../../data/pictures';
-import type { PictureSize } from '../../data/sizes';
 
 /** 图片所在的系列。封面是系列里点赞最多的图片，和张数在同一次回答里 */
 function SeriesCard({ series }: { series: string }) {
@@ -34,14 +33,12 @@ function LikeButton({ picture }: { picture: PictureItem }) {
   );
 }
 
-function Facts({ picture, original }: { picture: PictureItem; original: PictureSize | null }) {
-  const { firstSeen, addedOn, author, series } = picture;
+function Facts({ picture }: { picture: PictureItem }) {
+  const { addedOn, series, width, height } = picture;
   const facts = [
-    ['出现时间', firstSeen],
     ['收录时间', addedOn],
-    ['作者', author],
     ['所属系列', series],
-    ['分辨率', original ? `${original.width} × ${original.height}` : ''], // 原图来到以前先留好位置
+    ['分辨率', `${width} × ${height}`],
   ];
   return (
     <section>
@@ -65,20 +62,18 @@ interface PictureInfoProps {
   readonly code: string;
   /** 直接打开图片的网址时，要等接口回答才有 */
   readonly picture: PictureItem | undefined;
-  /** 原图的大小，载入以前是 null */
-  readonly original: PictureSize | null;
   /** 页面把焦点放到标题上，也看它是不是滚到顶栏后面了 */
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
-export function PictureInfo({ code, picture, original, headingRef }: PictureInfoProps) {
+export function PictureInfo({ code, picture, headingRef }: PictureInfoProps) {
   return (
     <div className="picture-info">
       <div className="picture-heading">
         <div className="picture-title">
           {picture?.name && <p className="picture-code number">{code}</p>}
           <h1 ref={headingRef} className="headline-lg number" tabIndex={-1}>
-            {picture?.name ?? code}
+            {picture?.title ?? code}
           </h1>
         </div>
         {/* 一开始就留好位置，按钮来到时标题不会跳 */}
@@ -96,7 +91,7 @@ export function PictureInfo({ code, picture, original, headingRef }: PictureInfo
 
       {picture?.series && <SeriesCard series={picture.series} />}
 
-      {picture && <Facts picture={picture} original={original} />}
+      {picture && <Facts picture={picture} />}
     </div>
   );
 }

@@ -4,7 +4,6 @@ import type { ReactNode, RefObject } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../data/api';
 import type { PictureItem, ShownPictures } from '../data/pictures';
-import { rememberSize, useSizes, type PictureSize } from '../data/sizes';
 import { Icon } from './Icon';
 
 interface Columns {
@@ -44,21 +43,15 @@ interface Placed {
 
 /**
  * 算出每张图片放在哪里。和上次一样的开头留在原来的列，从第一张不一样的开始重新放。
- * 所以接着载入，或者刚知道一张图片有多高时，看着的图片不会跳到别的列
+ * 所以窗口宽了或者窄了一点，只要列数没变，看着的图片就不会跳到别的列
  */
-function arrange(
-  pictures: readonly PictureItem[],
-  sizes: ReadonlyMap<number, PictureSize>,
-  { count, width, gap }: Columns,
-  last: Placed,
-) {
+function arrange(pictures: readonly PictureItem[], { count, width, gap }: Columns, last: Placed) {
   const bottoms: number[] = Array(count).fill(0);
   let isSame = last.count === count;
-  const places = pictures.map(({ id }, index) => {
-    isSame &&= last.ids[index] === id;
+  const places = pictures.map((picture, index) => {
+    isSame &&= last.ids[index] === picture.id;
     const column = isSame ? last.columns[index] : bottoms.indexOf(Math.min(...bottoms));
-    const size = sizes.get(id);
-    const height = Math.round(size ? (width * size.height) / size.width : width); // 不知道多高时先留正方形
+    const height = Math.round((width * picture.height) / picture.width);
     const top = bottoms[column];
     bottoms[column] += height + gap;
     return { column, top, height };
@@ -83,10 +76,9 @@ interface PictureWallProps {
 export function PictureWall({ list: { pictures, status }, label, children }: PictureWallProps) {
   const wallRef = useRef<HTMLElement | null>(null);
   const columns = useColumns(wallRef);
-  const sizes = useSizes();
   const placedRef = useRef<Placed>({ count: 0, ids: [], columns: [] });
 
-  const wall = columns && arrange(pictures, sizes, columns, placedRef.current);
+  const wall = columns && arrange(pictures, columns, placedRef.current);
   if (wall) placedRef.current = wall.placed;
   const isEmpty = pictures.length === 0;
 
@@ -105,12 +97,7 @@ export function PictureWall({ list: { pictures, status }, label, children }: Pic
           <article key={picture.id} style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
             {children(
               picture,
-              <img
-                loading="lazy"
-                src={api.image(picture.id, 640)}
-                alt={picture.code}
-                onLoad={(event) => rememberSize(picture.id, event.currentTarget)}
-              />,
+              <img loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />,
             )}
             {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
           </article>

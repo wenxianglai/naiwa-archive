@@ -6,7 +6,6 @@ import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { PictureWall } from '../components/PictureWall';
 import { pictureIdFrom, relatedPictures, usePicture, usePictures } from '../data/pictures';
-import type { PictureSize } from '../data/sizes';
 import { isDemo } from '../data/samples';
 import { Comments } from '../features/picture/Comments';
 import { PictureButtons } from '../features/picture/PictureButtons';
@@ -34,20 +33,20 @@ function RelatedPictures({ id }: { id: number }) {
   );
 }
 
-/** 每张图片用一个新的（见下面的 key），所以原图的大小和正在回复的评论不会带到下一张 */
+/** 每张图片用一个新的（见下面的 key），所以图片有没有载入和正在回复的评论不会带到下一张 */
 function OpenPicture({ code }: { code: string }) {
   const id = pictureIdFrom(code);
   const { picture, isMissing, hasFailed, retry } = usePicture(id);
   // 有了网址里的编号，就可以先显示图片，不用等接口回答。没有这张图片时，接口会说
   const isThere = id !== null && !isMissing && !hasFailed;
   const name = picture?.name;
+  const title = picture?.title ?? code;
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
-  const [original, setOriginal] = useState<PictureSize | null>(null);
 
   useEffect(() => {
-    document.title = `奶蛙档案馆 — ${name ?? code}`;
-  }, [name]);
+    document.title = `奶蛙档案馆 — ${title}`;
+  }, [title]);
 
   // 点链接来到这里时，把焦点给标题。读屏软件会念出它，按 Tab 也从这里接着走
   const navigationType = useNavigationType();
@@ -102,9 +101,9 @@ function OpenPicture({ code }: { code: string }) {
 
       {isThere && (
         <div className="picture-top">
-          <PictureStage id={id} name={name ?? code} imageRef={imageRef} original={original} onLoad={setOriginal} />
+          <PictureStage id={id} picture={picture} title={title} imageRef={imageRef} />
           <aside className="picture-panel" aria-label="图片信息">
-            <PictureInfo code={code} picture={picture} original={original} headingRef={headingRef} />
+            <PictureInfo code={code} picture={picture} headingRef={headingRef} />
             <PictureButtons id={id} code={code} imageRef={imageRef} />
           </aside>
         </div>

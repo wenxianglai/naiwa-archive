@@ -162,6 +162,7 @@ export function ExplorePage() {
               <button
                 className="card"
                 type="button"
+                data-code={picture.code}
                 aria-label={picture.label}
                 onClick={(event) => handlePick(picture.id, event)}
               >

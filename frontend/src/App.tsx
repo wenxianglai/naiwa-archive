@@ -67,7 +67,7 @@ function StartPlace() {
     if (pictureIdFrom(code) === null) return;
     requestAnimationFrame(() => {
       document
-        .querySelector<HTMLElement>(`main :is(a[href="/picture/${code}"], .card[aria-label^="${code}"]):not([tabindex="-1"])`)
+        .querySelector<HTMLElement>(`main :is(a[href="/picture/${code}"], .card[data-code="${code}"]):not([tabindex="-1"])`)
         ?.focus({ preventScroll: true });
     });
   }, [location.pathname, navigationType]);

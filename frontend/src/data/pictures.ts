@@ -2,23 +2,27 @@
 // 每张图片只存一份，所以在详情里点赞，卡片和排行里的数字也一起变
 import { useEffect, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
-import type { Meme, Page, Pagination, Search } from '../../naiwa';
+import type { MemeResponse, Page, Pagination, Search } from '../../naiwa';
 import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
 import { api, isError } from './api';
-import { sampleFacts } from './samples';
 import { createStore, keepOverReload } from './store';
+
+// 整个模块只建一个，每张图片都新建一个会很慢
+const dateFormatter = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
 export interface PictureItem {
   readonly id: number;
   /** 编号，例如 NW-000029 */
   readonly code: string;
-  /** 接口里还没有名字、日期和作者，见 samples.ts。不知道的是 null，页面上不显示。没有名字时用编号称呼图片 */
+  /** 图片的名字。还没有人起名字时是 null */
   readonly name: string | null;
-  /** 第一次出现的年月，例如 2025.08 */
-  readonly firstSeen: string | null;
+  /** 页面都用它称呼图片：有名字用名字，没有就用编号。名字可能重复 */
+  readonly title: string;
+  /** 原图的宽和高，接口给的，不用等图片载入就知道 */
+  readonly width: number;
+  readonly height: number;
   /** 收进档案馆的日期，例如 2026.12.01 */
-  readonly addedOn: string | null;
-  readonly author: string | null;
+  readonly addedOn: string;
   readonly href: string;
   readonly tags: readonly string[];
   /** 有的图片不属于任何系列 */
@@ -31,6 +35,8 @@ export interface PictureItem {
   /** 读屏软件念的名字 */
   readonly label: string;
   readonly toggleLiked: () => void;
+  /** 接口给的数据。点赞、换账号和刷新以后，用它重新做出这一项，别的字段才不会丢 */
+  readonly record: MemeResponse;
 }
 
 /** 页面上的一个列表。图片按接口给的顺序排 */
@@ -98,15 +104,18 @@ export function pictureIdFrom(code: string): number | null {
   return id > 0 && codeOf(id) === code ? id : null;
 }
 
-/** 接口给的图片。tag 只读，这样页面里的图片也能传进来 */
-type Record = Omit<Meme, 'tag'> & { readonly tag: readonly string[] };
-
-function describePicture({ id, tag, series, likes }: Record, liked: boolean, likeNote: string | null = null): PictureItem {
+function describePicture(record: MemeResponse, liked: boolean, likeNote: string | null = null): PictureItem {
+  const { id, tag, series, likes, name, width, height, created_at } = record;
   const code = codeOf(id);
+  const title = name ?? code;
   return {
     id,
     code,
-    ...sampleFacts({ id, tags: tag }),
+    name,
+    title,
+    width,
+    height,
+    addedOn: dateFormatter.format(new Date(created_at)).replaceAll('/', '.'),
     href: '/picture/' + code,
     tags: tag,
     series,
@@ -114,8 +123,9 @@ function describePicture({ id, tag, series, likes }: Record, liked: boolean, lik
     likeNote,
     liked,
     heart: liked ? 'heart-filled' : 'heart',
-    label: [code, tag.join('、'), liked && '已点赞'].filter(Boolean).join('，'),
+    label: [title, tag.join('、'), liked && '已点赞'].filter(Boolean).join('，'),
     toggleLiked: () => toggleLiked(id),
+    record,
   };
 }
 
@@ -143,14 +153,14 @@ function putList(key: string, changes: Partial<PictureList>): void {
 interface SavedArchive {
   /** 是谁看的。没有登录时是 null */
   readonly owner: number | null;
-  readonly pictures: [Record, boolean][];
+  readonly pictures: [MemeResponse, boolean][];
   readonly lists: [string, PictureList][];
 }
 
-const saved = keepOverReload<SavedArchive>('naiwa-pictures', (last) => {
+const saved = keepOverReload<SavedArchive>('naiwa-archive', (last) => {
   const owner = getAccount()?.id ?? null;
   const pictures = [...archive.get().pictures.values()].map(
-    ({ id, tags, series, likes, liked }): [Record, boolean] => [{ id, tag: tags, series, likes }, liked],
+    ({ record, liked }): [MemeResponse, boolean] => [record, liked],
   );
   // 取到一半的列表不存，回来以后重新取
   const lists = new Map([...archive.get().lists].filter(([, list]) => list.ids.length > 0));
@@ -164,7 +174,7 @@ const saved = keepOverReload<SavedArchive>('naiwa-pictures', (last) => {
 // 换过账号的话，存下来的是别人点的赞
 if (saved && saved.owner === (getAccount()?.id ?? null)) {
   archive.set({
-    pictures: new Map(saved.pictures.map(([meme, liked]) => [meme.id, describePicture(meme, liked)])),
+    pictures: new Map(saved.pictures.map(([record, liked]) => [record.id, describePicture(record, liked)])),
     // turn 是 -1，所以显示以后还会向接口取一次新的
     lists: new Map(saved.lists.map(([key, list]) => [key, { ...list, status: 'ready', turn: -1 }])),
   });
@@ -181,9 +191,9 @@ onAccountSwitch(() => {
   // 图片留着，红心都去掉。其他列表的 turn 旧了，再用到时会重新取
   archive.set({
     pictures: new Map(
-      [...pictures.values()].map(({ id, tags, series, likes }) => {
+      [...pictures.values()].map(({ id, record, likes }) => {
         const known = presses.get(id)?.before.likes ?? likes; // 刚点的赞还没有回音，不算
-        return [id, describePicture({ id, tag: tags, series, likes: known }, false)];
+        return [id, describePicture({ ...record, likes: known }, false)];
       }),
     ),
     lists: new Map([...lists].filter(([key]) => key !== LIKED)),
@@ -360,8 +370,7 @@ const presses = new Map<number, Press>();
 function showLikes(id: number, { liked, likes }: Press['before'], likeNote?: string): void {
   const picture = archive.get().pictures.get(id);
   if (!picture) return;
-  const { tags, series } = picture;
-  putPictures([describePicture({ id, tag: tags, series, likes }, liked, likeNote)]);
+  putPictures([describePicture({ ...picture.record, likes }, liked, likeNote)]);
   // 新点赞的排在个人主页的最前面。取消的先留在列表里，页面不会显示它，再点赞时还在原来的地方
   const likedList = archive.get().lists.get(LIKED);
   if (liked && likedList && !likedList.ids.includes(id)) {

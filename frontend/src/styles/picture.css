@@ -115,6 +115,10 @@
   row-gap: 12px;
 }
 
+.picture-heading h1 {
+  overflow-wrap: anywhere;
+}
+
 .picture-code {
   color: var(--muted);
   font-size: 13px;
@@ -350,13 +354,17 @@
     mask-image: none;
   }
 
-  /* 名字和按钮在同一行，标签在下面一行 */
+  /* 名字和按钮在同一行，标签在下面一行。名字再长，按钮也还在右边 */
   .picture-heading {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
+  }
+
+  .picture-title {
+    min-width: 0;
+    flex: 1;
   }
 
   .picture-pills {

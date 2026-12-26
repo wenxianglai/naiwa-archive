@@ -113,7 +113,7 @@ export function RankingPage() {
                 onMouseLeave={hideGlow}
               >
                 <h2>
-                  <Link to={picture.href}>{picture.code}</Link>
+                  <Link to={picture.href}>{picture.title}</Link>
                 </h2>
                 <span className="place" role="img" aria-label={`第 ${medalRank} 名`}>
                   {medalRank}
@@ -121,7 +121,7 @@ export function RankingPage() {
                 <button
                   className="label-lg"
                   type="button"
-                  aria-label={`点赞 ${picture.code}，${picture.likeNote ?? picture.likes}`}
+                  aria-label={`点赞 ${picture.title}，${picture.likeNote ?? picture.likes}`}
                   aria-pressed={picture.liked}
                   onClick={picture.toggleLiked}
                 >
@@ -146,7 +146,7 @@ export function RankingPage() {
               </div>
               <div className="row-text">
                 <h3>
-                  <Link to={picture.href}>{picture.code}</Link>
+                  <Link to={picture.href}>{picture.title}</Link>
                 </h3>
                 <div className="row-meta">
                   {picture.tags.length > 0 && (
@@ -157,7 +157,7 @@ export function RankingPage() {
                   )}
                   <button
                     type="button"
-                    aria-label={`点赞 ${picture.code}，${picture.likeNote ?? picture.likes}`}
+                    aria-label={`点赞 ${picture.title}，${picture.likeNote ?? picture.likes}`}
                     aria-pressed={picture.liked}
                     onClick={picture.toggleLiked}
                   >
