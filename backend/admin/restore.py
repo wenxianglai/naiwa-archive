@@ -1,44 +1,60 @@
-"""只在本机管理端运行去水印高清模型。预览和入库分别核对原件与修复图的摘要。"""
 import json
 import os
 import re
+import signal
 import subprocess
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread, Timer
+from threading import Event, Lock, Thread, Timer
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from admin.manage import validated_image
 from app.database import PROJECT, setting
 from app.services.ingest import decode
+from scripts.restore_images import REPORT_VERSION
 
 SCRIPT = PROJECT / "backend" / "scripts" / "restore_images.py"
 _running = Lock()
 
 
 class Preview(BaseModel):
+    version: int = Field(default=1, exclude=True)
     issues: list[Literal["watermark", "unclear"]]
     restored: str | None = None
 
 
-def add_reports(root: Path, pictures: list[dict]) -> None:
+def _report_folder(root: Path) -> Path | None:
     folder = root / ".restore"
     with suppress(OSError, RuntimeError):
-        if folder.resolve() != root.resolve() / ".restore" or not folder.is_dir():
-            return
-        waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
-        if not waiting:
-            return
+        if folder.is_dir() and folder.resolve() == root.resolve() / ".restore":
+            return folder
+    return None
+
+
+def _read_report(file: Path) -> Preview | None:
+    with suppress(OSError, ValueError):
+        if not file.is_symlink() and file.is_file() and file.stat().st_size <= 4096:
+            return Preview.model_validate_json(file.read_bytes())
+    return None
+
+
+def add_reports(root: Path, pictures: list[dict]) -> None:
+    folder = _report_folder(root)
+    if folder is None:
+        return
+    waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
+    if not waiting:
+        return
+    with suppress(OSError):
         for file in folder.glob("*.json"):
-            with suppress(OSError, ValueError):
-                if file.stem in waiting and not file.is_symlink() and file.is_file() and file.stat().st_size < 4096:
-                    waiting[file.stem]["restore_issues"] = Preview.model_validate_json(file.read_bytes()).issues
+            if file.stem in waiting and (report := _read_report(file)):
+                waiting[file.stem]["restore_issues"] = report.issues
 
 
 def _target(root: Path, digest: str) -> Path:
@@ -51,13 +67,12 @@ def _target(root: Path, digest: str) -> Path:
 
 
 def _cached(target: Path) -> tuple[Preview, bytes | None] | None:
-    report = target.with_suffix(".json")
-    with suppress(OSError, ValueError):
-        if report.is_symlink() or not report.is_file() or report.stat().st_size > 4096:
-            return None
-        result = Preview.model_validate_json(report.read_bytes())
-        if not result.issues and result.restored is None:
-            return result, None
+    result = _read_report(target.with_suffix(".json"))
+    if result is None or result.version != REPORT_VERSION:
+        return None
+    if not result.issues and result.restored is None:
+        return result, None
+    with suppress(OSError):
         if result.issues and result.restored and target.is_file():
             raw = target.read_bytes()
             if sha256(raw).hexdigest() == result.restored:
@@ -84,6 +99,55 @@ def _command() -> tuple[list[str], dict[str, str]]:
     return [*command, str(SCRIPT), "--models", str(models)], env
 
 
+@contextmanager
+def _deadline(proc: subprocess.Popen):
+    expired = Event()
+
+    def stop():
+        expired.set()
+        # uv 启动的 Python 子进程也持有输出管道，只结束 uv 无法唤醒 readline。
+        if os.name == "nt":
+            with suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], timeout=10,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        proc.kill()
+
+    timer = Timer(300, stop)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()
+        if expired.is_set():
+            raise subprocess.TimeoutExpired(proc.args, 300)
+
+
+def _run_preview(command: list[str], env: dict[str, str]) -> None:
+    with subprocess.Popen(command, cwd=PROJECT, env=env, start_new_session=True) as proc:
+        with _deadline(proc):
+            code = proc.wait()
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+
+@contextmanager
+def _worker(command: list[str], env: dict[str, str]):
+    with subprocess.Popen(command, cwd=PROJECT, env=env, start_new_session=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as proc:
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                with _deadline(proc):
+                    proc.stdin.close()
+                    if proc.wait():
+                        raise RuntimeError("模型进程异常退出")
+
+
 def preview(root: Path, raw: bytes) -> Preview:
     digest = sha256(raw).hexdigest()
     target = _target(root, digest)
@@ -103,8 +167,7 @@ def preview(root: Path, raw: bytes) -> Preview:
             snapshot.write_bytes(raw)
             out = Path(folder) / "out"
             out.mkdir()
-            subprocess.run([*command, "--source", snapshot, "--out", out],
-                           check=True, timeout=300, cwd=PROJECT, env=env)
+            _run_preview([*command, "--source", str(snapshot), "--out", str(out)], env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
             generated = _cached(png)
@@ -144,6 +207,28 @@ class Jobs:
         self.root = root
         self.lock = Lock()
         self.job = Job()
+        self.pending: set[str] = set()
+        self.previews: set[str] = set()
+
+    @contextmanager
+    def checking(self, digest: str):
+        with self.lock:
+            if digest in self.previews:
+                raise HTTPException(409, "正在检测这张图片，请稍后再试")
+            self.previews.add(digest)
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.previews.remove(digest)
+
+    def check_bulk(self, digest: str) -> None:
+        with self.lock:
+            if digest in self.pending or digest in self.previews:
+                raise HTTPException(409, "正在去水印高清，请等任务结束后再试")
+        folder = _report_folder(self.root)
+        if folder and (report := _read_report(folder / f"{digest}.json")) and report.issues:
+            raise HTTPException(409, "图片待修复，请单独审核")
 
     def status(self) -> Job:
         with self.lock:
@@ -174,26 +259,22 @@ class Jobs:
                 self.job.state = "failed"
                 self.job.error = "无法启动修复任务"
                 raise HTTPException(503, self.job.error) from exc
+            self.pending = set(files)
             return self.job.model_copy(deep=True)
 
     def _run(self, files: dict[str, Path], command: list[str], env: dict[str, str]) -> None:
         error = None
         try:
-            with subprocess.Popen(command, cwd=PROJECT, env=env, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, text=True, encoding="utf-8") as proc:
+            with _worker(command, env) as proc:
                 assert proc.stdin and proc.stdout
                 for digest, path in files.items():
                     with self.lock:
                         if self.job.state == "stopping":
                             break
                         self.job.current = path.name
-                    timeout = Timer(300, proc.kill)
-                    timeout.start()
-                    try:
+                    with _deadline(proc):
                         print(json.dumps([str(path), digest]), file=proc.stdin, flush=True)
                         scene = proc.stdout.readline().strip()
-                    finally:
-                        timeout.cancel()
                     with self.lock:
                         if scene == "failed":
                             self.job.failed += 1
@@ -202,10 +283,14 @@ class Jobs:
                         else:
                             raise ValueError("模型未返回处理结果")
                         self.job.completed += 1
+                        self.pending.remove(digest)
+        except subprocess.TimeoutExpired:
+            error = "处理图片超时，请稍后再试"
         except (OSError, ValueError, RuntimeError):
             error = "修复任务中断，请检查模型环境和后台日志"
         finally:
             with self.lock:
+                self.pending.clear()
                 self.job.current = None
                 self.job.error = error
                 self.job.state = "failed" if error else "stopped" if self.job.state == "stopping" else "done"

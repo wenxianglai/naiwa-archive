@@ -96,6 +96,8 @@ uv run backend/scripts/ask_model.py
 
 ### 去水印高清
 
+旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0005`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
+
 按上面的步骤安装 uv，确认模型目录中有 `scripts/restore.py` 和 `model/restore.pt`。使用其他目录时，在后台的环境变量或项目根目录的 `.env` 中把 `NAIWA_YOLO_MODELS` 设为模型仓库的路径。后台会运行这里的 Python 代码，只使用可信的本地仓库。第一次运行时 uv 会安装推理依赖。已有独立环境时，可以把 `NAIWA_RESTORE_PYTHON` 设为装有 PyTorch、NumPy、OpenCV 和 Pillow 的 Python 可执行文件路径。
 
 1. 在 **审核** 中选一张待审图，或在 **图片** 中打开一张已上架的图，按 **去水印高清**。后台在本机检测水印和清晰度。没发现问题时保留原图。
@@ -118,7 +120,9 @@ uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.
 
 刷新 **审核** 就能看到分组。脚本按原图的 SHA-256 写入 JSON 记录。去掉 `--scan-only` 会另存需要修复的 PNG。试跑可用 `--limit 5`，并把 `--out` 改成独立目录。两种方式都不会自动发布。图库备份不包含 `.restore` 目录，恢复后可重新生成预览。
 
-只检测出水印时保留尺寸。长边不足 320 像素或边缘模糊时，后台用 [Restore](https://github.com/JunWeiLi233/naiwa-yolo-model/blob/main/docs/restore.md) 放大，最多四倍，放大后长边不超过 2048 像素。原图已超过这个尺寸时保持原尺寸。两种问题都存在时先去水印。仅支持边长 32 到 4096 像素、总计不超过 800 万像素的静态 JPEG 和 PNG。
+后台先看模型标出的区域有没有明显变化。上下边缘允许较淡的水印，画面中间的判断更严格。检测到水印后，用去掉水印的图判断清晰度，避免把水印上的清晰文字算进主体。重新扫描时，处理方式没变、版本和摘要都匹配的预览仍可使用。
+
+只检测出水印时保留尺寸。长边不足 320 像素或边缘模糊时，后台用 [Restore](https://github.com/JunWeiLi233/naiwa-yolo-model/blob/main/docs/restore.md) 放大，最多四倍，放大后长边不超过 2048 像素。原图已超过这个尺寸时保持原尺寸。仅支持边长 32 到 4096 像素、总计不超过 800 万像素的静态 JPEG 和 PNG。
 
 ### 直接上传
 

@@ -2,18 +2,21 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Timer
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import MagicMock, patch
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
 from admin.server import create_app
+from admin import restore
 from scripts.backup import backup, inventory
 from tests.stores import store
 
@@ -48,25 +51,59 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             (tmp / file).parent.mkdir()
             (tmp / file).touch()
         self.enterContext(patch.dict(os.environ, NAIWA_YOLO_MODELS=str(tmp)))
-        self.enterContext(patch("admin.restore.subprocess.run", self.run_model))
+        self.enterContext(patch("admin.restore._run_preview", self.run_model))
 
-    def run_model(self, args, **options):
+    def run_model(self, args, env):
         source = Path(args[args.index("--source") + 1])
         assert source != self.source and source.read_bytes() == self.original
         out = Path(args[args.index("--out") + 1])
         (out / f"{self.digest}.json").write_text(json.dumps({
-            "issues": self.issues, "restored": self.restored if self.issues else None}))
+            "version": 2, "issues": self.issues, "restored": self.restored if self.issues else None}))
         if self.issues:
             (out / f"{self.digest}.png").write_bytes(self.output)
 
     async def entry(self):
         return (await self.admin.get("/inbox")).json()["pictures"][0]
 
+    async def test_bulk_rechecks_scan_only_report_and_allows_manual_original(self):
+        assert "restore_issues" not in await self.entry()
+        folder = self.root / ".restore"
+        folder.mkdir()
+        (folder / f"{self.digest}.json").write_bytes(b'{"issues":["unclear"]}')
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+        assert (await self.entry())["state"] == "waiting"
+        assert not (await self.admin.get("/library")).json()["items"]
+        result = await self.admin.post(self.path + "/accept", json={})
+        assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.original
+
+    async def test_bulk_waits_for_single_preview(self):
+        started, release = Event(), Event()
+
+        def pause(args, env):
+            started.set()
+            assert release.wait(10)
+            self.run_model(args, env)
+
+        with patch("admin.restore._run_preview", pause):
+            preview = asyncio.create_task(self.admin.post(self.path + "/restore"))
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+            finally:
+                release.set()
+                assert (await preview).status_code == 200
+
+    async def test_bulk_allows_clean_report(self):
+        self.issues = []
+        assert (await self.admin.post(self.path + "/restore")).json()["issues"] == []
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 200
+
     async def test_approve_restoration_preserves_both_versions(self):
         response = await self.admin.post(self.path + "/restore")
         assert response.json() == {"issues": self.issues, "restored": self.restored}
         assert (await self.admin.get(self.preview)).content == self.output
         assert (await self.entry())["restore_issues"] == self.issues
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
         assert not (await self.admin.get("/library")).json()["items"]
         result = await self.admin.post(self.accept, json={"name": "奶蛙", "tag": ["笑"]})
         item_id = result.json()["id"]
@@ -80,6 +117,27 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert "restore_issues" not in entry
         assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
         assert (await self.admin.post(self.path + "/restore")).status_code == 409
+
+    async def test_import_does_not_republish_the_original_after_restoration(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        item_id = (await self.admin.post(self.accept, json={})).json()["id"]
+        for file in (self.root / "original").iterdir():
+            if file.read_bytes() == self.original:
+                file.rename(self.root / "offline.jpg")
+        headers = {"content-type": "application/octet-stream", "x-digest": self.digest, "x-metadata": "{}"}
+        inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
+        imported = await self.admin.post("/import", content=self.original, headers=headers)
+        assert imported.json()["status"] == "duplicate"
+        assert inspected.json()["existing"]["id"] == imported.json()["id"] == item_id
+        assert len((await self.admin.get("/library")).json()["items"]) == 1
+        assert (await self.entry())["state"] == "accepted"
+
+    async def test_old_scene_decision_is_rechecked(self):
+        folder = self.root / ".restore"
+        folder.mkdir()
+        (folder / f"{self.digest}.json").write_bytes(b'{"issues":[]}')
+        result = await self.admin.post(self.path + "/restore")
+        assert result.json()["restored"] == self.restored
 
     async def test_changed_source_or_output_never_approved(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
@@ -117,11 +175,34 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert response.json() == {"issues": self.issues, "restored": self.restored}
         assert (await self.admin.get(f"{path}/image")).content == self.original
         assert (await self.admin.get(self.preview)).content == self.output
+        headers = {"content-type": "application/octet-stream", "x-previous-digest": self.digest}
+        url = f"{path}/image?restored={self.restored}"
+        assert (await self.admin.put(url, content=self.original, headers=headers)).status_code == 409
+        assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 200
+        inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
+        assert inspected.json()["existing"]["id"] == item_id
+        headers["x-previous-digest"] = self.restored
+        assert (await self.admin.put(f"{path}/image", content=self.original, headers=headers)).status_code == 200
+        assert (await self.admin.get(f"{path}/image")).content == self.original
+
+    async def test_every_restored_source_stays_linked_to_its_item(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        item_id = (await self.admin.post(self.accept, json={})).json()["id"]
+        path = f"/library/{item_id}/image"
+        headers = {"content-type": "application/octet-stream", "x-previous-digest": self.restored}
+        other = picture(400, "PNG")
+        assert (await self.admin.put(path, content=other, headers=headers)).status_code == 200
+        headers["x-previous-digest"] = sha256(other).hexdigest()
+        result = await self.admin.put(f"{path}?restored={self.restored}", content=self.output, headers=headers)
+        assert result.status_code == 200
+        for raw in (other, self.original):
+            inspected = await self.admin.post("/inspect", content=raw, headers=headers)
+            assert inspected.json()["existing"]["id"] == item_id
 
     async def test_model_failure_leaves_original_available(self):
         with patch.dict(os.environ, NAIWA_YOLO_MODELS=str(self.root / "missing")):
             assert (await self.admin.post(self.path + "/restore")).status_code == 503
-        with patch("admin.restore.subprocess.run", side_effect=subprocess.TimeoutExpired("model", 1)):
+        with patch("admin.restore._run_preview", side_effect=subprocess.TimeoutExpired("model", 1)):
             assert (await self.admin.post(self.path + "/restore")).status_code == 504
         assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
 
@@ -177,6 +258,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             try:
                 assert await asyncio.to_thread(started.wait, 5)
                 assert (await self.admin.get(path)).json()["current"]
+                assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
                 assert (await self.admin.post(path, json=selection)).status_code == 409
                 assert (await self.admin.post(f"{path}/stale/stop")).status_code == 409
                 assert (await self.admin.post(f"{path}/{job['id']}/stop")).json()["state"] == "stopping"
@@ -198,12 +280,31 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         png = folder / f"{self.digest}.png"
         png.write_bytes(self.output)
         report = folder / f"{self.digest}.json"
-        report.write_text(json.dumps({"issues": self.issues, "restored": self.restored}))
+        report.write_text(json.dumps({"version": 2, "issues": self.issues, "restored": self.restored}))
         with patch.dict(os.environ, NAIWA_YOLO_MODELS=str(self.root / "missing")):
             assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
             png.write_bytes(self.original)
             assert (await self.admin.post(self.path + "/restore")).status_code == 503
             assert (await self.admin.get(self.preview)).status_code == 409
+
+
+@pytest.mark.parametrize(("child", "completed"), [
+    ("import time; time.sleep(2); print('keep', flush=True)", 0),
+    ("import time; print('keep', flush=True); time.sleep(2)", 1),
+])
+def test_worker_timeout_covers_reply_and_shutdown(tmp_path, child, completed):
+    launcher = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    jobs = restore.Jobs(tmp_path)
+    with (patch("admin.restore._command", return_value=([sys.executable, "-c", launcher], os.environ.copy())),
+          patch("admin.restore.Timer", lambda _, kill: Timer(0.75, kill))):
+        jobs.start({"a" * 64: tmp_path / "image.png"})
+        for _ in range(150):
+            job = jobs.status()
+            if job.state != "running":
+                break
+            Event().wait(0.05)
+    assert job.state == "failed"
+    assert job.completed == completed
 
 
 def test_backup_excludes_restore_workspace(tmp_path):

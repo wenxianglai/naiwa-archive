@@ -6,6 +6,7 @@
 import argparse
 import json
 import sys
+from contextlib import suppress
 from hashlib import sha256
 from io import BytesIO
 from itertools import islice
@@ -21,39 +22,46 @@ SCENES = {
     (True, True): ("both", ["watermark", "unclear"]),
 }
 IMAGE_ERRORS = (OSError, SyntaxError, ValueError, RuntimeError, Image.DecompressionBombError)
+MIN_EDGE_VARIANCE = 35
+EDGE_CHANGE = 4 / 255
+CENTER_CHANGE = 32 / 255
+REPORT_VERSION = 2
 
 
 def unclear(image: Image.Image) -> bool:
     if max(image.size) < 320:
         return True
-    # 统一观察尺度。拉普拉斯方差小，表示边缘不够清晰，也可能是大面积纯色。
     gray = image.convert("L")
     gray.thumbnail((512, 512))
     edges = gray.filter(ImageFilter.Kernel((3, 3), (0, 1, 0, 1, -4, 1, 0, 1, 0), scale=1, offset=128))
-    return ImageStat.Stat(edges.crop((1, 1, edges.width - 1, edges.height - 1))).var[0] < 35
+    return ImageStat.Stat(edges.crop((1, 1, edges.width - 1, edges.height - 1))).var[0] < MIN_EDGE_VARIANCE
+
+
+def has_watermark(original, clean, mask) -> bool:
+    height, width = original.shape[-2:]
+    marked = mask > 0.5
+    count = marked.sum().item()
+    if count < max(16, 0.0002 * width * height):
+        return False
+    change = (original - clean).abs().mean(dim=1, keepdim=True)
+    margin = height // 5
+    visible = change > EDGE_CHANGE
+    visible[:, :, margin:-margin] = change[:, :, margin:-margin] > CENTER_CHANGE
+    return (marked & visible).sum().item() >= count * 0.05
 
 
 def load(models: Path):
     if not (models / "scripts/restore.py").is_file() or not (models / "model/restore.pt").is_file():
         raise FileNotFoundError(f"请检查 {models} 下的 scripts/restore.py 和 model/restore.pt")
     sys.path.insert(0, str(models / "scripts"))
-    from restore import Restore, to_image, to_tensor  # type: ignore[import-not-found]
+    from restore import Restore, to_image, to_tensor
 
     model = Restore(detail=None, library=None)
 
     def erase(rgb: Image.Image):
         original = to_tensor(rgb).to(model.device)
         clean, mask = model.erase(original)
-        marked = mask > 0.5
-        count = marked.sum().item()
-        if count < max(16, 0.0002 * rgb.width * rgb.height):
-            return None
-        # 靠近上下边缘的水印可能很淡。画面中部的低对比度斑块常是奶蛙身体的一部分。
-        strong = (original - clean).abs().mean(dim=1, keepdim=True) > 32 / 255
-        margin = rgb.height // 5
-        strong[:, :, :margin] = True
-        strong[:, :, -margin:] = True
-        return to_image(clean) if (marked & strong).sum().item() >= count * 0.05 else None
+        return to_image(clean) if has_watermark(original, clean, mask) else None
 
     def enlarge(rgb: Image.Image):
         # 网络固定放大四倍，先限制中间图的尺寸。超大模糊图仍按原尺寸输出。
@@ -83,13 +91,21 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool) -> str:
         # 透明像素可能藏着旧图。半透明边缘保留原色，避免放回透明度后出现白边。
         rgb.paste("white", mask=alpha.point(lambda a: 0 if a else 255))
     clean = erase(rgb)
+    if clean is not None:
+        rgb = clean
     scene, issues = SCENES[clean is not None, unclear(rgb)]
-    record: dict[str, object] = {"issues": issues}
+    record: dict[str, object] = {"issues": issues, "version": REPORT_VERSION}
+    target = out / f"{digest}.png"
+    report = out / f"{digest}.json"
+    if scan_only and issues and not report.is_symlink() and not target.is_symlink():
+        with suppress(OSError, ValueError):
+            if report.is_file() and report.stat().st_size <= 4096 and target.is_file():
+                previous = json.loads(report.read_bytes())
+                if previous == {**record, "restored": sha256(target.read_bytes()).hexdigest()}:
+                    return scene
 
     with TemporaryDirectory(dir=out) as stage:
         if scene != "keep" and not scan_only:
-            if clean is not None:
-                rgb = clean
             if scene in ("enhance", "both"):
                 rgb = enlarge(rgb)
             if alpha is not None:
@@ -97,15 +113,14 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool) -> str:
             png = Path(stage) / "result.png"
             rgb.save(png)
             record["restored"] = sha256(png.read_bytes()).hexdigest()
-            png.replace(out / f"{digest}.png")
-        report = Path(stage) / "result.json"
-        report.write_text(json.dumps(record), encoding="utf-8")
-        report.replace(out / f"{digest}.json")
+            png.replace(target)
+        staged = Path(stage) / "result.json"
+        staged.write_text(json.dumps(record), encoding="utf-8")
+        staged.replace(report)
     return scene
 
 
 def worker(out: Path, erase, enlarge) -> None:
-    # 管理端每次只派一张。关闭输入后退出，无需中断正在写入的文件。
     for line in sys.stdin:
         path, expected = json.loads(line)
         source = Path(path)

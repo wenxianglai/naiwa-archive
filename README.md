@@ -68,7 +68,7 @@ py -3.11 -m venv .venv
 
 首次运行真实图库先按 [PostgreSQL 指南](docs/POSTGRES.md) 设置根目录 `.env`。项目账号为 `naiwa_app`，默认 database 为 `naiwa_archive`。图片目录默认 `storage/postgres/{original,320,640}/`。修改 `NAIWA_STORAGE` 只会更改媒体目录，请同时核对 database。
 
-从 Phase 3.2 升级前，停止 API 和 Local Admin，执行 **Naiwa: Backup Archive**。确认备份成功后执行 **Naiwa: Migrate Database**，在 **Naiwa: Database Status** 确认 `pg_0004`。原图无需重新导入。旧图的 `name` 初始为 `null`。新增 Response 字段见 [Frontend API 清单](docs/API-QUICKSTART.md)。
+升级前，停止 API 和 Local Admin，执行 **Naiwa: Backup Archive**。确认备份成功后执行 **Naiwa: Migrate Database**，在 **Naiwa: Database Status** 确认 `pg_0005`。原图无需重新导入。升级后通过修复图时，后台会记录原图摘要，避免重复导入。新增 Response 字段见 [Frontend API 清单](docs/API-QUICKSTART.md)。
 
 从 Phase 2 切换时使用全新的空 PostgreSQL database。保留旧 SQLite 和原图，需要时可重新导入。备份需同时保存 PostgreSQL dump 和图片文件。pg_0003 保留历史点赞总数和旧记录，新账号的已点赞为空。旧访客 Cookie 不再用于认证。
 

@@ -23,7 +23,7 @@ export async function acceptRound(round: Round, isWaiting: (entry: Entry) => boo
   await doEach([...round.left], '正在通过', async (entry) => {
     try {
       if (isWaiting(entry)) {
-        const { status, id } = await api.accept(entry, labelsFor(entry));
+        const { status, id } = await api.accept(entry, labelsFor(entry), 'bulk');
         dropDraft(entry.digest);
         if (status === 'imported') round.accepted.push(id);
       }

@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
-from app.models import ArchiveItem
+from app.models import ArchiveItem, RestoreSource
 from app.services.labels import set_labels
 from app.schemas.archive import Label
 
@@ -91,7 +91,6 @@ def publish(root: Path, item: ArchiveItem, files: dict[str, bytes],
         item.media_version = uuid4().hex
     targets = {root / item.media_key(size): contents for size, contents in files.items()}
     if previous:
-        # 与替换图片共用历史版本的命名规则，审核时仍能认出原件。
         extension, original = previous
         targets[root / "original" / f"{item.id}-{uuid4().hex}.{extension}"] = original
     created = []
@@ -112,17 +111,23 @@ def publish(root: Path, item: ArchiveItem, files: dict[str, bytes],
     # be unknown. A later retry can reuse the row or publish to a fresh path.
 
 
+def matches_image(*digests: str):
+    sources = select(RestoreSource.meme_id).where(RestoreSource.sha256.in_(digests))
+    return ArchiveItem.sha256.in_(digests) | ArchiveItem.id.in_(sources)
+
+
 def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_run: bool = False,
            previous: bytes | None = None) -> Result:
     digest = hashlib.sha256(raw).hexdigest()
-    digests = [digest]
+    source_digest = None
     history = None
     if previous is not None:
         extension, source = decode(previous)
         source.close()
         history = (extension, previous)
-        digests.append(hashlib.sha256(previous).hexdigest())
-    duplicate = select(ArchiveItem.id).where(ArchiveItem.sha256.in_(digests))
+        source_digest = hashlib.sha256(previous).hexdigest()
+    digests = (digest, source_digest) if source_digest else (digest,)
+    duplicate = select(ArchiveItem.id).where(matches_image(*digests))
     with Session(engine) as db:
         existing = db.scalar(duplicate)
     if existing is not None:
@@ -139,5 +144,8 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
         set_labels(db, item, metadata.tag, metadata.series)
         db.add(item)
         db.flush()
+        if source_digest:
+            db.add(RestoreSource(sha256=source_digest, meme_id=item.id))
+            db.flush()
         publish(root, item, files, history)
     return Result(status="imported", id=item.id)

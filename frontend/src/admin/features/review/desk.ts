@@ -313,7 +313,7 @@ export async function accept(restored?: string): Promise<void> {
   if (!entry) return;
   const labels = labelsIn(desk.get().form);
   const { status, id } = await decide(entry, async () => {
-    const result = await api.accept(entry, labels, restored);
+    const result = await api.accept(entry, labels, { restored });
     dropDraft(entry.digest); // 图片已经在图库里了，草稿用不着了
     return result;
   });

@@ -82,6 +82,12 @@ class ArchiveItem(Created, Base):
         return f"{folder}/{self.id}{suffix}.{self.extension}"
 
 
+class RestoreSource(Base):
+    __tablename__ = "restore_sources"
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), index=True)
+
+
 class Avatar(Base):
     __tablename__ = "avatars"
     id: Mapped[int] = mapped_column(primary_key=True)
