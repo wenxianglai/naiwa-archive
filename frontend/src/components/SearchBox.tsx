@@ -1,0 +1,144 @@
+import type { FormEvent, KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useSuggestions } from '../data/suggestions';
+import { Icon } from './Icon';
+
+interface SearchBoxProps {
+  placeholder: string;
+  label: string;
+  /** 页面正在搜索的词 */
+  value: string;
+  /** 边打字边搜的页面才有。没有的页面，按回车以后去探索页搜索 */
+  onChange?: (value: string) => void;
+  /** 打字时要不要猜访客想搜什么 */
+  suggests: boolean;
+}
+
+export function SearchBox({ placeholder, label, value, onChange, suggests }: SearchBoxProps) {
+  const navigate = useNavigate();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listId = useId();
+
+  // 搜索框里的文字。用拼音还没选好字时，它和正在搜索的词不一样
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+
+  // 打过字才显示提示，所以打开一个搜索结果的网址时，提示不会挡住图片
+  const [isTyping, setIsTyping] = useState(false);
+  const [active, setActive] = useState(-1); // 用方向键选中的提示。-1 是没有选
+  const suggestions = useSuggestions(suggests && isTyping ? text : '');
+  const isOpen = suggestions.length > 0;
+  useEffect(() => setActive(-1), [suggestions]);
+
+  function close() {
+    setIsTyping(false);
+    setActive(-1);
+  }
+
+  function search(words: string) {
+    inputRef.current?.blur(); // 收起手机键盘，露出图片
+    close();
+    setText(words);
+    if (onChange) {
+      if (words !== value) onChange(words);
+      return;
+    }
+    const q = words.trim();
+    navigate(q ? `/explore?${new URLSearchParams({ q })}` : '/explore');
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    search(suggestions[active] ?? text);
+  }
+
+  function handleInput(words: string, isComposing: boolean) {
+    setText(words);
+    // 拼音打到一半又删掉时，词没有变。再写一次同样的网址，页面会跳回顶部
+    if (!isComposing && words !== value) onChange?.(words);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // 正在用拼音选字时，这些键是给输入法的
+    if (!isOpen || event.nativeEvent.isComposing) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const places = suggestions.length + 1; // 多出来的一个是搜索框自己
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setActive((now) => ((now + 1 + step + places) % places) - 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault(); // 只收起提示，不清空文字
+      event.stopPropagation();
+      close();
+    }
+  }
+
+  function handleClear() {
+    handleInput('', false);
+    inputRef.current?.focus();
+  }
+
+  return (
+    <form className="search" action="/explore" role="search" onSubmit={handleSubmit}>
+      <Icon name="search" />
+      <input
+        ref={inputRef}
+        type="search"
+        name="q"
+        enterKeyHint="search"
+        autoComplete="off"
+        aria-label={label}
+        placeholder={placeholder}
+        value={text}
+        {...(suggests && {
+          role: 'combobox',
+          'aria-autocomplete': 'list',
+          'aria-expanded': isOpen,
+          'aria-controls': isOpen ? listId : undefined,
+          'aria-activedescendant': active >= 0 ? `${listId}-${active}` : undefined,
+        })}
+        onChange={(event) => {
+          setIsTyping(true);
+          handleInput(event.target.value, (event.nativeEvent as InputEvent).isComposing);
+        }}
+        onCompositionEnd={(event) => handleInput(event.currentTarget.value, false)}
+        onKeyDown={handleKeyDown}
+        onBlur={close}
+      />
+      {onChange && text !== '' && (
+        <button className="search-clear" type="button" aria-label="清空搜索" onClick={handleClear}>
+          <Icon name="close" />
+        </button>
+      )}
+      {isOpen && (
+        // 按下时不让搜索框失去焦点，不然还没点到，提示就收起来了
+        <ul className="suggestions" id={listId} role="listbox" aria-label="搜索提示" onMouseDown={(event) => event.preventDefault()}>
+          {suggestions.map((words, index) => (
+            <li
+              key={words}
+              id={`${listId}-${index}`}
+              role="option"
+              aria-selected={index === active}
+              onClick={() => search(words)}
+            >
+              <Icon name="search" />
+              <Suggestion words={words} typed={text.trim()} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </form>
+  );
+}
+
+/** 已经打出来的字是灰色的，猜出来的字是黑色的 */
+function Suggestion({ words, typed }: { words: string; typed: string }) {
+  const isStart = words.toLowerCase().startsWith(typed.toLowerCase());
+  return (
+    <span>
+      {isStart && <span className="typed">{words.slice(0, typed.length)}</span>}
+      {isStart ? words.slice(typed.length) : words}
+    </span>
+  );
+}

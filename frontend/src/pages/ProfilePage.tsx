@@ -38,6 +38,7 @@ export function ProfilePage() {
       searchAriaLabel="搜索点赞记录"
       searchValue={searchText}
       onSearchChange={handleSearchChange}
+      searchSuggests={false}
     >
       <MemberProfile profile={account} searchText={searchText} onEdit={openEdit} />
       {screen && (
