@@ -1,4 +1,5 @@
 """只接受父进程的逐行 JSON 请求。标准输出只写图片摘要。"""
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,10 @@ def main():
     os.environ["HF_HUB_OFFLINE"] = "1"
     sys.path.insert(0, str(index.parents[1] / "scripts"))
     import search
-    import torch
 
+    torch = import_module("torch")
     torch.set_num_threads(2)
+
     class CpuSearcher(search.Searcher):
         def __init__(self):
             extra = {"meta.json": ""}
@@ -26,6 +28,7 @@ def main():
             self.device, self.items = "cpu", data["items"]
             self.ready()
 
+    engine: search.Searcher
     if index.with_suffix(".cpu").is_file():
         try:
             engine = CpuSearcher()

@@ -1,6 +1,7 @@
 """在装有模型依赖的 Python 中生成示例图库索引，或导出已有图库的联想词。"""
 import argparse
 from hashlib import sha256
+from importlib import import_module
 from io import BytesIO
 import json
 import os
@@ -87,8 +88,8 @@ def main():
     os.environ["HF_HUB_OFFLINE"] = "1"
     sys.path.insert(0, str(models / "scripts"))
     import search
-    import torch
 
+    torch = import_module("torch")
     torch.set_num_threads(2)
     if args.export:
         engine = search.Searcher(index)

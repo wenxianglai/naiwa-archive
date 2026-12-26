@@ -23,8 +23,8 @@ class LocalModel:
     def __init__(self, python: str, index: Path):
         self.command = [python, "-X", "utf8", str(WORKER), str(index)]
         self.lock = Lock()
-        self.process = None
-        self.idle = None
+        self.process: subprocess.Popen[str] | None = None
+        self.idle: Timer | None = None
         self.retry_at = 0.0
         self.lookup = lru_cache(maxsize=256)(self._query)
 
@@ -34,10 +34,8 @@ class LocalModel:
             self.idle = None
         if self.process:
             child, self.process = self.process, None
-            child.kill()
-            child.wait()
-            child.stdin.close()
-            child.stdout.close()
+            with child:
+                child.kill()
 
     def close(self):
         with self.lock:
@@ -55,6 +53,8 @@ class LocalModel:
                         text=True, encoding="utf8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                 child = self.process
+                if child.stdin is None or child.stdout is None:
+                    raise OSError("搜索模型的通信管道不可用")
                 if self.idle:
                     self.idle.cancel()
                 # 杀掉超时的子进程，管道读操作也就会结束。
@@ -94,6 +94,8 @@ class HybridFinder:
         # 只载入模型项目的纯 Python 拼音匹配模块。search.py 会导入 PyTorch。
         path = index.parents[1] / "scripts/suggest.py"
         spec = spec_from_file_location("naiwa_suggest", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"无法加载联想词模块：{path}")
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
         self.complete = module.Suggester(data["rows"])

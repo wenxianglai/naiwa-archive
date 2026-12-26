@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 import sys
 import time
 
@@ -47,8 +46,8 @@ for line in sys.stdin:
 
 
 def test_fast_path_does_not_start_worker(finder):
-    for query in ("ＨＡＯＬ", "好"):
-        assert finder.suggest(query) == [("好累", ["a" * 64])]
+    for prefix in ("ＨＡＯＬ", "好"):
+        assert finder.suggest(prefix) == [("好累", ["a" * 64])]
     for query in (None, "", "  ", "123", "１２３"):
         assert finder(query) == []
     assert finder("好累") == finder("😫") == ["a" * 64]
@@ -62,6 +61,7 @@ def test_uncached_search_reuses_worker_and_cache_outlives_it(finder):
     assert finder.model.process is child
     finder.model.close()
     assert child.poll() is not None
+    assert child.stdin.closed and child.stdout.closed
     assert finder(" NEW ") == ["b" * 64]
     assert finder.model.process is None
 
@@ -87,3 +87,11 @@ def test_failure_falls_back_without_caching_failure(finder, query, monkeypatch):
 
 def test_missing_index_is_optional(tmp_path):
     assert isinstance(local_finder(tmp_path / "missing.pt", sys.executable), Finder)
+
+
+def test_missing_suggestion_loader_falls_back(tmp_path, monkeypatch):
+    index = tmp_path / "review/demo.pt"
+    index.parent.mkdir()
+    index.with_suffix(".json").write_text(json.dumps(dict(rows=[], simple={}, emoji={})), "utf8")
+    monkeypatch.setattr(hybrid_search, "spec_from_file_location", lambda name, path: None)
+    assert isinstance(local_finder(index, sys.executable), Finder)

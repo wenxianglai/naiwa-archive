@@ -1,0 +1,23 @@
+"""本地模型仓库 scripts/search.py 中两个搜索脚本使用的接口。"""
+from pathlib import Path
+from typing import Any
+
+TYPED: Path
+EMOJI: dict[str, str]
+
+def tokenizer(vocab: list[str]) -> Any: ...
+
+class Suggester:
+    rows: list[dict[str, Any]]
+
+class Searcher:
+    simple: dict[str, str]
+    items: list[dict[str, Any]]
+    suggester: Suggester
+
+    def __init__(self, index: Path | None) -> None: ...
+    def ready(self) -> None: ...
+    def add(self, paragraphs: dict[str, dict[str, Any]]) -> int: ...
+    def predict(self, paragraphs: dict[str, dict[str, Any]], typed: dict[str, float]) -> int: ...
+    def save(self, index: Path) -> None: ...
+    def find(self, typed: str, n: int = ...) -> list[dict[str, Any]]: ...
