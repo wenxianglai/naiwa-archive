@@ -5,7 +5,7 @@ import type { PictureItem } from './pictures';
 
 export interface SearchStep {
   /** 给接口的查询。空的表示全部图片 */
-  readonly search: Pick<Search, 'q' | 'tag'>;
+  readonly search: Pick<Search, 'q' | 'tag' | 'ask'>;
   /** 实际搜索的词。和访客写的不一样时，页面要告诉他 */
   readonly word: string;
 }
@@ -28,7 +28,7 @@ export function planSearch(text: string, { tags, series }: KnownNames): readonly
   const allNames = [...tags, ...series].map(({ name }) => simplify(name));
   const isInName = (word: string) => allNames.some((name) => name.includes(word));
 
-  const typed = simplify(text).slice(0, 80); // 接口最多收 80 个字
+  const typed = [...simplify(text)].slice(0, 80).join(''); // 接口最多收 80 个字
   const words = typed
     .replace(/[\p{P}\p{Sm}\s]+/gu, ' ')
     .replace(COMMON_WORDS, ' ')
@@ -37,15 +37,17 @@ export function planSearch(text: string, { tags, series }: KnownNames): readonly
   if (!typed) return [step({})];
 
   // 整句话也许就是一张图片的名字，里面有逗号、数字或“奶蛙”。页面不知道，所以先找整句话
-  const whole = text.trim().slice(0, 80);
-  if (words.length === 0) return [step({ q: whole })];
+  const whole = [...text.trim()].slice(0, 80).join('');
+  const number = /^(?:nw ?)?(\d+)$/.exec(words.join(' '))?.[1];
+  // 只在首次查询时把原话发给模型。编号和后续放宽条件的查询走普通搜索。
+  const exact = step(number ? { q: whole } : { q: whole, ask: whole });
+  if (words.length === 0) return [exact];
   const wholeFirst = (...steps: SearchStep[]) => {
     const { q, tag } = steps[0].search;
-    return q === whole && !tag ? steps : [step({ q: whole }), ...steps];
+    return q === whole && !tag ? [exact, ...steps.slice(1)] : [exact, ...steps];
   };
 
   // NW-000015、nw15 和“第 15 号”都是编号 15。标点已经换成空格，所以 NW-000015 是两个词
-  const number = /^(?:nw ?)?(\d+)$/.exec(words.join(' '))?.[1];
   if (number) return wholeFirst(step({ q: number }));
 
   // 几个词要同时符合。接口只能同时查几个标签，所以对得上一个标签的当作标签，剩下的合成一个词

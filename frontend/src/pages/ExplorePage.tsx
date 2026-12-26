@@ -30,7 +30,8 @@ function describeResult({ source: { text, word }, total, status }: ShownPictures
   if (!text || (total === 0 && status !== 'ready')) return '';
   if (total === 0) return `没有找到“${text}”`;
   const found = `找到 ${total} 只奶蛙`;
-  return word === text ? `“${text}” ${found}` : `没有找到“${text}”，改搜“${word}”，${found}`;
+  // 换过词时，不知道图片是搜索模型按原话找到的，还是按换过的词找到的，所以两种都说得通
+  return word === text ? `“${text}” ${found}` : `和“${text}”有关的，${found}`;
 }
 
 /** 图片的平均颜色，暗一些，例如 '71, 69, 63' */

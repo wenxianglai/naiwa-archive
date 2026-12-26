@@ -129,6 +129,50 @@ html {
   border-radius: 9999px;
 }
 
+/* 打字时的提示，盖在页面上面 */
+.suggestions {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  left: 0;
+  overflow-y: auto;
+  max-height: calc(100vh - 96px);
+  margin: 0;
+  padding: 8px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 20px;
+  background-color: #FFFFFF;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+  list-style: none;
+}
+
+.suggestions li {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.suggestions li:hover,
+.suggestions [aria-selected="true"] {
+  background-color: var(--panel);
+}
+
+.suggestions .icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--muted);
+}
+
+.suggestions .typed {
+  color: var(--muted);
+}
+
 .account a {
   display: flex;
   align-items: center;
