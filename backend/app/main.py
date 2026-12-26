@@ -41,6 +41,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
     app.state.engine = engine  # Mock can seed its injected engine before startup.
     app.state.throttle = Throttle()
     app.state.finder = Finder(setting("NAIWA_SEARCH_URL"))
+    app.state.session_cookie = "naiwa_session"
     app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
     default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
                                for port in (3000, 5173, 8000))

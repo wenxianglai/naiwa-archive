@@ -31,6 +31,10 @@ npm run dev
 
 打开[奶蛙档案馆首页](http://127.0.0.1:5173/)。本地访问时统一使用 `127.0.0.1`，因为 `localhost` 和它不共享登录状态。用完后在两个终端分别按 `Ctrl+C`。
 
+也可在根目录用 Bun 1.4 或更新版本启动。运行 `bun run dev` 或 `bun run dev:demo` 会打开示例图库和网站，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。
+
+配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。升级前用 `bun run db:status` 查看状态，先用 `bun run db:backup` 备份，再用 `bun run db:migrate` 迁移。
+
 ## 找到并保存第一张奶蛙
 
 1. 在首页点 **进入档案馆**。到了登录页，点 **先逛逛** 就能浏览全部图片。
@@ -86,7 +90,7 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
 | 整理图片、管理账号或备份图库 | [后台操作指南](docs/ADMIN.md) · [批量导入图片](docs/IMPORT.md) · [备份与恢复](docs/ADMIN.md#backup) |
 | 修改网站或后台页面 | [前端启动、页面路由与构建](frontend/README.md) · [界面设计规范](frontend/design_system.md) |
-| 接入搜索、分类和点赞 | [API 清单](docs/API-QUICKSTART.md) · [API 接入指南](docs/API.md) · [TypeScript 客户端](frontend/naiwa.ts) |
+| 接入搜索、分类和点赞 | [搜索模型](docs/SEARCH.md) · [API 清单](docs/API-QUICKSTART.md) · [API 接入指南](docs/API.md) · [TypeScript 客户端](frontend/naiwa.ts) |
 | 调试注册、登录和找回密码 | [账号配置与测试](docs/ACCOUNTS.md) · [账号系统设计计划](docs/PHASE-3.2.md) |
 | 查看接口参数和返回值 | [本机 Swagger UI](http://127.0.0.1:8000/docs) · [OpenAPI 规范](docs/openapi.json) · [静态响应样例](docs/mock/) |
 | 修改数据库表结构 | [数据库迁移说明](backend/migrations/README.md) |
