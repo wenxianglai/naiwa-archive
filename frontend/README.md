@@ -2,6 +2,8 @@
 
 奶蛙档案馆的前端应用，共 7 个页面，同时适配桌面和手机（宽度小于 768px 时是手机布局）。图片、搜索、分类、排行、点赞和账号都来自后端的 `/api/v1`。
 
+管理图库的后台也在这里，它的代码在 `src/admin/`，见下面的 [后台](#后台)。
+
 ## 启动与构建
 
 在项目根目录运行 `bun run dev`，页面和一个测试用的后端会一起启动。然后打开 <http://127.0.0.1:5173/>。它启动下表里的哪一个后端，写在 `dev.mjs` 的第一行。
@@ -27,10 +29,12 @@ npm install
 npm run dev       # http://127.0.0.1:5173/
 npm run typecheck # 检查 TypeScript 类型
 npm run build     # 检查类型，再打包到 frontend/dist/
+npm run build:admin # 打包后台到 backend/admin/dist/
 npm run preview   # 看打包好的网站，也在 5173 端口
 ```
 
 - **示例账号。** ID 是 1。仓库是公开的，所以密码不在代码里。在项目根目录的 `.env` 里写好 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`，示例图库和 Mock API 都用它们。没有写的话，示例图库每次启动换一个新密码，写在终端里，Mock API 没有账号。也可以注册一个新账号。
+- **后台。** 示例图库启动后，在 <http://127.0.0.1:5173/admin/> 可以管理里面的图片，网站刷新以后就看得到改动。另外两个后端没有它。用法见 [ADMIN.md](../docs/ADMIN.md)。
 - **`.env` 只放在项目根目录。** Git 不会上传它。要用真实图库的话，先运行 VS Code 的任务 `Naiwa: Setup PostgreSQL`，它会建好这个文件，再往里面加别的。如果先有一个没有数据库密码的 `.env`，这个任务会停下来。
 - **前端没有 `.env`。** 页面请求自己网址下的 `/api/v1`，Vite 把它转给 `127.0.0.1:8000`，见 `vite.config.ts`。写进前端的设置，访客都看得到，所以不要放密码和密钥。
 - **一直用 `127.0.0.1`，不要换成 `localhost`。** 它们的 Cookie 不通用，换了就像没有登录。
@@ -70,7 +74,9 @@ frontend/
 ├── index.html                  # Vite 单页入口
 ├── package.json                # React 19、React Router 7、Hazeglow、Vite、TypeScript
 ├── tsconfig.json               # 严格模式 TypeScript 配置
-├── vite.config.ts              # 端口，以及把 /api/v1 转给后端
+├── vite.config.ts              # 端口，以及把 /api/v1 和后台的请求转给后端
+├── vite.admin.config.ts        # 打包后台
+├── admin/index.html            # 后台的单页入口
 ├── naiwa.ts                    # API 客户端
 ├── smoke.mjs                   # 连着 Mock API 测试 naiwa.ts
 ├── design_system.md            # 颜色、字体、间距与组件规范
@@ -99,6 +105,7 @@ frontend/
     │   ├── PictureDetail.tsx   # 面板里的内容：点赞、分享、保存原图、标签、相关奶蛙
     │   ├── LoginPrompt.tsx     # 访客点赞时，请他登录
     │   └── Icon.tsx            # SVG 图标与 <Icon /> 组件
+    ├── admin/                  # 后台，见下面
     ├── features/
     │   ├── landing/            # 首页开场、滚轮切合集、3D 圆环（拖拽和键盘）、7 步视频导览、合影
     │   ├── auth/               # 9 只奶蛙，以及表单、输入框、检查和恢复码，“编辑资料”也用它们
@@ -126,6 +133,35 @@ frontend/
 - 名称说明它是什么，例如 `.search-clear`。注释用中文，只写代码看不出来的原因。
 - 按下、选中、展开这些状态，写在 `aria-*`、`data-*` 或 `disabled` 上，CSS 根据它们改变外观，例如 `[aria-pressed="true"]`。
 - 行内的 `style` 只放运行时才算得出来的值，例如手指点在图片的哪里。
+
+## 后台
+
+后台的代码在 `src/admin/`，文件夹的分法和网站一样。它从网站只引用 `components/Icon.tsx` 和 `data/store.ts`，网站从来不引用它。
+
+| 页面 | 地址 | 组件 |
+| --- | --- | --- |
+| 概览 | `#/` | [OverviewPage.tsx](./src/admin/pages/OverviewPage.tsx) |
+| 审核 | `#/review` | [ReviewPage.tsx](./src/admin/pages/ReviewPage.tsx)，队列在 `features/review/desk.ts` |
+| 图片 | `#/pictures`，打开一张是 `#/pictures/NW-000042` | [PicturesPage.tsx](./src/admin/pages/PicturesPage.tsx)，弹窗在 `features/pictures/` |
+| 合集、趋势 | `#/categories`、`#/trends` | [CategoriesPage.tsx](./src/admin/pages/CategoriesPage.tsx)，两个页面共用 |
+| 用户、官方头像 | `#/users`、`#/users/avatars` | [UsersPage.tsx](./src/admin/pages/UsersPage.tsx) |
+| 点赞动态，在示例图库里叫动态 | `#/activity` | [ActivityPage.tsx](./src/admin/pages/ActivityPage.tsx)，图表在 `features/activity/` |
+| 服务器 | `#/server` | [ServerPage.tsx](./src/admin/pages/ServerPage.tsx)，接口、算法和图表在 `features/server/` |
+
+示例图库和页面启动以后（见 [启动与构建](#启动与构建)），在 <http://127.0.0.1:5173/admin/> 马上就看得到改动。8765 端口的后台用的是打包好的页面，所以要先运行 `npm run build:admin`，再刷新浏览器。`npm run typecheck` 也检查后台，`npm run build` 打包的网站里没有后台。
+
+改后台时要知道的：
+
+- **地址不要用 `/` 开头。** 后台有时在 `/` 下面，有时在 `/admin/` 下面。页面的地址写在 `#` 后面，用 `<Link>` 打开。
+- **会改图库的按钮用 `<PressButton>`。** 双击和按住回车都只算一下，失败时它会告诉用户原因。
+- **做完以后用 `say()` 告诉用户。** 它的第二个参数是按“撤销”时要做的事。后台不先问“确定吗”，所以能撤销的都要给它。
+- **只在 `data/` 里请求后台。** 请求都写在 `data/api.ts` 里。
+- **后台禁止 `data:` 图片、写在 HTML 里的脚本和 `style` 属性。** 规则在 `backend/admin/server.py`。所以图片都是 `src/admin/images/` 里的文件，不要写进 CSS。React 的 `style` 可以用。
+- **图片的名称可以没有，也可以重复。** 显示时用 `format.ts` 的 `nameOf`，没有名称时它给编号。地址、`key` 和要找图片的地方，一直用编号。
+- **没有写完的东西存在浏览器里。** 审核和上传时写的名称、合集和标签，键是 `naiwa:v1:` 加文件的 SHA-256。合集和趋势的封面在 `naiwa-admin-covers`，服务器页最近的测试在 `naiwa-admin-tests`。键变了，以前存的就看不到了。
+- **动态页里只有点赞是真的。** 图库还没有地方存评论、收藏和投稿。示例图库里的来自 `demo/activity.json`，头像在 `demo/faces/`，由 `demo/library.py` 加上。所以这一页在正式图库里叫“点赞动态”，名字在 `data/status.ts` 里。图库以后有了它们，就在 `backend/admin/dashboard.py` 的 `read_activity` 里一起返回，再改这个名字，页面不用改。
+- **服务器页有三处要跟着后端改。** API 的列表在 `features/server/calls.ts`，少了一个时后端的测试会失败。算法的规则在 `features/server/algorithms.ts`，改了 `backend/app/services/archive.py` 里的排序或筛选，这里也要改，不然页面会说算法有问题。收录的步骤在 `backend/admin/checks.py` 的 `time_import`，它要和 `ingest` 一样。
+- **“图片变多时”的数字在 `features/server/growth.json`。** 改了上面的算法以后，按 [POSTGRES.md](../docs/POSTGRES.md) 准备好数据库，在 `backend/` 里运行 `python -m scripts.measure_growth`，它会重新量，再写这个文件。
 
 ## 从设计工具重新导出
 

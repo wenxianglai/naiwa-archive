@@ -59,6 +59,22 @@ class TestManage(IsolatedAsyncioTestCase):
         assert (await self.admin.post("/batch", json={**body,"rows":[]})).status_code == 422
         assert (await self.api.get("memes?tag=新&tag=经典")).json()["total"] == 2
 
+    async def test_label_gives_every_picture_its_own(self):
+        body = dict(action="edit", rows=self.rows, add=["一起"], remove=["笑"], series=None)
+        assert (await self.admin.post("/batch", json=body)).status_code == 200
+        changed = [snapshot(row) for row in await self.items()]
+        back = [{**now, "labels": old["previous"]} for now, old in zip(changed, self.rows)]
+        elsewhere = {**back[2], "previous": self.rows[2]["previous"]}
+        for status, action, rows in [
+            (409, "label", [*back[:2], elsewhere]),
+            (422, "label", [*back[:2], changed[2]]),
+            (422, "edit", back),
+        ]:
+            assert (await self.admin.post("/batch", json=dict(action=action, rows=rows))).status_code == status
+            assert [snapshot(row) for row in await self.items()] == changed
+        assert (await self.admin.post("/batch", json=dict(action="label", rows=back))).status_code == 200
+        assert [snapshot(row) for row in await self.items()] == self.rows
+
     async def test_trash_and_restore(self):
         await self.api.put("memes/1/like")
         body = dict(action="trash",rows=self.rows[:1])
