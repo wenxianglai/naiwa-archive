@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import re
 import signal
 import subprocess
@@ -58,7 +59,7 @@ def _issues(folder: Path, digest: str, reviews: dict[str, dict]) -> list[str] | 
     report = _read_report(folder / f"{digest}.json")
     # 旧版自动检测仍可提示单独审核，已撤销的人工复审不再生效。
     if report and report.review is None:
-        return report.issues
+        return list(report.issues)
     return None
 
 
@@ -133,7 +134,7 @@ def _deadline(proc: subprocess.Popen):
     def stop():
         expired.set()
         # uv 启动的 Python 子进程也持有输出管道，只结束 uv 无法唤醒 readline。
-        if os.name == "nt":
+        if sys.platform == "win32":
             with suppress(OSError, subprocess.TimeoutExpired):
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], timeout=10,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -170,6 +171,7 @@ def _worker(command: list[str], env: dict[str, str]):
         finally:
             if proc.poll() is None:
                 with _deadline(proc):
+                    assert proc.stdin is not None
                     proc.stdin.close()
                     if proc.wait():
                         raise RuntimeError("模型进程异常退出")

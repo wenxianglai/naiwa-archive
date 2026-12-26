@@ -201,16 +201,17 @@ def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
     assert run(path, mark=True) == 0
     report = out / f"{digest}.json"
     assert json.loads(report.read_bytes())["issues"] == []
-    review = {"scene": "both", "box": [32, 32, 230, 230]}
+    box = [32, 32, 230, 230]
+    review = {"scene": "both", "box": box}
     reviews.write_text(json.dumps({digest: review}))
     path = path.rename(tmp_path / "renamed.png")
     assert run(path, mark=True) == 0
     assert json.loads(report.read_bytes())["review"] == review
     with Image.open(report.with_suffix(".png")) as preview:
         assert preview.size == (512, 512)
-        assert preview.getpixel((1, 1))[:3] == (0, 0, 0)
-        assert preview.getpixel((68, 68))[:3] == (255, 0, 0)
-    review["box"][0] = 40
+        assert preview.convert("RGB").getpixel((1, 1)) == (0, 0, 0)
+        assert preview.convert("RGB").getpixel((68, 68)) == (255, 0, 0)
+    box[0] = 40
     reviews.write_text(json.dumps({digest: review}))
     assert run(path, "--scan-only", mark=True) == 0
     assert "restored" not in json.loads(report.read_bytes())
@@ -294,5 +295,5 @@ def test_retry_preserves_pixels_away_from_small_watermark(tmp_path):
 
     restore_images.process(path.read_bytes(), tmp_path, retry, None, False, {digest: {"scene": "erase"}})
     with Image.open(path) as source, Image.open(tmp_path / f"{digest}.png") as result:
-        assert result.getpixel((2, 2))[:3] == (255, 0, 0)
+        assert result.convert("RGB").getpixel((2, 2)) == (255, 0, 0)
         assert result.crop((16, 16, 128, 128)) == source.crop((16, 16, 128, 128))

@@ -78,8 +78,8 @@ def unclear(image: Image.Image) -> bool:
 
 
 def has_watermark(original, clean, mask) -> bool:
-    import cv2
-    import numpy as np
+    import cv2  # type: ignore[import-not-found]
+    import numpy as np  # type: ignore[import-not-found]
 
     height, width = original.shape[-2:]
     marked = mask > 0.5
@@ -110,7 +110,7 @@ def load(models: Path):
     if not (models / "scripts/restore.py").is_file() or not (models / "model/restore.pt").is_file():
         raise FileNotFoundError(f"请检查 {models} 下的 scripts/restore.py 和 model/restore.pt")
     sys.path.insert(0, str(models / "scripts"))
-    from restore import Restore, to_image, to_tensor
+    from restore import Restore, to_image, to_tensor  # type: ignore[import-not-found]
 
     model = Restore(detail=None, library=None)
 
@@ -142,8 +142,8 @@ def fill_residuals(clean: Image.Image, box: tuple, regions: list) -> Image.Image
     if mask.histogram()[255] * 10 > clean.width * clean.height:
         raise ValueError("残留水印修补面积超过去水印范围的十分之一")
 
-    import cv2
-    import numpy as np
+    import cv2  # type: ignore[import-not-found]
+    import numpy as np  # type: ignore[import-not-found]
 
     return Image.fromarray(cv2.inpaint(np.asarray(clean), np.asarray(mask), 5, cv2.INPAINT_TELEA))
 
@@ -262,7 +262,8 @@ def main() -> int:
         return 1
     if args.worker:
         out.mkdir(parents=True, exist_ok=True)
-        worker(out, *load(args.models.resolve()), reviews)
+        erase, enlarge = load(args.models.resolve())
+        worker(out, erase, enlarge, reviews)
         return 0
     source = args.source.resolve()
     if args.limit is not None and args.limit < 1:
