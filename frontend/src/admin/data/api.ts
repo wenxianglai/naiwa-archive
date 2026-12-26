@@ -256,7 +256,6 @@ export const api = {
   users: () => request<readonly User[]>('users'),
   /** 这个用户最近点赞的三张图片的编号 */
   likedBy: (user: User) => request<readonly number[]>(`users/${user.id}/likes`),
-  deleteUser: (user: User) => request<unknown>(`users/${user.id}`, { method: 'DELETE' }),
   /** 近 12 周所有用户做的事，新的在最后 */
   activity: () => request<readonly Action[]>('activity'),
 

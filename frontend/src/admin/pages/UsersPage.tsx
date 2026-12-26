@@ -1,4 +1,4 @@
-// 用户：谁注册了，点了多少赞。官方头像在第二个标签页。昵称和密码只有用户自己能改。
+// 用户：谁注册了，点了多少赞。官方头像在第二个标签页。昵称和密码只有用户自己能改，账号也只有自己能注销。
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
@@ -19,20 +19,19 @@ export function UsersPage() {
   useTitle('用户');
   return (
     <PageData read={readUsers}>
-      {([users, avatars]) => <Users firstUsers={users} firstAvatars={avatars} />}
+      {([users, avatars]) => <Users users={users} firstAvatars={avatars} />}
     </PageData>
   );
 }
 
 interface UsersProps {
-  readonly firstUsers: readonly User[];
+  readonly users: readonly User[];
   readonly firstAvatars: readonly OfficialAvatar[];
 }
 
-function Users({ firstUsers, firstAvatars }: UsersProps) {
+function Users({ users, firstAvatars }: UsersProps) {
   const isAvatars = useParams().tab === 'avatars';
   const navigate = useNavigate();
-  const [users, setUsers] = useState(firstUsers);
   const [avatars, setAvatars] = useState(firstAvatars);
   const [words, setWords] = useState('');
   const [open, setOpen] = useState<{ user: User; liked: readonly number[] } | null>(null);
@@ -79,14 +78,7 @@ function Users({ firstUsers, firstAvatars }: UsersProps) {
         <UserTable users={users} words={words.trim().toLowerCase()} onOpen={openUser} />
       )}
 
-      {open && (
-        <UserDialog
-          user={open.user}
-          liked={open.liked}
-          onDeleted={() => setUsers((now) => now.filter(({ id }) => id !== open.user.id))}
-          onClosed={() => setOpen(null)}
-        />
-      )}
+      {open && <UserDialog user={open.user} liked={open.liked} onClosed={() => setOpen(null)} />}
       {isAdding && <AvatarDialog reload={reloadAvatars} onClosed={() => setIsAdding(false)} />}
     </main>
   );

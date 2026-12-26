@@ -1,33 +1,21 @@
-// 用户详情：最近点赞了什么。从这里可以去看动态，也可以删除账号。
+// 用户详情：最近点赞了什么。从这里可以去看这个人的动态。
 import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar } from '../../components/Avatar';
 import { CloseButton, Dialog } from '../../components/Dialog';
-import { PressButton } from '../../components/PressButton';
 import type { User } from '../../data/api';
-import { api, imageOf } from '../../data/api';
+import { imageOf } from '../../data/api';
 import { codeOf, count, dateOf, timeOf } from '../../format';
-import { say } from '../../messages';
 
 interface UserDialogProps {
   readonly user: User;
   /** 最近点赞的图片的编号，最多三张 */
   readonly liked: readonly number[];
-  readonly onDeleted: () => void;
   readonly onClosed: () => void;
 }
 
-export function UserDialog({ user, liked, onDeleted, onClosed }: UserDialogProps) {
+export function UserDialog({ user, liked, onClosed }: UserDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const name = `「${user.username}#${user.id}」`;
-
-  async function deleteUser() {
-    if (!window.confirm(`确定要删除用户${name}吗？该操作无法撤销，Ta 的点赞也会一并移除。`)) return;
-    await api.deleteUser(user);
-    dialogRef.current?.close();
-    onDeleted();
-    say(`已删除${name}`);
-  }
 
   return (
     <Dialog className="dialog" aria-labelledby="user-title" ref={dialogRef} onClosed={onClosed}>
@@ -61,13 +49,10 @@ export function UserDialog({ user, liked, onDeleted, onClosed }: UserDialogProps
             </div>
           </div>
         )}
-        <div className="user-actions">
+        <div>
           <Link className="button button-quiet button-small" to={`/activity?user=${user.id}`}>
             查看动态
           </Link>
-          <PressButton className="button button-danger button-small" onPress={deleteUser}>
-            删除账号
-          </PressButton>
         </div>
       </div>
     </Dialog>

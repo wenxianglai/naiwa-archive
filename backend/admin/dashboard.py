@@ -12,7 +12,6 @@ from admin.inbox import count_waiting
 from admin.manage import as_utc, describe, to_iso
 from app.database import begin_request
 from app.models import ArchiveItem as Item, User, UserLike
-from app.services.accounts import remove_account
 
 DAYS = 14
 ACTIVITY_DAYS = 84
@@ -146,15 +145,5 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         with Session(engine) as db:
             begin_request(db, write=False)
             return read_activity(db)
-
-    @router.delete("/users/{user_id}")
-    def delete_user(user_id: int):
-        with Session(engine) as db, db.begin():
-            begin_request(db, write=True)
-            user = db.get(User, user_id)
-            if user is None or user.deleted_at is not None:
-                raise HTTPException(404, "找不到这个用户")
-            remove_account(db, user)
-            return {"deleted": user_id}
 
     return router

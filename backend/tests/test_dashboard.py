@@ -17,7 +17,7 @@ from app.main import create_app as public
 from app.models import ArchiveItem as Item, User, UserLike
 from app.services.ingest import Metadata, ingest
 from tests.stores import store
-from tests.auth_helpers import signup
+from tests.auth_helpers import PASSWORD, signup
 
 ORIGIN = "http://127.0.0.1:8765"
 WRITE_HEADERS = {"X-Naiwa-Admin": "1", "Origin": ORIGIN}
@@ -165,20 +165,27 @@ class TestUsers(_AdminCase):
         assert by_id[alice]["likes"] == 1
         assert (await self.admin.get(f"/users/{alice}/likes")).json() == [p1]
 
-    async def test_deleting_a_user_takes_the_likes_back_and_ends_the_login(self):
+    async def test_only_the_visitor_can_delete_the_account(self):
         picture = self.ingest_picture(1)
         bob = (await signup(self.api, username="bob"))["data"]["id"]
         assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
         alice = (await signup(self.api, username="alice"))["data"]["id"]
         assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
 
-        assert (await self.admin.delete(f"/users/{alice}")).status_code == 200
-        assert [user["id"] for user in (await self.admin.get("/users")).json()] == [bob]
-        assert (await self.admin.get("/overview")).json()["totals"]["likes"] == 1
-        assert [action["user"] for action in (await self.admin.get("/activity")).json()] == [bob]
-        assert (await self.api.put(f"memes/{picture}/like")).status_code == 401
-        for gone in (alice, 999999):
-            assert (await self.admin.delete(f"/users/{gone}")).status_code == 404
+        async def seen():
+            users = [user["id"] for user in (await self.admin.get("/users")).json()]
+            likes = (await self.admin.get("/overview")).json()["totals"]["likes"]
+            return users, likes, [action["user"] for action in (await self.admin.get("/activity")).json()]
+
+        assert (await self.admin.delete(f"/users/{alice}")).status_code == 404
+        assert await seen() == ([alice, bob], 2, [bob, alice])
+        assert (await self.api.get("me")).status_code == 200
+
+        for password, status in ((PASSWORD + "!", 401), (PASSWORD, 200)):
+            answer = await self.api.request("DELETE", "me", json={"current_password": password})
+            assert answer.status_code == status
+        assert await seen() == ([bob], 1, [bob])
+        assert (await self.api.get("me")).status_code == 401
 
 
 class TestActivity(_AdminCase):

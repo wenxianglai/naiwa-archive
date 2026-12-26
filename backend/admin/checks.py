@@ -21,9 +21,9 @@ from sqlalchemy.orm import Session
 from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
 from app.database import begin_request, fixture_database
-from app.models import ArchiveItem as Item, Base, User
+from app.models import ArchiveItem as Item, Base
 from app.schemas.archive import Failure
-from app.services.accounts import COOKIE, remove_account
+from app.services.accounts import COOKIE, get_user, remove_account
 from app.services.images import placeholder
 from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
 from app.services.labels import set_labels
@@ -273,8 +273,7 @@ def routes(root: Path, engine: Engine) -> APIRouter:
         """Deletes the test account if the website didn't, for example because it let nobody log in any more."""
         with Session(engine) as db, db.begin():
             begin_request(db, write=True)
-            user = db.get(User, user_id)
-            if user.deleted_at is None:
+            if user := get_user(db, user_id):
                 remove_account(db, user)
 
     @router.post("/account")

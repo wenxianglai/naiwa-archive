@@ -40,11 +40,6 @@
   object-position: 50% 20%;
 }
 
-.user-actions {
-  display: flex;
-  gap: 12px;
-}
-
 /* 官方头像 */
 .avatar-grid {
   display: grid;
