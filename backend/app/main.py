@@ -94,11 +94,17 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if exc.status_code == 400:
+            return failure(400, "INVALID_ARGUMENT", "无法解析请求体，请使用 UTF-8 编码")
         if exc.status_code == 405:
             result = failure(405, "METHOD_NOT_ALLOWED", "不支持该请求方法")
             result.headers.update(exc.headers or {})
             return result
-        return failure(404, "NOT_FOUND", "找不到该接口")
+        if exc.status_code == 404:
+            return failure(404, "NOT_FOUND", "找不到该接口")
+        result = failure(exc.status_code, "HTTP_ERROR", "请求未完成")
+        result.headers.update(exc.headers or {})
+        return result
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):

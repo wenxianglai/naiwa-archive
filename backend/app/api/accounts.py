@@ -10,7 +10,6 @@ from app.schemas.accounts import (
 )
 from app.schemas.archive import Failure
 from app.services import accounts as auth
-from app.services.archive import MissingMeme
 
 router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
     401: {"model": Failure, "description": "未登录或凭据无效"},
@@ -18,9 +17,10 @@ router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
     422: {"model": Failure, "description": "参数错误"},
     429: {"model": Failure, "description": "请求过于频繁"},
 })
+BODY_ERRORS = {400: {"model": Failure, "description": "无法解析请求体"}}
 
 
-@router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码")
+@router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=BODY_ERRORS)
 def register(body: Register, request: Request, response: Response) -> WithRecovery:
     with auth.transaction(request, throttle=True) as db:
         auth.validate_avatar(db, body.avatar_id)
@@ -32,7 +32,7 @@ def register(body: Register, request: Request, response: Response) -> WithRecove
         return auth.rotate_recovery(user)
 
 
-@router.post("/auth/login", summary="使用数字用户 ID 和密码登录")
+@router.post("/auth/login", summary="使用数字用户 ID 和密码登录", responses=BODY_ERRORS)
 def login(body: Login, request: Request, response: Response) -> Me:
     with auth.transaction(request, throttle=True) as db:
         user = auth.get_user(db, body.user_id)
@@ -51,7 +51,7 @@ def logout(request: Request, response: Response) -> Success:
         return Success()
 
 
-@router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备")
+@router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备", responses=BODY_ERRORS)
 def reset(body: ResetPassword, request: Request) -> WithRecovery:
     with auth.transaction(request, throttle=True) as db:
         user = auth.get_user(db, body.user_id)
@@ -67,7 +67,7 @@ def me(request: Request) -> Me:
         return auth.profile(auth.current(db, request))
 
 
-@router.patch("/me", summary="更改显示名称或官方头像")
+@router.patch("/me", summary="更改显示名称或官方头像", responses=BODY_ERRORS)
 def edit(body: EditProfile, request: Request) -> Me:
     with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
@@ -79,7 +79,7 @@ def edit(body: EditProfile, request: Request) -> Me:
         return auth.profile(user)
 
 
-@router.put("/me/password", summary="修改密码并退出所有设备")
+@router.put("/me/password", summary="修改密码并退出所有设备", responses=BODY_ERRORS)
 def change(body: ChangePassword, request: Request, response: Response) -> Success:
     with auth.transaction(request, throttle=True) as db:
         user = auth.current(db, request, write=True)
@@ -90,7 +90,7 @@ def change(body: ChangePassword, request: Request, response: Response) -> Succes
         return Success()
 
 
-@router.post("/me/recovery-code", summary="凭当前密码换发恢复码")
+@router.post("/me/recovery-code", summary="凭当前密码换发恢复码", responses=BODY_ERRORS)
 def recovery(body: PasswordProof, request: Request) -> WithRecovery:
     with auth.transaction(request, throttle=True) as db:
         user = auth.current(db, request, write=True)
@@ -98,7 +98,7 @@ def recovery(body: PasswordProof, request: Request) -> WithRecovery:
         return auth.rotate_recovery(user)
 
 
-@router.delete("/me", summary="注销当前账号，撤销所有登录及点赞")
+@router.delete("/me", summary="注销当前账号，撤销所有登录及点赞", responses=BODY_ERRORS)
 def remove(body: PasswordProof, request: Request, response: Response) -> Success:
     with auth.transaction(request, throttle=True) as db:
         user = auth.current(db, request, write=True)
@@ -124,13 +124,13 @@ def image(id: int, request: Request):
     with auth.transaction(request, write=False) as db:
         avatar = db.get(Avatar, id) if 0 < id < 2**31 else None
         if not avatar:
-            raise MissingMeme
+            raise auth.AccountError(404, "NOT_FOUND", "找不到头像")
         if not avatar.is_active:
             owner = auth.current(db, request, required=False)
             if owner is None or owner.avatar_id != id:
-                raise MissingMeme
+                raise auth.AccountError(404, "NOT_FOUND", "找不到头像")
         folder = request.app.state.root / "avatars"
         path = folder / avatar.filename
         if not path.is_file() or not path.resolve().is_relative_to(folder.resolve()):
-            raise MissingMeme
+            raise auth.AccountError(404, "NOT_FOUND", "找不到头像")
         return FileResponse(path, media_type="image/png")
