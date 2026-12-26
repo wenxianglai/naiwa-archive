@@ -1,0 +1,223 @@
+import asyncio
+import json
+import os
+import subprocess
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import MagicMock, patch
+
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+
+from admin.server import create_app
+from scripts.backup import backup, inventory
+from tests.stores import store
+
+
+def picture(size: int, kind: str) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (size, size), "green").save(buffer, kind)
+    return buffer.getvalue()
+
+
+class TestRestoreAdmin(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        self.root = tmp / "library"
+        self.root.mkdir()
+        self.source = tmp / "inbox" / "待审.jpg"
+        self.source.parent.mkdir()
+        self.original = picture(32, "JPEG")
+        self.source.write_bytes(self.original)
+        self.output = picture(800, "PNG")
+        self.digest = sha256(self.original).hexdigest()
+        self.restored = sha256(self.output).hexdigest()
+        self.path = f"/inbox/{self.digest}"
+        self.preview = f"/restored/{self.digest}/{self.restored}"
+        self.accept = f"{self.path}/accept?restored={self.restored}"
+        self.issues = ["watermark", "unclear"]
+        engine = self.enterContext(store(self.root))
+        app = create_app(self.root, engine=engine, inbox=self.source.parent)
+        self.admin = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}))
+        for file in ("scripts/restore.py", "model/restore.pt"):
+            (tmp / file).parent.mkdir()
+            (tmp / file).touch()
+        self.enterContext(patch.dict(os.environ, NAIWA_YOLO_MODELS=str(tmp)))
+        self.enterContext(patch("admin.restore.subprocess.run", self.run_model))
+
+    def run_model(self, args, **options):
+        source = Path(args[args.index("--source") + 1])
+        assert source != self.source and source.read_bytes() == self.original
+        out = Path(args[args.index("--out") + 1])
+        (out / f"{self.digest}.json").write_text(json.dumps({
+            "issues": self.issues, "restored": self.restored if self.issues else None}))
+        if self.issues:
+            (out / f"{self.digest}.png").write_bytes(self.output)
+
+    async def entry(self):
+        return (await self.admin.get("/inbox")).json()["pictures"][0]
+
+    async def test_approve_restoration_preserves_both_versions(self):
+        response = await self.admin.post(self.path + "/restore")
+        assert response.json() == {"issues": self.issues, "restored": self.restored}
+        assert (await self.admin.get(self.preview)).content == self.output
+        assert (await self.entry())["restore_issues"] == self.issues
+        assert not (await self.admin.get("/library")).json()["items"]
+        result = await self.admin.post(self.accept, json={"name": "奶蛙", "tag": ["笑"]})
+        item_id = result.json()["id"]
+        assert (await self.admin.get(f"/library/{item_id}/image")).content == self.output
+        thumbnail = await self.admin.get(f"/library/{item_id}/image?size=320")
+        assert Image.open(BytesIO(thumbnail.content)).size == (320, 320)
+        assert self.source.read_bytes() == self.original
+        assert {file.read_bytes() for file in (self.root / "original").iterdir()} == {self.original, self.output}
+        entry = await self.entry()
+        assert entry["state"] == "accepted" and entry["meme"] == item_id and entry["title"] == "奶蛙"
+        assert "restore_issues" not in entry
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
+        assert (await self.admin.post(self.path + "/restore")).status_code == 409
+
+    async def test_changed_source_or_output_never_approved(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        assert (await self.admin.get(f"/restored/bad/{self.restored}")).status_code == 404
+        assert (await self.admin.post(self.path + "/accept?restored=bad", json={})).status_code == 409
+        self.source.write_bytes(picture(33, "JPEG"))
+        assert (await self.admin.post(self.accept, json={})).status_code == 409
+        self.source.write_bytes(self.original)
+        (self.root / ".restore" / f"{self.digest}.png").write_bytes(picture(320, "PNG"))
+        assert (await self.admin.get(self.preview)).status_code == 409
+        assert (await self.admin.post(self.accept, json={})).status_code == 409
+        assert not (await self.admin.get("/library")).json()["items"]
+
+    async def test_clean_picture_and_offline_report(self):
+        folder = self.root / ".restore"
+        folder.mkdir()
+        report = folder / f"{self.digest}.json"
+        report.write_bytes(b'{"issues":["unclear"]}')
+        assert (await self.entry())["restore_issues"] == ["unclear"]
+        report.write_bytes(b'{"issues":["unknown"]}')
+        assert "restore_issues" not in await self.entry()
+        self.issues = []
+        response = await self.admin.post(self.path + "/restore")
+        assert response.json() == {"issues": [], "restored": None}
+        assert (await self.entry())["restore_issues"] == []
+        assert (await self.admin.post(self.accept, json={})).status_code == 409
+        assert (await self.admin.put(self.path, json={"reason": "不合适"})).status_code == 200
+        assert (await self.admin.post(self.path + "/restore")).status_code == 409
+
+    async def test_library_preview_checks_current_version(self):
+        item_id = (await self.admin.post(self.path + "/accept", json={})).json()["id"]
+        path = f"/library/{item_id}"
+        assert (await self.admin.post(f"{path}/restore?digest={self.restored}")).status_code == 409
+        response = await self.admin.post(f"{path}/restore?digest={self.digest}")
+        assert response.json() == {"issues": self.issues, "restored": self.restored}
+        assert (await self.admin.get(f"{path}/image")).content == self.original
+        assert (await self.admin.get(self.preview)).content == self.output
+
+    async def test_model_failure_leaves_original_available(self):
+        with patch.dict(os.environ, NAIWA_YOLO_MODELS=str(self.root / "missing")):
+            assert (await self.admin.post(self.path + "/restore")).status_code == 503
+        with patch("admin.restore.subprocess.run", side_effect=subprocess.TimeoutExpired("model", 1)):
+            assert (await self.admin.post(self.path + "/restore")).status_code == 504
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
+
+    async def test_incomplete_publish_rolls_back(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        (self.root / "640").touch()
+        assert (await self.admin.post(self.accept, json={})).status_code == 422
+        assert (await self.entry())["state"] == "waiting"
+        assert not (await self.admin.get("/library")).json()["items"]
+        assert not list((self.root / "original").iterdir())
+        assert self.source.read_bytes() == self.original
+
+    async def wait_finished(self):
+        for _ in range(200):
+            job = (await self.admin.get("/inbox/restore-jobs")).json()
+            if job["state"] not in ("running", "stopping"):
+                return job
+            await asyncio.sleep(0.01)
+        raise AssertionError("任务未结束")
+
+    async def test_batch_refuses_missing_model_and_recovers_after_start_failure(self):
+        path = "/inbox/restore-jobs"
+        selection = {"digests": [self.digest]}
+        with patch.dict(os.environ, NAIWA_YOLO_MODELS=str(self.root / "missing")):
+            assert (await self.admin.post(path, json=selection)).status_code == 503
+        with patch("admin.restore.subprocess.Popen", side_effect=FileNotFoundError):
+            assert (await self.admin.post(path, json=selection)).status_code == 200
+            failed = await self.wait_finished()
+            assert failed["state"] == "failed" and failed["error"]
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        assert (await self.admin.post(self.accept, json={})).status_code == 200
+        assert (await self.admin.post(path, json=selection)).status_code == 409
+
+    async def test_batch_stop_keeps_completed_work_and_releases_queue(self):
+        path = "/inbox/restore-jobs"
+        assert (await self.admin.get(path)).json()["state"] == "idle"
+        other = picture(45, "JPEG")
+        (self.source.parent / "第二张.jpg").write_bytes(other)
+        selection = {"digests": [self.digest, sha256(other).hexdigest(), self.digest, "missing"]}
+        started, release = Event(), Event()
+
+        def first():
+            started.set()
+            assert release.wait(10)
+            return "both\n"
+
+        worker = MagicMock()
+        worker.stdout.readline.side_effect = first
+        with patch("admin.restore.subprocess.Popen") as launch:
+            launch.return_value.__enter__.return_value = worker
+            job = (await self.admin.post(path, json=selection)).json()
+            assert job["total"] == 2 and job["state"] == "running"
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                assert (await self.admin.get(path)).json()["current"]
+                assert (await self.admin.post(path, json=selection)).status_code == 409
+                assert (await self.admin.post(f"{path}/stale/stop")).status_code == 409
+                assert (await self.admin.post(f"{path}/{job['id']}/stop")).json()["state"] == "stopping"
+            finally:
+                release.set()
+            stopped = await self.wait_finished()
+            assert stopped["state"] == "stopped" and stopped["completed"] == 1
+            assert stopped["counts"] == {"keep": 0, "erase": 0, "enhance": 0, "both": 1}
+            worker.stdout.readline.side_effect = ["failed\n", "erase\n"]
+            assert (await self.admin.post(path, json=selection)).status_code == 200
+            done = await self.wait_finished()
+            assert done["state"] == "done" and done["completed"] == 2 and done["failed"] == 1
+            assert done["counts"]["erase"] == 1 and done["current"] is None
+        assert not (await self.admin.get("/library")).json()["items"]
+
+    async def test_cached_output_must_match_report(self):
+        folder = self.root / ".restore"
+        folder.mkdir()
+        png = folder / f"{self.digest}.png"
+        png.write_bytes(self.output)
+        report = folder / f"{self.digest}.json"
+        report.write_text(json.dumps({"issues": self.issues, "restored": self.restored}))
+        with patch.dict(os.environ, NAIWA_YOLO_MODELS=str(self.root / "missing")):
+            assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
+            png.write_bytes(self.original)
+            assert (await self.admin.post(self.path + "/restore")).status_code == 503
+            assert (await self.admin.get(self.preview)).status_code == 409
+
+
+def test_backup_excludes_restore_workspace(tmp_path):
+    source = tmp_path / "library"
+    for name in (".restore/tmp/source.jpg", "original/1.jpg", "original/.restore/old.png"):
+        file = source / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"image")
+
+    def dump(*args):
+        Path(args[-1]).write_bytes(b"dump")
+
+    with (patch("scripts.backup.storage_root", return_value=source),
+          patch("scripts.backup.BACKUPS", tmp_path / "backups"),
+          patch("scripts.backup.create_engine"), patch("scripts.backup.utility", side_effect=dump)):
+        saved = backup()
+    assert {Path(key).as_posix() for key in inventory(saved)} == {"archive.dump", "media/original/1.jpg", "media/original/.restore/old.png"}
