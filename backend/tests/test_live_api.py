@@ -84,7 +84,8 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             assert (await self.api.get("memes?q=a_%25")).json()["total"] == 1
             await signup(self.api)
             await self.api.put("memes/1/like")
-            edit = await manager.put("/library/1", json={"previous": before, "metadata": after})
+            body = {"digest": sha256(raw).hexdigest(), "previous": before, "metadata": after}
+            edit = await manager.put("/library/1", json=body)
             assert edit.status_code == 200
         assert (await self.api.get("memes?q=%25")).json()["total"] == 0
         page = (await self.api.get("memes?tag=经典&tag=大笑")).json()

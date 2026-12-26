@@ -248,7 +248,10 @@ export const api = {
     return [...items, ...trash];
   },
   saveLabels: (picture: Picture, labels: Labels) =>
-    request<Picture>(`library/${picture.id}`, json('PUT', { previous: labelsOf(picture), metadata: labels })),
+    request<Picture>(
+      `library/${picture.id}`,
+      json('PUT', { digest: picture.digest, previous: labelsOf(picture), metadata: labels }),
+    ),
   takeDown: (pictures: readonly Old[]) => changeMany('trash', pictures),
   putUp: (pictures: readonly Old[]) => changeMany('restore', pictures),
   /** 一次改很多张展示中的图片。有一张已经被别的窗口改过，就一张也不改 */
