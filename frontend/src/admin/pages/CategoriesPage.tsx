@@ -96,7 +96,7 @@ function Categories({ kind }: { kind: Kind }) {
       if (!open) {
         await api.createName(kind, name);
         chooseCovers(kind, name, drafted);
-        await finish(name, `「${name}」已保存`);
+        await finish(name, `「${name}」已保存${drafted.length > 0 ? '，封面仅本机预览' : ''}`);
         return;
       }
       await api.rename(kind, open, name);
@@ -215,7 +215,9 @@ function Categories({ kind }: { kind: Kind }) {
             </div>
 
             <div>
-              <span className="label">封面</span>
+              <span className="label">
+                封面 <span className="muted">仅本机预览</span>
+              </span>
               <div className="covers">
                 {Array.from({ length: COVER_COUNT[kind] }, (_, index) => {
                   const picture = covers[index];

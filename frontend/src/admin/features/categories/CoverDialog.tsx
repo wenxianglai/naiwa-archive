@@ -32,7 +32,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
     const other = ids.indexOf(id);
     if (other !== -1) ids[other] = ids[slot]; // 已经在另一格里，就换个位置，不然同一张会出现两次
     ids[slot] = id;
-    change(ids, '封面已更新');
+    change(ids, '封面已换，仅本机预览');
   }
 
   return (
