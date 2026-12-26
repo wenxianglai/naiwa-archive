@@ -191,6 +191,11 @@ html {
   gap: 16px;
 }
 
+/* 只有绝对定位的图片时，WebKit 算列宽会漏掉列间距。加载时占位图已参与排版。 */
+.gallery:not(:has(> .placeholder))::before {
+  content: '';
+}
+
 /* 在第几列、离顶部多远、有多高，由 components/PictureWall.tsx 算好写在 style 属性里 */
 .gallery article {
   position: absolute;
