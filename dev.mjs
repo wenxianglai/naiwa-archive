@@ -1,40 +1,147 @@
-// bun run dev：同时启动前端（Vite 5173）和 Mock API（FastAPI 8000），一起结束。
-// 没有用 bun run --parallel，因为它在 Windows 上不响应 Ctrl+C（oven-sh/bun#42962）。
+// Run from the repository root via package.json. Keep the three services on loopback.
 import { existsSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { resolve } from 'node:path'
 
-// 有 .venv 就用它。没有就用 uv，它会自动准备 Python 3.11 和依赖。
-const venv = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
-let python = [venv]
-if (!existsSync(venv)) {
-  const uv = ['uv', 'run', '--python', '3.11', '--with-requirements', 'backend/requirements.txt']
-  // 依赖都已缓存时不联网，断网也能启动。
-  if (Bun.spawnSync([...uv, '--offline', 'python', '-V']).success) uv.push('--offline')
-  python = [...uv, 'python']
-}
-
-const start = (...command) => Bun.spawn(command, {
-  stdio: ['inherit', 'inherit', 'inherit'],
-  // 子进程不能继承 --no-orphans，否则在 macOS 和 Linux 上，Ctrl+C 只会传给 Vite。
-  env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: '0' },
-})
-const frontend = start('bun', 'run', '--cwd', 'frontend', 'dev')
-// 这里要用 app.mock，因为 app.main:app 连的是真实的 PostgreSQL。
-const backend = start(...python, '-m', 'uvicorn', 'app.mock:create_mock_app', '--factory',
-  '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000')
-
-// 子进程也会收到 Ctrl+C，给它们 3 秒收尾，之后由 --no-orphans 强制结束。
+const mode = process.argv[2] ?? 'dev'
+const host = '127.0.0.1'
+const vite = resolve('frontend/node_modules/vite/bin/vite.js')
+const venv = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+const children = new Set()
 let stopping = false
-const stop = () => {
-  stopping = true
-  setTimeout(() => process.exit(), 3000)
+
+function pythonCommand() {
+  if (existsSync(venv)) return [venv]
+  if (!Bun.which('uv')) throw Error('缺少 .venv 和 uv，请按 README 安装 Python 环境。')
+  const requirements = mode === 'test' ? 'requirements-dev.txt' : 'requirements.txt'
+  const uv = ['uv', 'run', '--python', '3.11', '--with-requirements', resolve('backend', requirements)]
+  if (Bun.spawnSync([...uv, '--offline', 'python', '-V']).success) uv.push('--offline')
+  return [...uv, 'python']
 }
-process.on('SIGINT', stop)
-// kill 只发给这一个进程，所以要转告后端。
-process.on('SIGTERM', () => {
-  stop()
-  backend.kill()
-})
-const code = await Promise.race([frontend.exited, backend.exited])
-// Vite 先结束，后端还要删除 Mock 的临时文件。
-if (stopping) await backend.exited
-process.exit(stopping ? 0 : code)
+
+function start(command, cwd, extra = {}) {
+  if (stopping) throw Error('已取消启动')
+  const child = Bun.spawn(command, {
+    cwd, stdio: ['inherit', 'inherit', 'inherit'],
+    env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: '0', ...extra },
+  })
+  children.add(child)
+  child.exited.then(() => children.delete(child))
+  return child
+}
+
+const python = (...args) => start([...pythonCommand(), '-m', ...args], 'backend',
+  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : {})
+
+async function stop() {
+  if (stopping) return
+  stopping = true
+  const running = [...children]
+  for (const child of running) child.kill('SIGTERM')
+  const timer = setTimeout(() => {
+    for (const child of children) child.kill('SIGKILL')
+  }, 5000)
+  await Promise.all(running.map(child => child.exited))
+  clearTimeout(timer)
+}
+
+function checkPort(port) {
+  return new Promise((ok, fail) => {
+    const probe = createServer()
+    probe.once('error', error => fail(Error(
+      host + ':' + port + ' 无法使用 (' + error.code + ')。请先关闭占用端口的服务。')))
+    probe.listen(port, host, () => probe.close(ok))
+  })
+}
+
+async function ready(services) {
+  const pending = new Map(services)
+  const deadline = Date.now() + 60000
+  while (!stopping && pending.size) {
+    if (Date.now() > deadline) throw Error('等待服务超时，请检查 ' + [...pending.keys()].join(', '))
+    for (const [port, path] of pending) {
+      try {
+        const res = await fetch('http://' + host + ':' + port + path, {
+          signal: AbortSignal.timeout(1000), redirect: 'error',
+        })
+        await res.body?.cancel()
+        if (res.ok) pending.delete(port)
+      } catch { /* Still starting. Child exit is handled separately. */ }
+    }
+    if (pending.size) await Bun.sleep(120)
+  }
+}
+
+async function serve() {
+  const mock = mode === 'dev'
+  const withAdmin = mode === 'admin' || mode === 'dev:all'
+  const withWeb = mode !== 'admin'
+  if (withWeb && !existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
+  const urls = new Map()
+  if (withWeb) {
+    urls.set(8000, '/openapi.json')
+    urls.set(5173, '/')
+  }
+  if (withAdmin) urls.set(8765, '/')
+  await Promise.all([...urls.keys()].map(checkPort))
+  if (!mock) {
+    console.log('【真实图库】PostgreSQL · 修改会永久保存')
+    if (await python('scripts.db_status').exited !== 0) {
+      throw Error('请检查 PostgreSQL 和 .env。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
+    }
+  } else console.log('【Mock】临时图库 · 重启后还原')
+
+  const services = []
+  if (withWeb) {
+    const app = mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
+    services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000')])
+    services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort'],
+      'frontend', { VITE_NAIWA_DATA: mock ? 'mock' : 'real' })])
+  }
+  if (withAdmin) services.push(['Local Admin', python('admin')])
+  const exited = Promise.race(services.map(async ([name, child]) => {
+    const code = await child.exited
+    if (!stopping) throw Error(name + ' 意外退出 (' + code + ')，正在关闭本次启动的其他服务。')
+  }))
+  await Promise.race([ready(urls), exited])
+  if (stopping) return
+  console.log('\n' + (mock ? 'Mock' : 'PostgreSQL') + ' 已就绪 · Ctrl+C 一起关闭')
+  if (withWeb) console.log('Frontend    http://127.0.0.1:5173/\nSwagger UI  http://127.0.0.1:8000/docs')
+  if (withAdmin) console.log('Local Admin http://127.0.0.1:8765/')
+  await exited
+}
+
+async function main() {
+  switch (mode) {
+    case 'db:status': return python('scripts.db_status').exited
+    case 'db:backup': return python('scripts.backup', 'create').exited
+    case 'db:migrate': return python('alembic', 'upgrade', 'head').exited
+    case 'test': {
+      const code = await python('pytest', '-q').exited
+      if (code || stopping) return code
+      if (!existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
+      return start(['node', 'node_modules/typescript/bin/tsc', '--noEmit'], 'frontend').exited
+    }
+    case 'dev': case 'dev:real': case 'dev:all': case 'admin':
+      await serve()
+      return 0
+    default: throw Error('未知命令 ' + mode)
+  }
+}
+
+let shutdown
+function shutdownAll() {
+  return shutdown ??= stop()
+}
+process.on('SIGINT', shutdownAll)
+process.on('SIGTERM', shutdownAll)
+try {
+  process.exitCode = await main()
+} catch (error) {
+  if (!stopping) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+} finally {
+  await shutdownAll()
+}

@@ -2,6 +2,15 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Naiwa: Dev All (PostgreSQL)",
+      "type": "process",
+      "command": "bun",
+      "args": ["run", "dev:all"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
       "label": "Naiwa: API (PostgreSQL)",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",

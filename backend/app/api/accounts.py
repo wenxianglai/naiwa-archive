@@ -46,8 +46,8 @@ def logout(request: Request, response: Response) -> Success:
     with auth.transaction(request) as db:
         if auth.current(db, request, write=True, required=False):
             db.execute(delete(UserSession).where(
-                UserSession.token_hash == auth.digest(request.cookies[auth.COOKIE])))
-        auth.forget_cookie(response)
+                UserSession.token_hash == auth.digest(request.cookies[request.app.state.session_cookie])))
+        auth.forget_cookie(request, response)
         return Success()
 
 
@@ -86,7 +86,7 @@ def change(body: ChangePassword, request: Request, response: Response) -> Succes
         auth.verify_password(user, body.current_password)
         user.password_hash = auth.hash_password(body.new_password)
         auth.revoke_all(db, user)
-        auth.forget_cookie(response)
+        auth.forget_cookie(request, response)
         return Success()
 
 
@@ -104,7 +104,7 @@ def remove(body: PasswordProof, request: Request, response: Response) -> Success
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
         auth.remove_account(db, user)
-        auth.forget_cookie(response)
+        auth.forget_cookie(request, response)
         return Success()
 
 

@@ -45,7 +45,12 @@ class TestMockAccount(IsolatedAsyncioTestCase):
             assert (await api.post("auth/login", json={"user_id": 1, "password": NEW})).status_code == 401
             login = await api.post("auth/login", json={"user_id": 1, "password": PASSWORD})
             assert login.status_code == 200 and login.json()["data"]["username"] == USERNAME
+            assert "naiwa_mock_session" in api.cookies and "naiwa_session" not in api.cookies
             assert (await api.get("me")).json() == login.json()
+            api.cookies.set("naiwa_session", "real-session-placeholder")
+            assert (await api.post("auth/logout")).status_code == 200
+            assert "naiwa_mock_session" not in api.cookies
+            assert api.cookies["naiwa_session"] == "real-session-placeholder"
         files = await artifacts()
         for path, body in files.items():
             if path.endswith(".json"):
