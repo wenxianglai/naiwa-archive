@@ -98,7 +98,7 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 
 ## 用固定样例测试客户端
 
-要复现 API 文档里的 24 张测试图，先确认端口 `8000` 空闲。已安装前端依赖和 [Bun 1.4 或更高版本](https://bun.sh/) 时，在项目根目录运行 `bun run dev` 即可同时启动网站和 Mock API。用完后按 `Ctrl+C` 同时停止两个服务。
+要复现 API 文档里的 24 张测试图，先确认端口 `8000` 空闲。已安装前端依赖和 [Bun 1.4 或更高版本](https://bun.sh/) 时，在项目根目录运行 `bun run dev:mock` 即可同时启动网站和 Mock API。用完后按 `Ctrl+C` 同时停止两个服务。
 
 如果只需要 Mock API，可以在[准备 VS Code 任务](#准备-vs-code-任务)后运行 `Naiwa: API (Mock)`，也可以在项目根目录用 uv 启动。
 
@@ -117,7 +117,7 @@ naiwa-archive/
 ├── README.md                 # 本地启动和使用指南
 ├── MVP.md                    # 产品范围
 ├── package.json              # 根目录的 Bun 命令
-├── dev.mjs                   # 同时启动网站和 Mock API
+├── dev.mjs                   # 按命令启动示例图库、Mock 或真实图库
 ├── .env.example              # 本机环境变量示例
 ├── .vscode/tasks.json        # VS Code 启动、迁移和测试任务
 ├── frontend/

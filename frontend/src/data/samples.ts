@@ -1,8 +1,8 @@
-// 评论和回复只在示例图库里有，要特意用 bun run dev:demo 打开，见 isDemo
+// 评论和回复只在示例图库里有，用 bun run dev 或 bun run dev:demo 打开，见 isDemo
 import demoComments from '../../demo/comments.json';
 import type { PictureComment } from './comments';
 
-/** 是不是用 bun run dev:demo 打开的示例图库。打包时 DEV 是 false，所以示例评论不会放进网站 */
+/** 是否正在使用示例图库。打包时 DEV 是 false，所以示例评论不会放进网站 */
 export const isDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
 // 别的文件不要直接读 demo/comments.json，不然示例评论会打包进网站
