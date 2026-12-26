@@ -493,6 +493,13 @@ html[data-over] .page::after {
   color: var(--page);
 }
 
+/* 有几张图片 */
+.pick small {
+  margin-left: 6px;
+  opacity: .62;
+  font-variant-numeric: tabular-nums;
+}
+
 .picks-small .pick {
   height: 28px;
   padding: 0 10px;

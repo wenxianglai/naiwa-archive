@@ -33,6 +33,12 @@ export type Names = Readonly<Record<Kind, readonly Name[]>>;
 
 export type EntryState = 'waiting' | 'accepted' | 'rejected';
 
+/** 模型怎么看一张图片，和它选的合集和标签。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
+export interface Opinion extends Labels {
+  /** 是不是奶蛙，unsure 是说不准 */
+  readonly answer: 'yes' | 'no' | 'unsure';
+}
+
 /** inbox/ 里的一张图片 */
 export interface Entry {
   readonly digest: string;
@@ -45,6 +51,10 @@ export interface Entry {
   readonly meme: number | null;
   /** 馆里很像的那张图片的编号 */
   readonly similar: number | null;
+  /** 也在等审核、和它很像的那张图片的 digest。馆里有很像的一张时，就没有 */
+  readonly twin: string | null;
+  /** 模型还没有看过，或者已经通过了，就没有 */
+  readonly model: Opinion | null;
 }
 
 /** 放进 inbox/ 的结果。本来就有的什么也不放，added 是 false，state 说它在哪里 */

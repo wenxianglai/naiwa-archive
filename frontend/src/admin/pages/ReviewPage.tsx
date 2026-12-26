@@ -5,7 +5,7 @@ import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { ReadyImage } from '../components/ReadyImage';
-import type { Entry, EntryState, Labels } from '../data/api';
+import type { Entry, EntryState } from '../data/api';
 import { imageOf, waitingImageOf } from '../data/api';
 import { useDraft } from '../data/drafts';
 import { chooseFiles } from '../data/files';
@@ -13,16 +13,20 @@ import {
   clearSearch,
   desk,
   entriesIn,
+  entryWith,
   openDesk,
   openEntry,
+  rejectTwin,
   scrollToRow,
   searchFor,
   switchTab,
   takeFiles,
   walk,
 } from '../features/review/desk';
+import { Groups } from '../features/review/Groups';
+import { remarkOn, suggestionFor } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
-import { codeOf, count, weightOf } from '../format';
+import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
 
@@ -91,6 +95,8 @@ function ReviewDesk() {
         </div>
       </div>
 
+      {tab === 'waiting' && <Groups />}
+
       {list.length === 0 ? (
         <Empty />
       ) : (
@@ -114,17 +120,11 @@ function ReviewDesk() {
   );
 }
 
-function noteOf(entry: Entry, draft: Labels | null) {
-  if (entry.state === 'accepted') return codeOf(entry.meme!);
-  if (entry.state === 'rejected') return entry.reason;
-  if (entry.similar) return '可能重复'; // 比草稿要紧
-  // 草稿里的合集和标签连成一行，代替还没确定的大小
-  return [draft?.series, draft?.tag.join('、')].filter(Boolean).join(' · ') || weightOf(entry.bytes);
-}
-
 // 队列里可能有几百张，只重新画变了的
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
-  const draft = useDraft(entry.digest);
+  const { series, tag } = useDraft(entry.digest) ?? suggestionFor(entry);
+  // 合集和标签连成一行，代替还没确定的大小
+  const labels = [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
     <button
       className="row-button q"
@@ -136,34 +136,52 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
         <b>{entry.name}</b>
-        <small>{noteOf(entry, draft)}</small>
+        <small>{remarkOn(entry) || labels || weightOf(entry.bytes)}</small>
       </span>
     </button>
   );
 });
 
-/** 大图。馆里有很像的一张时，两张并排 */
-function Stage({ entry, images: [image, similarImage] }: { entry: Entry; images: readonly HTMLImageElement[] }) {
+/** 大图。有一张很像的时，两张并排。它在馆里，或者也在队列里 */
+function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: readonly HTMLImageElement[] }) {
+  const { accepting } = desk.use();
   return (
     <div className="stage">
       <figure id="picture">
-        <ReadyImage image={image!} href={waitingImageOf(entry.digest)} />
-        {similarImage && (
+        <ReadyImage image={image} href={waitingImageOf(entry.digest)} />
+        {otherImage && (
           <figcaption>
             <b>等审核的这张</b>
-            <span>{entry.name}</span>
+            <span>
+              {entry.name}
+              {entry.twin && `，${sizeOf(image)}`}
+            </span>
           </figcaption>
         )}
       </figure>
-      {similarImage && (
+      {entry.similar && (
         <figure id="similar">
-          <ReadyImage
-            image={similarImage}
-            href={imageOf(entry.similar!, 'original')}
-            aria-label="看馆里那张的原图"
-          />
+          <ReadyImage image={otherImage} href={imageOf(entry.similar, 'original')} aria-label="看馆里那张的原图" />
           <figcaption>
-            <b>{codeOf(entry.similar!)}</b>
+            <b>{codeOf(entry.similar)}</b>
+          </figcaption>
+        </figure>
+      )}
+      {entry.twin && (
+        <figure id="twin">
+          <ReadyImage image={otherImage} href={waitingImageOf(entry.twin)} aria-label="看另一张的原图" />
+          <figcaption>
+            <b>队列里的另一张</b>
+            <span>
+              {entryWith(entry.twin)?.name}，{sizeOf(otherImage)}
+            </span>
+            {accepting.has(entry.twin) ? (
+              <span>正在通过</span>
+            ) : (
+              <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
+                退回这张
+              </PressButton>
+            )}
           </figcaption>
         </figure>
       )}

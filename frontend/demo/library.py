@@ -129,10 +129,10 @@ def connect_admin(app: FastAPI, root: Path, others: list[dict]) -> None:
 
     inbox = root / "inbox"
     inbox.mkdir()
-    for number in WAITING:
-        picture = PROJECT / "inbox" / f"{number}.jpg"
-        if picture.exists():  # inbox/ 不在 Git 里，别人的电脑上可能没有
-            copy(picture, inbox)
+    for name in (*(f"{number}.jpg" for number in WAITING), ".model.jsonl"):  # 图片，和模型怎么看它们
+        file = PROJECT / "inbox" / name
+        if file.exists():  # inbox/ 不在 Git 里，别人的电脑上可能没有
+            copy(file, inbox)
     app.mount("/admin", create_admin(root, engine=app.state.engine, inbox=inbox))
     logging.getLogger("uvicorn.error").info("后台：%s", ADMIN_PAGES)
 

@@ -308,13 +308,6 @@ th[aria-sort='ascending'] .icon {
   gap: 20px;
 }
 
-/* 用这个标签的图片有几张 */
-.pick small {
-  margin-left: 6px;
-  opacity: .62;
-  font-variant-numeric: tabular-nums;
-}
-
 @media (max-width: 860px) {
   .pictures {
     min-width: 760px;

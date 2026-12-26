@@ -6,6 +6,7 @@ never builds a path from client input: it looks the digest up among the files on
 import hashlib
 import os
 import re
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from io import BytesIO
 from itertools import chain, count
@@ -22,6 +23,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from admin.manage import validated_image
+from admin.opinions import add_opinions
 from app.database import begin_request
 from app.models import ArchiveItem as Item
 from app.services.ingest import decode
@@ -138,6 +140,16 @@ def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     return pairs
 
 
+def _replaced(db: Session, root: Path) -> dict[str, int]:
+    """digest -> id for the old originals of shown pictures. The library keeps their files, and the inbox may too."""
+    digests = {}
+    for item_id in db.scalars(select(Item.id).where(Item.deleted_at.is_(None), Item.media_version.is_not(None))):
+        for path in (root / "original").glob(f"{item_id}[-.]*"):
+            with suppress(OSError):
+                digests[_fingerprint(path, path.stat())[0]] = item_id
+    return digests
+
+
 def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
     if dhash is None or not shown:
         return None
@@ -217,6 +229,9 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             digest_to_id = dict(db.execute(select(Item.sha256, Item.id)).all())
             shown = _shown_hashes(db, root)
             pictures = [_view(entry, digest_to_id.get(entry.digest), shown) for entry in entries]
+            shown_ids = {item_id for item_id, _ in shown}
+            library = {digest: item_id for digest, item_id in digest_to_id.items() if item_id in shown_ids}
+            add_opinions(pictures, inbox, _replaced(db, root) | library)
             return {"folder": str(inbox), "pictures": pictures}
 
     @router.post("/inbox")

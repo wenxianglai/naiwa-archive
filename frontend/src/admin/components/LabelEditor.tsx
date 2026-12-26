@@ -21,6 +21,7 @@ export function Group({ label, children }: { label: string; children: ReactNode 
 interface PickProps {
   readonly isChosen: boolean;
   readonly autoFocus?: boolean;
+  readonly disabled?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }

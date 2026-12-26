@@ -143,7 +143,7 @@ frontend/
 | 页面 | 地址 | 组件 |
 | --- | --- | --- |
 | 概览 | `#/` | [OverviewPage.tsx](./src/admin/pages/OverviewPage.tsx) |
-| 审核 | `#/review` | [ReviewPage.tsx](./src/admin/pages/ReviewPage.tsx)，队列在 `features/review/desk.ts` |
+| 审核 | `#/review` | [ReviewPage.tsx](./src/admin/pages/ReviewPage.tsx)，队列在 `features/review/desk.ts`，模型怎么看在 `features/review/opinion.ts` |
 | 图片 | `#/pictures`，打开一张是 `#/pictures/NW-000042` | [PicturesPage.tsx](./src/admin/pages/PicturesPage.tsx)，弹窗在 `features/pictures/` |
 | 合集、趋势 | `#/categories`、`#/trends` | [CategoriesPage.tsx](./src/admin/pages/CategoriesPage.tsx)，两个页面共用 |
 | 用户、官方头像 | `#/users`、`#/users/avatars` | [UsersPage.tsx](./src/admin/pages/UsersPage.tsx) |
@@ -160,6 +160,7 @@ frontend/
 - **只在 `data/` 里请求后台。** 请求都写在 `data/api.ts` 里。
 - **后台禁止 `data:` 图片、写在 HTML 里的脚本和 `style` 属性。** 规则在 `backend/admin/server.py`。所以图片都是 `src/admin/images/` 里的文件，不要写进 CSS。React 的 `style` 可以用。
 - **没有写完的东西存在浏览器里。** 审核和上传时写的合集和标签，键是 `naiwa:v1:` 加文件的 SHA-256。合集和趋势的封面在 `naiwa-admin-covers`，服务器页最近的测试在 `naiwa-admin-tests`。键变了，以前存的就看不到了。
+- **模型的回答在 `inbox/.model.jsonl` 里。** `backend/scripts/ask_model.py` 写这个文件，`backend/admin/opinions.py` 读它，用法见 [ADMIN.md](../docs/ADMIN.md)。哪些图片可以一起通过，只写在 `features/review/opinion.ts` 里。`bun run dev` 也会用这个文件，没有它时，审核页不显示模型的那一行。
 - **动态页里只有点赞是真的。** 图库还没有地方存评论、收藏和投稿。示例图库里的来自 `demo/activity.json`，由 `demo/library.py` 加上。图库以后有了它们，就在 `backend/admin/dashboard.py` 的 `read_activity` 里一起返回，页面不用改。
 - **服务器页有三处要跟着后端改。** API 的列表在 `features/server/calls.ts`，少了一个时后端的测试会失败。算法的规则在 `features/server/algorithms.ts`，改了 `backend/app/services/archive.py` 里的排序或筛选，这里也要改，不然页面会说算法有问题。收录的步骤在 `backend/admin/checks.py` 的 `time_import`，它要和 `ingest` 一样。
 - **“图片变多时”的数字在 `features/server/growth.json`。** 改了上面的算法以后，按 [POSTGRES.md](../docs/POSTGRES.md) 准备好数据库，在 `backend/` 里运行 `python -m scripts.measure_growth`，它会重新量，再写这个文件。

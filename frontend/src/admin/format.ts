@@ -6,6 +6,16 @@ export const codeOf = (id: number) => `NW-${String(id).padStart(6, '0')}`;
 /** 8123 → 8,123 */
 export const count = (number: number) => number.toLocaleString('en-US');
 
+const MOST_NAMED = 3;
+
+/** 最多说三个名字，后面的用“等”代替 */
+export const someOf = (names: readonly string[]) =>
+  names.slice(0, MOST_NAMED).join('、') + (names.length > MOST_NAMED ? ' 等' : '');
+
+/** 图片的尺寸，例如 720×800 */
+export const sizeOf = ({ naturalWidth, naturalHeight }: HTMLImageElement) =>
+  naturalWidth ? `${naturalWidth}×${naturalHeight}` : '打不开';
+
 /** 地方很窄时用：34210 → 3.4万 */
 export const shortCount = (number: number) =>
   number < 10_000 ? count(number) : number.toLocaleString('zh-CN', { notation: 'compact' });

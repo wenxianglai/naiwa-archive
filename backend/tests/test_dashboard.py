@@ -1,8 +1,10 @@
 import asyncio
+import json
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from random import Random
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
@@ -40,6 +42,15 @@ def _gradient(invert: bool, size=(64, 48), quality=90) -> bytes:
     image.putdata(values)
     buf = BytesIO()
     image.convert("RGB").save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def _noise(seed: int) -> bytes:
+    """A picture that looks like no other one. The pictures of one colour all have the same dHash."""
+    image = Image.new("L", (9, 8))
+    image.putdata([Random(seed * 1000 + place).randrange(256) for place in range(72)])
+    buf = BytesIO()
+    image.resize((72, 64), Image.Resampling.NEAREST).convert("RGB").save(buf, "PNG")
     return buf.getvalue()
 
 
@@ -417,6 +428,89 @@ class TestInbox(IsolatedAsyncioTestCase):
         listing = (await self.admin.get("/inbox")).json()["pictures"]
         assert self.entry(listing, "resaved.jpg")["similar"] == library_id
         assert self.entry(listing, "different.jpg")["similar"] is None
+
+    def answer(self, *lines: dict | bytes) -> None:
+        """What scripts/ask_model.py writes. It also writes fields that the admin doesn't need."""
+        self.inbox.mkdir(exist_ok=True)
+        with (self.inbox / ".model.jsonl").open("ab") as file:
+            for line in lines:
+                raw = line if isinstance(line, bytes) else json.dumps({"model": "1", "score": .9, **line}).encode()
+                file.write(raw + b"\n")
+
+    async def queue(self) -> dict[str, dict]:
+        return {entry["name"]: entry for entry in (await self.admin.get("/inbox")).json()["pictures"]}
+
+    async def test_what_the_models_think(self):
+        raws = {name: _picture(number) for number, name in enumerate(("a.png", "b.png", "c.png", "d.png"), 1)}
+        digests = {name: sha256(raw).hexdigest() for name, raw in raws.items()}
+        for name, raw in raws.items():
+            self.drop(name, raw)
+        assert all(entry["model"] is None and entry["twin"] is None for entry in (await self.queue()).values())
+
+        self.answer({"digest": digests["a.png"], "answer": "unsure"},
+                    {"digest": digests["b.png"], "answer": "yes", "tag": ["大笑", "跑步", "大笑"], "series": "运动健身"},
+                    {"digest": digests["c.png"], "answer": "yes"})
+        queue = await self.queue()
+        assert list(queue) == list(raws)  # The file with the answers isn't a picture.
+        assert queue["a.png"]["model"] == {"answer": "unsure", "tag": [], "series": None}
+        assert queue["b.png"]["model"] == {"answer": "yes", "tag": ["大笑", "跑步"], "series": "运动健身"}
+        assert queue["d.png"]["model"] is None
+
+        self.answer({"digest": digests["a.png"], "answer": "no", "series": "经典日常"})  # A newer version of the models.
+        await self.inspect_and_import(raws["b.png"])
+        await self.admin.put(f"/inbox/{digests['c.png']}", json={"reason": "太模糊"})
+        queue = await self.queue()
+        assert queue["a.png"]["model"] == {"answer": "no", "tag": [], "series": "经典日常"}
+        assert queue["b.png"]["model"] is None and queue["c.png"]["model"]["answer"] == "yes"
+
+    async def test_answers_that_cannot_be_read_are_left_out(self):
+        digests = []
+        for number in range(1, 6):
+            self.drop(f"{number}.png", _picture(number))
+            digests.append(sha256(_picture(number)).hexdigest())
+        good = {"digest": digests[4], "answer": "yes"}
+        self.answer({"digest": digests[0], "answer": "maybe"},
+                    {"digest": digests[1], "answer": "yes", "series": "长" * 41}, {"answer": "yes"},
+                    b"\xff\xfe", b"[]", b"", b'{"digest": "' + digests[2].encode() + b'", "ans', good)
+        assert [entry["model"] is not None for entry in (await self.queue()).values()] == [False] * 4 + [True]
+
+    async def test_only_one_of_several_copies_stays_unmarked(self):
+        raws = {f"{number}.png": _noise(number) for number in range(1, 5)}
+        digests = [sha256(raw).hexdigest() for raw in raws.values()]
+        for name, raw in raws.items():
+            self.drop(name, raw)
+        # The queue goes by name, and the models may have seen the pictures in another order.
+        self.answer({"digest": digests[2], "answer": "yes"}, {"digest": digests[3], "answer": "yes"},
+                    {"digest": digests[1], "answer": "yes", "copy_of": digests[2]},
+                    {"digest": digests[0], "answer": "yes", "copy_of": digests[1]})
+        async def marks():
+            return [(entry["similar"], entry["twin"]) for entry in (await self.queue()).values()]
+        assert await marks() == [(None, None), (None, digests[0]), (None, digests[0]), (None, None)]
+
+        await self.admin.put(f"/inbox/{digests[0]}", json={"reason": "太模糊"})
+        assert await marks() == [(None, None), (None, None), (None, digests[1]), (None, None)]
+
+        accepted = (await self.inspect_and_import(raws["2.png"]))["id"]
+        assert await marks() == [(None, None), (None, None), (accepted, None), (None, None)]
+
+        rows = [{"id": accepted, "digest": digests[1], "previous": {"tag": [], "series": None}}]
+        assert (await self.admin.post("/batch", json={"action": "trash", "rows": rows})).status_code == 200
+        assert await marks() == [(None, None)] * 4
+
+        uploaded = (await self.inspect_and_import(_noise(5)))["id"]  # It was never in the queue.
+        self.answer({"digest": digests[3], "answer": "yes", "copy_of": sha256(_noise(5)).hexdigest()})
+        assert await marks() == [(None, None)] * 3 + [(uploaded, None)]
+
+    async def test_a_replaced_original_does_not_come_back_as_a_new_picture(self):
+        old, new = _noise(1), _noise(2)
+        self.drop("old.png", old)
+        self.answer({"digest": sha256(old).hexdigest(), "answer": "yes"})
+        item_id = (await self.inspect_and_import(old))["id"]
+        response = await self.admin.put(f"/library/{item_id}/image", content=new, headers={
+            "x-previous-digest": sha256(old).hexdigest(), "content-type": "application/octet-stream"})
+        assert response.status_code == 200
+        entry = (await self.queue())["old.png"]
+        assert (entry["state"], entry["similar"]) == ("waiting", item_id)
 
 
 class TestServing(IsolatedAsyncioTestCase):

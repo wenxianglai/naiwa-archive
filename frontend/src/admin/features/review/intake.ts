@@ -4,10 +4,8 @@ import { api, NoConnection } from '../../data/api';
 import { readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
-import { codeOf, count } from '../../format';
+import { codeOf, count, someOf } from '../../format';
 import { doEach } from '../../messages';
-
-const MOST_NAMED = 3; // 提示里最多说几个名字
 
 interface AddedPicture extends AddedEntry {
   /** manifest.json 里来的草稿 */
@@ -63,10 +61,6 @@ export async function takeBack(batch: Batch): Promise<number> {
   }
   return removed.size;
 }
-
-/** 最多说三个名字，后面的用“等”代替 */
-const someOf = (names: readonly string[]) =>
-  names.slice(0, MOST_NAMED).join('、') + (names.length > MOST_NAMED ? ' 等' : '');
 
 /** 把一批文件的结果说成一句话，没有的就不说 */
 export function describeBatch({ left, folders, pictures, refused }: Batch): string {

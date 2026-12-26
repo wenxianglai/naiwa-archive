@@ -4,8 +4,9 @@ import { Icon } from '../../../components/Icon';
 import { LabelEditor, Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import type { Entry } from '../../data/api';
+import { useDraft } from '../../data/drafts';
 import { names } from '../../data/library';
-import { codeOf, weightOf } from '../../format';
+import { codeOf, sizeOf, weightOf } from '../../format';
 import {
   accept,
   askReason,
@@ -17,6 +18,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
+import { doubtAbout, isModelsReason } from './opinion';
 
 export function ReviewForm({ entry }: { entry: Entry }) {
   if (entry.state === 'accepted') {
@@ -41,6 +43,7 @@ export function ReviewForm({ entry }: { entry: Entry }) {
         <p>
           退回原因：<span id="rejected-reason">{entry.reason}</span>
         </p>
+        {isModelsReason(entry) && <p className="muted">模型觉得不是奶蛙，不对就重新审核</p>}
         <PressButton className="button button-quiet" id="reopen" onPress={reopenShown}>
           重新审核
         </PressButton>
@@ -53,14 +56,24 @@ export function ReviewForm({ entry }: { entry: Entry }) {
 function WaitingForm({ entry }: { entry: Entry }) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
   const allNames = names.use();
-  const { naturalWidth, naturalHeight } = images[0];
+  const draft = useDraft(entry.digest);
+  const doubt = doubtAbout(entry);
+  const opinion = [
+    entry.model?.answer === 'yes' && '模型觉得是奶蛙',
+    entry.model?.series && !draft && '合集和标签是模型选的，不对就改', // 改过以后，就不是模型选的了
+  ].filter(Boolean);
 
   return (
     <div className="form" data-state="waiting">
-      {entry.similar && (
+      {doubt && (
         <p className="warn" id="warning">
           <Icon name="info" />
-          馆里已经有一张很像的
+          {doubt.text}
+        </p>
+      )}
+      {opinion.length > 0 && (
+        <p className="muted" id="opinion">
+          {opinion.join('。')}
         </p>
       )}
 
@@ -79,7 +92,7 @@ function WaitingForm({ entry }: { entry: Entry }) {
         <dd id="fact-name">{entry.name}</dd>
         <dt>尺寸</dt>
         <dd className="number" id="fact-size">
-          {naturalWidth ? `${naturalWidth}×${naturalHeight}` : '打不开'}
+          {sizeOf(images[0])}
         </dd>
         <dt>大小</dt>
         <dd className="number" id="fact-bytes">

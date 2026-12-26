@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
 import type { Entry, EntryState } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
-import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
+import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
 import { waiting } from '../../data/waiting';
@@ -14,18 +14,24 @@ import { formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
 import type { Batch } from './intake';
 import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
+import type { Group } from './opinion';
+import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
+import type { Round } from './together';
+import { acceptRound, describeRound } from './together';
 
 interface Desk {
   /** inbox/ 里的所有图片，三个标签页的都在里面 */
   readonly entries: readonly Entry[];
   readonly folder: string;
   readonly tab: EntryState;
+  /** 待审核里只看哪一组 */
+  readonly group: Group;
   readonly query: string;
-  /** 队列里的图片：打开的标签页里的，正在搜索时只有找到的 */
+  /** 队列里的图片：打开的标签页和组里的，正在搜索时只有找到的 */
   readonly list: readonly Entry[];
   /** 画面上的图片。新的一张还没读好时，它是上一张。队列是空的就没有 */
   readonly shown?: Entry;
-  /** 画面上图片的 <img>，后面是馆里很像的那张 */
+  /** 画面上图片的 <img>，后面是和它很像的那张 */
   readonly images: readonly HTMLImageElement[];
   /** 画面上这张图片的合集和标签 */
   readonly form: LabelForm;
@@ -37,12 +43,15 @@ interface Desk {
   readonly isAsking: boolean;
   readonly reason: string | null;
   readonly problem: string;
+  /** 正在一起通过的图片的 digest。它们马上离开队列，不然会有人去改一张刚通过的 */
+  readonly accepting: ReadonlySet<string>;
 }
 
 const NEW_DESK: Desk = {
   entries: [],
   folder: '',
   tab: 'waiting',
+  group: 'all',
   query: '',
   list: [],
   images: [],
@@ -52,6 +61,7 @@ const NEW_DESK: Desk = {
   isAsking: false,
   reason: null,
   problem: '',
+  accepting: new Set(),
 };
 
 export const desk = createStore(NEW_DESK);
@@ -70,21 +80,25 @@ export async function openDesk(digest = ''): Promise<void> {
   wanted = undefined;
   lastOpen = {};
   images.clear();
-  desk.set(NEW_DESK);
+  desk.set({ ...NEW_DESK, accepting: desk.get().accepting });
   await read();
   await goTo(digest);
 }
 
-export const entriesIn = (tab: EntryState) => desk.get().entries.filter(({ state }) => state === tab);
+export function entriesIn(tab: EntryState): readonly Entry[] {
+  const { entries, accepting } = desk.get();
+  return entries.filter(({ digest, state }) => state === tab && (tab !== 'waiting' || !accepting.has(digest)));
+}
+
+export const entryWith = (digest: string) => desk.get().entries.find((entry) => entry.digest === digest);
 
 function listShown(): readonly Entry[] {
-  const { tab, query } = desk.get();
+  const { tab, group, query } = desk.get();
   const words = query.trim().toLowerCase();
   return entriesIn(tab).filter((entry) => {
-    const { tag = [], series } = readDraft(entry.digest) ?? {};
-    const code = entry.meme && codeOf(entry.meme);
-    const texts = [entry.name, code, entry.reason, entry.similar && '可能重复', series, ...tag]; // 没有的，join 会留空
-    return texts.join(' ').toLowerCase().includes(words);
+    const { tag, series } = labelsFor(entry);
+    const texts = [entry.name, remarkOn(entry), series, ...tag]; // 没有的，join 会留空
+    return (tab !== 'waiting' || isIn(group, entry)) && texts.join(' ').toLowerCase().includes(words);
   });
 }
 
@@ -99,21 +113,25 @@ async function read(): Promise<void> {
   const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
   desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder });
-  waiting.set(entriesIn('waiting').length); // 这里已经数过了，不用再问后台
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
 async function draw(...digests: (string | undefined)[]): Promise<void> {
+  const { group } = desk.get();
+  const left = entriesIn('waiting');
+  waiting.set(left.length); // 这里已经数过了，不用再问后台
+  if (!left.some((entry) => isIn(group, entry))) update({ group: 'all' }); // 这一组都审核完了
   const list = listShown();
   update({ list });
   const found = digests.map((digest) => list.find((entry) => entry.digest === digest));
   await openEntry(found.find(Boolean) ?? list[0]);
 }
 
-/** 打开一张图片，它在哪个标签页都可以。搜索可能会挡住它，所以先清空 */
+/** 打开一张图片，它在哪个标签页都可以。搜索和别的组可能会挡住它，所以先清空 */
 async function goTo(digest: string): Promise<void> {
-  const { entries, tab } = desk.get();
-  update({ tab: entries.find((entry) => entry.digest === digest)?.state ?? tab, query: '' });
+  const { tab, group } = desk.get();
+  const entry = entryWith(digest);
+  update({ tab: entry?.state ?? tab, group: entry && isIn(group, entry) ? group : 'all', query: '' });
   await draw(digest);
 }
 
@@ -143,30 +161,35 @@ function imageAt(address: string, name: string): HTMLImageElement {
   return image;
 }
 
-/** 开始读大图，和馆里很像的那张。返回它们的 <img>，读过的不会再读一遍 */
-function loadImages(entry: Entry): readonly HTMLImageElement[] {
-  const own = imageAt(waitingImageOf(entry.digest), entry.name);
-  return entry.similar ? [own, imageAt(imageOf(entry.similar, 640), codeOf(entry.similar))] : [own];
+/** 开始读大图，和跟它很像的那张。返回它们的 <img>，读过的不会再读一遍 */
+function loadImages({ digest, name, similar, twin }: Entry): readonly HTMLImageElement[] {
+  const own = imageAt(waitingImageOf(digest), name);
+  if (similar) return [own, imageAt(imageOf(similar, 640), codeOf(similar))];
+  if (twin) return [own, imageAt(waitingImageOf(twin), entryWith(twin)!.name)];
+  return [own];
 }
 
 /** 打开一张图片。读好以后，队列、大图、表单和地址才一起换，所以它们说的总是同一张。队列是空的时候，没有 entry */
 export async function openEntry(entry?: Entry): Promise<void> {
   const { shown } = desk.get();
-  // 已经打开的不用再打开，不然写到一半的标签会不见
-  if (entry && entry.digest === wanted && entry.state === shown?.state && entry.similar === shown.similar) return;
+  // 已经打开的不用再打开，不然队列会滚动
+  const isSame = entry?.state === shown?.state && entry?.similar === shown?.similar && entry?.twin === shown?.twin;
+  if (entry && entry.digest === wanted && isSame) return;
   wanted = entry?.digest;
   const loading = entry ? loadImages(entry) : [];
   // 坏了的图片也要打开，这样才能退回它
   await Promise.all(loading.map((image) => image.decode().catch(() => {})));
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
 
+  // 还是这一张，只是和它很像的那张变了：正在写的标签和选好的原因都留着
+  const { shown: before } = desk.get();
+  const isNew = entry?.digest !== before?.digest || entry?.state !== before?.state;
+  const labels = formFor(entry);
   update({
     shown: entry,
     images: loading,
-    ...formFor(entry),
-    isAsking: false,
-    reason: usualReason(entry),
-    problem: '',
+    ...((isNew || !labels.wasWriting) && labels),
+    ...(isNew && { isAsking: false, reason: usualReason(entry), problem: '' }),
   });
   if (!entry) return;
   scrollToRow();
@@ -185,7 +208,7 @@ export function walk(step: 1 | -1): void {
 
 function formFor(entry?: Entry) {
   return {
-    form: formOf((entry && readDraft(entry.digest)) ?? { tag: [], series: null }),
+    form: entry ? formOf(labelsFor(entry)) : NEW_DESK.form,
     formNumber: desk.get().formNumber + 1,
     wasWriting: document.activeElement?.closest('#labels') != null,
   };
@@ -194,7 +217,8 @@ function formFor(entry?: Entry) {
 /** 每改一下就存成草稿 */
 export function changeForm(form: LabelForm): void {
   update({ form });
-  keepDraft(desk.get().shown!.digest, labelsIn(form));
+  const shown = desk.get().shown!;
+  keepDraft(shown.digest, labelsIn(form), suggestionFor(shown)); // 模型选的都去掉了，也要记住，不然它们又会回来
 }
 
 // 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的
@@ -203,12 +227,17 @@ onDraftElsewhere((digest) => {
   if (shown?.digest === digest && shown.state === 'waiting') update(formFor(shown));
 });
 
-/* ---------- 标签页和搜索 ---------- */
+/* ---------- 标签页、组和搜索 ---------- */
 
 export async function switchTab(tab: EntryState): Promise<void> {
   lastOpen[desk.get().tab] = wanted;
   update({ tab });
   await draw(lastOpen[tab]);
+}
+
+export async function switchGroup(group: Group): Promise<void> {
+  update({ group });
+  await draw(wanted);
 }
 
 export async function searchFor(query: string): Promise<void> {
@@ -263,20 +292,21 @@ export async function accept(): Promise<void> {
   });
   keepFocus('#accept');
   if (status === 'duplicate') say(`${codeOf(id)} 已经在图库里了`);
-  else say(`${codeOf(id)} 已通过`, () => undoAccept(id));
+  else say(`${codeOf(id)} 已通过`, () => undoAccept([id], `${codeOf(id)} 已下架`));
 }
 
 /** 图库从来不删除图片，所以撤销通过就是下架 */
-async function undoAccept(id: number): Promise<void> {
+async function undoAccept(ids: readonly number[], text: string): Promise<void> {
   const library = await api.pictures();
-  await api.takeDown(library.filter((picture) => picture.id === id));
-  await read(); // 画面上的图片可能只和这一张像
+  const left = library.filter(({ id, deleted }) => ids.includes(id) && !deleted); // 有的可能已经在图片页下架了
+  if (left.length > 0) await api.takeDown(left);
+  await read(); // 画面上的图片可能只和这几张像
   await draw(wanted);
-  say(`${codeOf(id)} 已下架，在图片页可以再上架`);
+  say(`${text}，在图片页可以再上架`);
 }
 
 export const REASONS = ['不是奶蛙', '重复了', '太模糊', '带广告', '不合适'];
-const usualReason = (entry?: Entry) => (entry?.similar ? '重复了' : null);
+const usualReason = (entry?: Entry) => (entry && doubtAbout(entry)?.reason) ?? null;
 
 /** 把“退回”和“通过”换成“为什么退回” */
 export function askReason(): void {
@@ -305,10 +335,21 @@ export async function reject(): Promise<void> {
   say(`${entry.name} 已退回`, () => reopen(entry));
 }
 
-async function reopen(entry: Entry): Promise<void> {
+/** 队列里有两张很像的，留下打开的这张，退回另一张 */
+export async function rejectTwin(): Promise<void> {
+  const entry = readyEntry();
+  const twin = entry?.twin && entryWith(entry.twin);
+  if (!entry || !twin) return;
+  await decide(entry, () => api.reject(twin, '重复了'));
+  keepFocus('#open-reject');
+  say(`${twin.name} 已退回`, () => reopen(twin, entry));
+}
+
+/** 重新审核 entry，再打开 next */
+async function reopen(entry: Entry, next = entry): Promise<void> {
   await api.reopen(entry);
   await read();
-  await goTo(entry.digest);
+  await goTo(next.digest);
   keepFocus('#open-reject');
 }
 
@@ -317,14 +358,44 @@ export async function reopenShown(): Promise<void> {
   if (entry) await reopen(entry);
 }
 
-/* ---------- 收新图片 ---------- */
+/* ---------- 一起通过，和收新图片 ---------- */
 
-let queued: Promise<unknown> = Promise.resolve(); // 一批一批地加，后面的等前面的做完，没有谁被漏掉
+let queued: Promise<unknown> = Promise.resolve(); // 一批一批地做，后面的等前面的做完，没有谁被漏掉
 
 function enqueue(work: () => Promise<void>): Promise<void> {
   const job = queued.then(work);
   queued = job.catch(() => {}); // 这批不管成不成，下一批都要能接着加
   return job;
+}
+
+export const acceptTogether = (entries: readonly Entry[]) =>
+  enqueue(() => finishRound({ left: [...entries], accepted: [], refused: [] }));
+
+/** 通过剩下的。这时可以接着审核别的图片 */
+async function finishRound(round: Round): Promise<void> {
+  update({ accepting: new Set(round.left.map(({ digest }) => digest)) });
+  await draw(wanted);
+  keepFocus(OPEN_ROW);
+  try {
+    await read(); // 别的窗口可能刚退回了几张
+    // 刚回到这个页面时，还没有读到有哪些图片
+    await acceptRound(round, ({ digest }) => (entryWith(digest)?.state ?? 'waiting') === 'waiting');
+    await read();
+  } catch (error) {
+    if (!(error instanceof NoConnection)) throw error;
+    const goOn = { label: '再试一次', action: () => enqueue(() => finishRound(round)) };
+    const text = `${describeRound(round)}。${error.message}`;
+    afterMessage(() => tell(text, { buttons: [goOn], isProblem: true }));
+    return;
+  } finally {
+    update({ accepting: NEW_DESK.accepting });
+    await draw(wanted); // 没有通过的又回到队列里
+  }
+
+  const { accepted, refused } = round;
+  const undo = { label: '撤销', action: () => undoAccept(accepted, `${count(accepted.length)} 张已下架`) };
+  const buttons = accepted.length > 0 ? [undo] : [];
+  afterMessage(() => tell(describeRound(round), { buttons, isProblem: refused.length > 0 }));
 }
 
 /** 选来的或者拖来的文件 */
