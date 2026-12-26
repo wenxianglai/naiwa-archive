@@ -37,7 +37,10 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     (source / ".hidden").write_bytes(original)
     (source / "nested").mkdir()
     manifest = source / "manifest.json"
-    manifest.write_text('{"2.png":{"name":" 画作 ","tag":[" 艺术 ","艺术"],"series":null}}')
+    manifest.write_text(
+        '{"2.png":{"name":" 画作 ","tag":[" 艺术 ","艺术"],"series":null}}',
+        encoding="utf-8",
+    )
     defaults = Metadata(tag=["经典"], series="画廊")
 
     assert run(source, root, defaults, manifest, True, engine=engine) == 0
