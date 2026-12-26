@@ -1,0 +1,108 @@
+import { useRef, useState } from 'react';
+import type { Entry, Picture, RestoreIssue } from '../data/api';
+import { api, imageOf, restoredImageOf, waitingImageOf } from '../data/api';
+import { restoreAction, restoreReason, sizeOf } from '../format';
+import { CloseButton, Dialog } from './Dialog';
+import { PressButton } from './PressButton';
+import { ReadyImage } from './ReadyImage';
+
+interface RestoreProps {
+  readonly source: Entry | Picture;
+  readonly onChecked?: (digest: string, issues: readonly RestoreIssue[]) => void;
+  readonly onApply: (restored: string) => Promise<void>;
+}
+
+interface Preview {
+  readonly restored: string;
+  readonly issues: readonly RestoreIssue[];
+  readonly images: readonly HTMLImageElement[];
+}
+
+async function load(src: string, alt: string) {
+  const image = new Image();
+  image.src = src;
+  image.alt = alt;
+  await image.decode().catch(() => {
+    throw new Error('无法打开对比图，请重新修复');
+  });
+  return image;
+}
+
+export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<'checking' | 'clear' | Preview | null>(null);
+  const { digest } = source;
+
+  async function check() {
+    setPreview('checking');
+    try {
+      const { issues, restored } = await api.restore(source);
+      onChecked?.(digest, issues);
+      if (!ref.current?.open) return;
+      if (!restored) {
+        setPreview('clear');
+        return;
+      }
+      const original = 'id' in source ? imageOf(source.id, 'original', digest) : waitingImageOf(digest);
+      const images = await Promise.all([
+        load(original, '原图'),
+        load(restoredImageOf(digest, restored), '修复后'),
+      ]);
+      if (ref.current?.open) setPreview({ restored, issues, images });
+    } catch (error) {
+      if (!ref.current?.open) return;
+      ref.current.close();
+      throw error;
+    }
+  }
+
+  return (
+    <>
+      <PressButton className="text-button" onPress={check} aria-haspopup="dialog">
+        去水印高清
+      </PressButton>
+      {preview && (
+        <Dialog
+          ref={ref}
+          className="dialog dialog-restore"
+          aria-labelledby="restore-title"
+          onClosed={() => setPreview(null)}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault();
+          }}
+        >
+          <div className="dialog-head">
+            <h2 id="restore-title">去水印高清</h2>
+            <CloseButton />
+          </div>
+          <div className="dialog-body">
+            {typeof preview === 'string' ? (
+              <p role="status">{preview === 'checking' ? '正在检测和修复…' : '没有发现水印或清晰度问题，已保留原图。'}</p>
+            ) : (
+              <>
+                <p role="status">
+                  <b>{restoreAction(preview.issues)}</b> · 疑似{restoreReason(preview.issues)}，请核对配字和细节。
+                </p>
+                <div className="restore-images">
+                  {preview.images.map((image) => (
+                    <figure key={image.alt}>
+                      <ReadyImage image={image} href={image.src} aria-label={`放大查看${image.alt}`} title="放大查看" />
+                      <figcaption>{image.alt} <span className="muted">{sizeOf(image)}</span></figcaption>
+                    </figure>
+                  ))}
+                </div>
+                <div className="button-pair">
+                  <button type="button" className="button button-quiet" data-close>保留原图</button>
+                  <PressButton className="button" onPress={() => onApply(preview.restored)}>
+                    {'id' in source ? '替换为修复图' : '通过修复图'}
+                  </PressButton>
+                </div>
+              </>
+            )}
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}

@@ -33,6 +33,7 @@ export function Dialog({ ref, onClosed, ...props }: DialogProps) {
     isPressedBesideRef.current = event.target === ref.current;
   }
   function handleClick(event: MouseEvent) {
+    if ((event.target as Element).closest('dialog') !== ref.current) return;
     const isBeside = event.target === ref.current && isPressedBesideRef.current;
     if (isBeside || (event.target as Element).closest('[data-close]')) ref.current?.close();
   }
@@ -44,7 +45,9 @@ export function Dialog({ ref, onClosed, ...props }: DialogProps) {
       onClickCapture={handleClickFirst}
       onPointerDown={handlePointerDown}
       onClick={handleClick}
-      onClose={onClosed}
+      onClose={(event) => {
+        if (event.target === event.currentTarget) onClosed();
+      }}
     />
   );
 }

@@ -35,6 +35,24 @@ export type Names = Readonly<Record<Kind, readonly Name[]>>;
 
 export type EntryState = 'waiting' | 'accepted' | 'rejected';
 
+export type RestoreIssue = 'watermark' | 'unclear';
+
+export interface RestoreResult {
+  readonly issues: readonly RestoreIssue[];
+  readonly restored: string | null;
+}
+
+export interface RestoreJob {
+  readonly id: string;
+  readonly state: 'idle' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed';
+  readonly total: number;
+  readonly completed: number;
+  readonly failed: number;
+  readonly current: string | null;
+  readonly counts: Readonly<Record<'keep' | 'erase' | 'enhance' | 'both', number>>;
+  readonly error: string | null;
+}
+
 /** 模型怎么看一张图片，和它选的合集和标签。它不起名称。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
 export interface Opinion extends Omit<Labels, 'name'> {
   /** 是不是奶蛙，unsure 是说不准 */
@@ -59,6 +77,7 @@ export interface Entry {
   readonly twin: string | null;
   /** 模型还没有看过，或者已经通过了，就没有 */
   readonly model: Opinion | null;
+  readonly restore_issues?: readonly RestoreIssue[];
 }
 
 /** 放进 inbox/ 的结果。本来就有的什么也不放，added 是 false，state 说它在哪里 */
@@ -242,6 +261,12 @@ export const api = {
 
   /** 原图的文件 */
   original: async (picture: Picture) => (await send(imageOf(picture.id, 'original', picture.digest))).blob(),
+  restore: (source: Entry | Picture) =>
+    request<RestoreResult>(
+      'id' in source ? `library/${source.id}/restore?digest=${source.digest}` : `inbox/${source.digest}/restore`,
+      { method: 'POST' },
+    ),
+  restored: async (picture: Picture, restored: string) => (await send(restoredImageOf(picture.digest, restored))).blob(),
   /** 换掉原图，别的都不变。返回换好的图片 */
   replaceOriginal: (picture: Picture, file: Blob) =>
     request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
@@ -257,12 +282,19 @@ export const api = {
 
   /** 等审核、已通过和已退回的图片 */
   inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
+  restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),
+  startRestore: (digests: readonly string[]) =>
+    request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),
+  stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
   addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
   /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
   undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
-  accept: (entry: Entry, labels: Labels) =>
-    request<{ status: string; id: number }>(`inbox/${entry.digest}/accept`, json('POST', labels)),
+  accept: (entry: Entry, labels: Labels, restored?: string) =>
+    request<{ status: string; id: number }>(
+      `inbox/${entry.digest}/accept${restored ? `?restored=${restored}` : ''}`,
+      json('POST', labels),
+    ),
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
   reopen: (entry: Entry) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason: null })),
 
@@ -300,4 +332,5 @@ export const api = {
 export const imageOf = (id: number, size: 320 | 640 | 'original' = 320, digest = '') =>
   `library/${id}/image?size=${size}${digest && `&v=${digest}`}`;
 export const waitingImageOf = (digest: string) => `inbox/${digest}/image`;
+export const restoredImageOf = (digest: string, restored: string) => `restored/${digest}/${restored}`;
 export const avatarOf = (id: number) => `avatars/${id}/image`;
