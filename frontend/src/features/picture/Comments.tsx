@@ -5,7 +5,6 @@ import type { LoginErrand } from '../../components/LoginPrompt';
 import { avatarOf, useAccount } from '../../data/account';
 import { countLikes, deleteComment, useComments, writeComment, type PictureComment } from '../../data/comments';
 import type { PictureItem } from '../../data/pictures';
-import { isSample } from '../../data/samples';
 import { CommentForm } from './CommentForm';
 import { CommentThread } from './CommentThread';
 
@@ -68,17 +67,12 @@ export function Comments({ picture }: { picture: PictureItem }) {
       <div className="comments-write">
         <img className="comment-avatar" src={avatarOf(account)} alt="" />
         {account ? (
-          <>
-            <CommentForm
-              about={picture.id}
-              label="写评论"
-              placeholder="说点什么"
-              onSend={(text) => writeComment({ pictureId: picture.id, parentId: null, replyTo: null, text })}
-            />
-            {!isSample(picture) && (
-              <p className="comments-note label-md">评论暂时只存在这台设备上，别人看不到</p>
-            )}
-          </>
+          <CommentForm
+            about={picture.id}
+            label="写评论"
+            placeholder="说点什么"
+            onSend={(text) => writeComment({ pictureId: picture.id, parentId: null, replyTo: null, text })}
+          />
         ) : (
           <Link className="comments-login" to="/login" state={errand}>
             登录以后就能评论

@@ -1,10 +1,10 @@
-// 图片的评论。接口里还没有，所以暂时存在浏览器里，只有这台设备看得到。
-// 以后接口有了评论，要改这个文件，还有 features/picture/ 里用到它的组件
+// 图片的评论。接口里还没有，所以只在示例图库里有，见 samples.ts 的 isDemo。只存在内存里，刷新就没有了，
+// 换账号也会清空，这样谁都看不到上一个人写的
 import type { Profile } from '../../naiwa';
-import { askToLogIn, getAccount, type Account } from './account';
+import { askToLogIn, getAccount, onAccountSwitch, type Account } from './account';
 import type { PictureItem } from './pictures';
 import { sampleComments } from './samples';
-import { createSavedStore } from './store';
+import { createStore } from './store';
 
 export type Vote = 'up' | 'down';
 
@@ -30,27 +30,19 @@ export interface PictureComment {
   };
 }
 
-/** 存的内容可能坏了一部分。少了这几样，评论就画不出来 */
-const isComplete = (saved: Partial<PictureComment> | null): saved is PictureComment =>
-  typeof saved?.text === 'string' && typeof saved.writtenAt === 'number' && !!saved.author && !!saved.votes;
-
-const comments = createSavedStore('naiwa-comments', (saved): readonly PictureComment[] =>
-  Array.isArray(saved) ? saved.filter(isComplete) : [],
-);
+const comments = createStore(sampleComments);
+onAccountSwitch(() => comments.set(sampleComments));
 
 /** 一张图片的评论和回复，先写的在前 */
 export function useComments(picture: PictureItem): readonly PictureComment[] {
-  const saved = comments.use().filter(({ pictureId }) => pictureId === picture.id);
-  const samples = sampleComments(picture).map((sample) => saved.find(({ id }) => id === sample.id) ?? sample);
-  const all = [...samples, ...saved.filter(({ sample }) => !sample)];
-  return all
-    .filter(({ parentId }) => parentId === null || all.some(({ id }) => id === parentId))
+  return comments
+    .use()
+    .filter(({ pictureId }) => pictureId === picture.id)
     .sort((a, b) => a.writtenAt - b.writtenAt);
 }
 
-/** 存下改过的一条。示例评论从这时起才存下来 */
 function replaceComment(changed: PictureComment): void {
-  comments.update((all) => [...all.filter(({ id }) => id !== changed.id), changed]);
+  comments.set([...comments.get().filter(({ id }) => id !== changed.id), changed]);
 }
 
 export function writeComment(fields: Pick<PictureComment, 'pictureId' | 'parentId' | 'replyTo' | 'text'>): void {
@@ -64,7 +56,7 @@ export function writeComment(fields: Pick<PictureComment, 'pictureId' | 'parentI
     writtenAt: Date.now(),
     votes: {},
   };
-  comments.update((all) => [...all, comment]);
+  comments.set([...comments.get(), comment]);
 }
 
 /** 赞和踩只能选一样，再点一次就收回 */
@@ -75,22 +67,14 @@ export function vote(comment: PictureComment, choice: Vote): void {
   replaceComment({ ...comment, votes: before === choice ? votes : { ...votes, [account.id]: choice } });
 }
 
-/** 接口还收不了举报，所以只有示例评论可以举报，也只在这台设备上记一下 */
+/** 接口还收不了举报，所以只有示例评论可以举报 */
 export function reportSample(comment: PictureComment): void {
   if (comment.sample) replaceComment({ ...comment, sample: { ...comment.sample, isReported: true } });
 }
 
 /** 删掉一条评论，它下面的回复也一起删掉 */
 export function deleteComment(commentId: string): void {
-  comments.update((all) => all.filter(({ id, parentId }) => id !== commentId && parentId !== commentId));
-}
-
-/** 注销账号以后，删掉这个人写的评论，和它们下面的回复 */
-export function forgetWriter(userId: number): void {
-  comments.update((all) => {
-    const theirs = new Set(all.filter(({ author }) => author.id === userId).map(({ id }) => id));
-    return all.filter(({ id, parentId }) => !theirs.has(id) && !(parentId && theirs.has(parentId)));
-  });
+  comments.set(comments.get().filter(({ id, parentId }) => id !== commentId && parentId !== commentId));
 }
 
 export const countLikes = ({ votes, sample }: PictureComment): number =>

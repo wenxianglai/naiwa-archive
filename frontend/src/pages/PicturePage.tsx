@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon';
 import { PictureWall } from '../components/PictureWall';
 import { pictureIdFrom, relatedPictures, usePicture, usePictures } from '../data/pictures';
 import type { PictureSize } from '../data/sizes';
+import { isDemo } from '../data/samples';
 import { Comments } from '../features/picture/Comments';
 import { PictureButtons } from '../features/picture/PictureButtons';
 import { PictureInfo } from '../features/picture/PictureInfo';
@@ -110,7 +111,7 @@ function OpenPicture({ code }: { code: string }) {
       )}
       {picture && (
         <>
-          <Comments picture={picture} />
+          {isDemo && <Comments picture={picture} />}
           <RelatedPictures id={picture.id} />
         </>
       )}

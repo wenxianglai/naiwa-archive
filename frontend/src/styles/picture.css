@@ -1,5 +1,5 @@
-/* 图片详情页：图片在左边，信息和按钮在右边，下面是评论和相似的奶蛙。评论的样式在 comments.css 里。
-   前半部分是宽屏布局，然后是窄一些的窗口，文件末尾是手机布局和“减少动态效果”。 */
+/* 图片详情页：图片在左边，信息和按钮在右边，下面是评论（只在示例图库里，见 isDemo）和相似的奶蛙。
+   评论的样式在 comments.css 里。前半部分是宽屏布局，然后是窄一些的窗口，文件末尾是手机布局和“减少动态效果”。 */
 
 .page-picture {
 /* 屏幕有多高。手机的地址栏收起时，它也不变，所以页面不会跳。旧浏览器没有 svh，才用 vh */
@@ -265,6 +265,11 @@
   padding: 8px 24px 64px;
 }
 
+/* 没有评论时，它紧跟在图片下面的线后面 */
+.picture-top + .picture-related {
+  padding-top: 32px;
+}
+
 .picture-related h2 {
   padding-bottom: 16px;
 }
@@ -494,6 +499,10 @@
   .picture-top {
     --tallest: min(var(--screen) - 220px, var(--screen) * .66);
     border-bottom: 0;
+  }
+
+  .picture-top + .picture-related {
+    padding-top: 0;
   }
 
   .picture-stage {

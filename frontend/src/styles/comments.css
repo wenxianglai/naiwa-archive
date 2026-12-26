@@ -1,4 +1,4 @@
-/* 图片详情页的评论，组件在 features/picture/ 里，名字都以 Comment 开头。
+/* 图片详情页的评论，只在示例图库里有，见 samples.ts 的 isDemo。组件在 features/picture/ 里，名字都以 Comment 开头。
    前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
 
 .page-picture {
@@ -66,13 +66,8 @@
 .comments-write {
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr);
-  gap: 6px 16px;
+  column-gap: 16px;
   padding: 20px 0 12px 16px;
-}
-
-.comments-note {
-  grid-column: 2;
-  color: var(--muted);
 }
 
 .comment-form,

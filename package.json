@@ -2,6 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --no-orphans dev.mjs"
+    "dev": "bun --no-orphans dev.mjs",
+    "dev:demo": "bun --no-orphans dev.mjs demo"
   }
 }

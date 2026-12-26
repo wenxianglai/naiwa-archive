@@ -1,10 +1,11 @@
 // 写评论和回复都用这个输入框。按回车发送，按 Shift 和回车换行
 import type { KeyboardEvent, MouseEvent } from 'react';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useAccount } from '../../data/account';
+import { createStore } from '../../data/store';
 
 /** 写到一半的评论，按账号和写给谁来记。离开这一页，或者重新登录以后，回来接着写。刷新以后就没有了 */
-const drafts = new Map<string, string>();
+const drafts = createStore<ReadonlyMap<string, string>>(new Map());
 
 interface CommentFormProps {
   /** 写给谁：图片的 ID，或者要回复的那条评论的 ID */
@@ -19,14 +20,11 @@ interface CommentFormProps {
 
 export function CommentForm({ about, label, placeholder, onSend, onCancel }: CommentFormProps) {
   const draftKey = `${useAccount()?.id} ${about}`;
-  const [text, setText] = useState(drafts.get(draftKey) ?? '');
+  const text = drafts.use().get(draftKey) ?? '';
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
   const isEmpty = text.trim() === '';
 
-  function write(next: string) {
-    setText(next);
-    drafts.set(draftKey, next);
-  }
+  const write = (next: string) => drafts.set(new Map(drafts.get()).set(draftKey, next));
 
   function send() {
     if (isEmpty) return;
