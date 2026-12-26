@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
-from app.services.accounts import current
+from app.services.accounts import current, transaction
 from app.schemas.archive import Detail, Facets, Failure, LikeResult, MemePage, PageQuery, SearchQuery, Size
 from app.services.archive import Archive
 
@@ -55,8 +55,8 @@ binary = {"schema": {"type": "string", "format": "binary"}}
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
 def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
-    with archive(request) as store:
-        path, ext = store.image(id, size)
+    with transaction(request, write=False) as db:
+        path, ext = Archive(db, request.app.state.root, user_id=None).image(id, size)
     mime = "image/jpeg" if ext == "jpg" else "image/png"
     disposition = "attachment" if download else "inline"
     return FileResponse(path, media_type=mime, headers={

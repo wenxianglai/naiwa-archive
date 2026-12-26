@@ -8,7 +8,7 @@ from unittest import IsolatedAsyncioTestCase
 from urllib.parse import quote
 
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 from sqlalchemy.orm import Session
 
 from admin.server import create_app as create_admin
@@ -40,6 +40,69 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         result = ingest(data, Metadata(tag=list(tags), series=series), self.root, self.app.state.engine)
         assert result.status == "imported"
         return result.id
+
+    def trace_reads(self) -> list[int]:
+        counts: list[int] = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT"):
+                counts.append(cursor.rowcount)
+
+        event.listen(self.engine, "after_cursor_execute", record)
+        self.addCleanup(event.remove, self.engine, "after_cursor_execute", record)
+        return counts
+
+    async def test_page_reads_are_bounded_and_ties_use_id(self):
+        with self.engine.begin() as conn:
+            conn.execute(insert(ArchiveItem), [
+                dict(sha256=f"{i:064x}", extension="jpg", width=10, height=10, file_size=100)
+                for i in range(100)
+            ])
+        counts = self.trace_reads()
+        for sort in ("newest", "likes", "oldest"):
+            params = {"sort": sort, "limit": 20}
+            expected = list(range(1, 101)) if sort == "oldest" else list(range(100, 0, -1))
+            for offset in (0, 20):
+                counts.clear()
+                page = (await self.api.get("memes", params=params)).json()
+                assert [m["id"] for m in page["data"]] == expected[offset:offset + 20]
+                assert page["total"] == 100 and page["next_cursor"]
+                params["cursor"] = page["next_cursor"]
+                if self.engine.dialect.name == "postgresql":
+                    assert 0 < max(counts) <= 21
+
+    async def test_cursor_must_still_match(self):
+        self.add_image()
+        self.add_image("2.png")
+        await signup(self.api)
+        for item_id in (1, 2):
+            assert (await self.api.put(f"memes/{item_id}/like")).status_code == 200
+        for path in ("me/likes", "memes"):
+            first = (await self.api.get(path, params={"limit": 1})).json()
+            assert first["data"][0]["id"] == 2
+            if path == "me/likes":
+                assert (await self.api.delete("memes/2/like")).status_code == 200
+            else:
+                with Session(self.engine) as db, db.begin():
+                    item = db.get(ArchiveItem, 2)
+                    assert item is not None
+                    item.deleted_at = item.created_at
+            response = await self.api.get(path, params={"cursor": first["next_cursor"]})
+            assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_CURSOR"
+        assert (await self.api.get("memes/2/image")).status_code == 404
+
+    async def test_public_image_uses_one_query_with_or_without_session(self):
+        self.add_image(tags=["经典"], series="画廊")
+        expected = (self.root / "320/1.jpg").read_bytes()
+        counts = self.trace_reads()
+        for signed_in in (False, True):
+            if signed_in:
+                await signup(self.api)
+                assert (await self.api.get("me")).status_code == 200
+            counts.clear()
+            response = await self.api.get("memes/1/image?size=320")
+            assert response.status_code == 200 and response.content == expected
+            assert len(counts) == 1
 
     async def test_openapi_and_empty_collection(self):
         contract = json.loads((DOCS / "openapi.json").read_bytes())
@@ -143,7 +206,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         thumb = await self.api.get("memes/1/image?size=320")
         assert thumb.content == (self.root / "original/1.jpg").read_bytes()
         (self.root / "original/1.jpg").unlink()
-        for path in ["memes/1/image", "memes/" + "9" * 30]:
+        for path in ["memes/1/image", "memes/" + "9" * 30, "memes/" + "9" * 30 + "/image"]:
             response = await self.api.get(path)
             assert response.status_code == 404
             assert response.json()["error"]["code"] == "NOT_FOUND"
@@ -156,6 +219,10 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         self.add_image("4.png", tags=["大笑"])
         response = await self.api.get("memes/1/related")
         assert [row["id"] for row in response.json()["data"]] == [3, 2, 4]
+        first = (await self.api.get("memes/1/related?limit=1")).json()
+        rest = (await self.api.get("memes/1/related", params={"cursor": first["next_cursor"]})).json()
+        assert first["data"] + rest["data"] == response.json()["data"]
+        assert first["total"] == rest["total"] == 3 and rest["next_cursor"] is None
         response = await self.api.get("memes", params={"series": "画廊", "tag": "经典"})
         assert response.json()["total"] == 1
         assert (await self.api.get("memes?q=%25")).json()["total"] == 0
