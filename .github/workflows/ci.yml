@@ -44,7 +44,7 @@ jobs:
 
   browsers:
     name: 桌面浏览器、手机模拟与客户端
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -68,7 +68,7 @@ jobs:
           curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:5173/ -o /dev/null
       - run: node frontend/smoke.mjs
       - run: python -m pytest -q .github/scripts/compat.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: browser-diagnostics
