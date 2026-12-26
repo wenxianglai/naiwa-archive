@@ -156,6 +156,28 @@ class TestAsk(IsolatedAsyncioTestCase):
         response = await self.api.get("memes", params={"ask": "黑板", "cursor": first["next_cursor"]})
         assert response.json()["error"]["code"] == "INVALID_CURSOR"
 
+    async def test_cursor_rejects_changed_prefix_even_if_last_id_survives(self):
+        self.finds(3, 17, 8)
+        query = {"ask": "黑板", "limit": 2}
+        first = (await self.api.get("memes", params=query)).json()
+        assert [row["id"] for row in first["data"]] == [3, 17]
+        for order in ((), (8, 17, 3)):
+            self.finds(*order)
+            response = await self.api.get("memes", params={**query, "cursor": first["next_cursor"]})
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "INVALID_CURSOR"
+
+    async def test_searchable_suggestions(self):
+        with Session(self.app.state.engine) as db, db.begin():
+            item = db.get(ArchiveItem, 3)
+            item.labels[0].label.name = "CAFÉ"
+            likely = [(text, [item.sha256]) for text in (" ", "字" * 81, "123456", " CAFÉ ")]
+        assert await self.suggested("ca") == ["CAFÉ"]
+        with patch.object(self.app.state.finder, "suggest", return_value=likely):
+            assert await self.suggested("ca") == ["CAFÉ"]
+        for word in ("CAFÉ", "café"):
+            assert 3 in (await self.ids(ask=word))[0]
+
     async def suggested(self, q):
         response = await self.api.get("suggestions", params={"q": q})
         assert response.status_code == 200, response.text
