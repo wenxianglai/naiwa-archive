@@ -135,7 +135,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
     >
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{entry.title ?? draft?.name ?? entry.name}</b>
+        <b>{(entry.state === 'accepted' ? entry.title : draft?.name) ?? entry.name}</b>
         <small>{noteOf(entry, draft)}</small>
       </span>
     </button>
