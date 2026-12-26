@@ -7,13 +7,13 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL;
 
 -- 3. 看最近入库的 20 张。可以把 DESC 改成 ASC，从第一张开始。
-SELECT id, extension, width, height, file_size, likes, created_at
+SELECT id, name, extension, width, height, file_size, likes, created_at
 FROM public.memes
 WHERE deleted_at IS NULL
 ORDER BY id DESC LIMIT 20;
 
 -- 4. 合并四张表，得到 API 中的一张图一行。没有 tag 或 series 的图也保留。
-SELECT m.id,
+SELECT m.id, m.name, m.width, m.height, m.created_at,
        COALESCE(array_agg(t.name ORDER BY mt.position)
                 FILTER (WHERE t.id IS NOT NULL), '{}') AS tag,
        s.name AS series, m.likes
@@ -53,8 +53,8 @@ ORDER BY mt.meme_id DESC;
 SELECT id, likes FROM public.memes
 WHERE deleted_at IS NULL ORDER BY likes DESC, id DESC LIMIT 10;
 
--- 9. Phase 3.2 已点赞列表。把 l.user_id = 1 中的 1 换成要核对的 User ID。
-SELECT l.user_id, l.meme_id,
+-- 9. Phase 3.3.1 已点赞列表。把 l.user_id = 1 中的 1 换成要核对的 User ID。
+SELECT l.user_id, l.meme_id, m.name, m.width, m.height, m.created_at,
        ARRAY(
            SELECT t.name
            FROM public.meme_tags mt

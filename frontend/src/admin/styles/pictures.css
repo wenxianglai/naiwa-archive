@@ -22,6 +22,7 @@
 }
 
 #open-upload {
+  flex: none;
   min-width: 0;
   height: 44px;
   padding: 0 16px;
@@ -147,25 +148,27 @@
   padding-left: 0;
 }
 
-.pictures th:nth-child(1) {
-  width: 4%;
+/* 名称最长 40 个字。列宽不固定的话，一个长名称会把整张表撑宽。图片那一列没有写宽度，剩下的都是它的 */
+.pictures {
+  table-layout: fixed;
 }
 
-.pictures th:nth-child(2) {
-  width: 38%;
+/* 放得下整个点击范围，不然它的右边会被图片的按钮盖住 */
+.pictures th:nth-child(1) {
+  width: 64px;
 }
 
 .pictures th:nth-child(3) {
-  width: 15%;
+  width: 16%;
 }
 
 .pictures th:nth-child(4),
 .pictures th:nth-child(5) {
-  width: 13%;
+  width: 14%;
 }
 
 .pictures th:nth-child(6) {
-  width: 9%;
+  width: 10%;
 }
 
 .pictures .row-button img {
@@ -258,7 +261,7 @@ th[aria-sort='ascending'] .icon {
   white-space: nowrap;
 }
 
-/* ---------- 编辑弹窗：左边图片，右边合集、标签和信息 ---------- */
+/* ---------- 编辑弹窗：左边图片，右边名称、合集、标签和信息 ---------- */
 
 .dialog-picture {
   max-width: 880px;
@@ -318,11 +321,6 @@ th[aria-sort='ascending'] .icon {
     gap: 8px;
   }
 
-  .filters .search {
-    gap: 6px;
-    padding: 0 10px;
-  }
-
   .edit-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -334,6 +332,17 @@ th[aria-sort='ascending'] .icon {
 
   .shot img {
     max-height: 240px;
+  }
+}
+
+/* 手机上一排放不下，搜索框自己一行 */
+@media (max-width: 480px) {
+  .filters {
+    flex-wrap: wrap;
+  }
+
+  .filters .search {
+    flex: 1 0 100%;
   }
 }
 }

@@ -2,6 +2,8 @@
 // 地址都是相对的，因为后台有时在 / 下面，有时在 /admin/ 下面。
 
 export interface Labels {
+  /** null 是没有名称 */
+  readonly name: string | null;
   readonly tag: readonly string[];
   /** null 是没有合集 */
   readonly series: string | null;
@@ -33,8 +35,8 @@ export type Names = Readonly<Record<Kind, readonly Name[]>>;
 
 export type EntryState = 'waiting' | 'accepted' | 'rejected';
 
-/** 模型怎么看一张图片，和它选的合集和标签。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
-export interface Opinion extends Labels {
+/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
+export interface Opinion extends Omit<Labels, 'name'> {
   /** 是不是奶蛙，unsure 是说不准 */
   readonly answer: 'yes' | 'no' | 'unsure';
 }
@@ -49,6 +51,8 @@ export interface Entry {
   readonly reason: string | null;
   /** 通过以后的编号 */
   readonly meme: number | null;
+  /** 通过以后，图库里的名称 */
+  readonly title: string | null;
   /** 馆里很像的那张图片的编号 */
   readonly similar: number | null;
   /** 也在等审核、和它很像的那张图片的 digest。馆里有很像的一张时，就没有 */
@@ -80,7 +84,12 @@ export interface Overview {
   readonly totals: { readonly pictures: number; readonly likes: number; readonly users: number };
   readonly users_this_month: number;
   readonly popular: readonly Picture[];
-  readonly changes: readonly { readonly id: number; readonly action: 'added' | 'removed'; readonly at: string }[];
+  readonly changes: readonly {
+    readonly id: number;
+    readonly name: string | null;
+    readonly action: 'added' | 'removed';
+    readonly at: string;
+  }[];
 }
 
 export interface User {
@@ -169,7 +178,10 @@ async function send(path: string, { headers, ...options }: RequestInit = {}): Pr
   }
   if (response.ok) return response;
   const answer = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-  throw new Error(typeof answer?.detail === 'string' ? answer.detail : '没有成功，请刷新页面再试');
+  if (typeof answer?.detail === 'string') throw new Error(answer.detail);
+  // 后台的 404 都写着 detail，没有写的就是别的后端，例如 Mock API
+  if (response.status === 404) throw new Error('8000 端口上的后端没有后台。请启动示例图库，正式图库的后台在 8765 端口上');
+  throw new Error('没有成功，请刷新页面再试');
 }
 
 async function request<Answer>(path: string, options?: RequestInit): Promise<Answer> {
@@ -189,9 +201,9 @@ const raw = (method: string, file: Blob, headers?: Record<string, string>): Requ
   headers: { 'Content-Type': 'application/octet-stream', ...headers },
 });
 
-export const labelsOf = ({ tag, series }: Labels): Labels => ({ tag, series });
+export const labelsOf = ({ name, tag, series }: Labels): Labels => ({ name, tag, series });
 
-type Old = Pick<Picture, 'id' | 'digest' | 'tag' | 'series'>;
+type Old = Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>;
 
 // 改一张图片时，要带上改之前的样子。别的窗口先改了，服务器就会拒绝
 const before = (picture: Old) => ({ id: picture.id, digest: picture.digest, previous: labelsOf(picture) });
@@ -207,8 +219,8 @@ export interface LabelChange {
 }
 
 export const api = {
-  /** 用的是哪个图库，有几张图片等审核 */
-  status: () => request<{ readonly waiting: number }>('status'),
+  /** 有几张图片等审核，用的是不是示例图库 */
+  status: () => request<{ readonly waiting: number; readonly temporary: boolean }>('status'),
   overview: () => request<Overview>('overview'),
 
   /** 所有图片，下架的排在后面 */
@@ -222,7 +234,7 @@ export const api = {
   putUp: (pictures: readonly Old[]) => changeMany('restore', pictures),
   /** 一次改很多张展示中的图片。有一张已经被别的窗口改过，就一张也不改 */
   changeLabels: (pictures: readonly Old[], change: LabelChange) => changeMany('edit', pictures, change),
-  /** 给每张图片自己的合集和标签。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
+  /** 给每张图片自己的合集和标签，名称不变。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
   giveLabels(pictures: readonly Old[], labels: readonly Labels[]) {
     const rows = pictures.map((picture, index) => ({ ...before(picture), labels: labelsOf(labels[index]) }));
     return request<unknown>('batch', json('POST', { action: 'label', rows }));
@@ -230,7 +242,7 @@ export const api = {
 
   /** 原图的文件 */
   original: async (picture: Picture) => (await send(imageOf(picture.id, 'original', picture.digest))).blob(),
-  /** 换掉原图，编号、标签和点赞都不变。返回换好的图片 */
+  /** 换掉原图，别的都不变。返回换好的图片 */
   replaceOriginal: (picture: Picture, file: Blob) =>
     request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
 
@@ -266,7 +278,6 @@ export const api = {
   users: () => request<readonly User[]>('users'),
   /** 这个用户最近点赞的三张图片的编号 */
   likedBy: (user: User) => request<readonly number[]>(`users/${user.id}/likes`),
-  deleteUser: (user: User) => request<unknown>(`users/${user.id}`, { method: 'DELETE' }),
   /** 近 12 周所有用户做的事，新的在最后 */
   activity: () => request<readonly Action[]>('activity'),
 

@@ -7,10 +7,10 @@ import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
-import { waiting } from '../../data/waiting';
-import { codeOf, count } from '../../format';
-import type { LabelForm } from '../../labels';
-import { formOf, labelsIn } from '../../labels';
+import { waiting } from '../../data/status';
+import { codeOf, count, mention } from '../../format';
+import type { LabelField, LabelForm } from '../../labels';
+import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
 import type { Batch } from './intake';
 import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
@@ -33,12 +33,12 @@ interface Desk {
   readonly shown?: Entry;
   /** 画面上图片的 <img>，后面是和它很像的那张 */
   readonly images: readonly HTMLImageElement[];
-  /** 画面上这张图片的合集和标签 */
+  /** 画面上这张图片的名称、合集和标签 */
   readonly form: LabelForm;
   /** 换了图片，或者别的地方改了草稿，就加一。编辑控件看到它变了，就从头来过 */
   readonly formNumber: number;
-  /** 换上来以前，正在写上一张的标签 */
-  readonly wasWriting: boolean;
+  /** 换上来以前，正在写上一张的哪一格 */
+  readonly wasWriting: LabelField | null;
   /** 正在选为什么退回 */
   readonly isAsking: boolean;
   readonly reason: string | null;
@@ -55,9 +55,9 @@ const NEW_DESK: Desk = {
   query: '',
   list: [],
   images: [],
-  form: formOf({ tag: [], series: null }),
+  form: formOf({ name: null, tag: [], series: null }),
   formNumber: 0,
-  wasWriting: false,
+  wasWriting: null,
   isAsking: false,
   reason: null,
   problem: '',
@@ -96,8 +96,8 @@ function listShown(): readonly Entry[] {
   const { tab, group, query } = desk.get();
   const words = query.trim().toLowerCase();
   return entriesIn(tab).filter((entry) => {
-    const { tag, series } = labelsFor(entry);
-    const texts = [entry.name, remarkOn(entry), series, ...tag]; // 没有的，join 会留空
+    const { name, tag, series } = labelsFor(entry);
+    const texts = [entry.name, name, entry.title, remarkOn(entry), series, ...tag]; // 没有的，join 会留空
     return (tab !== 'waiting' || isIn(group, entry)) && texts.join(' ').toLowerCase().includes(words);
   });
 }
@@ -181,7 +181,7 @@ export async function openEntry(entry?: Entry): Promise<void> {
   await Promise.all(loading.map((image) => image.decode().catch(() => {})));
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
 
-  // 还是这一张，只是和它很像的那张变了：正在写的标签和选好的原因都留着
+  // 还是这一张，只是和它很像的那张变了：正在写的和选好的原因都留着
   const { shown: before } = desk.get();
   const isNew = entry?.digest !== before?.digest || entry?.state !== before?.state;
   const labels = formFor(entry);
@@ -204,13 +204,13 @@ export function walk(step: 1 | -1): void {
   if (target) void openEntry(target);
 }
 
-/* ---------- 合集和标签 ---------- */
+/* ---------- 名称、合集和标签 ---------- */
 
 function formFor(entry?: Entry) {
   return {
     form: entry ? formOf(labelsFor(entry)) : NEW_DESK.form,
     formNumber: desk.get().formNumber + 1,
-    wasWriting: document.activeElement?.closest('#labels') != null,
+    wasWriting: focusedField(),
   };
 }
 
@@ -271,7 +271,7 @@ async function decide<Result>(entry: Entry, action: () => Promise<Result>): Prom
 
 /**
  * 按过的按钮不见了，就把键盘的焦点交给 selector 的按钮。没有图片了，就交给标题。
- * 焦点还在别的地方就不动它，不然正在写标签的人按一下空格，就会通过下一张
+ * 焦点还在别的地方就不动它，不然正在写名称的人按一下空格，就会通过下一张
  */
 function keepFocus(selector: string): void {
   const { activeElement } = document;
@@ -287,12 +287,13 @@ export async function accept(): Promise<void> {
   const labels = labelsIn(desk.get().form);
   const { status, id } = await decide(entry, async () => {
     const result = await api.accept(entry, labels);
-    dropDraft(entry.digest); // 合集和标签已经在图库里了
+    dropDraft(entry.digest); // 图片已经在图库里了，草稿用不着了
     return result;
   });
   keepFocus('#accept');
+  const picture = mention({ id, name: labels.name });
   if (status === 'duplicate') say(`${codeOf(id)} 已经在图库里了`);
-  else say(`${codeOf(id)} 已通过`, () => undoAccept([id], `${codeOf(id)} 已下架`));
+  else say(`${picture}已通过`, () => undoAccept([id], `${picture}已下架`));
 }
 
 /** 图库从来不删除图片，所以撤销通过就是下架 */
@@ -419,7 +420,7 @@ async function addBatch(batch: Batch): Promise<void> {
     return;
   }
 
-  // 一个文件夹要加好一会儿。这时去看了别的图片，或者正在搜索、写标签、选退回的原因，就留在那里
+  // 一个文件夹要加好一会儿。这时去看了别的图片，或者正在搜索、写名称和标签、选退回的原因，就留在那里
   const isWriting = document.activeElement?.closest('#labels, .search') != null;
   const isBusy = wanted !== before || isWriting || desk.get().isAsking;
   const first = batch.pictures.find(({ added }) => added) ?? batch.pictures.find(({ state }) => state === 'waiting');

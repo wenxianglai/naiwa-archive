@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { readWaiting } from '../data/waiting';
+import { readStatus } from '../data/status';
 
 interface PageDataProps<Data> {
   /** 打开页面时读，重试时再读一次 */
@@ -27,7 +27,7 @@ export function PageData<Data>({ read, children }: PageDataProps<Data>) {
       (data) => finish({ data }),
       (error: Error) => finish({ problem: error.message }),
     );
-    readWaiting().catch(() => {}); // 连不上时，上面会告诉用户
+    readStatus().catch(() => {}); // 连不上时，上面会告诉用户
     return () => {
       isOver = true;
       window.clearTimeout(timer);

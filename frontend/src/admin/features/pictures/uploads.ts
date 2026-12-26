@@ -1,4 +1,4 @@
-// 图片页的上传：每个文件一行，写好合集和标签，然后一起上架。画面在 UploadDialog.tsx。
+// 图片页的上传：每个文件一行，写好名称、合集和标签，然后一起上架。画面在 UploadDialog.tsx。
 // 上架几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
 import { createStore } from '../../../data/store';
 import type { Labels, Picture } from '../../data/api';
@@ -18,15 +18,17 @@ export interface UploadRow {
   readonly key: number;
   readonly file: File;
   readonly url: string;
-  /** manifest.json 或者草稿里的合集和标签 */
+  /** manifest.json 或者草稿里的名称、合集和标签 */
   readonly labels: Labels;
+  /** 名称的输入框里写着的 */
+  readonly name: string;
   /** 标签的输入框里写着的 */
   readonly tags: string;
   /** 选好的合集，'' 是没有合集 */
   readonly series: string;
   /** 正在写的新合集。没有在写就是 null */
   readonly newSeries: string | null;
-  /** 在这里写过合集或标签 */
+  /** 在这里写过名称、合集或标签 */
   readonly isEdited: boolean;
   /** 检查过才有 */
   readonly digest: string;
@@ -65,19 +67,25 @@ export function startUpload(selection: FileSelection = NO_FILES): void {
 
 const textOf = (tags: readonly string[]) => tags.join('，');
 
-/** 一行里现在写着的合集和标签。标签没有改过就用原来的，因为 manifest.json 里的标签自己可以有逗号 */
-function labelsIn({ labels, tags, series, newSeries }: UploadRow): Labels {
+/** 一行里现在写着的名称、合集和标签。标签没有改过就用原来的，因为 manifest.json 里的标签自己可以有逗号 */
+function labelsIn({ labels, name, tags, series, newSeries }: UploadRow): Labels {
   return {
+    name: name.trim() || null,
     tag: tags === textOf(labels.tag) ? labels.tag : splitTags(tags),
     series: (newSeries ?? series).trim() || null,
   };
 }
 
-const withLabels = (labels: Labels) => ({ labels, tags: textOf(labels.tag), series: labels.series ?? '' });
+const withLabels = (labels: Labels) => ({
+  labels,
+  name: labels.name ?? '',
+  tags: textOf(labels.tag),
+  series: labels.series ?? '',
+});
 
 let nextKey = 1;
 
-const newRow = (file: File, labels: Labels = { tag: [], series: null }): UploadRow => ({
+const newRow = (file: File, labels: Labels = { name: null, tag: [], series: null }): UploadRow => ({
   key: nextKey++,
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
@@ -135,7 +143,7 @@ function createUpload() {
       }
       const row = find(key);
       if (!row) return; // 已经移除了
-      const draft = readDraft(digest); // 在这里或者审核页写过的，比 manifest.json 里的要紧
+      const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
       if (row.isEdited) replaceDraft(digest, labelsIn(row));
       else if (draft?.series) addSeries(draft.series);
       change(key, { digest, state: 'ready', ...(draft && !row.isEdited && withLabels(draft)) });
@@ -185,7 +193,7 @@ function createUpload() {
     change(key, { isSending: true });
     try {
       const { status, id } = await api.add(row.file, row.digest, labels);
-      dropDraft(row.digest); // 合集和标签已经在图库里了
+      dropDraft(row.digest); // 图片已经在图库里了，草稿用不着了
       if (status === 'duplicate') {
         change(key, { state: 'locked', known: { id } });
         return null;
@@ -204,7 +212,7 @@ function createUpload() {
   /** 一起上架。返回上架好的，还有几张没有，和做到一半连不上后台时的错误 */
   async function send() {
     const sending = state.get().rows.filter((row) => row.state === 'ready');
-    const uploaded: Pick<Picture, 'id' | 'digest' | 'tag' | 'series'>[] = [];
+    const uploaded: Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>[] = [];
     let lost: NoConnection | undefined;
     dismiss();
     state.set({ ...state.get(), isSending: true });

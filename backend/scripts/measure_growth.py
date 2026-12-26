@@ -28,8 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SEED = json.loads((ROOT / "frontend/demo/library.json").read_text(encoding="utf-8"))["pictures"]
 SERIES = sorted({p["series"] for p in SEED if p["series"]})
 TAGS = sorted({name for p in SEED for name in p["tag"]})
-# The word that finds the most pictures, because their number decides how long a search takes.
-WORD = max(SERIES + TAGS, key=lambda word: sum(any(word in name for name in [p["series"] or "", *p["tag"]]) for p in SEED))
+WORD = "奶蛙"  # In every name, so it finds all pictures. Their number decides how long a search takes.
 OUT = ROOT / "frontend/src/admin/features/server/growth.json"
 SIZES = [120, 500, 1000, 2000, 5000, 10000, 20000]
 ROUNDS, CALLS, WARMUP = 5, 20, 5
@@ -37,12 +36,14 @@ RNG = Random(2026)
 
 
 def seed(db, lo, hi, series_ids, tag_ids):
-    """Insert memes [lo, hi). They repeat the 40 pictures of the demo, so every label keeps its share."""
+    """Insert memes [lo, hi). They repeat the 40 pictures of the demo, so every label keeps its share.
+
+    Each picture has a name, because a search also reads the names, and that takes time."""
     rows, links = [], []
     for i in range(lo, hi):
         sample = SEED[i % len(SEED)]
         rows.append({
-            "id": i + 1, "series_id": series_ids[sample["series"]],
+            "id": i + 1, "name": f"第 {i + 1} 张奶蛙", "series_id": series_ids[sample["series"]],
             "likes": max(0, sample["likes"] + RNG.randint(-30, 30)),
             "sha256": hashlib.sha256(f"growth-{i}".encode()).hexdigest(),
             "extension": "jpg", "width": 640, "height": 640, "file_size": 65536,

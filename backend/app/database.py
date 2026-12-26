@@ -51,7 +51,7 @@ def check_schema(engine: Engine) -> None:
     from app.models import Base
     inspector = inspect(engine)
     if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
-            "media_version" not in {c["name"] for c in inspector.get_columns("memes")}):
+            not {"media_version", "name"} <= {c["name"] for c in inspector.get_columns("memes")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 

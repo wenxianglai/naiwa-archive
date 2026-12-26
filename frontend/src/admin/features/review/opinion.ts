@@ -37,7 +37,15 @@ export function isIn(group: Group, entry: Entry): boolean {
 }
 
 /** 模型选的合集和标签 */
-export const suggestionFor = ({ model }: Entry): Labels => ({ tag: model?.tag ?? [], series: model?.series ?? null });
+export const suggestionFor = ({ model }: Entry): Labels => ({
+  name: null,
+  tag: model?.tag ?? [],
+  series: model?.series ?? null,
+});
+
+/** 合集和标签都还是模型选的，没有改过 */
+export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>
+  model?.series != null && series === model.series && tag.join() === model.tag.join();
 
 /** 自己写过的，没有写过就是模型选的 */
 export const labelsFor = (entry: Entry): Labels => readDraft(entry.digest) ?? suggestionFor(entry);

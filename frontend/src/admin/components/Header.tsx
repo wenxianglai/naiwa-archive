@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { waiting } from '../data/waiting';
+import { activityName, waiting } from '../data/status';
 import { count } from '../format';
 import logo from '../images/logo.svg';
 
@@ -13,12 +13,13 @@ const LINKS = [
   { to: '/categories', text: '合集' },
   { to: '/trends', text: '趋势' },
   { to: '/users', text: '用户' },
-  { to: '/activity', text: '动态' },
+  { to: '/activity', text: null }, // 叫什么要看是哪个图库，见 data/status.ts
   { to: '/server', text: '服务器' },
 ];
 
 export function Header() {
   const waitingCount = waiting.use();
+  const activityText = activityName.use();
   const { pathname } = useLocation();
   const linksRef = useRef<HTMLElement>(null);
 
@@ -37,7 +38,7 @@ export function Header() {
       <nav className="links" aria-label="后台导航" ref={linksRef}>
         {LINKS.map(({ to, text }) => (
           <NavLink key={to} to={to} end={to === '/'} replace={false}>
-            {text}
+            {text ?? activityText}
             {to === '/review' && waitingCount > 0 && (
               <span className="badge" id="waiting">
                 {count(waitingCount)}

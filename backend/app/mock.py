@@ -1,4 +1,5 @@
 """Explicit fixture factory. Never reads or writes NAIWA_STORAGE."""
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -15,8 +16,14 @@ from app.services.labels import set_labels
 from app.models import ArchiveItem, Avatar, Base, User
 from app.schemas.accounts import Register
 from app.services.accounts import hash_password
-from app.schemas.archive import Meme
+from app.schemas.archive import Count, Id
 from app.services.images import placeholder
+from app.services.ingest import Metadata
+
+
+class SeedMeme(Metadata):
+    id: Id
+    likes: Count
 
 
 def configured_account() -> Register | None:
@@ -56,11 +63,14 @@ def create_fixture_app(account: Register | None = None) -> FastAPI:
             db.flush()  # Official avatars must exist before the user references one.
             db.add(User(username=account.username, avatar_id=account.avatar_id,
                         password_hash=hash_password(account.password)))
-        for meme in TypeAdapter(list[Meme]).validate_json(seed.read_bytes()):
+        # Stable timestamps keep exported fixtures reproducible.
+        epoch = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        for meme in TypeAdapter(list[SeedMeme]).validate_json(seed.read_bytes()):
             original, _, ext = placeholder(meme.id, "original")
             with Image.open(BytesIO(original)) as image:
                 width, height = image.size
-            row = ArchiveItem(id=meme.id, likes=meme.likes, file_size=len(original),
+            row = ArchiveItem(id=meme.id, name=meme.name, likes=meme.likes,
+                              created_at=epoch + timedelta(minutes=meme.id - 1), file_size=len(original),
                               extension=ext, width=width, height=height,
                               sha256=sha256(original).hexdigest())
             set_labels(db, row, meme.tag, meme.series)

@@ -1,7 +1,7 @@
 .dialog-upload {
 /* 上传弹窗。上架到一半时可以离开图片页，所以它不在那个页面里 */
 
-max-width: 640px;
+max-width: 720px;
 
 .select {
   height: 44px;
@@ -49,8 +49,11 @@ max-width: 640px;
 
 .upload-row {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) auto 44px;
-  grid-template-areas: "image name name remove" "image tags series remove" ". problem problem problem";
+  grid-template-columns: 56px minmax(0, 1fr) minmax(0, 1fr) auto 44px;
+  grid-template-areas:
+    "image file file  file   remove"
+    "image name tags  series remove"
+    ".     problem problem problem problem";
   align-items: center;
   gap: 4px 12px;
   padding: 12px 0;
@@ -61,17 +64,29 @@ max-width: 640px;
   border-top: 0;
 }
 
-/* 收不了的文件，没有标签和合集，原因放在它们的位置 */
+/* 收不了的文件，没有名称、标签和合集，原因放在它们的位置 */
 .upload-row[data-locked] {
-  grid-template-areas: "image name name remove" "image problem problem remove";
+  grid-template-areas: "image file file file remove" "image problem problem problem remove";
 }
 
-.upload-name {
-  grid-area: name;
+.upload-file {
+  grid-area: file;
   overflow: hidden;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.upload-name {
+  grid-area: name;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.upload-name:focus {
+  outline: 2px solid var(--ink);
 }
 
 .upload-row img {
@@ -125,11 +140,16 @@ max-width: 640px;
 @media (max-width: 860px) {
   .upload-row {
     grid-template-columns: 56px minmax(0, 1fr) 44px;
-    grid-template-areas: "image name remove" "image tags remove" "image series remove" "problem problem problem";
+    grid-template-areas:
+      "image file   remove"
+      "image name   remove"
+      "image tags   remove"
+      "image series remove"
+      "problem problem problem";
   }
 
   .upload-row[data-locked] {
-    grid-template-areas: "image name remove" "image problem remove";
+    grid-template-areas: "image file remove" "image problem remove";
   }
 }
 }

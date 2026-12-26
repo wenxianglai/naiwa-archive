@@ -1,4 +1,4 @@
-// 从电脑里来的文件：用按钮选的、拖进页面的，和文件夹里写着合集和标签的 manifest.json。
+// 从电脑里来的文件：用按钮选的、拖进页面的，和文件夹里写着名称、合集和标签的 manifest.json。
 import { LONGEST_NAME } from '../labels';
 import { attempt } from '../messages';
 import type { Labels } from './api';
@@ -136,7 +136,7 @@ export async function isPicture(file: File): Promise<boolean> {
   return isJpeg || isPng;
 }
 
-/** 以前的记事本会存成 GBK，当成 UTF-8 来读，标签就成了乱码 */
+/** 以前的记事本会存成 GBK，当成 UTF-8 来读，里面的中文就成了乱码 */
 async function textOf(file: File): Promise<string> {
   const bytes = await file.arrayBuffer();
   try {
@@ -151,20 +151,24 @@ const isTable = (value: unknown): value is Record<string, unknown> =>
 
 function checkName(name: unknown): string {
   const trimmed = typeof name === 'string' ? name.trim() : '';
-  if (!trimmed || [...trimmed].length > LONGEST_NAME) throw new Error(`合集和标签要写 1 到 ${LONGEST_NAME} 个字`);
+  if (!trimmed || [...trimmed].length > LONGEST_NAME) throw new Error(`名称、合集和标签要写 1 到 ${LONGEST_NAME} 个字`);
   return trimmed;
 }
 
 function checkLabels(value: unknown): Labels {
-  if (!isTable(value) || Object.keys(value).some((key) => key !== 'tag' && key !== 'series')) {
-    throw new Error('每张图片只能写 tag 和 series');
+  if (!isTable(value) || Object.keys(value).some((key) => key !== 'name' && key !== 'tag' && key !== 'series')) {
+    throw new Error('每张图片只能写 name、tag 和 series');
   }
-  const { tag = [], series = null } = value;
+  const { name = null, tag = [], series = null } = value;
   if (!Array.isArray(tag)) throw new Error('tag 要写成数组，例如 ["大笑"]');
-  return { tag: [...new Set(tag.map(checkName))], series: series === null ? null : checkName(series) };
+  return {
+    name: name === null ? null : checkName(name),
+    tag: [...new Set(tag.map(checkName))],
+    series: series === null ? null : checkName(series),
+  };
 }
 
-/** 有一处不对就整个不收，不然有的图片会悄悄少了标签 */
+/** 有一处不对就整个不收，不然有的图片会悄悄少了名称或标签 */
 async function readManifest(manifest: File, files: readonly File[]): Promise<ReadonlyMap<string, Labels>> {
   const names = new Set(files.map(({ name }) => name));
   if (names.size < files.length) throw new Error(`有文件同名，分不清 ${MANIFEST} 说的是哪一个，请分开选`);
@@ -190,7 +194,7 @@ async function readManifest(manifest: File, files: readonly File[]): Promise<Rea
 export interface SortedFiles {
   /** 按名字排好，隐藏的去掉了。里面可能还有不是图片的，用 isPicture 看 */
   readonly files: readonly File[];
-  /** manifest.json 里写的，文件名 → 合集和标签。没有写就是空的 */
+  /** manifest.json 里写的，文件名 → 名称、合集和标签。没有写就是空的 */
   readonly labels: ReadonlyMap<string, Labels>;
 }
 

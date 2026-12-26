@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session
 
 from admin.manage import validated_image
@@ -157,12 +157,13 @@ def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
     return item_id if distance <= 6 else None
 
 
-def _view(entry: Entry, meme_id: int | None, shown: list[tuple[int, int]]) -> dict:
+def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     # The library comes first: another window or an upload can add a picture that was rejected here.
-    state = "accepted" if meme_id is not None else "rejected" if entry.reason else "waiting"
+    state = "accepted" if meme else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
-        "reason": entry.reason if state == "rejected" else None, "meme": meme_id,
+        "reason": entry.reason if state == "rejected" else None,
+        "meme": meme.id if meme else None, "title": meme.name if meme else None,
         "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
     }
 
@@ -226,12 +227,12 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         with Session(engine) as db:
             begin_request(db, write=False)
             entries = sorted(_scan(inbox).values(), key=lambda e: natural_key(e.path))
-            digest_to_id = dict(db.execute(select(Item.sha256, Item.id)).all())
+            library = {row.sha256: row for row in db.execute(select(Item.sha256, Item.id, Item.name))}
             shown = _shown_hashes(db, root)
-            pictures = [_view(entry, digest_to_id.get(entry.digest), shown) for entry in entries]
+            pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
-            library = {digest: item_id for digest, item_id in digest_to_id.items() if item_id in shown_ids}
-            add_opinions(pictures, inbox, _replaced(db, root) | library)
+            originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
+            add_opinions(pictures, inbox, _replaced(db, root) | originals)
             return {"folder": str(inbox), "pictures": pictures}
 
     @router.post("/inbox")
@@ -284,14 +285,14 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             entry = _scan(inbox).get(digest)
             if entry is None:
                 raise HTTPException(404, "找不到这张图片")
-            meme_id = db.scalar(select(Item.id).where(Item.sha256 == digest))
+            meme = db.execute(select(Item.id, Item.name).where(Item.sha256 == digest)).first()
             if change.reason == entry.reason:
-                shown = _shown_hashes(db, root) if entry.reason is None and meme_id is None else []
-                return _view(entry, meme_id, shown)
-            if entry.reason is None and meme_id is not None:
+                shown = _shown_hashes(db, root) if entry.reason is None and meme is None else []
+                return _view(entry, meme, shown)
+            if entry.reason is None and meme is not None:
                 raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
             moved = _relocate(entry, change.reason, inbox)
-            shown = _shown_hashes(db, root) if change.reason is None and meme_id is None else []
-            return _view(moved, meme_id, shown)
+            shown = _shown_hashes(db, root) if change.reason is None and meme is None else []
+            return _view(moved, meme, shown)
 
     return router

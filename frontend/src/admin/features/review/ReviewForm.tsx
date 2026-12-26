@@ -1,12 +1,12 @@
-// 审核页右边的一栏：写合集和标签，通过或者退回。
+// 审核页右边的一栏：写名称、合集和标签，通过或者退回。
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
 import { LabelEditor, Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import type { Entry } from '../../data/api';
-import { useDraft } from '../../data/drafts';
 import { names } from '../../data/library';
 import { codeOf, sizeOf, weightOf } from '../../format';
+import { labelsIn } from '../../labels';
 import {
   accept,
   askReason,
@@ -18,7 +18,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason } from './opinion';
+import { doubtAbout, isModelsReason, isSuggested } from './opinion';
 
 export function ReviewForm({ entry }: { entry: Entry }) {
   if (entry.state === 'accepted') {
@@ -56,11 +56,10 @@ export function ReviewForm({ entry }: { entry: Entry }) {
 function WaitingForm({ entry }: { entry: Entry }) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
   const allNames = names.use();
-  const draft = useDraft(entry.digest);
   const doubt = doubtAbout(entry);
   const opinion = [
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
-    entry.model?.series && !draft && '合集和标签是模型选的，不对就改', // 改过以后，就不是模型选的了
+    isSuggested(entry, labelsIn(form)) && '合集和标签是模型选的，不对就改',
   ].filter(Boolean);
 
   return (

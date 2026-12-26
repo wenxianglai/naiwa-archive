@@ -19,7 +19,7 @@ from app.main import create_app as public
 from app.models import ArchiveItem as Item, User, UserLike
 from app.services.ingest import Metadata, ingest
 from tests.stores import store
-from tests.auth_helpers import signup
+from tests.auth_helpers import PASSWORD, signup
 
 ORIGIN = "http://127.0.0.1:8765"
 WRITE_HEADERS = {"X-Naiwa-Admin": "1", "Origin": ORIGIN}
@@ -143,6 +143,17 @@ class TestOverview(_AdminCase):
         data = (await self.admin.get("/overview")).json()
         assert data["totals"]["likes"] == 50
 
+    async def test_name_reaches_popular_and_changes(self):
+        named = ingest(_picture(1), Metadata(name="超能奶蛙"), self.root, self.engine).id
+        unnamed = self.ingest_picture(2)
+        data = (await self.admin.get("/overview")).json()
+        popular = {picture["id"]: picture["name"] for picture in data["popular"]}
+        assert popular[named] == "超能奶蛙"
+        assert popular[unnamed] is None
+        changes = {change["id"]: change["name"] for change in data["changes"]}
+        assert changes[named] == "超能奶蛙"
+        assert changes[unnamed] is None
+
 
 class TestUsers(_AdminCase):
     async def test_order_counts_deletion_and_likes(self):
@@ -176,20 +187,27 @@ class TestUsers(_AdminCase):
         assert by_id[alice]["likes"] == 1
         assert (await self.admin.get(f"/users/{alice}/likes")).json() == [p1]
 
-    async def test_deleting_a_user_takes_the_likes_back_and_ends_the_login(self):
+    async def test_only_the_visitor_can_delete_the_account(self):
         picture = self.ingest_picture(1)
         bob = (await signup(self.api, username="bob"))["data"]["id"]
         assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
         alice = (await signup(self.api, username="alice"))["data"]["id"]
         assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
 
-        assert (await self.admin.delete(f"/users/{alice}")).status_code == 200
-        assert [user["id"] for user in (await self.admin.get("/users")).json()] == [bob]
-        assert (await self.admin.get("/overview")).json()["totals"]["likes"] == 1
-        assert [action["user"] for action in (await self.admin.get("/activity")).json()] == [bob]
-        assert (await self.api.put(f"memes/{picture}/like")).status_code == 401
-        for gone in (alice, 999999):
-            assert (await self.admin.delete(f"/users/{gone}")).status_code == 404
+        async def seen():
+            users = [user["id"] for user in (await self.admin.get("/users")).json()]
+            likes = (await self.admin.get("/overview")).json()["totals"]["likes"]
+            return users, likes, [action["user"] for action in (await self.admin.get("/activity")).json()]
+
+        assert (await self.admin.delete(f"/users/{alice}")).status_code == 404
+        assert await seen() == ([alice, bob], 2, [bob, alice])
+        assert (await self.api.get("me")).status_code == 200
+
+        for password, status in ((PASSWORD + "!", 401), (PASSWORD, 200)):
+            answer = await self.api.request("DELETE", "me", json={"current_password": password})
+            assert answer.status_code == status
+        assert await seen() == ([bob], 1, [bob])
+        assert (await self.api.get("me")).status_code == 401
 
 
 class TestActivity(_AdminCase):
@@ -248,6 +266,15 @@ class TestInbox(IsolatedAsyncioTestCase):
         imported = await self.inspect_and_import(raw)
         entry = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
         assert entry["state"] == "accepted" and entry["meme"] == imported["id"]
+
+    async def test_accepted_picture_has_the_name_of_the_library(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw)
+        waiting = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert waiting["title"] is None
+        ingest(raw, Metadata(name="超能奶蛙"), self.root, self.engine)
+        accepted = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert (accepted["state"], accepted["title"]) == ("accepted", "超能奶蛙")
 
     async def test_status_counts_only_true_waiting(self):
         raw = _picture(1)
@@ -526,7 +553,7 @@ class TestServing(IsolatedAsyncioTestCase):
         app = create_app(self.root, engine=self.engine)
         async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
             missing = await client.get("/")
-            assert missing.status_code == 503 and "npm run build:admin" in missing.text
+            assert missing.status_code == 200 and "npm run build:admin" in missing.text
             (pages / "assets").mkdir()
             (pages / "index.html").write_text("<title>后台</title>", encoding="utf-8")
             (pages / "assets/index.js").write_text("1", encoding="utf-8")

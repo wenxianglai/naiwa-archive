@@ -26,7 +26,7 @@ export function PeopleStrip({ users, chosen, chosenRef, onChoose }: PeopleStripP
   }, [chosen, chosenRef]);
 
   return (
-    <div className="people" role="tablist" aria-label="看谁的动态">
+    <div className="people" role="tablist" aria-label="看谁">
       <button
         type="button"
         role="tab"

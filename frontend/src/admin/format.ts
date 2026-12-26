@@ -3,6 +3,16 @@ const twoDigits = (number: number) => String(number).padStart(2, '0');
 /** 图片的编号，和网站上的一样：42 → NW-000042 */
 export const codeOf = (id: number) => `NW-${String(id).padStart(6, '0')}`;
 
+interface Named {
+  readonly id: number;
+  readonly name: string | null;
+}
+
+export const nameOf = ({ id, name }: Named): string => name ?? codeOf(id);
+
+/** 消息的开头，后面直接写“已保存”：有名称就是「名称」，没有就是编号和一个空格 */
+export const mention = ({ id, name }: Named): string => (name ? `「${name}」` : `${codeOf(id)} `);
+
 /** 8123 → 8,123 */
 export const count = (number: number) => number.toLocaleString('en-US');
 

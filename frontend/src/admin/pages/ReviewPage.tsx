@@ -1,4 +1,4 @@
-// 审核：一张一张地看 inbox/ 里的图片，写好合集和标签后通过，或者退回。也在这里收新图片。
+// 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
@@ -79,7 +79,7 @@ function ReviewDesk() {
           <input
             id="search"
             type="search"
-            placeholder="搜索文件名、标签、合集"
+            placeholder="搜索名称、文件名、标签"
             aria-label="搜索图片"
             value={query}
             onChange={(event) => searchFor(event.target.value)}
@@ -122,7 +122,7 @@ function ReviewDesk() {
 
 // 队列里可能有几百张，只重新画变了的
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
-  const { series, tag } = useDraft(entry.digest) ?? suggestionFor(entry);
+  const { name, series, tag } = useDraft(entry.digest) ?? suggestionFor(entry);
   // 合集和标签连成一行，代替还没确定的大小
   const labels = [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
@@ -135,7 +135,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
     >
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{entry.name}</b>
+        <b>{(entry.state === 'accepted' ? entry.title : name) ?? entry.name}</b>
         <small>{remarkOn(entry) || labels || weightOf(entry.bytes)}</small>
       </span>
     </button>

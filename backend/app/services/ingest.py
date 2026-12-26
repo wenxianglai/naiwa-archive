@@ -21,6 +21,7 @@ from app.schemas.archive import Label
 
 class Metadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    name: Label | None = None
     tag: list[Label] = []
     series: Label | None = None
 
@@ -120,6 +121,7 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
         existing = db.scalar(select(ArchiveItem.id).where(ArchiveItem.sha256 == digest))
         if existing is not None:
             return Result(status="duplicate", id=existing)
+        item.name = metadata.name
         set_labels(db, item, metadata.tag, metadata.series)
         db.add(item)
         db.flush()

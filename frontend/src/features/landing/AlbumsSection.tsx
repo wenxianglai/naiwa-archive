@@ -233,7 +233,7 @@ export function AlbumsSection({ isPhone }: { isPhone: boolean }) {
           {isLastAlbum && (
             <div className="in-front">
               <div className="signin" role="region" aria-label="登录">
-                <img className="signin-frog" src="/images/signin-flag.webp" alt="" width={609} height={626} />
+                <img className="signin-frog" src="/images/signin-flag.webp" alt="" width={495} height={509} />
                 <div className="signin-card">
                   <h2>登录，查看更多表情包</h2>
                   <Link className="pill" to="/login">

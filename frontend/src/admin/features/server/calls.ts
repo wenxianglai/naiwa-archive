@@ -1,7 +1,7 @@
 // 网站的 20 个接口：叫什么，怎样测，怎样才算正常。
 // tests/test_checks.py 会对照 docs/openapi.json，网站多了接口，这里也要加上。
-import { createSavedStore } from '../../../data/store';
 import type { Answer } from '../../data/api';
+import { createSavedStore } from '../../data/savedStore';
 import type { State } from './Mark';
 
 export interface Call {

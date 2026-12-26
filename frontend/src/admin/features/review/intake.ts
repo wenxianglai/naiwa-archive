@@ -28,12 +28,17 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<B
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
-/** manifest.json 里写的合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
+/** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
 function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
   const labels = batch.labels.get(name);
-  if (!labels || state === 'accepted' || readDraft(digest)) return undefined;
-  replaceDraft(digest, labels);
-  return labels;
+  if (!labels || state === 'accepted') return undefined;
+  const draft = readDraft(digest, labels.name);
+  if (!draft) {
+    replaceDraft(digest, labels);
+    return labels;
+  }
+  if (draft.name !== readDraft(digest)?.name) replaceDraft(digest, draft); // 以前的草稿，补上了名称
+  return undefined;
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
