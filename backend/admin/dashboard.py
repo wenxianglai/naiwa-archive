@@ -95,11 +95,11 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             added = db.scalars(select(Item).order_by(Item.created_at.desc()).limit(5)).all()
             removed = db.scalars(select(Item).where(Item.deleted_at.is_not(None))
                                  .order_by(Item.deleted_at.desc()).limit(5)).all()
-            merged = ([(r.created_at, r.id, "added") for r in added]
-                     + [(r.deleted_at, r.id, "removed") for r in removed])
+            merged = ([(r.created_at, r.id, r.name, "added") for r in added]
+                     + [(r.deleted_at, r.id, r.name, "removed") for r in removed])
             merged.sort(key=lambda row: row[0], reverse=True)
-            changes = [{"id": item_id, "action": action, "at": to_iso(at)}
-                      for at, item_id, action in merged[:5]]
+            changes = [{"id": item_id, "name": name, "action": action, "at": to_iso(at)}
+                      for at, item_id, name, action in merged[:5]]
 
             return {"days": series, "totals": totals, "users_this_month": users_this_month,
                     "popular": [describe(row) for row in popular], "changes": changes}

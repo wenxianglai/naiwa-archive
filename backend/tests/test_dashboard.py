@@ -132,6 +132,17 @@ class TestOverview(_AdminCase):
         data = (await self.admin.get("/overview")).json()
         assert data["totals"]["likes"] == 50
 
+    async def test_name_reaches_popular_and_changes(self):
+        named = ingest(_picture(1), Metadata(name="超能奶蛙"), self.root, self.engine).id
+        unnamed = self.ingest_picture(2)
+        data = (await self.admin.get("/overview")).json()
+        popular = {picture["id"]: picture["name"] for picture in data["popular"]}
+        assert popular[named] == "超能奶蛙"
+        assert popular[unnamed] is None
+        changes = {change["id"]: change["name"] for change in data["changes"]}
+        assert changes[named] == "超能奶蛙"
+        assert changes[unnamed] is None
+
 
 class TestUsers(_AdminCase):
     async def test_order_counts_deletion_and_likes(self):
