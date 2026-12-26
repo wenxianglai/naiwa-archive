@@ -57,7 +57,9 @@ def test_import_and_reopen(archive, tmp_path, capsys):
         for limit in ("320", "640"):
             with Image.open(root / first.media_key(limit)) as picture:
                 assert picture.size == (int(limit), int(limit) // 2)
-                assert picture.mode == "RGBA" and picture.getpixel((0, 0))[3] == 0
+                assert picture.mode == "RGBA"
+                pixel = picture.getpixel((0, 0))
+                assert isinstance(pixel, tuple) and pixel[3] == 0
         assert second.media_key("640") == second.media_key("original")
         assert not (root / "640/2.jpg").exists()
     assert (source / "2.png").read_bytes() == original
@@ -70,7 +72,7 @@ def test_orientation_and_exact_boundary(archive):
     jpeg = sample((640, 480), "RGB", "JPEG", exif=exif)
     assert ingest(jpeg, Metadata(), root, engine).id == 1
     with Session(engine) as session:
-        row = session.get(ArchiveItem, 1)
+        row = session.get_one(ArchiveItem, 1)
         assert (row.width, row.height) == (480, 640)
         assert (root / row.media_key("640")).read_bytes() == jpeg
         with Image.open(root / row.media_key("320")) as thumb:
@@ -105,7 +107,7 @@ def test_orphan_does_not_block_or_overwrite(archive):
     assert not (root / "original/1.png").exists()
     assert not (root / "320/1.png").exists()
     with Session(engine) as session:
-        row = session.get(ArchiveItem, result.id)
+        row = session.get_one(ArchiveItem, result.id)
         assert row.media_version
         assert (root / row.media_key("original")).read_bytes() == raw
         assert (root / row.media_key("640")).read_bytes() != b"existing"

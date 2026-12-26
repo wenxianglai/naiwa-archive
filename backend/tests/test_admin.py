@@ -75,7 +75,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
         await self.insert()
         engine = self.engine
         with Session(engine) as db, db.begin():
-            db.get(ArchiveItem, 1).likes = 17
+            db.get_one(ArchiveItem, 1).likes = 17
         snapshots = {p: p.read_bytes() for p in self.root.glob("*/*.png")}
         response = await self.client.put("/library/1", json={"previous": ORIGINAL, "metadata": CHANGE})
         assert response.status_code == 200
