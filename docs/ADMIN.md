@@ -100,7 +100,7 @@ uv run backend/scripts/ask_model.py
 
 ### 去水印高清
 
-旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0005`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
+旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0006`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
 
 按上面的步骤安装 uv，确认模型目录中有 `scripts/restore.py` 和 `model/restore.pt`。使用其他目录时，在后台的环境变量或项目根目录的 `.env` 中把 `NAIWA_YOLO_MODELS` 设为模型仓库的路径。后台会运行这里的 Python 代码，只使用可信的本地仓库。第一次运行时 uv 会安装推理依赖。已有独立环境时，可以把 `NAIWA_RESTORE_PYTHON` 设为装有 PyTorch、NumPy、OpenCV 和 Pillow 的 Python 可执行文件路径。
 

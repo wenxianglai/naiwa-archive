@@ -61,7 +61,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         report = {"version": restore.REPORT_VERSION, "issues": self.issues,
                   "restored": self.restored if self.issues else None}
         if self.scenes.exists():
-            assert Path(args[args.index("--review-dir") + 1]) == self.scenes.parent
+            assert Path(args[args.index("--review-dir") + 1]).samefile(self.scenes.parent)
             report["review"] = json.loads(self.scenes.read_bytes())[self.digest]
         (out / f"{self.digest}.json").write_text(json.dumps(report))
         if self.issues:
