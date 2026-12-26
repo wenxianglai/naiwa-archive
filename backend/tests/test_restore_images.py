@@ -20,6 +20,16 @@ def test_watermark_needs_visible_change_inside_the_mask():
     assert not restore_images.has_watermark(image, image + 12 / 255, center)
     assert not restore_images.has_watermark(image, image + mask, center)
     assert restore_images.has_watermark(image, image + center, center)
+    specks = torch.zeros_like(mask)
+    specks[:, :, 2:8, 2:8] = 1
+    specks[:, :, 2:8, 80:86] = 1
+    assert not restore_images.has_watermark(image, image + specks, specks)
+
+
+def test_dithered_small_frame_needs_enhancement():
+    frame = Image.new("L", (320, 240))
+    frame.putdata([110 + 20 * ((x + y) % 2) for y in range(240) for x in range(320)])
+    assert restore_images.unclear(frame)
 
 
 def picture(path, side=512, *, blurred=False):
@@ -37,7 +47,7 @@ def picture(path, side=512, *, blurred=False):
 @pytest.fixture()
 def run(monkeypatch, tmp_path):
     def invoke(source, *options, mark=False):
-        def erase(image):
+        def erase(image, *, reviewed=False):
             if mark:
                 clean = image.copy()
                 clean.paste("red", (0, 0, 8, 8))
@@ -179,3 +189,76 @@ def test_refuse_output_beside_originals(tmp_path, run):
         with pytest.raises(SystemExit):
             run(source)
     assert sha256(path.read_bytes()).hexdigest() == digest
+
+
+def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
+    path = tmp_path / "original.png"
+    digest = picture(path, 256)
+    out = tmp_path / "out"
+    out.mkdir()
+    reviews = out / "scenes.json"
+    reviews.write_text(json.dumps({digest: {"scene": "keep"}}))
+    assert run(path, mark=True) == 0
+    report = out / f"{digest}.json"
+    assert json.loads(report.read_bytes())["issues"] == []
+    review = {"scene": "both", "box": [32, 32, 230, 230]}
+    reviews.write_text(json.dumps({digest: review}))
+    path = path.rename(tmp_path / "renamed.png")
+    assert run(path, mark=True) == 0
+    assert json.loads(report.read_bytes())["review"] == review
+    with Image.open(report.with_suffix(".png")) as preview:
+        assert preview.size == (512, 512)
+        assert preview.getpixel((1, 1))[:3] == (0, 0, 0)
+        assert preview.getpixel((68, 68))[:3] == (255, 0, 0)
+    review["box"][0] = 40
+    reviews.write_text(json.dumps({digest: review}))
+    assert run(path, "--scan-only", mark=True) == 0
+    assert "restored" not in json.loads(report.read_bytes())
+    assert run(path) == 1
+    changed = picture(path, 512)
+    assert run(path) == 0
+    assert json.loads((out / f"{changed}.json").read_bytes())["issues"] == []
+
+
+@pytest.mark.parametrize("review", [
+    {"scene": "erase", "box": [0, 0, 999, 999]},
+    {"scene": "both", "box": [0, 0, 20, 20]},
+    {"scene": "unknown"},
+    {"scene": "keep", "box": [0, 0, 128, 128]},
+])
+def test_invalid_review_does_not_fall_back_to_auto(tmp_path, run, review):
+    path = tmp_path / "original.png"
+    digest = picture(path)
+    (tmp_path / "scenes.json").write_text(json.dumps({digest: review}))
+    assert run(path, "--review-dir", str(tmp_path), mark=True) == 1
+    assert not (tmp_path / "out" / f"{digest}.json").exists()
+
+
+def test_review_does_not_count_jpeg_metadata_as_a_change(tmp_path):
+    path = tmp_path / "sample.jpg"
+    Image.new("RGB", (128, 128), "green").save(path)
+    raw = path.read_bytes()
+    reviews = {sha256(raw).hexdigest(): {"scene": "erase"}}
+
+    def unchanged(image, *, reviewed):
+        return Image.frombytes("RGB", image.size, image.tobytes())
+
+    with pytest.raises(ValueError, match="未检出"):
+        restore_images.process(raw, tmp_path, unchanged, None, False, reviews)
+
+
+def test_retry_preserves_pixels_away_from_small_watermark(tmp_path):
+    path = tmp_path / "sample.png"
+    digest = picture(path, 128)
+
+    def retry(image, *, reviewed):
+        if image.width == 128:
+            return None
+        result = image.copy()
+        result.paste("red", (0, 0, 16, 16))
+        return result
+
+    restore_images.process(path.read_bytes(), tmp_path, retry, None, False, {digest: {"scene": "erase"}})
+    with Image.open(path) as source, Image.open(tmp_path / f"{digest}.png") as result:
+        assert result.getpixel((2, 2))[:3] == (255, 0, 0)
+        assert result.crop((16, 16, 128, 128)) == source.crop((16, 16, 128, 128))

@@ -34,12 +34,13 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         self.root.mkdir()
         self.source = tmp / "inbox" / "待审.jpg"
         self.source.parent.mkdir()
-        self.original = picture(32, "JPEG")
+        self.original = picture(64, "JPEG")
         self.source.write_bytes(self.original)
         self.output = picture(800, "PNG")
         self.digest = sha256(self.original).hexdigest()
         self.restored = sha256(self.output).hexdigest()
         self.path = f"/inbox/{self.digest}"
+        self.scenes = self.root / ".restore" / "scenes.json"
         self.preview = f"/restored/{self.digest}/{self.restored}"
         self.accept = f"{self.path}/accept?restored={self.restored}"
         self.issues = ["watermark", "unclear"]
@@ -57,8 +58,12 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         source = Path(args[args.index("--source") + 1])
         assert source != self.source and source.read_bytes() == self.original
         out = Path(args[args.index("--out") + 1])
-        (out / f"{self.digest}.json").write_text(json.dumps({
-            "version": 2, "issues": self.issues, "restored": self.restored if self.issues else None}))
+        report = {"version": restore.REPORT_VERSION, "issues": self.issues,
+                  "restored": self.restored if self.issues else None}
+        if self.scenes.exists():
+            assert Path(args[args.index("--review-dir") + 1]) == self.scenes.parent
+            report["review"] = json.loads(self.scenes.read_bytes())[self.digest]
+        (out / f"{self.digest}.json").write_text(json.dumps(report))
         if self.issues:
             (out / f"{self.digest}.png").write_bytes(self.output)
 
@@ -139,6 +144,42 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         result = await self.admin.post(self.path + "/restore")
         assert result.json()["restored"] == self.restored
 
+    async def test_review_controls_listing_and_bulk_even_without_a_report(self):
+        self.scenes.parent.mkdir()
+        self.scenes.write_text(json.dumps({self.digest: {"scene": "enhance"}}))
+        assert (await self.entry())["restore_issues"] == ["unclear"]
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+
+        self.scenes.with_name(f"{self.digest}.json").write_bytes(b'{"version":2,"issues":["watermark"]}')
+        self.scenes.write_text(json.dumps({self.digest: {"scene": "keep"}}))
+        assert (await self.entry())["restore_issues"] == []
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 200
+
+    async def test_cached_preview_tracks_review_addition_box_changes_and_removal(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        for left in (0, 1):
+            review = {"scene": "both", "box": [left, 4, 48, 40]}
+            self.scenes.write_text(json.dumps({self.digest: review}))
+            assert (await self.admin.get(self.preview)).status_code == 409
+            assert (await self.admin.post(self.accept, json={})).status_code == 409
+            response = await self.admin.post(self.path + "/restore")
+            assert response.json() == {"issues": self.issues, "restored": self.restored}
+            assert (await self.admin.get(self.preview)).content == self.output
+        self.scenes.unlink()
+        assert "restore_issues" not in await self.entry()
+        assert (await self.admin.get(self.preview)).status_code == 409
+        assert (await self.admin.post(self.accept, json={})).status_code == 409
+
+    async def test_invalid_review_file_blocks_automatic_decisions_but_not_manual_review(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        self.scenes.write_bytes(b'{')
+        assert (await self.entry())["state"] == "waiting"
+        assert (await self.admin.post(self.path + "/restore")).status_code == 503
+        assert (await self.admin.post(self.accept, json={})).status_code == 503
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 503
+        assert (await self.admin.post("/inbox/restore-jobs", json={"digests": [self.digest]})).status_code == 503
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
+
     async def test_changed_source_or_output_never_approved(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
         assert (await self.admin.get(f"/restored/bad/{self.restored}")).status_code == 404
@@ -178,6 +219,9 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         headers = {"content-type": "application/octet-stream", "x-previous-digest": self.digest}
         url = f"{path}/image?restored={self.restored}"
         assert (await self.admin.put(url, content=self.original, headers=headers)).status_code == 409
+        self.scenes.write_text(json.dumps({self.digest: {"scene": "keep"}}))
+        assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
+        self.scenes.unlink()
         assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 200
         inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
         assert inspected.json()["existing"]["id"] == item_id
@@ -192,8 +236,13 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         headers = {"content-type": "application/octet-stream", "x-previous-digest": self.restored}
         other = picture(400, "PNG")
         assert (await self.admin.put(path, content=other, headers=headers)).status_code == 200
-        headers["x-previous-digest"] = sha256(other).hexdigest()
-        result = await self.admin.put(f"{path}?restored={self.restored}", content=self.output, headers=headers)
+        digest = sha256(other).hexdigest()
+        headers["x-previous-digest"] = digest
+        url = f"{path}?restored={self.restored}"
+        assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
+        with patch.multiple(self, original=other, digest=digest):
+            assert (await self.admin.post(f"/library/{item_id}/restore?digest={digest}")).status_code == 200
+        result = await self.admin.put(url, content=self.output, headers=headers)
         assert result.status_code == 200
         for raw in (other, self.original):
             inspected = await self.admin.post("/inspect", content=raw, headers=headers)
@@ -280,7 +329,8 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         png = folder / f"{self.digest}.png"
         png.write_bytes(self.output)
         report = folder / f"{self.digest}.json"
-        report.write_text(json.dumps({"version": 2, "issues": self.issues, "restored": self.restored}))
+        report.write_text(json.dumps({
+            "version": restore.REPORT_VERSION, "issues": self.issues, "restored": self.restored}))
         with patch.dict(os.environ, NAIWA_YOLO_MODELS=str(self.root / "missing")):
             assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
             png.write_bytes(self.original)
