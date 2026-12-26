@@ -15,9 +15,12 @@ router = APIRouter(prefix="/api/v1", responses={
     422: {"model": Failure, "description": "参数错误或游标无效"},
     500: {"model": Failure, "description": "服务异常"},
 })
-MISSING = {404: {"model": Failure, "description": "档案不存在"}}
-PRIVATE = {401: {"model": Failure, "description": "请先登录"},
-           403: {"model": Failure, "description": "来源不允许"}}
+Responses = dict[int | str, dict[str, object]]
+MISSING: Responses = {404: {"model": Failure, "description": "档案不存在"}}
+PRIVATE: Responses = {
+    401: {"model": Failure, "description": "请先登录"},
+    403: {"model": Failure, "description": "来源不允许"},
+}
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
 
 

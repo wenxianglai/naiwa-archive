@@ -16,7 +16,9 @@ from sqlalchemy.orm import Session
 from app.database import begin_request
 from app.models import ArchiveItem
 from app.services.labels import set_labels
-from app.schemas.archive import Label
+from app.schemas.archive import Label, Size
+
+PREVIEW_SIZES: tuple[Size, ...] = ("320", "640")
 
 
 class Metadata(BaseModel):
@@ -66,15 +68,16 @@ def preview(image: Image.Image, ext: str, limit: int) -> bytes:
         return output.getvalue()
 
 
-def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[str, bytes]]:
+def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
     ext, image = decode(raw)
     with image:
         item = ArchiveItem(file_size=len(raw), extension=ext, width=image.width,
                            height=image.height, sha256=digest)
-        files = {"original": raw}
-        for limit in (320, 640):
+        files: dict[Size, bytes] = {"original": raw}
+        for size in PREVIEW_SIZES:
+            limit = int(size)
             if max(image.size) > limit:
-                files[str(limit)] = preview(image, ext, limit)
+                files[size] = preview(image, ext, limit)
     return item, files
 
 
@@ -84,7 +87,7 @@ def lock_writes(db: Session) -> None:
         db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
 
 
-def publish(root: Path, item: ArchiveItem, files: dict[str, bytes]) -> None:
+def publish(root: Path, item: ArchiveItem, files: dict[Size, bytes]) -> None:
     # Leave unknown files untouched, including orphans from a killed writer.
     if any(os.path.lexists(root / item.media_key(size)) for size in files):
         item.media_version = uuid4().hex

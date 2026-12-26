@@ -6,6 +6,7 @@ from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 from threading import BoundedSemaphore, Lock
 from time import monotonic
+from typing import Literal, overload
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.database import begin_request
 from app.models import ArchiveItem, Avatar, User, UserLike, UserSession
 from app.schemas.accounts import Me, Profile, WithRecovery
+from app.schemas.archive import ErrorCode
 
 COOKIE = "naiwa_session"
 COOKIE_PATH = "/api/v1"
@@ -28,7 +30,7 @@ _hash_slots = BoundedSemaphore(4)
 
 
 class AccountError(Exception):
-    def __init__(self, status, code, message):
+    def __init__(self, status: int, code: ErrorCode, message: str):
         self.status, self.code, self.message = status, code, message
 
 
@@ -100,7 +102,15 @@ def get_user(db: Session, user_id: int, *, lock: bool = True):
     return db.scalar(stmt.with_for_update() if lock else stmt)
 
 
-def current(db: Session, request: Request, *, write=False, required=True) -> User | None:
+@overload
+def current(db: Session, request: Request, *, write: bool = False, required: Literal[True] = True) -> User: ...
+
+
+@overload
+def current(db: Session, request: Request, *, write: bool = False, required: bool) -> User | None: ...
+
+
+def current(db: Session, request: Request, *, write: bool = False, required: bool = True) -> User | None:
     token = request.cookies.get(COOKIE)
     if token and len(token) == 43:
         stmt = select(UserSession.user_id).where(

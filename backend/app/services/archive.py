@@ -2,10 +2,11 @@
 import base64
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, MemeTag, Series, Tag, UserLike
@@ -63,7 +64,7 @@ class Archive:
             raise MissingMeme
         return item
 
-    def liked_ids(self, ids: list[int]) -> list[int]:
+    def liked_ids(self, ids: Sequence[int]) -> list[int]:
         if not ids or not self.user_id:
             return []
         liked = set(self.db.scalars(select(UserLike.meme_id).where(
@@ -74,7 +75,7 @@ class Archive:
     def detail(self, item_id: int) -> Detail:
         return Detail(data=self.get(item_id).as_meme(), liked_ids=self.liked_ids([item_id]))
 
-    def page(self, ordered_ids: Select, query: PageQuery, scope: str) -> MemePage:
+    def page(self, ordered_ids: Select[tuple[int]], query: PageQuery, scope: str) -> MemePage:
         # Only materialize IDs for counting and locating the v1 cursor, then fetch
         # at most 50 records. All queries share the same read snapshot.
         ids = self.db.scalars(ordered_ids).all()
@@ -104,7 +105,7 @@ class Archive:
             term = query.q.lower()
             if term.isascii() and term.isdecimal():
                 number = int(term)
-                stmt = stmt.where(Item.id == number if number <= MAX_ID else False)
+                stmt = stmt.where(Item.id == number if number <= MAX_ID else false())
             else:
                 # Treat '%' and '_' literally on both backends.
                 def matches(name):
