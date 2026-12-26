@@ -122,7 +122,7 @@ function caption(row) {
   if (row.state === 'duplicate') return row.id ? '重复 · #' + row.id : '批次内重复'
   if (row.state === 'imported') return '已导入 · #' + row.id
   if (row.file && !row.include) return '已跳过'
-  return (row.file && row.name) || row.tag.join(' · ') || row.series || '未标注'
+  return (row.file && row.name) || row.tag.join(' · ') || row.series || (row.name ? '已命名' : '未标注')
 }
 function decorate(btn, row) {
   btn.classList.toggle('active', row === current)
