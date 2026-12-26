@@ -22,6 +22,7 @@
 }
 
 #open-upload {
+  flex: none;
   min-width: 0;
   height: 44px;
   padding: 0 16px;
@@ -330,11 +331,6 @@ th[aria-sort='ascending'] .icon {
     gap: 8px;
   }
 
-  .filters .search {
-    gap: 6px;
-    padding: 0 10px;
-  }
-
   .edit-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -346,6 +342,17 @@ th[aria-sort='ascending'] .icon {
 
   .shot img {
     max-height: 240px;
+  }
+}
+
+/* 手机上一排放不下，搜索框自己一行 */
+@media (max-width: 480px) {
+  .filters {
+    flex-wrap: wrap;
+  }
+
+  .filters .search {
+    flex: 1 0 100%;
   }
 }
 }
