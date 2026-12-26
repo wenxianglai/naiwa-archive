@@ -23,7 +23,7 @@ from app.api.routes import router as archive_routes
 from app.database import begin_request, fixture_database
 from app.models import ArchiveItem as Item, Base
 from app.schemas.archive import Failure
-from app.services.accounts import COOKIE, get_user, remove_account
+from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
 from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
 from app.services.labels import set_labels
@@ -68,15 +68,15 @@ def keeps_contract(method: str, path: str, kind: str, content: bytes) -> bool:
 
 
 class Visitor:
-    """Sends requests to the website's API as one browser does, with a login of its own."""
+    """Sends requests to the website's API as one browser does, with cookies of its own."""
 
     def __init__(self, website: str):
-        self.website, self.login = website, ""
+        self.website, self.cookies = website, SimpleCookie()
 
     def send(self, method: str, path: str, body: dict | None = None) -> Answer:
         headers = {"Content-Type": "application/json"} if body else {}
-        if self.login:
-            headers["Cookie"] = f"{COOKIE}={self.login}"
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{name}={cookie.value}" for name, cookie in self.cookies.items())
         connection = HTTPConnection(self.website, timeout=PATIENCE)
         start = perf_counter()
         try:
@@ -88,9 +88,8 @@ class Visitor:
         finally:
             connection.close()
         ms = milliseconds(start, perf_counter())
-        cookies = SimpleCookie(response.headers.get("Set-Cookie", ""))
-        if COOKIE in cookies:
-            self.login = cookies[COOKIE].value
+        for cookie in response.headers.get_all("Set-Cookie", []):
+            self.cookies.load(cookie)
         if response.status == 200 and not keeps_contract(method, path, response.headers.get_content_type(), content):
             return Answer(code=502, ms=ms, body={"error": {"message": "网站回答了 200，但是内容和约定的不一样"}})
         return Answer(code=response.status, ms=ms, body=as_json(content))
