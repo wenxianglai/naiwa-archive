@@ -1,0 +1,305 @@
+// 后台的所有请求都在这里。接口在 backend/admin/ 的 server.py、manage.py、dashboard.py、inbox.py 和 checks.py。
+// 地址都是相对的，因为后台有时在 / 下面，有时在 /admin/ 下面。
+
+export interface Labels {
+  /** null 是没有名称 */
+  readonly name: string | null;
+  readonly tag: readonly string[];
+  /** null 是没有合集 */
+  readonly series: string | null;
+}
+
+export interface Picture extends Labels {
+  readonly id: number;
+  readonly likes: number;
+  readonly width: number;
+  readonly height: number;
+  readonly digest: string;
+  /** 已下架。图库从来不真的删除图片 */
+  readonly deleted: boolean;
+  readonly filename: string;
+  readonly bytes: number;
+  readonly created_at: string;
+}
+
+export type Kind = 'tag' | 'series';
+
+interface Name {
+  readonly name: string;
+  /** 有几张图片在用，包括下架的 */
+  readonly count: number;
+}
+
+/** 图库里所有的标签和合集 */
+export type Names = Readonly<Record<Kind, readonly Name[]>>;
+
+export type EntryState = 'waiting' | 'accepted' | 'rejected';
+
+/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
+export interface Opinion extends Omit<Labels, 'name'> {
+  /** 是不是奶蛙，unsure 是说不准 */
+  readonly answer: 'yes' | 'no' | 'unsure';
+}
+
+/** inbox/ 里的一张图片 */
+export interface Entry {
+  readonly digest: string;
+  readonly name: string;
+  readonly bytes: number;
+  readonly state: EntryState;
+  /** 为什么退回 */
+  readonly reason: string | null;
+  /** 通过以后的编号 */
+  readonly meme: number | null;
+  /** 通过以后，图库里的名称 */
+  readonly title: string | null;
+  /** 馆里很像的那张图片的编号 */
+  readonly similar: number | null;
+  /** 也在等审核、和它很像的那张图片的 digest。馆里有很像的一张时，就没有 */
+  readonly twin: string | null;
+  /** 模型还没有看过，或者已经通过了，就没有 */
+  readonly model: Opinion | null;
+}
+
+/** 放进 inbox/ 的结果。本来就有的什么也不放，added 是 false，state 说它在哪里 */
+export interface AddedEntry {
+  readonly digest: string;
+  readonly state: EntryState;
+  readonly added: boolean;
+  /** 馆里已经有的，才有编号和有没有下架 */
+  readonly meme?: number;
+  readonly deleted?: boolean;
+}
+
+export interface Day {
+  readonly date: string;
+  readonly likes: number;
+  readonly pictures: number;
+  readonly users: number;
+}
+
+export interface Overview {
+  /** 14 天，今天在最后 */
+  readonly days: readonly Day[];
+  readonly totals: { readonly pictures: number; readonly likes: number; readonly users: number };
+  readonly users_this_month: number;
+  readonly popular: readonly Picture[];
+  readonly changes: readonly {
+    readonly id: number;
+    readonly name: string | null;
+    readonly action: 'added' | 'removed';
+    readonly at: string;
+  }[];
+}
+
+export interface User {
+  readonly id: number;
+  readonly username: string;
+  readonly avatar_id: number | null;
+  readonly likes: number;
+  readonly created_at: string;
+  readonly last_login_at: string | null;
+}
+
+/** 用户做的一件事。图库现在只记点赞，另外三种只有示例图库里有 */
+export interface Action {
+  readonly user: number;
+  readonly picture: number;
+  readonly kind: 'like' | 'comment' | 'save' | 'submit';
+  readonly at: string;
+}
+
+export interface OfficialAvatar {
+  readonly id: number;
+  readonly name: string;
+  /** 停用的不能再选，已经选了的人还留着 */
+  readonly active: boolean;
+}
+
+/** 服务器页测的网站 */
+export interface Website {
+  /** 例如 127.0.0.1:8000 */
+  readonly website: string;
+  /** 那里有没有网站在运行 */
+  readonly running: boolean;
+  /** 能不能测会改数据的接口。只有示例图库可以 */
+  readonly writes: boolean;
+}
+
+/** 网站的一个接口回答了什么 */
+export interface Answer {
+  /** 0 是没有回答。网站回答了 200，内容却和约定的不一样时，是 502 */
+  readonly code: number;
+  readonly ms: number;
+  /** 回答不是 JSON 时是 null，例如一张图片 */
+  readonly body: unknown;
+}
+
+/** 网站的搜索和相关奶蛙给的一页图片 */
+export interface FoundPage {
+  readonly data: readonly { readonly id: number }[];
+  readonly total: number;
+  readonly next_cursor: string | null;
+}
+
+export type ImportStep = 'hash' | 'lookup' | 'decode' | 'previews' | 'lock' | 'labels' | 'files' | 'commit';
+
+/** 在一个临时图库里试着收录，测出来的结果 */
+export interface ImportTest {
+  readonly checks: Readonly<Record<'disk' | 'duplicate' | 'previews' | 'undone', boolean>>;
+  /** 最新的几张图片里，原图不见了或者坏了的编号 */
+  readonly damaged: readonly number[];
+  /** 收录一张图片时，每一步用了几毫秒 */
+  readonly steps: Readonly<Record<ImportStep, number>>;
+}
+
+/** 连不上后台。一件一件地做很多事时，遇到它就先停下，后面的也不会成功 */
+export class NoConnection extends Error {}
+
+/** 选好以后又改过或者移走了的文件，浏览器读不了。这时请求也会失败，看起来和连不上后台一样 */
+export async function checkReadable(file: Blob): Promise<void> {
+  await file
+    .slice(0, 1)
+    .arrayBuffer()
+    .catch(() => {
+      throw new Error('读不了这个文件，它可能改过或者移走了');
+    });
+}
+
+/** 发一个请求。没有成功时，错误的 message 可以直接给用户看 */
+async function send(path: string, { headers, ...options }: RequestInit = {}): Promise<Response> {
+  let response: Response;
+  try {
+    // 没有 X-Naiwa-Admin 的写入会被拒绝，别的网站就不能替你操作
+    response = await fetch(path, { ...options, headers: { 'X-Naiwa-Admin': '1', ...headers } });
+  } catch {
+    if (options.body instanceof Blob) await checkReadable(options.body);
+    throw new NoConnection('连不上后台服务，看看终端里它还在不在运行');
+  }
+  if (response.ok) return response;
+  const answer = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+  if (typeof answer?.detail === 'string') throw new Error(answer.detail);
+  // 后台的 404 都写着 detail，没有写的就是别的后端，例如 Mock API
+  if (response.status === 404) throw new Error('8000 端口上的后端没有后台。请启动示例图库，正式图库的后台在 8765 端口上');
+  throw new Error('没有成功，请刷新页面再试');
+}
+
+async function request<Answer>(path: string, options?: RequestInit): Promise<Answer> {
+  return (await send(path, options)).json() as Promise<Answer>;
+}
+
+const json = (method: string, data: unknown): RequestInit => ({
+  method,
+  body: JSON.stringify(data),
+  headers: { 'Content-Type': 'application/json' },
+});
+
+/** 文件的内容直接当请求的正文 */
+const raw = (method: string, file: Blob, headers?: Record<string, string>): RequestInit => ({
+  method,
+  body: file,
+  headers: { 'Content-Type': 'application/octet-stream', ...headers },
+});
+
+export const labelsOf = ({ name, tag, series }: Labels): Labels => ({ name, tag, series });
+
+type Old = Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>;
+
+// 改一张图片时，要带上改之前的样子。别的窗口先改了，服务器就会拒绝
+const before = (picture: Old) => ({ id: picture.id, digest: picture.digest, previous: labelsOf(picture) });
+
+const changeMany = (action: string, pictures: readonly Old[], change?: object) =>
+  request<unknown>('batch', json('POST', { action, rows: pictures.map(before), ...change }));
+
+export interface LabelChange {
+  readonly add: readonly string[];
+  readonly remove: readonly string[];
+  /** null 是不放进合集，undefined 是不改 */
+  readonly series: string | null | undefined;
+}
+
+export const api = {
+  /** 有几张图片等审核，用的是不是示例图库 */
+  status: () => request<{ readonly waiting: number; readonly temporary: boolean }>('status'),
+  overview: () => request<Overview>('overview'),
+
+  /** 所有图片，下架的排在后面 */
+  async pictures(): Promise<readonly Picture[]> {
+    const { items, trash } = await request<Record<'items' | 'trash', Picture[]>>('library');
+    return [...items, ...trash];
+  },
+  saveLabels: (picture: Picture, labels: Labels) =>
+    request<Picture>(`library/${picture.id}`, json('PUT', { previous: labelsOf(picture), metadata: labels })),
+  takeDown: (pictures: readonly Old[]) => changeMany('trash', pictures),
+  putUp: (pictures: readonly Old[]) => changeMany('restore', pictures),
+  /** 一次改很多张展示中的图片。有一张已经被别的窗口改过，就一张也不改 */
+  changeLabels: (pictures: readonly Old[], change: LabelChange) => changeMany('edit', pictures, change),
+  /** 给每张图片自己的合集和标签，名称不变。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
+  giveLabels(pictures: readonly Old[], labels: readonly Labels[]) {
+    const rows = pictures.map((picture, index) => ({ ...before(picture), labels: labelsOf(labels[index]) }));
+    return request<unknown>('batch', json('POST', { action: 'label', rows }));
+  },
+
+  /** 原图的文件 */
+  original: async (picture: Picture) => (await send(imageOf(picture.id, 'original', picture.digest))).blob(),
+  /** 换掉原图，别的都不变。返回换好的图片 */
+  replaceOriginal: (picture: Picture, file: Blob) =>
+    request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
+
+  /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
+  inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
+  /** 收录一个文件，马上在网站上展示。馆里已经有时 status 是 'duplicate' */
+  add: (file: Blob, digest: string, labels: Labels) =>
+    request<{ status: string; id: number }>(
+      'import',
+      raw('POST', file, { 'X-Digest': digest, 'X-Metadata': encodeURIComponent(JSON.stringify(labels)) }),
+    ),
+
+  /** 等审核、已通过和已退回的图片 */
+  inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
+  /** 把一个文件放进 inbox/，它就排进审核的队列 */
+  addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
+  /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
+  undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
+  async accept(entry: Entry, labels: Labels) {
+    const image = await send(waitingImageOf(entry.digest));
+    return api.add(await image.blob(), entry.digest, labels);
+  },
+  reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
+  reopen: (entry: Entry) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason: null })),
+
+  names: () => request<Names>('vocabulary'),
+  createName: (kind: Kind, name: string) => request<unknown>('vocabulary', json('POST', { kind, action: 'create', name })),
+  rename: (kind: Kind, name: string, newName: string) =>
+    request<unknown>('vocabulary', json('POST', { kind, action: 'rename', name, new_name: newName })),
+  /** 还有图片在用的名字删不掉 */
+  deleteName: (kind: Kind, name: string) => request<unknown>('vocabulary', json('POST', { kind, action: 'delete', name })),
+
+  users: () => request<readonly User[]>('users'),
+  /** 这个用户最近点赞的三张图片的编号 */
+  likedBy: (user: User) => request<readonly number[]>(`users/${user.id}/likes`),
+  /** 近 12 周所有用户做的事，新的在最后 */
+  activity: () => request<readonly Action[]>('activity'),
+
+  website: () => request<Website>('checks'),
+  /** 当作没有登录的访客，向网站的接口发一个 GET。path 例如 /memes/42 */
+  call: (path: string) => request<Answer>(`checks/call?path=${encodeURIComponent(path)}`),
+  /** 注册一个测试账号，把要用账号的接口都测一遍，再注销它。返回的名字就是 calls.ts 里的 id */
+  callWithAccount: (picture: number, avatar: number | null) =>
+    request<Readonly<Record<string, Answer>>>(
+      `checks/account?picture=${picture}${avatar === null ? '' : `&avatar=${avatar}`}`,
+      { method: 'POST' },
+    ),
+  testImport: () => request<ImportTest>('checks/import', { method: 'POST' }),
+
+  avatars: () => request<readonly OfficialAvatar[]>('avatars'),
+  addAvatar: (name: string, file: File) =>
+    request<{ id: number }>(`avatars?name=${encodeURIComponent(name)}`, raw('POST', file)),
+  setAvatarActive: (id: number, active: boolean) => request<unknown>(`avatars/${id}`, json('PUT', { active })),
+};
+
+/** 图片会换掉原图，所以地址里有 digest，不然浏览器会拿出原来的那张 */
+export const imageOf = (id: number, size: 320 | 640 | 'original' = 320, digest = '') =>
+  `library/${id}/image?size=${size}${digest && `&v=${digest}`}`;
+export const waitingImageOf = (digest: string) => `inbox/${digest}/image`;
+export const avatarOf = (id: number) => `avatars/${id}/image`;

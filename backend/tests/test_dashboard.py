@@ -1,0 +1,581 @@
+import asyncio
+import json
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from random import Random
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from httpx import AsyncClient, ASGITransport
+from PIL import Image
+from sqlalchemy.orm import Session
+
+from admin.server import create_app
+from app.main import create_app as public
+from app.models import ArchiveItem as Item, User, UserLike
+from app.services.ingest import Metadata, ingest
+from tests.stores import store
+from tests.auth_helpers import PASSWORD, signup
+
+ORIGIN = "http://127.0.0.1:8765"
+WRITE_HEADERS = {"X-Naiwa-Admin": "1", "Origin": ORIGIN}
+
+
+def _picture(tag: int, size=(48, 36)) -> bytes:
+    """A small, distinct, valid PNG. Content doesn't matter outside the similarity tests."""
+    color = ((tag * 40) % 256, (tag * 90) % 256, (tag * 150) % 256)
+    buf = BytesIO()
+    Image.new("RGB", size, color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _gradient(invert: bool, size=(64, 48), quality=90) -> bytes:
+    """A smooth diagonal gradient. Inverting it flips every dHash bit; recompressing it barely moves any."""
+    width, height = size
+    values = [255 - ((x * 3 + y * 5) % 256) if invert else (x * 3 + y * 5) % 256
+              for y in range(height) for x in range(width)]
+    image = Image.new("L", size)
+    image.putdata(values)
+    buf = BytesIO()
+    image.convert("RGB").save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def _noise(seed: int) -> bytes:
+    """A picture that looks like no other one. The pictures of one colour all have the same dHash."""
+    image = Image.new("L", (9, 8))
+    image.putdata([Random(seed * 1000 + place).randrange(256) for place in range(72)])
+    buf = BytesIO()
+    image.resize((72, 64), Image.Resampling.NEAREST).convert("RGB").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _local_noon(days_ago: int) -> datetime:
+    local = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    return (local - timedelta(days=days_ago)).astimezone(timezone.utc)
+
+
+class _AdminCase(IsolatedAsyncioTestCase):
+    """An admin client plus a public-API client, for overview and users scenarios."""
+
+    async def asyncSetUp(self):
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        self.root = tmp / "storage"
+        self.inbox = tmp / "inbox"
+        self.engine = self.enterContext(store(self.root))
+        admin_app = create_app(self.root, engine=self.engine, inbox=self.inbox)
+        self.admin = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=admin_app), base_url=ORIGIN, headers=WRITE_HEADERS))
+        api_app = public(self.root, engine=self.engine)
+        await self.enterAsyncContext(api_app.router.lifespan_context(api_app))
+        self.api = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=api_app), base_url="http://localhost/api/v1/"))
+
+    def ingest_picture(self, tag: int) -> int:
+        return ingest(_picture(tag), Metadata(), self.root, self.engine).id
+
+    async def trash(self, item_id: int) -> None:
+        items = {row["id"]: row for row in (await self.admin.get("/library")).json()["items"]}
+        row = items[item_id]
+        body = {"action": "trash", "rows": [{"id": item_id, "digest": row["digest"],
+                "previous": {"tag": row["tag"], "series": row["series"]}}]}
+        assert (await self.admin.post("/batch", json=body)).status_code == 200
+
+
+class TestOverview(_AdminCase):
+    async def test_empty_library(self):
+        data = (await self.admin.get("/overview")).json()
+        assert len(data["days"]) == 14
+        assert all(day == {"date": day["date"], "likes": 0, "pictures": 0, "users": 0} for day in data["days"])
+        assert data["totals"] == {"pictures": 0, "likes": 0, "users": 0}
+        assert data["users_this_month"] == 0
+        assert data["popular"] == []
+        assert data["changes"] == []
+
+    async def test_fourteen_days_in_order_and_todays_picture(self):
+        self.ingest_picture(1)
+        data = (await self.admin.get("/overview")).json()
+        days = data["days"]
+        assert len(days) == 14
+        today = date.today()
+        expected = [(today - timedelta(days=offset)).isoformat() for offset in range(13, -1, -1)]
+        assert [day["date"] for day in days] == expected
+        assert days[-1]["date"] == today.isoformat()
+        assert days[-1]["pictures"] == 1
+        assert sum(day["pictures"] for day in days[:-1]) == 0
+
+    async def test_like_two_days_ago_lands_on_that_day(self):
+        item_id = self.ingest_picture(1)
+        user = (await signup(self.api, username="user_" + str(item_id)))["data"]["id"]
+        assert (await self.api.put(f"memes/{item_id}/like")).status_code == 200
+        with Session(self.engine) as db, db.begin():
+            like = db.get(UserLike, (user, item_id))
+            like.created_at = _local_noon(2)
+        data = (await self.admin.get("/overview")).json()
+        likes = [day["likes"] for day in data["days"]]
+        assert likes[-3] == 1
+        assert sum(likes) == 1
+
+    async def test_takedown_leaves_totals_and_appears_in_changes(self):
+        kept = self.ingest_picture(1)
+        gone = self.ingest_picture(2)
+        await signup(self.api, username="alice")
+        for item_id in (kept, gone):
+            assert (await self.api.put(f"memes/{item_id}/like")).status_code == 200
+        await self.trash(gone)
+        data = (await self.admin.get("/overview")).json()
+        assert data["totals"] == {"pictures": 1, "likes": 1, "users": 1}
+        assert data["days"][-1] == {"date": date.today().isoformat(), "pictures": 1, "likes": 1, "users": 1}
+        assert gone not in [p["id"] for p in data["popular"]]
+        removed = [c for c in data["changes"] if c["id"] == gone and c["action"] == "removed"]
+        assert len(removed) == 1
+        assert datetime.fromisoformat(removed[0]["at"]).tzinfo is not None
+
+    async def test_totals_likes_counts_item_likes_not_userlike_rows(self):
+        # pg_0003-style data: a picture whose `likes` counter outruns its UserLike rows.
+        item_id = self.ingest_picture(1)
+        with Session(self.engine) as db, db.begin():
+            db.get(Item, item_id).likes = 50
+        data = (await self.admin.get("/overview")).json()
+        assert data["totals"]["likes"] == 50
+
+    async def test_name_reaches_popular_and_changes(self):
+        named = ingest(_picture(1), Metadata(name="超能奶蛙"), self.root, self.engine).id
+        unnamed = self.ingest_picture(2)
+        data = (await self.admin.get("/overview")).json()
+        popular = {picture["id"]: picture["name"] for picture in data["popular"]}
+        assert popular[named] == "超能奶蛙"
+        assert popular[unnamed] is None
+        changes = {change["id"]: change["name"] for change in data["changes"]}
+        assert changes[named] == "超能奶蛙"
+        assert changes[unnamed] is None
+
+
+class TestUsers(_AdminCase):
+    async def test_order_counts_deletion_and_likes(self):
+        p1 = self.ingest_picture(1)
+        p2 = self.ingest_picture(2)
+        alice = (await signup(self.api, username="alice"))["data"]["id"]
+        assert (await self.api.put(f"memes/{p1}/like")).status_code == 200
+        assert (await self.api.put(f"memes/{p2}/like")).status_code == 200
+        bob = (await signup(self.api, username="bob"))["data"]["id"]
+        assert (await self.api.put(f"memes/{p1}/like")).status_code == 200
+        carol = (await signup(self.api, username="carol"))["data"]["id"]
+        with Session(self.engine) as db, db.begin():
+            db.get(User, carol).deleted_at = datetime.now(timezone.utc)
+
+        users = (await self.admin.get("/users")).json()
+        ids = [u["id"] for u in users]
+        assert carol not in ids
+        assert ids.index(bob) < ids.index(alice)
+        by_id = {u["id"]: u for u in users}
+        assert by_id[alice]["likes"] == 2
+        assert by_id[bob]["likes"] == 1
+
+        likes = await self.admin.get(f"/users/{alice}/likes")
+        assert likes.json() == [p2, p1]
+        assert (await self.admin.get(f"/users/{carol}/likes")).status_code == 404
+        assert (await self.admin.get("/users/999999/likes")).status_code == 404
+
+        # Likes only count pictures that are still shown.
+        await self.trash(p2)
+        by_id = {u["id"]: u for u in (await self.admin.get("/users")).json()}
+        assert by_id[alice]["likes"] == 1
+        assert (await self.admin.get(f"/users/{alice}/likes")).json() == [p1]
+
+    async def test_only_the_visitor_can_delete_the_account(self):
+        picture = self.ingest_picture(1)
+        bob = (await signup(self.api, username="bob"))["data"]["id"]
+        assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
+        alice = (await signup(self.api, username="alice"))["data"]["id"]
+        assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
+
+        async def seen():
+            users = [user["id"] for user in (await self.admin.get("/users")).json()]
+            likes = (await self.admin.get("/overview")).json()["totals"]["likes"]
+            return users, likes, [action["user"] for action in (await self.admin.get("/activity")).json()]
+
+        assert (await self.admin.delete(f"/users/{alice}")).status_code == 404
+        assert await seen() == ([alice, bob], 2, [bob, alice])
+        assert (await self.api.get("me")).status_code == 200
+
+        for password, status in ((PASSWORD + "!", 401), (PASSWORD, 200)):
+            answer = await self.api.request("DELETE", "me", json={"current_password": password})
+            assert answer.status_code == status
+        assert await seen() == ([bob], 1, [bob])
+        assert (await self.api.get("me")).status_code == 401
+
+
+class TestActivity(_AdminCase):
+    async def test_twelve_weeks_of_likes_with_the_newest_last(self):
+        pictures = [self.ingest_picture(number) for number in range(4)]
+        user = (await signup(self.api, username="alice"))["data"]["id"]
+        for picture, days_ago in zip(pictures, (0, 84, 83, 5)):
+            assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
+            with Session(self.engine) as db, db.begin():
+                db.get(UserLike, (user, picture)).created_at = _local_noon(days_ago)
+        today, too_old, oldest, taken_down = pictures
+        await self.trash(taken_down)
+
+        actions = (await self.admin.get("/activity")).json()
+        assert [action["picture"] for action in actions] == [oldest, today]
+        assert {(action["user"], action["kind"]) for action in actions} == {(user, "like")}
+        assert [datetime.fromisoformat(action["at"]) for action in actions] == [_local_noon(83), _local_noon(0)]
+
+
+class TestInbox(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        self.root = tmp / "storage"
+        self.inbox = tmp / "inbox"
+        self.engine = self.enterContext(store(self.root))
+        admin_app = create_app(self.root, engine=self.engine, inbox=self.inbox)
+        self.admin = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=admin_app), base_url=ORIGIN, headers=WRITE_HEADERS))
+
+    def drop(self, name: str, raw: bytes, *, rejected: str | None = None) -> Path:
+        folder = self.inbox if rejected is None else self.inbox / "退回" / rejected
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_bytes(raw)
+        return path
+
+    def entry(self, pictures: list[dict], name: str) -> dict:
+        return next(p for p in pictures if p["name"] == name)
+
+    async def inspect_and_import(self, raw: bytes) -> dict:
+        digest = (await self.admin.post("/inspect", content=raw,
+                  headers={"Content-Type": "application/octet-stream"})).json()["digest"]
+        response = await self.admin.post("/import", content=raw, headers={
+            "Content-Type": "application/octet-stream", "X-Digest": digest, "X-Metadata": "%7B%7D"})
+        assert response.status_code == 200
+        return response.json()
+
+    async def test_waiting_then_accepted_after_import(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw)
+        listing = (await self.admin.get("/inbox")).json()
+        assert listing["folder"] == str(self.inbox)
+        entry = self.entry(listing["pictures"], "a.jpg")
+        assert entry["state"] == "waiting" and entry["meme"] is None and entry["reason"] is None
+
+        imported = await self.inspect_and_import(raw)
+        entry = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert entry["state"] == "accepted" and entry["meme"] == imported["id"]
+
+    async def test_accepted_picture_has_the_name_of_the_library(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw)
+        waiting = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert waiting["title"] is None
+        ingest(raw, Metadata(name="超能奶蛙"), self.root, self.engine)
+        accepted = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert (accepted["state"], accepted["title"]) == ("accepted", "超能奶蛙")
+
+    async def test_status_counts_only_true_waiting(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw)
+        self.drop("b.jpg", _picture(2))
+        assert (await self.admin.get("/status")).json()["waiting"] == 2
+        await self.inspect_and_import(raw)
+        assert (await self.admin.get("/status")).json()["waiting"] == 1
+
+    async def test_rejected_and_restored_move_the_real_file(self):
+        raw = _picture(1)
+        path = self.drop("a.jpg", raw)
+        digest = (await self.admin.post("/inspect", content=raw,
+                  headers={"Content-Type": "application/octet-stream"})).json()["digest"]
+
+        rejected = await self.admin.put(f"/inbox/{digest}", json={"reason": "重复了"})
+        assert rejected.status_code == 200 and rejected.json()["state"] == "rejected"
+        moved = self.inbox / "退回" / "重复了" / "a.jpg"
+        assert moved.read_bytes() == raw
+        assert not path.exists()
+
+        again = await self.admin.put(f"/inbox/{digest}", json={"reason": "重复了"})
+        assert again.status_code == 200 and moved.exists()
+
+        restored = await self.admin.put(f"/inbox/{digest}", json={"reason": None})
+        assert restored.status_code == 200 and restored.json()["state"] == "waiting"
+        assert path.read_bytes() == raw
+        assert not moved.exists()
+
+    async def test_name_conflict_renames_instead_of_losing_either_file(self):
+        waiting_raw = _picture(1)
+        waiting_path = self.drop("dup.jpg", waiting_raw)
+        blocking_raw = _picture(2)
+        blocking_path = self.drop("dup.jpg", blocking_raw, rejected="重复了")
+        digest = (await self.admin.post("/inspect", content=waiting_raw,
+                  headers={"Content-Type": "application/octet-stream"})).json()["digest"]
+
+        response = await self.admin.put(f"/inbox/{digest}", json={"reason": "重复了"})
+        assert response.status_code == 200
+        entry = response.json()
+        assert entry["name"] == f"dup-{digest[:8]}.jpg"
+        assert not waiting_path.exists()
+        assert blocking_path.read_bytes() == blocking_raw
+        moved = self.inbox / "退回" / "重复了" / entry["name"]
+        assert moved.read_bytes() == waiting_raw
+
+    async def test_accepted_picture_cannot_be_rejected(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw)
+        digest = (await self.admin.post("/inspect", content=raw,
+                  headers={"Content-Type": "application/octet-stream"})).json()["digest"]
+        await self.admin.post("/import", content=raw, headers={
+            "Content-Type": "application/octet-stream", "X-Digest": digest, "X-Metadata": "%7B%7D"})
+        response = await self.admin.put(f"/inbox/{digest}", json={"reason": "重复了"})
+        assert response.status_code == 409
+        assert response.json()["detail"] == "这张图片已经通过了，要下架请到图片页"
+
+    async def test_rejected_picture_that_reaches_the_library_is_accepted(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw, rejected="不是奶蛙")
+        imported = await self.inspect_and_import(raw)
+        entry = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert (entry["state"], entry["meme"], entry["reason"]) == ("accepted", imported["id"], None)
+
+    async def test_moves_at_the_same_moment_keep_both_files(self):
+        for number in range(10):  # one pair can pass by luck
+            raws = {_picture(2 * number + 1): "重复了", _picture(2 * number + 2): "太模糊"}
+            for raw, reason in raws.items():
+                self.drop(f"{number}.jpg", raw, rejected=reason)
+            answers = await asyncio.gather(*(
+                self.admin.put(f"/inbox/{sha256(raw).hexdigest()}", json={"reason": None}) for raw in raws))
+            assert [answer.status_code for answer in answers] == [200, 200]
+            assert {path.read_bytes() for path in self.inbox.glob(f"{number}*.jpg")} == set(raws)
+
+    async def add(self, name: str, raw: bytes):
+        return await self.admin.post("/inbox", params={"name": name}, content=raw,
+                                     headers={"Content-Type": "application/octet-stream"})
+
+    async def test_added_picture_waits_once(self):
+        raw = _picture(1)
+        digest = sha256(raw).hexdigest()
+        first = await self.add("新的 1.png", raw)
+        assert first.json() == {"digest": digest, "state": "waiting", "added": True}
+        again = await self.add("另一个名字.png", raw)
+        assert again.json() == {"digest": digest, "state": "waiting", "added": False}
+        assert [path.name for path in self.inbox.iterdir()] == ["新的 1.png"]
+        assert (self.inbox / "新的 1.png").read_bytes() == raw
+        [entry] = (await self.admin.get("/inbox")).json()["pictures"]
+        assert (entry["digest"], entry["state"]) == (digest, "waiting")
+
+    async def test_adding_a_decided_picture_writes_nothing(self):
+        accepted, rejected = _picture(1), _picture(2)
+        await self.inspect_and_import(accepted)
+        path = self.drop("old.png", rejected, rejected="太模糊")
+        for raw, state in ((accepted, "accepted"), (rejected, "rejected")):
+            answer = (await self.add("again.png", raw)).json()
+            assert (answer["state"], answer["added"]) == (state, False)
+        assert [found for found in self.inbox.rglob("*") if found.is_file()] == [path]
+
+    async def test_adding_an_accepted_picture_names_the_one_in_the_library(self):
+        raw = _picture(1)
+        imported = await self.inspect_and_import(raw)
+        answer = (await self.add("again.png", raw)).json()
+        assert (answer["meme"], answer["deleted"]) == (imported["id"], False)
+        row = {"id": imported["id"], "digest": answer["digest"], "previous": {"tag": [], "series": None}}
+        response = await self.admin.post("/batch", json={"action": "trash", "rows": [row]})
+        assert response.status_code == 200
+        answer = (await self.add("again.png", raw)).json()
+        assert (answer["meme"], answer["deleted"]) == (imported["id"], True)
+
+    async def test_added_pictures_with_one_name_keep_both_files(self):
+        raws = [_picture(1), _picture(2)]
+        answers = await asyncio.gather(*(self.add("a.png", raw) for raw in raws))
+        assert [answer.json()["added"] for answer in answers] == [True, True]
+        assert {path.read_bytes() for path in self.inbox.glob("a*.png")} == set(raws)
+
+    async def test_adding_never_overwrites_a_file(self):
+        raw = _picture(1)
+        longer = f"a-{sha256(raw).hexdigest()[:8]}"
+        files = {"a.png": _picture(2), f"{longer}.png": _picture(3), f"{longer}-2.png": _picture(4)}
+        for name, other in files.items():
+            self.drop(name, other)
+        assert (await self.add("a.png", raw)).json()["added"]
+        assert {path.name: path.read_bytes() for path in self.inbox.iterdir()} == {**files, f"{longer}-3.png": raw}
+
+    async def test_undo_deletes_only_unchanged_copies_that_still_wait(self):
+        raws = {name: _picture(number) for number, name in enumerate(["copy", "edited", "accepted", "rejected"])}
+        digests = {name: sha256(raw).hexdigest() for name, raw in raws.items()}
+        for name, raw in raws.items():
+            await self.add(f"{name}.png", raw)
+        own = self.drop("own.png", _picture(10))
+        (self.inbox / "edited.png").write_bytes(_picture(11, size=(60, 40)))
+        await self.inspect_and_import(raws["accepted"])
+        await self.admin.put(f"/inbox/{digests['rejected']}", json={"reason": "太模糊"})
+
+        body = {"digests": [*digests.values(), sha256(own.read_bytes()).hexdigest(), "0" * 64]}
+        assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": [digests["copy"]]}
+        left = {path.name for path in self.inbox.rglob("*") if path.is_file()}
+        assert left == {"edited.png", "accepted.png", "rejected.png", "own.png"}
+        assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": []}
+
+    async def test_added_name_stays_in_the_queue(self):
+        names = {"photo.img": "photo.png", "../../outside.png": "_.._outside.png", ".hidden.png": "hidden.png",
+                 "C:\\x:y?.PNG": "C_x_y_.PNG", "": "图片.png", "长" * 200 + ".png": "长" * 100 + ".png"}
+        for number, (name, kept) in enumerate(names.items()):
+            assert (await self.add(name, _picture(number))).status_code == 200
+            assert (self.inbox / kept).read_bytes() == _picture(number)
+        assert len((await self.admin.get("/inbox")).json()["pictures"]) == len(names)
+
+    async def test_only_whole_pictures_can_be_added(self):
+        for raw in (b"", b"not a picture", _picture(1)[:-20]):
+            response = await self.add("a.png", raw)
+            assert response.status_code == 422
+            assert response.json()["detail"] == "请选择完整的静态 JPEG 或 PNG"
+        assert not self.inbox.exists()
+
+    async def test_unknown_digest_is_404(self):
+        response = await self.admin.put("/inbox/" + "0" * 64, json={"reason": "重复了"})
+        assert response.status_code == 404
+
+    async def test_damaged_picture_does_not_break_listing(self):
+        self.drop("broken.jpg", b"this is not a real jpeg file, just garbage bytes")
+        self.drop("good.jpg", _picture(1))
+        listing = (await self.admin.get("/inbox")).json()["pictures"]
+        broken = self.entry(listing, "broken.jpg")
+        assert broken["state"] == "waiting" and broken["similar"] is None
+        assert len(listing) == 2
+
+    async def test_missing_folder_is_an_empty_inbox(self):
+        assert not self.inbox.exists()
+        assert (await self.admin.get("/inbox")).json() == {"folder": str(self.inbox), "pictures": []}
+        assert (await self.admin.get("/status")).json()["waiting"] == 0
+
+    async def test_similar_matches_a_resave_but_not_a_different_picture(self):
+        library_id = ingest(_gradient(invert=False, quality=95), Metadata(), self.root, self.engine).id
+        self.drop("resaved.jpg", _gradient(invert=False, quality=60))
+        self.drop("different.jpg", _gradient(invert=True, quality=95))
+        listing = (await self.admin.get("/inbox")).json()["pictures"]
+        assert self.entry(listing, "resaved.jpg")["similar"] == library_id
+        assert self.entry(listing, "different.jpg")["similar"] is None
+
+    def answer(self, *lines: dict | bytes) -> None:
+        """What scripts/ask_model.py writes. It also writes fields that the admin doesn't need."""
+        self.inbox.mkdir(exist_ok=True)
+        with (self.inbox / ".model.jsonl").open("ab") as file:
+            for line in lines:
+                raw = line if isinstance(line, bytes) else json.dumps({"model": "1", "score": .9, **line}).encode()
+                file.write(raw + b"\n")
+
+    async def queue(self) -> dict[str, dict]:
+        return {entry["name"]: entry for entry in (await self.admin.get("/inbox")).json()["pictures"]}
+
+    async def test_what_the_models_think(self):
+        raws = {name: _picture(number) for number, name in enumerate(("a.png", "b.png", "c.png", "d.png"), 1)}
+        digests = {name: sha256(raw).hexdigest() for name, raw in raws.items()}
+        for name, raw in raws.items():
+            self.drop(name, raw)
+        assert all(entry["model"] is None and entry["twin"] is None for entry in (await self.queue()).values())
+
+        self.answer({"digest": digests["a.png"], "answer": "unsure"},
+                    {"digest": digests["b.png"], "answer": "yes", "tag": ["大笑", "跑步", "大笑"], "series": "运动健身"},
+                    {"digest": digests["c.png"], "answer": "yes"})
+        queue = await self.queue()
+        assert list(queue) == list(raws)  # The file with the answers isn't a picture.
+        assert queue["a.png"]["model"] == {"answer": "unsure", "tag": [], "series": None}
+        assert queue["b.png"]["model"] == {"answer": "yes", "tag": ["大笑", "跑步"], "series": "运动健身"}
+        assert queue["d.png"]["model"] is None
+
+        self.answer({"digest": digests["a.png"], "answer": "no", "series": "经典日常"})  # A newer version of the models.
+        await self.inspect_and_import(raws["b.png"])
+        await self.admin.put(f"/inbox/{digests['c.png']}", json={"reason": "太模糊"})
+        queue = await self.queue()
+        assert queue["a.png"]["model"] == {"answer": "no", "tag": [], "series": "经典日常"}
+        assert queue["b.png"]["model"] is None and queue["c.png"]["model"]["answer"] == "yes"
+
+    async def test_answers_that_cannot_be_read_are_left_out(self):
+        digests = []
+        for number in range(1, 6):
+            self.drop(f"{number}.png", _picture(number))
+            digests.append(sha256(_picture(number)).hexdigest())
+        good = {"digest": digests[4], "answer": "yes"}
+        self.answer({"digest": digests[0], "answer": "maybe"},
+                    {"digest": digests[1], "answer": "yes", "series": "长" * 41}, {"answer": "yes"},
+                    b"\xff\xfe", b"[]", b"", b'{"digest": "' + digests[2].encode() + b'", "ans', good)
+        assert [entry["model"] is not None for entry in (await self.queue()).values()] == [False] * 4 + [True]
+
+    async def test_only_one_of_several_copies_stays_unmarked(self):
+        raws = {f"{number}.png": _noise(number) for number in range(1, 5)}
+        digests = [sha256(raw).hexdigest() for raw in raws.values()]
+        for name, raw in raws.items():
+            self.drop(name, raw)
+        # The queue goes by name, and the models may have seen the pictures in another order.
+        self.answer({"digest": digests[2], "answer": "yes"}, {"digest": digests[3], "answer": "yes"},
+                    {"digest": digests[1], "answer": "yes", "copy_of": digests[2]},
+                    {"digest": digests[0], "answer": "yes", "copy_of": digests[1]})
+        async def marks():
+            return [(entry["similar"], entry["twin"]) for entry in (await self.queue()).values()]
+        assert await marks() == [(None, None), (None, digests[0]), (None, digests[0]), (None, None)]
+
+        await self.admin.put(f"/inbox/{digests[0]}", json={"reason": "太模糊"})
+        assert await marks() == [(None, None), (None, None), (None, digests[1]), (None, None)]
+
+        accepted = (await self.inspect_and_import(raws["2.png"]))["id"]
+        assert await marks() == [(None, None), (None, None), (accepted, None), (None, None)]
+
+        rows = [{"id": accepted, "digest": digests[1], "previous": {"tag": [], "series": None}}]
+        assert (await self.admin.post("/batch", json={"action": "trash", "rows": rows})).status_code == 200
+        assert await marks() == [(None, None)] * 4
+
+        uploaded = (await self.inspect_and_import(_noise(5)))["id"]  # It was never in the queue.
+        self.answer({"digest": digests[3], "answer": "yes", "copy_of": sha256(_noise(5)).hexdigest()})
+        assert await marks() == [(None, None)] * 3 + [(uploaded, None)]
+
+    async def test_a_replaced_original_does_not_come_back_as_a_new_picture(self):
+        old, new = _noise(1), _noise(2)
+        self.drop("old.png", old)
+        self.answer({"digest": sha256(old).hexdigest(), "answer": "yes"})
+        item_id = (await self.inspect_and_import(old))["id"]
+        response = await self.admin.put(f"/library/{item_id}/image", content=new, headers={
+            "x-previous-digest": sha256(old).hexdigest(), "content-type": "application/octet-stream"})
+        assert response.status_code == 200
+        entry = (await self.queue())["old.png"]
+        assert (entry["state"], entry["similar"]) == ("waiting", item_id)
+
+
+class TestServing(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        self.root = tmp / "storage"
+        self.engine = self.enterContext(store(self.root))
+        self.app = create_app(self.root, engine=self.engine, inbox=tmp / "inbox")
+
+    async def test_the_built_page_is_served(self):
+        pages = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("admin.server.PAGES", pages))
+        app = create_app(self.root, engine=self.engine)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+            missing = await client.get("/")
+            assert missing.status_code == 200 and "npm run build:admin" in missing.text
+            (pages / "assets").mkdir()
+            (pages / "index.html").write_text("<title>后台</title>", encoding="utf-8")
+            (pages / "assets/index.js").write_text("1", encoding="utf-8")
+            assert (await client.get("/")).text == "<title>后台</title>"
+            assert (await client.get("/assets/index.js")).text == "1"
+
+    async def test_write_under_a_mount_prefix_checks_origin_by_host_not_path(self):
+        outer = FastAPI()
+        outer.mount("/admin", self.app)
+        async with AsyncClient(transport=ASGITransport(app=outer), base_url=ORIGIN) as client:
+            same_origin = await client.post("/admin/vocabulary", json={
+                "kind": "tag", "action": "create", "name": "测试标签"}, headers=WRITE_HEADERS)
+            assert same_origin.status_code == 200
+
+            foreign = await client.post("/admin/vocabulary", json={
+                "kind": "tag", "action": "create", "name": "另一个标签"},
+                headers={**WRITE_HEADERS, "Origin": "https://example.org"})
+            assert foreign.status_code == 403
+
+    async def test_malformed_origin_port_is_rejected_not_a_server_error(self):
+        async with AsyncClient(transport=ASGITransport(app=self.app), base_url=ORIGIN) as client:
+            response = await client.post("/vocabulary", json={
+                "kind": "tag", "action": "create", "name": "随便"},
+                headers={**WRITE_HEADERS, "Origin": "http://127.0.0.1:x"})
+            assert response.status_code == 403

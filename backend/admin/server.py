@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -14,14 +14,17 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.database import begin_request, check_schema, database
-from admin.manage import describe, routes
+from app.database import PROJECT, begin_request, check_schema, database
+from admin import checks, dashboard
+from admin import inbox as inbox_routes
+from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, ingest, lock_writes
 
-STATIC = Path(__file__).parent / "static"
+# The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
+PAGES = Path(__file__).parent / "dist"
 
 
 class Edit(BaseModel):
@@ -30,8 +33,9 @@ class Edit(BaseModel):
     metadata: Metadata
 
 
-def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
+def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None) -> FastAPI:
     engine = engine or database()
+    inbox = inbox or (PROJECT / "inbox")
 
     @asynccontextmanager
     async def lifespan(app):
@@ -48,8 +52,9 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
         # Never accept a form post or a request initiated by a different website.
         if request.method not in ("GET", "HEAD"):
             origin = request.headers.get("origin")
-            if (request.headers.get("x-naiwa-admin") != "1" or
-                    (origin and origin != str(request.base_url).rstrip("/"))):
+            # The base URL of a mounted app ends in its path, which an Origin header never has.
+            own = f"{request.base_url.scheme}://{request.base_url.netloc}"
+            if request.headers.get("x-naiwa-admin") != "1" or (origin and origin != own):
                 return JSONResponse({"detail": "仅限本机管理页面操作"}, 403)
         result = await call_next(request)
         result.headers.update({
@@ -62,20 +67,17 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
-    app.include_router(routes(root, engine))
-
-    @app.get("/")
-    def home():
-        return FileResponse(STATIC / "index.html")
-
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.include_router(manage_routes(root, engine))
+    app.include_router(dashboard.routes(root, engine, inbox))
+    app.include_router(checks.routes(root, engine))
+    app.include_router(inbox_routes.routes(root, engine, inbox))
 
     @app.get("/library")
     def library():
         with Session(engine) as db:
             begin_request(db, write=False)
             rows = db.scalars(select(ArchiveItem).order_by(ArchiveItem.id.desc()))
-            data = {"items": [], "trash": [], "storage": str(root)}
+            data = {"items": [], "trash": []}
             for row in rows:
                 data["trash" if row.deleted_at else "items"].append(describe(row))
             return data
@@ -111,7 +113,7 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
             return describe(row)
 
     @app.post("/inspect")
-    def inspect_image(raw: bytes = Body(media_type="application/octet-stream")):
+    def inspect_image(raw: bytes = Body(b"", media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
         with Session(engine) as db:
             row = db.scalar(select(ArchiveItem).where(ArchiveItem.sha256 == digest))
@@ -133,7 +135,7 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
         try:
             metadata = Metadata.model_validate_json(unquote(x_metadata))
         except ValidationError as exc:
-            raise HTTPException(422, "请检查图片名称、标签和系列，单项长度为 1–40 个字符") from exc
+            raise HTTPException(422, "图片名称、合集和标签要写 1 到 40 个字") from exc
         try:
             return ingest(raw, metadata, root, engine)
         except FileExistsError as exc:
@@ -141,5 +143,13 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as exc:
             raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
+
+    @app.get("/")
+    def page():
+        if not (PAGES / "index.html").is_file():
+            return PlainTextResponse("后台的页面还没有打包。先在 frontend/ 文件夹运行 npm run build:admin，再刷新这里。")
+        return FileResponse(PAGES / "index.html")
+
+    app.mount("/assets", StaticFiles(directory=PAGES / "assets", check_dir=False))
 
     return app

@@ -1,0 +1,285 @@
+.page-review {
+/* 审核页：左边是队列，中间是大图，右边是表单 */
+
+/* base.css 的 .empty 没有图，旗子是这一页自己加的 */
+.empty img {
+  width: 168px;
+}
+
+.tools .search {
+  flex: 1;
+  margin-left: auto;
+}
+
+/* 选图片、选文件夹，三个标签页都在 */
+.intake-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+#empty-intake {
+  width: 100%;
+  max-width: 360px;
+}
+
+/* 模型看过以后分成的组，和右边的“一起通过” */
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-bottom: 16px;
+}
+
+.groups .button {
+  margin-left: auto;
+}
+
+.desk {
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr) 348px;
+  gap: 32px;
+  align-items: start;
+}
+
+/* 队列自己上下滚动，大图和表单不跟着动。行本身借用 base.css 的 .row-button */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 640px;
+  margin: 0 -8px;
+  overflow-y: auto;
+}
+
+.q {
+  padding: 8px;
+  border-radius: 16px;
+}
+
+.q:hover,
+.q[aria-pressed='true'] {
+  background: var(--panel);
+}
+
+.q img {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  object-position: 50% 20%;
+}
+
+/* 大图占满高度。有一张很像的时候，两张并排 */
+.stage {
+  display: flex;
+  gap: 16px;
+  height: 640px;
+}
+
+.stage figure {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 按大图就看原图 */
+.stage a {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  max-width: 100%;
+  border-radius: 24px;
+}
+
+.stage img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 24px;
+}
+
+.stage:has(figure + figure) a {
+  flex: none;
+  width: 100%;
+}
+
+.stage:has(figure + figure) img {
+  width: 100%;
+  height: auto;
+  max-height: 560px;
+}
+
+.stage figcaption {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.stage figcaption b {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.stage figcaption b,
+.stage figcaption span {
+  display: block;
+}
+
+.stage .text-button {
+  color: var(--ink);
+}
+
+/* 表单，每个标签页一个 */
+.form,
+.reject {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.reject,
+.form:not([data-state='waiting']) {
+  gap: 12px;
+}
+
+.warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.warn .icon {
+  color: var(--red);
+}
+
+.form .picks {
+  gap: 6px;
+}
+
+.form .pick {
+  padding: 0 11px;
+}
+
+/* 文字和上面的一行对齐 */
+.form .text-button {
+  align-self: flex-start;
+  margin-left: -8px;
+}
+
+/* ---------- 一起通过的弹窗：一面小图 ---------- */
+
+.dialog-wall {
+  max-width: 1080px;
+}
+
+/* 图片很多，往下看时也关得上 */
+.dialog-wall .dialog-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--page);
+}
+
+.wall-body {
+  display: grid;
+  gap: 24px;
+}
+
+.wall-body h3 {
+  padding-bottom: 8px;
+}
+
+.wall-body h3 small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 12px 8px;
+}
+
+.wall button {
+  min-width: 0;
+}
+
+/* 整张都看得见，不裁掉旁边的字和水印 */
+.wall img {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: var(--panel);
+  object-fit: contain;
+}
+
+.wall small {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 先不通过的 */
+.wall button[aria-pressed='true'] img {
+  opacity: .25;
+}
+
+.wall button[aria-pressed='true'] small {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (max-width: 860px) {
+  .desk {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .queue {
+    flex-direction: row;
+    max-height: none;
+    margin: 0;
+    overflow-x: auto;
+    overflow-y: visible;
+  }
+
+  .q {
+    flex: none;
+    width: auto;
+  }
+
+  .q small {
+    display: none;
+  }
+
+  .stage {
+    height: 420px;
+  }
+
+  .stage:has(figure + figure) {
+    height: auto;
+  }
+
+  .wall {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+}
