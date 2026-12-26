@@ -89,10 +89,16 @@ export function createNaiwa(base = '/api/v1') {
   // 同一实例串行写入。另一个标签页也能换账号，所以发出前再检查一次。
   let writes = Promise.resolve()
   let session = 0
-  function write<T>(path: string, method: string, payload?: object, owner?: number) {
-    const result = writes.then(() => {
-      if (owner !== undefined && owner !== session) throw new ApiError(0, 'ACCOUNT_CHANGED', '登录账号已更换')
-      return request<T>(path, method, {}, payload)
+  function write<T>(path: string, method: string, payload?: object, kind: 'member' | 'auth' | 'signout' = 'member') {
+    const owner = session
+    const result = writes.then(async () => {
+      if (kind !== 'auth' && owner !== session) throw new ApiError(0, 'ACCOUNT_CHANGED', '登录账号已更换')
+      try {
+        return await request<T>(path, method, {}, payload)
+      } finally {
+        // 下一项可能在页面更新账号之前发出。登录、退出等操作即使超时，Cookie 也可能已改变。
+        if (kind !== 'member') session++
+      }
     })
     writes = result.then(() => undefined, () => undefined)
     return result
@@ -101,18 +107,18 @@ export function createNaiwa(base = '/api/v1') {
   return {
     /** 已确认切换账号，跳过前一个账号还在排队的操作。登录、注册、找回密码仍按原顺序执行。 */
     discardPendingMemberWrites() { session++ },
-    register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields),
-    login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}),
-    logout: () => write<Success>('/auth/logout', 'POST', undefined, session),
+    register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields, 'auth'),
+    login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}, 'auth'),
+    logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
-    updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields, session),
+    updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
     changePassword: (current_password: string, new_password: string) =>
-      write<Success>('/me/password', 'PUT', {current_password, new_password}, session),
+      write<Success>('/me/password', 'PUT', {current_password, new_password}, 'signout'),
     renewRecoveryCode: (current_password: string) =>
-      write<WithRecovery>('/me/recovery-code', 'POST', {current_password}, session),
+      write<WithRecovery>('/me/recovery-code', 'POST', {current_password}),
     resetPassword: (user_id: number, recovery_code: string, new_password: string) =>
-      write<WithRecovery>('/auth/reset-password', 'POST', {user_id, recovery_code, new_password}),
-    deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}, session),
+      write<WithRecovery>('/auth/reset-password', 'POST', {user_id, recovery_code, new_password}, 'auth'),
+    deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}, 'signout'),
     avatars: () => request<AvatarList>('/avatars'),
     avatarImage: (id: number) => root + '/avatars/' + id + '/image',
     list: (query: Search = {}) => request<Page>('/memes', 'GET', query),
@@ -123,7 +129,7 @@ export function createNaiwa(base = '/api/v1') {
     series: () => request<Facets>('/series'),
     liked: (query: Pagination = {}) => request<Page>('/me/likes', 'GET', query),
     setLiked: (id: number, liked: boolean) =>
-      write<LikeResult>('/memes/' + id + '/like', liked ? 'PUT' : 'DELETE', undefined, session),
+      write<LikeResult>('/memes/' + id + '/like', liked ? 'PUT' : 'DELETE'),
     image: (id: number, size: Size = 'original', download = false) =>
       root + '/memes/' + id + '/image?size=' + size + (download ? '&download=true' : ''),
   }
