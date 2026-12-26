@@ -183,7 +183,7 @@ frontend/
 - **后台禁止 `data:` 图片、写在 HTML 里的脚本和 `style` 属性。** 规则在 `backend/admin/server.py`。所以图片都是 `src/admin/images/` 里的文件，不要写进 CSS。React 的 `style` 可以用。
 - **图片的名称可以没有，也可以重复。** 显示时用 `format.ts` 的 `nameOf`，没有名称时它给编号。地址、`key` 和要找图片的地方，一直用编号。
 - **没有写完的东西存在浏览器里。** 审核和上传时写的名称、合集和标签，键是 `naiwa:v1:` 加文件的 SHA-256。合集和趋势的封面在 `naiwa-admin-covers`，服务器页最近的测试在 `naiwa-admin-tests`。键变了，以前存的就看不到了。
-- **模型的回答在 `inbox/.model.jsonl` 里。** `backend/scripts/ask_model.py` 写这个文件，`backend/admin/opinions.py` 读它，用法见 [ADMIN.md](../docs/ADMIN.md)。哪些图片可以一起通过，只写在 `features/review/opinion.ts` 里。用 `bun run admin` 或 `bun run dev:all` 启动后台时，如果没有这个文件，审核页就不显示模型的那一行。
+- **模型的回答在 `inbox/.model.jsonl` 里。** `backend/scripts/ask_model.py` 写这个文件，`backend/admin/opinions.py` 读它，用法见 [ADMIN.md](../docs/ADMIN.md)。哪些图片可以一起通过，只写在 `features/review/opinion.ts` 里。`bun run dev` 启动示例图库时会把这个文件复制到临时目录。正式后台直接读取原文件。没有这个文件时，审核页不显示模型的那一行。
 - **动态页里只有点赞是真的。** 图库还没有地方存评论、收藏和投稿。示例图库里的来自 `demo/activity.json`，头像在 `demo/faces/`，由 `demo/library.py` 加上。所以这一页在正式图库里叫“点赞动态”，名字在 `data/status.ts` 里。图库以后有了它们，就在 `backend/admin/dashboard.py` 的 `read_activity` 里一起返回，再改这个名字，页面不用改。
 - **服务器页有三处要跟着后端改。** API 的列表在 `features/server/calls.ts`，少了一个时后端的测试会失败。算法的规则在 `features/server/algorithms.ts`，改了 `backend/app/services/archive.py` 里的排序或筛选，这里也要改，不然页面会说算法有问题。收录的步骤在 `backend/admin/checks.py` 的 `time_import`，它要和 `ingest` 一样。
 - **“图片变多时”的数字在 `features/server/growth.json`。** 改了上面的算法以后，按 [POSTGRES.md](../docs/POSTGRES.md) 准备好数据库，在 `backend/` 里运行 `python -m scripts.measure_growth`，它会重新量，再写这个文件。
