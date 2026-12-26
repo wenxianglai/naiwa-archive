@@ -37,7 +37,7 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     (source / ".hidden").write_bytes(original)
     (source / "nested").mkdir()
     manifest = source / "manifest.json"
-    manifest.write_text('{"2.png":{"name":" 画作 ","tag":[" 艺术 ","艺术"],"series":null}}')
+    manifest.write_text('{"2.png":{"name":" 画作 ","tag":[" 艺术 ","艺术"],"series":null}}', encoding="utf-8")
     defaults = Metadata(tag=["经典"], series="画廊")
 
     assert run(source, root, defaults, manifest, True, engine=engine) == 0
@@ -118,7 +118,7 @@ def test_manifest_fails_before_writes(archive, tmp_path):
     (source / "a.png").write_bytes(sample())
     manifest = source / "manifest.json"
     for bad in ['{"a.png":{"likes":77}}', '{"missing.jpg":{}}', '{"a.png":{"tag":[" "]}}']:
-        manifest.write_text(bad)
+        manifest.write_text(bad, encoding="utf-8")
         with pytest.raises(ValueError):
             run(source, root, Metadata(), manifest, False, engine=engine)
     assert not (root / "original").exists()

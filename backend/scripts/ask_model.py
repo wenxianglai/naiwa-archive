@@ -19,6 +19,11 @@ from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
+if __package__:
+    from .inbox_files import checked_file, move_without_overwrite, review_lock
+else:
+    from inbox_files import checked_file, move_without_overwrite, review_lock
+
 PROJECT = Path(__file__).resolve().parents[2]
 RESULTS = ".model.jsonl"  # admin/opinions.py reads it
 LOOKS = ".similar.db"  # What each picture looks like, to find copies of it later.
@@ -59,12 +64,21 @@ def rows_in(results: Path) -> dict[str, dict]:
     return rows
 
 
-def send_back(path: Path, digest: str) -> bool:
+def send_back(path: Path, digest: str, originals: Path | None = None) -> bool:
     """Moves the file, like 退回 on 审核. Another file with the same name stays as it is."""
     target = path.parent / RETURNED / path.name
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        path.rename(target.with_stem(f"{path.stem}-{digest[:8]}") if target.exists() else target)
+        with review_lock(path.parent):
+            # 推理时有人通过了这张图。原图按字节保存，只有大小相同的才需要重读。
+            if originals is not None and originals.is_dir():
+                size = path.stat().st_size
+                for original in originals.iterdir():
+                    if original.suffix.lower() in SUFFIXES and original.stat().st_size == size:
+                        if sha256(original.read_bytes()).hexdigest() == digest:
+                            return False
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with checked_file(path, digest) as staged:
+                move_without_overwrite(staged, target, digest)
     except OSError:
         return False  # Another program has the file open. The picture stays on 审核, which shows the answer.
     return True
@@ -182,7 +196,7 @@ def main() -> int:
                     print(line, file=file, flush=True)
                     was_no = before.get(digest, {}).get("answer") == "no"  # Then somebody has brought it back since.
                     if row["answer"] == "no" and not was_no:
-                        returned += send_back(path, digest)
+                        returned += send_back(path, digest, args.library / "original")
         except KeyboardInterrupt:
             print("\n停下了。看过的都存好了，再运行一次会接着看")
             status = 130

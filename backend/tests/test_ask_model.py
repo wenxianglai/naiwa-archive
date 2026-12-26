@@ -1,6 +1,7 @@
 """scripts/ask_model.py without the models: what it does with the files and with the answers."""
 import json
 import sys
+from hashlib import sha256
 
 import pytest
 
@@ -63,6 +64,32 @@ def test_a_clear_no_moves_to_the_returned_pictures_only_once(inbox, ask):
     assert ask("2", cat="no", fog="no", frog="yes") == ["cat", "fog", "frog"]
     assert waiting(inbox) == ["cat", "frog"]
     assert (returned / "fog.jpg").read_bytes() == b"fog"
+
+
+def test_return_keeps_both_preexisting_files(inbox):
+    target = inbox / ask_model.RETURNED
+    target.mkdir(parents=True)
+    digest = sha256(b"cat").hexdigest()
+    prefix = f"cat-{digest[:8]}"
+    (target / "cat.jpg").write_bytes(b"first")
+    (target / f"{prefix}.jpg").write_bytes(b"second")
+    assert ask_model.send_back(inbox / "cat.jpg", digest)
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == {
+        "cat.jpg": b"first", f"{prefix}.jpg": b"second", f"{prefix}-2.jpg": b"cat"}
+    assert not (inbox / "cat.jpg").exists()
+
+
+def test_an_acceptance_during_inference_takes_priority(tmp_path, inbox, ask, capsys):
+    def accept_elsewhere(path):
+        originals = tmp_path / "library" / "original"
+        originals.mkdir(parents=True)
+        (originals / "1.jpg").write_bytes(path.read_bytes())
+        return "no"
+
+    ask("1", cat=accept_elsewhere, fog="no", frog="yes")
+    assert waiting(inbox) == ["cat", "frog"]
+    assert "1 张已经退回" in capsys.readouterr().out
+    assert (inbox / ask_model.RETURNED / "fog.jpg").read_bytes() == b"fog"
 
 
 def test_a_run_that_was_stopped_goes_on(inbox, ask, capsys):

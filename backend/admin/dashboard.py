@@ -64,7 +64,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         dialect = engine.dialect.name
         library = "" if dialect == "sqlite" else (engine.url.database or "")
         return {"library": library, "temporary": dialect == "sqlite", "storage": str(root),
-                "waiting": count_waiting(inbox, engine)}
+                "waiting": count_waiting(inbox, engine, root)}
 
     @router.get("/overview")
     def overview():

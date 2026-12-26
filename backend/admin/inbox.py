@@ -9,8 +9,8 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from io import BytesIO
-from itertools import chain, count
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal, get_args
 
@@ -26,8 +26,9 @@ from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
 from app.models import ArchiveItem as Item
-from app.services.ingest import decode
+from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
+from scripts.inbox_files import checked_file, move_without_overwrite, review_lock
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REJECTED = "退回"
@@ -140,14 +141,19 @@ def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     return pairs
 
 
-def _replaced(db: Session, root: Path) -> dict[str, int]:
-    """digest -> id for the old originals of shown pictures. The library keeps their files, and the inbox may too."""
-    digests = {}
-    for item_id in db.scalars(select(Item.id).where(Item.deleted_at.is_(None), Item.media_version.is_not(None))):
-        for path in (root / "original").glob(f"{item_id}[-.]*"):
-            with suppress(OSError):
-                digests[_fingerprint(path, path.stat())[0]] = item_id
-    return digests
+def _library(db: Session, root: Path) -> dict[str, Row]:
+    """当前原图和替换前保留的原图都算已通过。相同内容优先使用当前记录。"""
+    rows = db.execute(select(Item.sha256, Item.id, Item.name, Item.deleted_at, Item.media_version)).all()
+    library = {row.sha256: row for row in rows}
+    replaced = {row.id: row for row in rows if row.media_version}
+    if replaced:
+        for entry in _listing(root / "original"):
+            match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
+            if match and (row := replaced.get(int(match[1]))):
+                with suppress(OSError):
+                    digest, _ = _fingerprint(Path(entry.path), entry.stat())
+                    library.setdefault(digest, row)
+    return library
 
 
 def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
@@ -172,14 +178,6 @@ def _media_type(path: Path) -> str:
     return "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
 
 
-def _free_path(folder: Path, name: str, digest: str) -> Path:
-    """The name itself, or the first free one after it. Another file never gets overwritten."""
-    stem, suffix = os.path.splitext(name)
-    longer = f"{stem}-{digest[:8]}"
-    stems = chain([stem, longer], (f"{longer}-{number}" for number in count(2)))
-    return next(path for free in stems if not (path := folder / f"{free}{suffix}").exists())
-
-
 def _file_name(name: str, extension: str) -> str:
     """The name of an added file, without what could lead out of the folder or hide it from `_is_picture`."""
     stem, suffix = os.path.splitext(name)
@@ -189,31 +187,32 @@ def _file_name(name: str, extension: str) -> str:
     return f"{stem or '图片'}{suffix}"
 
 
-def _write(raw: bytes, target: Path) -> None:
-    part = target.with_name(f".{target.name}.part")  # The dot keeps a half-written file out of the queue.
+def _write(raw: bytes, target: Path, digest: str) -> Path:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        part.write_bytes(raw)
-        os.replace(part, target)
+        with TemporaryDirectory(dir=target.parent, prefix=".upload-") as folder:
+            part = Path(folder) / "image"
+            part.write_bytes(raw)
+            return move_without_overwrite(part, target, digest)
     except OSError as exc:
         raise HTTPException(409, "存不进 inbox 文件夹，请检查磁盘空间和写入权限") from exc
 
 
 def _relocate(entry: Entry, reason: str | None, inbox: Path) -> Entry:
     folder = inbox if reason is None else inbox / REJECTED / reason
-    target = _free_path(folder, entry.name, entry.digest)
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        os.replace(entry.path, target)
+        with checked_file(entry.path, entry.digest) as staged:
+            target = move_without_overwrite(staged, folder / entry.name, entry.digest)
     except OSError as exc:
         raise HTTPException(409, "移动不了这个文件，可能正被别的程序使用。请稍后再试") from exc
     return replace(entry, path=target, name=target.name, reason=reason)
 
 
-def count_waiting(inbox: Path, engine: Engine) -> int:
+def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
     with Session(engine) as db:
         begin_request(db, write=False)
-        digests = {sha256 for (sha256,) in db.execute(select(Item.sha256))}
+        digests = _library(db, root)
         return sum(1 for entry in _scan(inbox).values() if entry.reason is None and entry.digest not in digests)
 
 
@@ -227,12 +226,12 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         with Session(engine) as db:
             begin_request(db, write=False)
             entries = sorted(_scan(inbox).values(), key=lambda e: natural_key(e.path))
-            library = {row.sha256: row for row in db.execute(select(Item.sha256, Item.id, Item.name))}
+            library = _library(db, root)
             shown = _shown_hashes(db, root)
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
-            add_opinions(pictures, inbox, _replaced(db, root) | originals)
+            add_opinions(pictures, inbox, originals)
             return {"folder": str(inbox), "pictures": pictures}
 
     @router.post("/inbox")
@@ -243,14 +242,13 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         digest = hashlib.sha256(raw).hexdigest()
         with moving, Session(engine) as db:
             entry = _scan(inbox).get(digest)
-            item = db.scalar(select(Item).where(Item.sha256 == digest))
+            item = _library(db, root).get(digest)
             if item is not None:
                 return {"digest": digest, "state": "accepted", "added": False,
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            path = _free_path(inbox, _file_name(name, extension), digest)
-            _write(raw, path)
+            path = _write(raw, inbox / _file_name(name, extension), digest)
             added[digest] = path
             return {"digest": digest, "state": "waiting", "added": True}
 
@@ -260,13 +258,17 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         removed = []
         with moving, Session(engine) as db:
             begin_request(db, write=False)
-            accepted = set(db.scalars(select(Item.sha256)))
+            accepted = _library(db, root).keys()
             for digest in (added.keys() & change.digests) - accepted:
                 path = added[digest]
                 try:
-                    if _fingerprint(path, path.stat())[0] == digest:
-                        path.unlink()
-                        removed.append(digest)
+                    # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
+                    stat = path.stat()
+                    _CACHE.pop((str(path), stat.st_size, stat.st_mtime), None)
+                    with checked_file(path, digest) as staged:
+                        staged.unlink()
+                    del added[digest]
+                    removed.append(digest)
                 except OSError:
                     continue  # Moved to 退回, or in use by another program.
         return {"removed": removed}
@@ -278,6 +280,31 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             raise HTTPException(404, "找不到这张图片")
         return FileResponse(entry.path, media_type=_media_type(entry.path))
 
+    @router.post("/inbox/{digest}/accept")
+    def accept(digest: str, metadata: Metadata):
+        conflict = "图片已经处理过或已改变，请刷新审核列表"
+        if not inbox.is_dir():
+            raise HTTPException(409, conflict)
+        try:
+            with moving, review_lock(inbox):
+                entry = _scan(inbox).get(digest)
+                if entry is None or entry.reason is not None:
+                    raise HTTPException(409, conflict)
+                with Session(engine) as db:
+                    if digest in _library(db, root):
+                        raise HTTPException(409, conflict)
+                raw = entry.path.read_bytes()
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    raise HTTPException(409, conflict)
+                with validated_image():
+                    result = ingest(raw, metadata, root, engine)
+                if result.status != "imported":
+                    raise HTTPException(409, conflict)
+                added.pop(digest, None)
+                return result
+        except OSError as exc:
+            raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
+
     @router.put("/inbox/{digest}")
     def triage(digest: str, change: Triage):
         with moving, Session(engine) as db:
@@ -285,7 +312,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             entry = _scan(inbox).get(digest)
             if entry is None:
                 raise HTTPException(404, "找不到这张图片")
-            meme = db.execute(select(Item.id, Item.name).where(Item.sha256 == digest)).first()
+            meme = _library(db, root).get(digest)
             if change.reason == entry.reason:
                 shown = _shown_hashes(db, root) if entry.reason is None and meme is None else []
                 return _view(entry, meme, shown)
