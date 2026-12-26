@@ -1,4 +1,4 @@
-// 选合集和标签的控件。审核页、图片页的编辑弹窗和批量修改都用它。内容的样子见 labels.ts。
+// 写名称、选合集和标签的控件。审核页和图片页的编辑弹窗用整个，批量修改只用后两个。内容的样子见 labels.ts。
 import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import { useState } from 'react';
 import type { Names } from '../data/api';

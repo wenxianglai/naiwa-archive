@@ -1,4 +1,4 @@
-// 图片页的编辑弹窗：改一张图片的合集和标签，换到下一张，替换图片，下架或上架。
+// 图片页的编辑弹窗：改一张图片的名称、合集和标签，换到下一张，替换图片，下架或上架。
 import { useEffect, useRef, useState } from 'react';
 import { createStore } from '../../../data/store';
 import { CloseButton, Dialog } from '../../components/Dialog';
@@ -44,7 +44,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
   const dialogRef = useRef<HTMLDialogElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const isMovingRef = useRef(false);
-  // 画面上的图片和写着的合集、标签。存和读都要等一会儿，等完以后要用最新的，所以不用 useState。
+  // 画面上的图片和写着的名称、合集、标签。存和读都要等一会儿，等完以后要用最新的，所以不用 useState。
   // picture 是打开时的样子，存的时候告诉后台。所以别的窗口先改了，后台就会拒绝，不会悄悄盖掉它
   const [shown] = useState(() =>
     createStore({
@@ -118,7 +118,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     say(`${mention(picture)}已${picture.deleted ? '上架' : '下架'}`, () => actBack([picture]).then(readLibrary));
   }
 
-  /** 换了原图以后，还在写的合集和标签都不动 */
+  /** 换了原图以后，还在写的都不动 */
   async function showReplaced(replaced: Picture) {
     await readLibrary();
     const nextImage = await loadImage(replaced);
@@ -173,7 +173,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
               onChange={(next) => shown.set({ ...shown.get(), form: next })}
             />
           </div>
-          {picture.deleted && <p className="muted">先把图片上架，才能修改合集和标签。</p>}
+          {picture.deleted && <p className="muted">先把图片上架，才能修改名称、合集和标签。</p>}
           <dl className="facts">
             <dt>收录时间</dt>
             <dd>{dateOf(picture.created_at)}</dd>

@@ -48,6 +48,7 @@ export function PictureTable({ rows, sort, selected, onSort, onSelect, onOpen }:
         <tbody id="rows">
           {rows.map((picture) => {
             const { id, digest, name, tag, series, likes, created_at, deleted } = picture;
+            const note = [name && codeOf(id), tag.join('、')].filter(Boolean).join(' · ');
             return (
               <tr key={id} data-id={id} data-deleted={deleted}>
                 <td>
@@ -65,11 +66,7 @@ export function PictureTable({ rows, sort, selected, onSort, onSelect, onOpen }:
                     <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
                     <span>
                       <b>{nameOf(picture)}</b>
-                      {name ? (
-                        <small>{[codeOf(id), tag.join('、')].filter(Boolean).join(' · ')}</small>
-                      ) : (
-                        tag.length > 0 && <small>{tag.join('、')}</small>
-                      )}
+                      {note && <small>{note}</small>}
                     </span>
                   </button>
                 </th>

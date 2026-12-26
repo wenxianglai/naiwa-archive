@@ -650,7 +650,7 @@ html[data-over] .page::after {
   outline: none;
 }
 
-/* ---------- 编辑合集和标签的控件 ---------- */
+/* ---------- 编辑名称、合集和标签的控件 ---------- */
 
 .label-editor {
   display: grid;

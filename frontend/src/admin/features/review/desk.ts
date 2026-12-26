@@ -27,7 +27,7 @@ interface Desk {
   readonly shown?: Entry;
   /** 画面上图片的 <img>，后面是馆里很像的那张 */
   readonly images: readonly HTMLImageElement[];
-  /** 画面上这张图片的合集和标签 */
+  /** 画面上这张图片的名称、合集和标签 */
   readonly form: LabelForm;
   /** 换了图片，或者别的地方改了草稿，就加一。编辑控件看到它变了，就从头来过 */
   readonly formNumber: number;
@@ -83,7 +83,8 @@ function listShown(): readonly Entry[] {
   return entriesIn(tab).filter((entry) => {
     const { name, tag = [], series } = readDraft(entry.digest) ?? {};
     const code = entry.meme && codeOf(entry.meme);
-    const texts = [entry.name, name, code, entry.reason, entry.similar && '可能重复', series, ...tag]; // 没有的，join 会留空
+    // 没有的，join 会留空
+    const texts = [entry.name, name, entry.title, code, entry.reason, entry.similar && '可能重复', series, ...tag];
     return texts.join(' ').toLowerCase().includes(words);
   });
 }
@@ -181,7 +182,7 @@ export function walk(step: 1 | -1): void {
   if (target) void openEntry(target);
 }
 
-/* ---------- 合集和标签 ---------- */
+/* ---------- 名称、合集和标签 ---------- */
 
 function formFor(entry?: Entry) {
   return {
@@ -258,21 +259,21 @@ export async function accept(): Promise<void> {
   const labels = labelsIn(desk.get().form);
   const { status, id } = await decide(entry, async () => {
     const result = await api.accept(entry, labels);
-    dropDraft(entry.digest); // 合集和标签已经在图库里了
+    dropDraft(entry.digest); // 写的已经在图库里了
     return result;
   });
   keepFocus('#accept');
   if (status === 'duplicate') say(`${codeOf(id)} 已经在图库里了`);
-  else say(`${mention({ id, name: labels.name })}已通过`, () => undoAccept(id));
+  else say(`${mention({ id, name: labels.name })}已通过`, () => undoAccept(id, labels.name));
 }
 
 /** 图库从来不删除图片，所以撤销通过就是下架 */
-async function undoAccept(id: number): Promise<void> {
+async function undoAccept(id: number, name: string | null): Promise<void> {
   const library = await api.pictures();
   await api.takeDown(library.filter((picture) => picture.id === id));
   await read(); // 画面上的图片可能只和这一张像
   await draw(wanted);
-  say(`${codeOf(id)} 已下架，在图片页可以再上架`);
+  say(`${mention({ id, name })}已下架，在图片页可以再上架`);
 }
 
 export const REASONS = ['不是奶蛙', '重复了', '太模糊', '带广告', '不合适'];

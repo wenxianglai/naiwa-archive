@@ -11,8 +11,8 @@ interface Named {
 /** 图片的名称，没有就是编号 */
 export const nameOf = ({ id, name }: Named): string => name ?? codeOf(id);
 
-/** 消息里提一张图片：有名称就带书名号，没有就是编号 */
-export const mention = ({ id, name }: Named): string => (name ? `「${name}」` : codeOf(id));
+/** 消息的开头，后面直接写“已保存”：有名称就是「名称」，没有就是编号和一个空格 */
+export const mention = ({ id, name }: Named): string => (name ? `「${name}」` : `${codeOf(id)} `);
 
 /** 8123 → 8,123 */
 export const count = (number: number) => number.toLocaleString('en-US');

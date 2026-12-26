@@ -1,4 +1,4 @@
-// 写好、还没有收录的合集和标签。每改一下就存进浏览器，关掉页面再回来还在。审核页和上传弹窗用同一份。
+// 写好、还没有收录的名称、合集和标签。每改一下就存进浏览器，关掉页面再回来还在。审核页和上传弹窗用同一份。
 import { useSyncExternalStore } from 'react';
 import type { Labels } from './api';
 

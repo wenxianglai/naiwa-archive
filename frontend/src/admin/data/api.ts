@@ -45,6 +45,8 @@ export interface Entry {
   readonly reason: string | null;
   /** 通过以后的编号 */
   readonly meme: number | null;
+  /** 通过以后，图库里的名称 */
+  readonly title: string | null;
   /** 馆里很像的那张图片的编号 */
   readonly similar: number | null;
 }
@@ -219,7 +221,7 @@ export const api = {
   putUp: (pictures: readonly Old[]) => changeMany('restore', pictures),
   /** 一次改很多张展示中的图片。有一张已经被别的窗口改过，就一张也不改 */
   changeLabels: (pictures: readonly Old[], change: LabelChange) => changeMany('edit', pictures, change),
-  /** 给每张图片自己的合集和标签。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
+  /** 给每张图片自己的名称、合集和标签。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
   giveLabels(pictures: readonly Old[], labels: readonly Labels[]) {
     const rows = pictures.map((picture, index) => ({ ...before(picture), labels: labelsOf(labels[index]) }));
     return request<unknown>('batch', json('POST', { action: 'label', rows }));

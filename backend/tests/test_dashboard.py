@@ -256,6 +256,15 @@ class TestInbox(IsolatedAsyncioTestCase):
         entry = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
         assert entry["state"] == "accepted" and entry["meme"] == imported["id"]
 
+    async def test_accepted_picture_has_the_name_of_the_library(self):
+        raw = _picture(1)
+        self.drop("a.jpg", raw)
+        waiting = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert waiting["title"] is None
+        ingest(raw, Metadata(name="超能奶蛙"), self.root, self.engine)
+        accepted = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
+        assert (accepted["state"], accepted["title"]) == ("accepted", "超能奶蛙")
+
     async def test_status_counts_only_true_waiting(self):
         raw = _picture(1)
         self.drop("a.jpg", raw)

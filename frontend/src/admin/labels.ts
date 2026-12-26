@@ -1,4 +1,4 @@
-// 编辑控件里的合集和标签，控件在 components/LabelEditor.tsx。
+// 编辑控件里的名称、合集和标签，控件在 components/LabelEditor.tsx。
 import type { KeyboardEvent } from 'react';
 import type { Labels } from './data/api';
 
@@ -22,10 +22,10 @@ export interface LabelForm {
   readonly series: SeriesChoice;
 }
 
-/** 哪个输入框写在这里面，没有在写就是 null */
+/** 换到别的图片以后，可以接着写的两格 */
 export type LabelField = 'name' | 'tags';
 
-/** 焦点是不是写在合集和标签的控件里，在哪一格 */
+/** 正在写编辑控件的哪一格，没有在写就是 null。正在选合集的，接着写标签 */
 export function focusedField(): LabelField | null {
   const editor = document.activeElement?.closest('.label-editor');
   if (!editor) return null;

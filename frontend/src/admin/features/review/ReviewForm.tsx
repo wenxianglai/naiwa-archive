@@ -1,4 +1,4 @@
-// 审核页右边的一栏：写合集和标签，通过或者退回。
+// 审核页右边的一栏：写名称、合集和标签，通过或者退回。
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
 import { LabelEditor, Pick } from '../../components/LabelEditor';

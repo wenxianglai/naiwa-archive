@@ -1,4 +1,4 @@
-// 图片页的上传：每个文件一行，写好合集和标签，然后一起上架。画面在 UploadDialog.tsx。
+// 图片页的上传：每个文件一行，写好名称、合集和标签，然后一起上架。画面在 UploadDialog.tsx。
 // 上架几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
 import { createStore } from '../../../data/store';
 import type { Labels, Picture } from '../../data/api';
@@ -193,7 +193,7 @@ function createUpload() {
     change(key, { isSending: true });
     try {
       const { status, id } = await api.add(row.file, row.digest, labels);
-      dropDraft(row.digest); // 合集和标签已经在图库里了
+      dropDraft(row.digest); // 写的已经在图库里了
       if (status === 'duplicate') {
         change(key, { state: 'locked', known: { id } });
         return null;

@@ -147,6 +147,11 @@
   padding-left: 0;
 }
 
+/* 名称最长 40 个字。列宽不固定的话，一个长名称会把整张表撑宽 */
+.pictures {
+  table-layout: fixed;
+}
+
 .pictures th:nth-child(1) {
   width: 4%;
 }
@@ -166,11 +171,6 @@
 
 .pictures th:nth-child(6) {
   width: 9%;
-}
-
-/* 不然名称一长，auto 布局会把列撑宽去迁就它，ellipsis 就不生效了 */
-.pictures {
-  table-layout: fixed;
 }
 
 .pictures .row-button img {
@@ -263,7 +263,7 @@ th[aria-sort='ascending'] .icon {
   white-space: nowrap;
 }
 
-/* ---------- 编辑弹窗：左边图片，右边合集、标签和信息 ---------- */
+/* ---------- 编辑弹窗：左边图片，右边名称、合集、标签和信息 ---------- */
 
 .dialog-picture {
   max-width: 880px;

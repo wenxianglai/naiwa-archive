@@ -1,8 +1,8 @@
 // 图库里的图片和名字，几个页面共用。每次打开页面都重新读一遍。
 import { createStore } from '../../data/store';
+import { codeOf, nameOf } from '../format';
 import type { Names, Picture } from './api';
 import { api, imageOf } from './api';
-import { codeOf, nameOf } from '../format';
 
 /** 所有图片，下架的排在后面 */
 export const pictures = createStore<readonly Picture[]>([]);

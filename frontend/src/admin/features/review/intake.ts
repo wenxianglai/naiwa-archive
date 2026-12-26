@@ -30,7 +30,7 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<B
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
-/** manifest.json 里写的合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
+/** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
 function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
   const labels = batch.labels.get(name);
   if (!labels || state === 'accepted' || readDraft(digest)) return undefined;

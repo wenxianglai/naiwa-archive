@@ -348,7 +348,7 @@ function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarPr
   );
 }
 
-/** 下载一个 manifest.json，写着这些图片的合集和标签。格式和 docs/IMPORT.md 里的一样 */
+/** 下载一个 manifest.json，写着这些图片的名称、合集和标签。格式和 docs/IMPORT.md 里的一样 */
 function exportLabels(selected: readonly Picture[]): void {
   const table = Object.fromEntries(selected.map(({ filename, name, tag, series }) => [filename, { name, tag, series }]));
   const link = document.createElement('a');

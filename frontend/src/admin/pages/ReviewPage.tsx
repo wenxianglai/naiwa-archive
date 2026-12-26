@@ -1,4 +1,4 @@
-// 审核：一张一张地看 inbox/ 里的图片，写好合集和标签后通过，或者退回。也在这里收新图片。
+// 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
@@ -135,7 +135,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
     >
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{draft?.name ?? entry.name}</b>
+        <b>{entry.title ?? draft?.name ?? entry.name}</b>
         <small>{noteOf(entry, draft)}</small>
       </span>
     </button>
