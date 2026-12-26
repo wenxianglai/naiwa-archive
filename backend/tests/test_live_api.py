@@ -15,7 +15,7 @@ from admin.server import create_app as create_admin
 from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
-from app.models import UserLike, UserSession
+from app.models import ArchiveItem, UserLike, UserSession
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
@@ -60,7 +60,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             ])
         counts = self.trace_reads()
         for sort in ("newest", "likes", "oldest"):
-            params = {"sort": sort, "limit": 20}
+            params: dict[str, str | int] = {"sort": sort, "limit": 20}
             expected = list(range(1, 101)) if sort == "oldest" else list(range(100, 0, -1))
             for offset in (0, 20):
                 counts.clear()

@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.12"
+# requires-python = ">=3.12,<3.15"
 # dependencies = ["ultralytics==8.4.253", "transformers==5.13.0", "torch==2.14.1", "torchvision==0.29.1"]
 # ///
 """Shows the pictures in inbox/ to the four models of naiwa-yolo-model. 审核 in the admin then says what they think.
@@ -18,8 +18,9 @@ from contextlib import suppress
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-if __package__:
+if TYPE_CHECKING or __package__:
     from .inbox_files import checked_file, move_without_overwrite, review_lock
 else:
     from inbox_files import checked_file, move_without_overwrite, review_lock
@@ -89,14 +90,15 @@ def load(models: Path, looks: Path):
     a new picture, and compares it with the ones in `known`, by digest."""
     os.environ.setdefault("YOLO_OFFLINE", "true")  # Without it, ultralytics reports how it is used.
     sys.path.insert(0, str(models / "scripts"))
-    import collect
-    import tag
-    import torch
-    from gallery_check import Checker
-    from similar import Similar
+    import collect  # type: ignore[import-not-found]
+    import tag  # type: ignore[import-not-found]
+    import torch  # type: ignore[import-not-found]
+    from gallery_check import Checker  # type: ignore[import-not-found]
+    from similar import Similar  # type: ignore[import-not-found]
 
     # The tag model and the collection model start with the same steps, which take nearly all the time.
-    encode, last = tag.encode, []
+    encode = tag.encode
+    last: list = []
 
     def encode_once(vision, views):
         if not last or not torch.equal(last[0], views):
@@ -120,7 +122,7 @@ def load(models: Path, looks: Path):
         names, _, _, looks = similar.load()
         scores = dict(zip(names, looks @ looks[names.index(digest)]))
         same = [name for name in names if name in known and scores[name] >= similar.same]
-        return max(same, key=scores.get, default=None)
+        return max(same, key=scores.__getitem__, default=None)
 
     def ask(digest: str, path: Path, known) -> dict:
         seen = checker.check(path)

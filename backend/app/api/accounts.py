@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
     422: {"model": Failure, "description": "参数错误"},
     429: {"model": Failure, "description": "请求过于频繁"},
 })
-BODY_ERRORS = {400: {"model": Failure, "description": "无法解析请求体"}}
+BODY_ERRORS: dict[int | str, dict[str, object]] = {400: {"model": Failure, "description": "无法解析请求体"}}
 
 
 @router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=BODY_ERRORS)

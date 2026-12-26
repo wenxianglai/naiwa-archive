@@ -40,22 +40,22 @@ def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int]) -> 
     picture of several copies stays unmarked: the others have it as `twin`, or as `similar` when it is in the library.
     `library` is digest -> id of the pictures that it shows, also for originals that were replaced."""
     opinions = {}
-    originals = {}  # digest -> the picture that all of its copies go back to
+    originals: dict[str, str] = {}  # digest -> the picture that all of its copies go back to
     for opinion in _read(inbox):
         opinions[opinion.digest] = opinion  # A newer version of the models adds its lines below the old ones.
-        originals[opinion.digest] = originals.get(opinion.copy_of, opinion.copy_of or opinion.digest)
+        originals[opinion.digest] = originals.get(opinion.copy_of, opinion.copy_of) if opinion.copy_of else opinion.digest
 
     in_library = {originals.get(digest, digest): item_id for digest, item_id in library.items()}
-    first = {}
+    first: dict[str, str] = {}
     for view in pictures:
         view["model"] = view["twin"] = None
-        opinion = opinions.get(view["digest"])
-        if view["state"] == "accepted" or opinion is None:
+        match = opinions.get(view["digest"])
+        if view["state"] == "accepted" or match is None:
             continue
-        view["model"] = opinion.model_dump(include={"answer", "tag", "series"})
+        view["model"] = match.model_dump(include={"answer", "tag", "series"})
         if view["state"] == "rejected":
             continue
-        original = originals[opinion.digest]
+        original = originals[match.digest]
         view["similar"] = view["similar"] or in_library.get(original)
         twin = first.setdefault(original, view["digest"])
         if view["similar"] is None and twin != view["digest"]:

@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 from socket import AF_INET, SOCK_STREAM, socket
 from tempfile import TemporaryDirectory
-from time import sleep
 from typing import TypedDict
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
@@ -254,12 +253,15 @@ class TestTimeImportMatchesIngest(TestCase):
         does = {"hash": "sha256", "decode": "decode", "previews": "prepare", "lock": "lock_writes",
                 "labels": "set_labels", "files": "publish"}
         for step, name in does.items():
-            def slow(*args, work=getattr(checks, name)):
-                sleep(0.1)
-                return work(*args)
-            with empty_library() as library, patch.object(checks, name, slow):
-                times = dict(zip(STEPS, time_import(placeholder(3, "original")[0], *library)))
-            assert max(times, key=times.__getitem__) == step
+            # 只给被测步骤计时，避免磁盘写入或调度延迟干扰结果。
+            with empty_library() as library, patch.object(checks, "perf_counter", return_value=0) as clock:
+                def slow(*args, work=getattr(checks, name)):
+                    clock.return_value += 1
+                    return work(*args)
+
+                with patch.object(checks, name, slow):
+                    times = dict(zip(STEPS, time_import(placeholder(3, "original")[0], *library)))
+            assert times == {key: 1000 if key == step else 0 for key in STEPS}
 
 
 class TestMountedAccountRound(IsolatedAsyncioTestCase):

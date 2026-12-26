@@ -105,7 +105,7 @@ class TestAsk(IsolatedAsyncioTestCase):
     def finds(self, *ids):
         """Let the model find these pictures, and one that the archive does not have."""
         with Session(self.app.state.engine) as db:
-            hashes = dict(db.execute(select(ArchiveItem.id, ArchiveItem.sha256)).all())
+            hashes = {i: h for i, h in db.execute(select(ArchiveItem.id, ArchiveItem.sha256))}
         self.app.state.finder = lambda text: ["f" * 64, *(hashes[i] for i in ids)] if text else []
 
     async def ids(self, **query):
@@ -132,8 +132,22 @@ class TestAsk(IsolatedAsyncioTestCase):
         self.finds(3, 17)
         with Session(self.app.state.engine) as db, db.begin():
             picture = db.get(ArchiveItem, 3)
+            assert picture is not None
             picture.deleted_at = picture.created_at
         assert await self.ids(ask="在教室里发呆") == ([17], 1)
+
+    async def test_ranked_pages_preserve_fallback_order(self):
+        self.finds(3, 17, 8, 17)
+        for sort in ("oldest", "likes", "newest"):
+            ordinary, _ = await self.ids(q="黑板", sort=sort)
+            expected = [3, 17, 8, *(i for i in ordinary if i not in {3, 17, 8})]
+            params: dict[str, str | int] = {"ask": "黑板", "sort": sort, "limit": 1}
+            for index, item_id in enumerate(expected):
+                page = (await self.api.get("memes", params=params)).json()
+                assert page["total"] == len(expected)
+                assert [item["id"] for item in page["data"]] == [item_id]
+                assert bool(page["next_cursor"]) == (index + 1 < len(expected))
+                params["cursor"] = page["next_cursor"]
 
     async def test_pages(self):
         self.finds(3, 17, 8)
@@ -158,7 +172,7 @@ class TestAsk(IsolatedAsyncioTestCase):
 
     async def test_cursor_rejects_changed_prefix_even_if_last_id_survives(self):
         self.finds(3, 17, 8)
-        query = {"ask": "黑板", "limit": 2}
+        query: dict[str, str | int] = {"ask": "黑板", "limit": 2}
         first = (await self.api.get("memes", params=query)).json()
         assert [row["id"] for row in first["data"]] == [3, 17]
         for order in ((), (8, 17, 3)):
@@ -170,6 +184,7 @@ class TestAsk(IsolatedAsyncioTestCase):
     async def test_searchable_suggestions(self):
         with Session(self.app.state.engine) as db, db.begin():
             item = db.get(ArchiveItem, 3)
+            assert item is not None
             item.labels[0].label.name = "CAFÉ"
             likely = [(text, [item.sha256]) for text in (" ", "字" * 81, "123456", " CAFÉ ")]
         assert await self.suggested("ca") == ["CAFÉ"]
@@ -181,6 +196,7 @@ class TestAsk(IsolatedAsyncioTestCase):
     async def test_suggestion_and_search_use_the_same_unicode_rules(self):
         with Session(self.app.state.engine) as db, db.begin():
             item = db.get(ArchiveItem, 3)
+            assert item is not None
             item.labels[0].label.name = "ΟΣΑ_%"
             likely = [(text, [item.sha256]) for text in ("\ud800", "a\x00b")]
         with patch.object(self.app.state.finder, "suggest", return_value=likely):
@@ -199,6 +215,7 @@ class TestAsk(IsolatedAsyncioTestCase):
         assert await self.suggested("艺术") == await self.suggested("3") == []
         with Session(self.app.state.engine) as db, db.begin():
             shown, gone = db.get(ArchiveItem, 3), db.get(ArchiveItem, 17)
+            assert shown is not None and gone is not None
             gone.deleted_at = gone.created_at
             likely = [("艺高胆大", [shown.sha256]), ("艺考", [gone.sha256]), ("艺人", ["f" * 64]), ("艺术", [shown.sha256])]
         with patch.object(self.app.state.finder, "suggest", return_value=likely):

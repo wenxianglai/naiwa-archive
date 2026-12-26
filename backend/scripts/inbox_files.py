@@ -1,8 +1,8 @@
 """审核页和独立模型脚本共用的文件操作，只依赖标准库。"""
 import os
+import sys
 from contextlib import contextmanager, suppress
 from hashlib import sha256
-from itertools import chain, count
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import mkdtemp
@@ -13,7 +13,7 @@ def review_lock(inbox: Path):
     """人工通过和模型退回共用一把进程锁。进程结束时系统会释放锁。"""
     with (inbox / ".review.lock").open("a+b") as lock:
         lock.seek(0)
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
             msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
         else:
@@ -25,13 +25,16 @@ def review_lock(inbox: Path):
 def move_without_overwrite(source: Path, target: Path, digest: str) -> Path:
     """由文件系统判定重名，避免检查完名字后又有别的文件写入。"""
     longer = f"{target.stem}-{digest[:8]}"
-    for stem in chain([target.stem, longer], (f"{longer}-{n}" for n in count(2))):
+    attempt = 0
+    while True:
+        stem = target.stem if not attempt else longer if attempt == 1 else f"{longer}-{attempt}"
         dest = target.with_stem(stem)
         try:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 return source.rename(dest)
             os.link(source, dest, follow_symlinks=False)
         except FileExistsError:
+            attempt += 1
             continue
         source.unlink()
         return dest

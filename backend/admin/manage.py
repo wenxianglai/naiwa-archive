@@ -64,8 +64,7 @@ def to_iso(value: datetime) -> str:
 def describe(row: Item) -> dict:
     return {**row.as_meme().model_dump(mode="json"),
             "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
-            "filename": Path(row.media_key("original")).name, "bytes": row.file_size,
-            "created_at": to_iso(row.created_at)}
+            "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
 
 
 @contextmanager

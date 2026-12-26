@@ -83,7 +83,7 @@ class Archive:
     def page(self, matches: Select[tuple[Item]], query: PageQuery, scope: str,
              *rank: SQLColumnExpression, oldest: bool = False) -> MemePage:
         key = cursor_key(query, scope)
-        keys = (*rank, Item.id)
+        keys = (*rank, -Item.id) if oldest and rank else (*rank, Item.id)
         stmt = matches
         if query.cursor:
             # v1 游标只保存编号，排序值和匹配条件以本次请求的快照为准。
@@ -91,9 +91,9 @@ class Archive:
             anchor = self.db.execute(matches.with_only_columns(*keys).where(Item.id == item_id)).one_or_none()
             if anchor is None:
                 raise InvalidCursor
-            stmt = stmt.where(Item.id > item_id if oldest else tuple_(*keys) < tuple_(*anchor))
+            stmt = stmt.where(Item.id > item_id if oldest and not rank else tuple_(*keys) < tuple_(*anchor))
 
-        order = [Item.id.asc()] if oldest else [column.desc() for column in keys]
+        order = [Item.id.asc()] if oldest and not rank else [column.desc() for column in keys]
         rows = self.db.scalars(stmt.order_by(*order).limit(query.limit + 1)).all()
         more = len(rows) > query.limit
         batch = rows[:query.limit]
@@ -108,9 +108,11 @@ class Archive:
 
     def with_hashes(self, hashes: list[str]) -> list[int]:
         """IDs of the pictures on display with these files, in the same order."""
+        if not hashes:
+            return []
         rows = self.db.execute(select(Item.sha256, Item.id).where(
             Item.sha256.in_(hashes), Item.deleted_at.is_(None)
-        )) if hashes else []
+        ))
         ids = {sha256: item_id for sha256, item_id in rows}
         return [ids[value] for value in hashes if value in ids]
 
@@ -141,7 +143,7 @@ class Archive:
             # 模型结果变化或超时时，旧游标不再有效。
             scope = f"memes/{json.dumps(first)}"
             if query.sort == "oldest":
-                return self.page(stmt, query, scope, priority, -Item.id)
+                return self.page(stmt, query, scope, priority, oldest=True)
             if query.sort == "likes":
                 return self.page(stmt, query, scope, priority, Item.likes)
             return self.page(stmt, query, scope, priority)

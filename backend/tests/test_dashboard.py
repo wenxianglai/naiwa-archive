@@ -563,7 +563,8 @@ class TestInbox(IsolatedAsyncioTestCase):
         raws = [_picture(1), _picture(2)]
         for raw in raws:
             assert (await self.add("图" * 100 + ".png", raw)).json()["added"]
-        files = list(self.inbox.iterdir())
+        files = [path for path in self.inbox.iterdir() if path.name != ".review.lock"]
+        assert len(files) == 2
         assert {path.read_bytes() for path in files} == set(raws)
         assert all(len(f".{path.name}.part".encode("utf-8")) <= 255 for path in files)
 
