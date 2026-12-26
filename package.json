@@ -2,6 +2,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --no-orphans dev.mjs"
+    "dev": "bun --no-orphans dev.mjs dev",
+    "dev:real": "bun --no-orphans dev.mjs dev:real",
+    "dev:all": "bun --no-orphans dev.mjs dev:all",
+    "admin": "bun --no-orphans dev.mjs admin",
+    "test": "bun --no-orphans dev.mjs test",
+    "db:status": "bun --no-orphans dev.mjs db:status",
+    "db:backup": "bun --no-orphans dev.mjs db:backup",
+    "db:migrate": "bun --no-orphans dev.mjs db:migrate"
   }
 }
