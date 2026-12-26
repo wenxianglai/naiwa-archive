@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -276,6 +277,32 @@ class TestInbox(IsolatedAsyncioTestCase):
         accepted = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
         assert (accepted["state"], accepted["title"]) == ("accepted", "超能奶蛙")
 
+    async def test_stale_review_cannot_publish_a_rejected_picture(self):
+        raw = _picture(1)
+        self.drop("a.png", raw)
+        digest = sha256(raw).hexdigest()
+        path = f"/inbox/{digest}"
+        assert (await self.admin.put(path, json={"reason": "不合适"})).status_code == 200
+        assert (await self.admin.post(path + "/accept", json={})).status_code == 409
+        assert not (await self.admin.get("/library")).json()["items"]
+        assert (await self.admin.put(path, json={"reason": None})).status_code == 200
+        assert (await self.admin.post(path + "/accept", json={"name": "通过"})).status_code == 200
+        assert (await self.admin.post(path + "/accept", json={})).status_code == 409
+        assert (await self.admin.put(path, json={"reason": "不合适"})).status_code == 409
+        assert (await self.admin.get("/library")).json()["items"][0]["name"] == "通过"
+
+    async def test_batch_rechecks_each_picture_after_another_window_rejects_one(self):
+        for n in range(3):
+            self.drop(f"{n}.png", _picture(n))
+        pictures = (await self.admin.get("/inbox")).json()["pictures"]
+        paths = [f"/inbox/{entry['digest']}" for entry in pictures]
+        assert (await self.admin.post(paths[0] + "/accept", json={})).status_code == 200
+        assert (await self.admin.put(paths[1], json={"reason": "带广告"})).status_code == 200
+        assert (await self.admin.post(paths[1] + "/accept", json={})).status_code == 409
+        assert (await self.admin.post(paths[2] + "/accept", json={})).status_code == 200
+        assert [p["state"] for p in (await self.admin.get("/inbox")).json()["pictures"]] == [
+            "accepted", "rejected", "accepted"]
+
     async def test_status_counts_only_true_waiting(self):
         raw = _picture(1)
         self.drop("a.jpg", raw)
@@ -416,6 +443,46 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert left == {"edited.png", "accepted.png", "rejected.png", "own.png"}
         assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": []}
 
+    async def test_undo_checks_actual_bytes_and_consumes_the_upload(self):
+        raw = _picture(1)
+        other = _picture(2)
+        size = max(len(raw), len(other))
+        raw, other = raw.ljust(size, b"\0"), other.ljust(size, b"\0")
+        added = await self.add("original.png", raw)
+        assert added.status_code == 200
+        body = {"digests": [added.json()["digest"]]}
+        await self.admin.get("/inbox")
+        path = self.inbox / "original.png"
+        stat = path.stat()
+        path.write_bytes(other)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": []}
+        assert path.read_bytes() == other
+        listing = (await self.admin.get("/inbox")).json()["pictures"]
+        assert listing[0]["digest"] == sha256(other).hexdigest()
+
+        added = await self.add("again.png", _picture(3))
+        body = {"digests": [added.json()["digest"]]}
+        assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": body["digests"]}
+        new_file = self.drop("again.png", _picture(3))
+        assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": []}
+        assert new_file.read_bytes() == _picture(3)
+
+    async def test_undo_keeps_an_arrival_during_deletion(self):
+        raw = _picture(1)
+        digest = (await self.add("copy.png", raw)).json()["digest"]
+        path = self.inbox / "copy.png"
+        unlink = Path.unlink
+
+        def replace_before_delete(staged, *args, **kwargs):
+            path.write_bytes(b"new file")
+            unlink(staged, *args, **kwargs)
+
+        with patch.object(Path, "unlink", replace_before_delete):
+            reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        assert reply.json()["removed"] == [digest]
+        assert path.read_bytes() == b"new file"
+
     async def test_added_name_stays_in_the_queue(self):
         names = {"photo.img": "photo.png", "../../outside.png": "_.._outside.png", ".hidden.png": "hidden.png",
                  "C:\\x:y?.PNG": "C_x_y_.PNG", "": "图片.png", "长" * 200 + ".png": "长" * 100 + ".png"}
@@ -537,7 +604,12 @@ class TestInbox(IsolatedAsyncioTestCase):
             "x-previous-digest": sha256(old).hexdigest(), "content-type": "application/octet-stream"})
         assert response.status_code == 200
         entry = (await self.queue())["old.png"]
-        assert (entry["state"], entry["similar"]) == ("waiting", item_id)
+        assert (entry["state"], entry["meme"], entry["model"]) == ("accepted", item_id, None)
+        assert (await self.admin.get("/status")).json()["waiting"] == 0
+        path = f"/inbox/{sha256(old).hexdigest()}"
+        assert (await self.admin.post(path + "/accept", json={})).status_code == 409
+        assert (await self.admin.put(path, json={"reason": "太模糊"})).status_code == 409
+        assert (await self.add("same.png", old)).json()["meme"] == item_id
 
 
 class TestServing(IsolatedAsyncioTestCase):

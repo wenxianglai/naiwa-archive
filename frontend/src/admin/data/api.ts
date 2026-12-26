@@ -261,10 +261,8 @@ export const api = {
   addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
   /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
   undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
-  async accept(entry: Entry, labels: Labels) {
-    const image = await send(waitingImageOf(entry.digest));
-    return api.add(await image.blob(), entry.digest, labels);
-  },
+  accept: (entry: Entry, labels: Labels) =>
+    request<{ status: string; id: number }>(`inbox/${entry.digest}/accept`, json('POST', labels)),
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
   reopen: (entry: Entry) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason: null })),
 
