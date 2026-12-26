@@ -92,7 +92,8 @@ class TestContract(IsolatedAsyncioTestCase):
             with self.subTest(path=path, method=method):
                 if path.endswith("reset-password"):
                     body["recovery_code"] = code
-                res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body)
+                res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body,
+                                             params={"q": "艺"} if path.endswith("suggestions") else None)
                 if path.endswith("recovery-code"):
                     code = res.json()["recovery_code"]
                 assert res.status_code == 200

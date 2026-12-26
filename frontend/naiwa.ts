@@ -24,6 +24,8 @@ export type Registration = { username: string; password: string; avatar_id?: num
 export type UpdateProfile = { username?: string; avatar_id?: number | null }
 export type Success = { ok: boolean }
 export type Pagination = { limit?: number; cursor?: string | null }
+/** 访客可能要写的搜索，最可能的在前 */
+export type Suggestions = { data: string[] }
 export type Search = Pagination & {
   q?: string
   /** 访客写的原话，给搜索模型看 */
@@ -91,6 +93,8 @@ export function createNaiwa(base = '/api/v1') {
     detail: (id: number) => request<Detail>('/memes/' + id),
     related: (id: number, query: Pagination = {}) =>
       request<Page>('/memes/' + id + '/related', 'GET', query),
+    /** 边打字边猜。q 可以是没打完的词或拼音 */
+    suggestions: (q: string) => request<Suggestions>('/suggestions', 'GET', { q }),
     tags: () => request<Facets>('/tags'),
     series: () => request<Facets>('/series'),
     liked: (query: Pagination = {}) => request<Page>('/me/likes', 'GET', query),

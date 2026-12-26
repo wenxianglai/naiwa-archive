@@ -2,7 +2,7 @@
 
 **v1.2.0 · Phase 3.3.1**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 20 个操作。本文详述 9 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 ## 1. 选择接入方式
 
@@ -49,6 +49,7 @@ const hotTags = tags.data.slice(0, 5)
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
 | 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
+| 边打字边猜搜索词 | `GET /suggestions` | `api.suggestions(q)` | `Suggestions` |
 | 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
 | 系列 | `GET /series` | `api.series()` | `Facets` |
 | 已点赞列表 | `GET /me/likes` | `api.liked(page)` | `Page` |
@@ -158,6 +159,19 @@ if (first.next_cursor !== null) {
 ### GET /memes/{id}/related
 
 示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+
+### GET /suggestions
+
+访客还在打字时，猜他要搜什么。`q` 必填，是搜索框里现在的文字，1–80 字符。`GET /suggestions?q=haol` 返回：
+
+```json
+{"data": ["好累", "好冷"]}
+```
+
+- 最多 8 个，最可能的在前。没有时是空数组。
+- [搜索模型](SEARCH.md)看得懂没打完的词、拼音和拼音首字母，所以“好”“hao”“haol”和“hl”都能猜到“好累”。输入法还没选好字时，也可以直接把里面的拼音发来。
+- 只返回找得到图片的词。后面补上名字里有 `q` 的标签和系列。没有模型时只有它们。
+- 纯数字是编号，不猜。
 
 ### GET /tags 和 GET /series
 

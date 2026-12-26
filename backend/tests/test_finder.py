@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.mock import create_fixture_app
 from app.models import ArchiveItem
-from app.services.finder import MOST, Finder
+from app.services.finder import MOST, SPARE, Finder
 
 
 @contextmanager
@@ -73,6 +73,16 @@ class TestFinder(TestCase):
             assert Finder(url)("圣诞") == []
         with self.assertLogs("uvicorn.error"):  # The server above has stopped.
             assert Finder(url)("圣诞") == []
+
+    def test_suggest(self):
+        a = "a" * 64
+        rows = [{"text": "好累", "sha256": [a, a, "x"]}, {"text": "好困", "sha256": []}, {"text": 3, "sha256": [a]}, {"text": "好"}]
+        with model({"data": rows}) as (url, asked):
+            assert Finder(url).suggest("hao lei") == [("好累", [a]), ("好困", [])]
+        assert asked == [("/suggest", {"q": ["hao lei"], "n": [str(SPARE)]})]
+        assert Finder("").suggest("好") == [] == Finder("http://127.0.0.1:1").suggest("15")
+        with model({"data": [1]}) as (url, _), self.assertLogs("uvicorn.error"):
+            assert Finder(url).suggest("好") == []
 
     def test_slow_model(self):
         with patch("app.services.finder.TIMEOUT", 0.05), model({"data": []}, wait=0.3) as (url, _):
@@ -145,6 +155,23 @@ class TestAsk(IsolatedAsyncioTestCase):
         self.app.state.finder = lambda text: []
         response = await self.api.get("memes", params={"ask": "黑板", "cursor": first["next_cursor"]})
         assert response.json()["error"]["code"] == "INVALID_CURSOR"
+
+    async def suggested(self, q):
+        response = await self.api.get("suggestions", params={"q": q})
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    async def test_suggestions(self):
+        assert await self.suggested("艺") == ["艺术"]  # Without a model: tags and series.
+        assert await self.suggested("艺术") == await self.suggested("3") == []
+        with Session(self.app.state.engine) as db, db.begin():
+            shown, gone = db.get(ArchiveItem, 3), db.get(ArchiveItem, 17)
+            gone.deleted_at = gone.created_at
+            likely = [("艺高胆大", [shown.sha256]), ("艺考", [gone.sha256]), ("艺人", ["f" * 64]), ("艺术", [shown.sha256])]
+        with patch.object(self.app.state.finder, "suggest", return_value=likely):
+            assert await self.suggested(" 艺 ") == ["艺高胆大", "艺术"]
+        for q in (None, " ", "字" * 81):
+            assert (await self.api.get("suggestions", params={"q": q} if q else {})).status_code == 422
 
     async def test_invalid(self):
         for ask in ("", "  ", "字" * 81):
