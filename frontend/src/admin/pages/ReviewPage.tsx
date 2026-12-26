@@ -130,6 +130,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       className="row-button q"
       type="button"
       data-id={entry.digest}
+      data-checked={entry.state === 'waiting' && !!entry.restore_issues}
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >

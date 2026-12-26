@@ -1,14 +1,15 @@
 // 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。模型没有看过时，审核页和以前一样。
 import type { Entry, Labels } from '../../data/api';
 import { readDraft } from '../../data/drafts';
-import { codeOf } from '../../format';
+import { codeOf, restoreAction } from '../../format';
 
-export type Group = 'all' | 'clear' | 'rest';
+export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
   ['clear', '是奶蛙'],
   ['rest', '要自己看'],
+  ['restore', '待修复'],
 ];
 
 /** 为什么要自己看 */
@@ -30,10 +31,11 @@ export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
   return null;
 }
 
-const isClear = (entry: Entry) => entry.model?.answer === 'yes' && !doubtAbout(entry);
-
 export function isIn(group: Group, entry: Entry): boolean {
-  return group === 'all' || isClear(entry) === (group === 'clear');
+  if (group === 'all') return true;
+  if (entry.restore_issues?.length) return group === 'restore';
+  const clear = entry.model?.answer === 'yes' && !doubtAbout(entry);
+  return group === (clear ? 'clear' : 'rest');
 }
 
 /** 模型选的合集和标签 */
@@ -57,5 +59,6 @@ export const isModelsReason = ({ reason, model }: Entry) => reason === '不是�
 export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
-  return doubtAbout(entry)?.note ?? '';
+  const action = entry.restore_issues && restoreAction(entry.restore_issues);
+  return [action, doubtAbout(entry)?.note].filter(Boolean).join(' · ');
 }

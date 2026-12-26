@@ -31,8 +31,53 @@
   padding-bottom: 16px;
 }
 
-.groups .button {
+.groups > .button {
   margin-left: auto;
+}
+
+.restore-batch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.restore-batch > div {
+  flex: 1 1 400px;
+  min-width: 0;
+}
+
+.restore-batch .button {
+  background: var(--page);
+}
+
+.restore-batch .muted {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.restore-batch progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 8px 0;
+  accent-color: currentColor;
+}
+
+.restore-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+& > .restore-batch {
+  margin-bottom: 16px;
 }
 
 .desk {
@@ -177,6 +222,10 @@
   margin-left: -8px;
 }
 
+.form .facts .text-button {
+  margin-block: -12px;
+}
+
 /* ---------- 一起通过的弹窗：一面小图 ---------- */
 
 .dialog-wall {
@@ -266,8 +315,12 @@
     width: auto;
   }
 
-  .q small {
+  .q:not([data-checked='true']) small {
     display: none;
+  }
+
+  .q[data-checked='true'] {
+    max-width: 232px;
   }
 
   .stage {

@@ -6,7 +6,7 @@ from typing import NotRequired, TypedDict
 from urllib.parse import unquote
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -16,13 +16,13 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import checks, dashboard
+from admin import checks, dashboard, restore
 from admin import inbox as inbox_routes
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.ingest import Metadata, decode, ingest, lock_writes
+from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -102,6 +102,23 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
                 raise HTTPException(404, "图片文件缺失")
             return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
 
+    @app.post("/library/{item_id}/restore")
+    def restore_picture(item_id: int, digest: str):
+        with Session(engine) as db:
+            row = db.get(ArchiveItem, item_id)
+            if row is None or row.deleted_at is not None:
+                raise HTTPException(404, "找不到这条档案")
+            if not (root / row.media_key("original")).resolve().is_relative_to(root.resolve()):
+                raise HTTPException(404, "图片文件缺失")
+            raw = checks.read_original(root, row) if row.sha256 == digest else None
+            if raw is None:
+                raise HTTPException(409, "图片已改变或缺失，请刷新后重试")
+        return restore.preview(root, raw)
+
+    @app.get("/restored/{digest}/{restored}")
+    def restored_image(digest: str, restored: str):
+        return Response(restore.read_preview(root, digest, restored), media_type="image/png")
+
     @app.put("/library/{item_id}")
     def edit(item_id: int, change: Edit):
         with Session(engine) as db, db.begin():
@@ -125,7 +142,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     def inspect_image(raw: bytes = Body(b"", media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
         with Session(engine) as db:
-            row = db.scalar(select(ArchiveItem).where(ArchiveItem.sha256 == digest))
+            row = db.scalar(select(ArchiveItem).where(matches_image(digest)))
             if row:
                 return {"digest": digest, "existing": describe(row)}
         try:

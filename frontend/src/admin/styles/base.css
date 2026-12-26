@@ -926,6 +926,48 @@ html[data-over] .page::after {
   width: 100%;
 }
 
+.dialog-restore {
+  max-width: 920px;
+  text-align: center;
+}
+
+.restore-images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.restore-images img {
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: 52vh;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  background: var(--panel);
+  object-fit: contain;
+}
+
+.dialog-restore .button-pair {
+  max-width: 400px;
+  margin: auto;
+}
+
+@media (max-width: 540px) {
+  .restore-images {
+    grid-template-columns: 1fr;
+  }
+
+  .restore-images img {
+    max-height: 28vh;
+  }
+
+  .dialog-restore .button {
+    padding: 0 4px;
+    font-size: 14px;
+  }
+}
+
 /* ---------- 屏幕下方的提示 ---------- */
 
 .message {
