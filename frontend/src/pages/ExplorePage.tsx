@@ -1,12 +1,12 @@
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
 import { useNames } from '../data/categories';
-import { allPictures, codeOf, pictureIdFrom, usePictures, type ShownPictures, type Source } from '../data/pictures';
+import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
 // 点中的图片和点的地方。x 和 y 是图片宽和高的百分比，tint 是按钮后面的底色
@@ -57,7 +57,6 @@ function useSettled(text: string): string {
 }
 
 export function ExplorePage() {
-  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const lastCardRef = useRef<HTMLButtonElement | null>(null);
 
@@ -74,8 +73,9 @@ export function ExplorePage() {
 
   const text = useSettled(rawQuery.trim());
   const names = useNames(rawQuery !== '');
-  const { search, word } = planSearch(text, names);
-  const list = usePictures<FoundPictures>({ ...allPictures(search), text, word });
+  const list = usePictures(
+    ...planSearch(text, names).map(({ search, word }): FoundPictures => ({ ...allPictures(search), text, word })),
+  );
 
   useEffect(() => {
     document.title = '奶蛙档案馆 — 探索';
@@ -96,39 +96,29 @@ export function ExplorePage() {
         putAway();
       }
     };
-    // 连点两下总是打开图片。第二下落在刚出现的按钮上，PictureDetailModal 会拦下它，所以由这里来打开
-    const onDoubleClickFallback = (event: MouseEvent) => {
-      const current = pickedRef.current;
-      if (current && event.defaultPrevented && event.target instanceof Element && event.target.closest('.gallery')) {
-        window.location.hash = codeOf(current.id);
-      }
-    };
-
     window.addEventListener('click', onOutsideClick);
     window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('click', onDoubleClickFallback, true);
     return () => {
       window.removeEventListener('click', onOutsideClick);
       window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('click', onDoubleClickFallback, true);
     };
   }, [putAway]);
-
-  // 关掉图片详情以后，图片上的按钮也收起来
-  useEffect(() => {
-    if (pickedRef.current && pictureIdFrom(location.hash) === null) putAway();
-  }, [location.hash, putAway]);
 
   function handleSearchChange(value: string) {
     setPicked(null);
     setSearchParams(value ? { q: value } : {}, { replace: true });
   }
 
+  function handleBackToTop() {
+    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: lessMotion ? 'auto' : 'smooth' });
+  }
+
   // 点一张图片，在它上面盖一层按钮。颜色从点中的地方散开，用键盘时从正中散开
   function handlePick(id: number, event: ReactMouseEvent<HTMLButtonElement>) {
-    // 手机很慢时，按钮还没有盖住图片，第二下就来了。这时也打开图片
+    // 再次点同一张图片只收起按钮，只有点“详细”才去图片的页面
     if (id === pickedRef.current?.id) {
-      window.location.hash = codeOf(id);
+      setPicked(null);
       return;
     }
 
@@ -173,6 +163,7 @@ export function ExplorePage() {
               <button
                 className="card"
                 type="button"
+                data-code={picture.code}
                 aria-label={picture.label}
                 onClick={(event) => handlePick(picture.id, event)}
               >
@@ -185,6 +176,9 @@ export function ExplorePage() {
                   role="group"
                   aria-label="图片操作"
                   style={{ '--x': `${picked.x}%`, '--y': `${picked.y}%`, '--tint': picked.tint } as CSSProperties}
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) putAway();
+                  }}
                 >
                   <button
                     className="action action-like label-md number"
@@ -196,10 +190,10 @@ export function ExplorePage() {
                     <Icon name={picture.heart} />
                     {picture.likeNote ?? picture.likes}
                   </button>
-                  <a className="action action-open label-md" href={picture.href}>
+                  <Link className="action action-open label-md" to={picture.href}>
                     <Icon name="info" />
                     详细
-                  </a>
+                  </Link>
                 </div>
               )}
             </>
@@ -222,11 +216,15 @@ export function ExplorePage() {
       )}
 
       <ListEnd list={list}>
-        {text === '' && (
-          <p className="gallery-end body-md">
-            {isNothing ? '档案馆里还没有图片' : `${list.total} 只奶蛙都在这里了 `}
-            {!isNothing && <Link to="/ranking">看看谁最受欢迎</Link>}
-          </p>
+        {text === '' && isNothing ? (
+          <p className="gallery-end body-md">档案馆里还没有图片</p>
+        ) : (
+          !isNothing && (
+            <button className="back-top label-lg" type="button" onClick={handleBackToTop}>
+              跳转上方
+              <Icon name="chevron-down" />
+            </button>
+          )
         )}
       </ListEnd>
     </AppShell>

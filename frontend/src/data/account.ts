@@ -152,8 +152,11 @@ export function avatarOf(profile?: Pick<Profile, 'avatar_id'> | null): string {
 
 // ---------- 请访客登录 ----------
 
-const promptedFor = createStore<number | null>(null);
-/** 访客点了哪张图片的赞，正在请他登录。null 表示没有 */
+/** 访客点了哪张图片的赞，或者想参与评论 */
+export type LoginPromptReason = number | 'comment';
+
+const promptedFor = createStore<LoginPromptReason | null>(null);
+/** 正在请访客登录，为了什么。null 表示没有 */
 export const useLoginPrompt = promptedFor.use;
-export const askToLogIn = (pictureId: number): void => promptedFor.set(pictureId);
+export const askToLogIn = (reason: LoginPromptReason): void => promptedFor.set(reason);
 export const closeLoginPrompt = (): void => promptedFor.set(null);

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
@@ -8,7 +8,7 @@ import { allPictures, usePictures } from '../data/pictures';
 import { type MedalRank, useRankingGlow } from '../features/ranking/useRankingGlow';
 
 const STEPS = ['first', 'second', 'third'] as const;
-const SHOWN_AT_FIRST = 21; // 按“查看剩下”之前，显示到第几名
+const SHOWN_AT_FIRST = 23; // 按“查看剩下”之前，显示到第几名（第 4–23 名共 20 个，恰好填满 5 列或 4 列）
 
 export function RankingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -43,6 +43,33 @@ export function RankingPage() {
     list.loadMore();
   }
 
+  function handleBackToTop() {
+    const resetState = () => {
+      hideGlow();
+      const next = new URLSearchParams(searchParams);
+      next.delete('all');
+      setSearchParams(next, { replace: true });
+    };
+
+    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (lessMotion || window.scrollY === 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      resetState();
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('scrollend', finish);
+      resetState();
+    };
+    window.addEventListener('scrollend', finish, { once: true });
+    window.setTimeout(finish, 600);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   return (
     <AppShell
       activeNav="ranking"
@@ -50,7 +77,7 @@ export function RankingPage() {
       backgroundSlot={<div ref={glowRef} className="glow" aria-hidden="true" />}
     >
       <h1 className="headline-md">
-        排行榜 <span className="ranked-by">按总点赞数排名</span>
+        排行榜
       </h1>
 
       <section className="podium" aria-label="前三名领奖台">
@@ -69,28 +96,24 @@ export function RankingPage() {
             );
           }
           return (
-            // 光要用 mouseenter 和 mouseleave。换成 pointerleave 的话，手指一抬起来光就熄灭了。
-            // 点开图片时也熄灭，因为图片会盖住光，不用在后面接着画
+            // 光要用 mouseenter 和 mouseleave。换成 pointerleave 的话，手指一抬起来光就熄灭了
             <div key={step} className={`step ${step}`}>
-              <a
-                href={picture.href}
+              <Link
+                to={picture.href}
                 tabIndex={-1}
                 aria-hidden="true"
                 onMouseEnter={() => showGlow(medalRank)}
                 onMouseLeave={hideGlow}
-                onClick={hideGlow}
               >
                 <img src={api.image(picture.id, 640)} alt="" />
-              </a>
+              </Link>
               <div
                 className="block"
                 onMouseEnter={() => showGlow(medalRank)}
                 onMouseLeave={hideGlow}
               >
                 <h2>
-                  <a href={picture.href} onClick={hideGlow}>
-                    {picture.code}
-                  </a>
+                  <Link to={picture.href}>{picture.title}</Link>
                 </h2>
                 <span className="place" role="img" aria-label={`第 ${medalRank} 名`}>
                   {medalRank}
@@ -98,7 +121,7 @@ export function RankingPage() {
                 <button
                   className="label-lg"
                   type="button"
-                  aria-label={`点赞 ${picture.code}，${picture.likeNote ?? picture.likes}`}
+                  aria-label={`点赞 ${picture.title}，${picture.likeNote ?? picture.likes}`}
                   aria-pressed={picture.liked}
                   onClick={picture.toggleLiked}
                 >
@@ -123,7 +146,7 @@ export function RankingPage() {
               </div>
               <div className="row-text">
                 <h3>
-                  <a href={picture.href}>{picture.code}</a>
+                  <Link to={picture.href}>{picture.title}</Link>
                 </h3>
                 <div className="row-meta">
                   {picture.tags.length > 0 && (
@@ -134,7 +157,7 @@ export function RankingPage() {
                   )}
                   <button
                     type="button"
-                    aria-label={`点赞 ${picture.code}，${picture.likeNote ?? picture.likes}`}
+                    aria-label={`点赞 ${picture.title}，${picture.likeNote ?? picture.likes}`}
                     aria-pressed={picture.liked}
                     onClick={picture.toggleLiked}
                   >
@@ -154,7 +177,16 @@ export function RankingPage() {
           </button>
         ) : (
           <ListEnd list={list}>
-            {list.pictures.length === 0 && <p className="list-end body-md">还没有图片上榜</p>}
+            {list.pictures.length === 0 ? (
+              <p className="list-end body-md">还没有图片上榜</p>
+            ) : (
+              showAll && (
+                <button className="more back-top label-lg" type="button" onClick={handleBackToTop}>
+                  跳转上方
+                  <Icon name="chevron-down" />
+                </button>
+              )
+            )}
           </ListEnd>
         )}
       </section>
