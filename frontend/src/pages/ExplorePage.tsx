@@ -51,6 +51,10 @@ function tintOf(image: HTMLImageElement | null | undefined): string {
 function useSettled(text: string): string {
   const [settled, setSettled] = useState(text);
   useEffect(() => {
+    if (!text) {
+      setSettled('');
+      return;
+    }
     const timer = window.setTimeout(() => setSettled(text), 250);
     return () => window.clearTimeout(timer);
   }, [text]);
@@ -72,10 +76,13 @@ export function ExplorePage() {
     setPicked(null);
   }, []);
 
-  const text = useSettled(rawQuery.trim());
+  const [submittedQuery, setSubmittedQuery] = useState<string | undefined>(rawQuery);
+  const preview = useSettled(rawQuery.trim());
+  const submitted = submittedQuery === rawQuery;
+  const text = submitted ? rawQuery.trim() : preview;
   const names = useNames(rawQuery !== '');
   const list = usePictures(
-    ...planSearch(text, names).map(({ search, word }): FoundPictures => ({ ...allPictures(search), text, word })),
+    ...planSearch(text, names, submitted).map(({ search, word }): FoundPictures => ({ ...allPictures(search), text, word })),
   );
 
   useEffect(() => {
@@ -105,8 +112,10 @@ export function ExplorePage() {
     };
   }, [putAway]);
 
-  function handleSearchChange(value: string) {
+  function handleSearchChange(value: string, submit = false) {
     setPicked(null);
+    setSubmittedQuery(submit ? value : undefined);
+    if (value === rawQuery) return;
     setSearchParams(value ? { q: value } : {}, { replace: true });
   }
 
@@ -142,8 +151,10 @@ export function ExplorePage() {
     });
   }
 
-  const result = describeResult(list);
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
+  const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()
+    && planSearch(text, names)[0].search.ask !== undefined;
+  const result = emptyPreview ? '没有直接匹配的图片' : describeResult(list);
 
   return (
     <AppShell
@@ -204,9 +215,14 @@ export function ExplorePage() {
 
       {isNothing && text !== '' && (
         <section className="nothing" aria-label="其他奶蛙">
+          {emptyPreview && (
+            <button className="button label-lg" type="button" onClick={() => handleSearchChange(rawQuery, true)}>
+              搜索相关图片
+            </button>
+          )}
           <p className="body-md">换个词试试，或者看看这些：</p>
           {names.tags.slice(0, MOST_SUGGESTIONS).map(({ name }) => (
-            <button key={name} className="button label-lg" type="button" onClick={() => handleSearchChange(name)}>
+            <button key={name} className="button label-lg" type="button" onClick={() => handleSearchChange(name, true)}>
               {name}
             </button>
           ))}

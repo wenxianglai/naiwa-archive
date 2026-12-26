@@ -10,7 +10,7 @@ interface SearchBoxProps {
   /** 页面正在搜索的词 */
   value: string;
   /** 边打字边搜的页面才有。没有的页面，按回车以后去探索页搜索 */
-  onChange?: (value: string) => void;
+  onChange?: (value: string, submitted?: boolean) => void;
   /** 打字时要不要猜访客想搜什么 */
   suggests: boolean;
 }
@@ -41,7 +41,8 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
     close();
     setText(words);
     if (onChange) {
-      if (words !== value) onChange(words);
+      // 预览已把输入写进网址，按回车仍要提交同一个词。
+      if (suggests || words !== value) onChange(words, true);
       return;
     }
     const q = words.trim();

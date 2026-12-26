@@ -31,7 +31,7 @@ npm run dev
 
 打开[奶蛙档案馆首页](http://127.0.0.1:5173/)。本地访问时统一使用 `127.0.0.1`，因为 `localhost` 和它不共享登录状态。用完后在两个终端分别按 `Ctrl+C`。
 
-也可在根目录用 Bun 1.4 或更新版本启动。运行 `bun run dev` 或 `bun run dev:demo` 会打开示例图库和网站，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。
+也可在根目录用 Bun 1.4 或更新版本启动。运行 `bun run dev` 或 `bun run dev:demo` 会打开示例图库和网站，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。按[本机混合搜索指南](docs/SEARCH.md)生成示例索引后，可以试试拼音“haol”或搜索“我要累死了”。
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 

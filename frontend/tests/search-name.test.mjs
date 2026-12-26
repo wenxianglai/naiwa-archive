@@ -12,6 +12,13 @@ const pictures = [
   { id: 2, name: '晚安', tags: [] },
 ];
 
+test('输入预览不发起推理，同一段话提交后再问模型', () => {
+  const names = { tags: [], series: [] };
+  const phrase = '我快要气死了';
+  assert.deepEqual(planSearch(phrase, names, false)[0].search, { q: phrase });
+  assert.deepEqual(planSearch(phrase, names, true)[0].search, { q: phrase, ask: phrase });
+});
+
 test('只有首次非编号搜索询问模型，后续步骤仍按编号或标签筛选', () => {
   const names = { tags: [{ name: '经典' }], series: [] };
   const queries = (text) => planSearch(text, names).map(({ search }) => search);

@@ -8,6 +8,7 @@ const host = '127.0.0.1'
 const vite = resolve('frontend/node_modules/vite/bin/vite.js')
 const venv = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
 const children = new Set()
+const modelPython = process.env.NAIWA_SEARCH_PYTHON || Bun.which('python') || 'python'
 let stopping = false
 
 function pythonCommand() {
@@ -31,7 +32,7 @@ function start(command, cwd, extra = {}) {
 }
 
 const python = (...args) => start([...pythonCommand(), '-m', ...args], 'backend',
-  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : {})
+  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : { NAIWA_DEV_PYTHON: modelPython })
 
 async function stop() {
   if (stopping) return
@@ -87,6 +88,17 @@ async function serve() {
   }
   if (withAdmin) urls.set(8765, '/')
   await Promise.all([...urls.keys()].map(checkPort))
+  const models = resolve(process.env.NAIWA_SEARCH_MODELS || '.naiwa-search')
+  if (demo && !process.env.NAIWA_SEARCH_URL && existsSync(resolve(models, 'review/demo.json'))) {
+    try {
+      const build = start([modelPython, '-X', 'utf8', 'backend/scripts/search_index.py', '--models', models,
+        '--compile', '--if-changed'], '.')
+      if (await build.exited !== 0) console.warn('搜索索引更新失败，继续启动示例图库。')
+    } catch (error) {
+      console.warn('无法更新搜索索引', error.message)
+    }
+    if (stopping) return
+  }
   if (!demo && !mock) {
     console.log('【真实图库】PostgreSQL · 修改会永久保存')
     if (await python('scripts.db_status').exited !== 0) {

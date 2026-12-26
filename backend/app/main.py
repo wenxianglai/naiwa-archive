@@ -11,13 +11,14 @@ from starlette.exceptions import HTTPException
 from app.api.accounts import router as account_routes
 from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
-from app.database import check_schema, database, setting, storage_root
+from app.database import PROJECT, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MissingMeme
 from app.services.finder import Finder
+from app.services.hybrid_search import HybridFinder, local_finder
 
 
-def create_app(root: Path | None = None, *, engine: Engine | None = None) -> FastAPI:
+def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         app.state.root = (root or storage_root()).resolve()
@@ -26,6 +27,8 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
             check_schema(app.state.engine)
             yield
         finally:
+            if isinstance(app.state.finder, HybridFinder):
+                app.state.finder.model.close()
             app.state.engine.dispose()
             if hasattr(app.state, "temp_storage"):
                 app.state.temp_storage.cleanup()
@@ -42,6 +45,14 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
     app.state.throttle = Throttle()
     app.state.finder = Finder(setting("NAIWA_SEARCH_URL"))
     app.state.session_cookie = "naiwa_session"
+    # 注入的测试库和 Mock 不加载开发机的本地索引。
+    if not app.state.finder.url and (demo or engine is None):
+        models = setting("NAIWA_SEARCH_MODELS") or (".naiwa-search" if demo else "")
+        if models:
+            index = PROJECT / Path(models).expanduser() / "review" / ("demo.pt" if demo else "search_index.pt")
+            if index.with_suffix(".json").is_file():
+                python = setting("NAIWA_SEARCH_PYTHON") or setting("NAIWA_DEV_PYTHON") or "python"
+                app.state.finder = local_finder(index, python)
     app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
     default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
                                for port in (3000, 5173, 8000))

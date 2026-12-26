@@ -22,3 +22,4 @@ storage/postgres/
 *.dump
 
 /图片/
+/.naiwa-search/

@@ -15,7 +15,7 @@ interface AppShellProps {
   /** 页面正在搜索的词 */
   searchValue?: string;
   /** 边打字边搜的页面才有。没有的页面，按回车以后去探索页搜索 */
-  onSearchChange?: (value: string) => void;
+  onSearchChange?: (value: string, submitted?: boolean) => void;
   /** 打字时要不要猜访客想搜什么。只在自己的图片里找的页面不用 */
   searchSuggests?: boolean;
   children: ReactNode;

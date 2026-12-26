@@ -55,7 +55,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 | 页面 | 路由 | 组件 | 接口 |
 | --- | --- | --- | --- |
 | 首页 | `/` | [LandingPage.tsx](./src/pages/LandingPage.tsx) | 没有，图片和视频在 `public/` 里 |
-| 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/tags` 和 `/series` |
+| 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/suggestions`、`/tags` 和 `/series` |
 | 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
 | 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
 | 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars` 和 `/auth/logout` |
@@ -82,7 +82,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 - **点赞要登录。** 访客点赞时，页面请他登录。登录以后替他点上，再回到原来的地方。
 - **趋势和分类合集就是图库里的标签和系列。** 图片多的排在前面，封面是点赞最多的图片。要改它们，就在后端改图片的标签和系列。
 - **搜索看编号、名字、标签和系列。** 访客会写“第 15 号”或“圣诞节快乐”，所以 `src/data/search.ts` 先换成接口找得到的。页面不知道所有图片的名字，所以先找访客写的整句话。一张也没有时再放宽：先去掉“奶蛙”“表情包”这样的词。剩下几个词，就找每个词都符合的。只剩一个词，还找不到时从末尾去掉几个字。原话也一起给接口，后端开着[搜索模型](../docs/SEARCH.md)时，图里看得出这个意思的图片排在最前面。个人主页的搜索只在自己点过赞的图片里找，不用模型。
-- **打字时会猜访客想搜什么。** 打“好”或者拼音“haol”，搜索框下面都会提示“好累”，也可以用方向键和回车选。后端没有开搜索模型时，只提示标签和系列。
+- **打字时会猜访客想搜什么。** 输入时只查询联想词和文字匹配结果。配置[本地混合搜索](../docs/SEARCH.md)后，示例图库里输入“haol”或“hl”可以选“好累”。按回车、选中提示、点击“搜索相关图片”或打开带搜索词的链接后，先查预先算好的结果，未收录的词再交给模型。未配置索引或模型时，只提示标签和系列。
 
 ## 目录结构
 
