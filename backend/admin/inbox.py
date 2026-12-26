@@ -6,16 +6,18 @@ never builds a path from client input: it looks the digest up among the files on
 import hashlib
 import os
 import re
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal, get_args
 
 from fastapi import APIRouter, Body, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
@@ -29,7 +31,7 @@ from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
-from scripts.inbox_files import checked_file, move_without_overwrite, review_lock
+from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, review_lock
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REJECTED = "退回"
@@ -57,8 +59,9 @@ class Entry:
     path: Path
     name: str
     size: int
-    reason: str | None  # The folder under 退回, None for the first level.
+    reason: str | None
     dhash: int | None
+    other_reasons: tuple[str, ...] = ()
 
 
 def _is_picture(entry: os.DirEntry) -> bool:
@@ -111,19 +114,23 @@ def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None]:
     return value
 
 
-def _scan(folder: Path) -> dict[str, Entry]:
-    """digest -> the winning file. The first level is read first, so a waiting file
-    always wins over a rejected one with the same content."""
-    entries: dict[str, Entry] = {}
+def _files(folder: Path) -> Iterator[Entry]:
     for dir_entry, reason in _candidates(folder):
         try:
             stat = dir_entry.stat()
             digest, dhash = _fingerprint(Path(dir_entry.path), stat)
         except OSError:
             continue
-        if digest in entries:
-            continue
-        entries[digest] = Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash)
+        yield Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash)
+
+
+def _scan(folder: Path) -> dict[str, Entry]:
+    entries: dict[str, Entry] = {}
+    for entry in _files(folder):
+        first = entries.setdefault(entry.digest, entry)
+        # 待审目录先扫描。只有全部副本都已退回时才合并展示各自的原因。
+        if first.reason and entry.reason and entry.reason not in (first.reason, *first.other_reasons):
+            entries[entry.digest] = replace(first, other_reasons=(*first.other_reasons, entry.reason))
     return entries
 
 
@@ -172,7 +179,7 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     state = "accepted" if meme else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
-        "reason": entry.reason if state == "rejected" else None,
+        "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not meme else None,
         "meme": meme.id if meme else None, "title": meme.name if meme else None,
         "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
     }
@@ -209,23 +216,33 @@ def _forget(path: Path):
     _CACHE.pop((str(path), stat.st_size, stat.st_mtime), None)
 
 
-def _relocate(entry: Entry, reason: str | None, inbox: Path) -> Entry:
+def _verified(entry: Entry) -> bytes | None:
+    with suppress(OSError):
+        if S_ISREG(entry.path.lstat().st_mode):
+            raw = entry.path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() == entry.digest:
+                return raw
+            _forget(entry.path)
+    return None
+
+
+def _relocate(paths: list[Path], digest: str, reason: str | None, inbox: Path) -> None:
     folder = inbox if reason is None else inbox / REJECTED / reason
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        _forget(entry.path)
-        with checked_file(entry.path, entry.digest) as staged:
-            target = move_without_overwrite(staged, folder / entry.name, entry.digest)
+        for path in paths:
+            _forget(path)
+        move_copies(paths, folder, digest)
     except OSError as exc:
         raise HTTPException(409, "移动不了这个文件，可能正被别的程序使用。请稍后再试") from exc
-    return replace(entry, path=target, name=target.name, reason=reason)
 
 
 def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
+    waiting = {entry.digest for entry in _files(inbox) if entry.reason is None}
+    if not waiting:
+        return 0
     with Session(engine) as db:
         begin_request(db, write=False)
-        digests = _library(db, root)
-        return sum(1 for entry in _scan(inbox).values() if entry.reason is None and entry.digest not in digests)
+        return len(waiting - _library(db, root).keys())
 
 
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
@@ -233,6 +250,13 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     jobs = restore.Jobs(root)
     moving = Lock()
     added: dict[str, tuple[Path, os.stat_result]] = {}
+    previews: dict[str, Entry] = {}
+
+    def refresh() -> dict[str, Entry]:
+        nonlocal previews
+        entries = _scan(inbox)
+        previews = entries
+        return entries
 
     @contextmanager
     def changing():
@@ -249,9 +273,10 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     def listing():
         with Session(engine) as db:
             begin_request(db, write=False)
-            entries = sorted(_scan(inbox).values(), key=lambda e: natural_key(e.path))
-            library = _library(db, root)
-            shown = _shown_hashes(db, root)
+            entries = sorted(refresh().values(), key=lambda e: natural_key(e.path))
+            library = _library(db, root) if entries else {}
+            waiting = any(entry.reason is None and entry.digest not in library for entry in entries)
+            shown = _shown_hashes(db, root) if waiting else []
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
@@ -311,10 +336,14 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
 
     @router.get("/inbox/{digest}/image")
     def image(digest: str):
-        entry = _scan(inbox).get(digest)
-        if entry is None:
+        entry = previews.get(digest)
+        raw = _verified(entry) if entry else None
+        if raw is None:
+            entry = refresh().get(digest)
+            raw = _verified(entry) if entry else None
+        if entry is None or raw is None:
             raise HTTPException(404, "找不到这张图片")
-        return FileResponse(entry.path, media_type=_media_type(entry.path))
+        return Response(raw, media_type=_media_type(entry.path))
 
     def waiting_image(digest: str) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
@@ -324,9 +353,8 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         with Session(engine) as db:
             if digest in _library(db, root):
                 raise HTTPException(409, conflict)
-        raw = entry.path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != digest:
-            _forget(entry.path)
+        raw = _verified(entry)
+        if raw is None:
             raise HTTPException(409, conflict)
         return raw
 
@@ -358,17 +386,27 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     def triage(digest: str, change: Triage):
         with changing(), Session(engine) as db:
             begin_request(db, write=False)
-            entry = _scan(inbox).get(digest)
-            if entry is None:
+            copies = [entry for entry in _files(inbox) if entry.digest == digest]
+            if not copies:
                 raise HTTPException(404, "找不到这张图片")
+            entry = copies[0]
             meme = _library(db, root).get(digest)
-            if change.reason == entry.reason:
-                shown = _shown_hashes(db, root) if entry.reason is None and meme is None else []
-                return _view(entry, meme, shown)
+            if change.reason is None and entry.reason is None:
+                return _view(entry, meme, _shown_hashes(db, root) if meme is None else [])
             if entry.reason is None and meme is not None:
                 raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
-            moved = _relocate(entry, change.reason, inbox)
-            added.pop(digest, None)
+            if change.reason is None:
+                paths = [copy.path for copy in copies]
+            elif entry.reason is not None and any(copy.reason == change.reason for copy in copies):
+                paths = []
+            else:
+                paths = [copy.path for copy in copies if copy.reason == entry.reason]
+            if paths:
+                _relocate(paths, digest, change.reason, inbox)
+                added.pop(digest, None)
+            moved = refresh().get(digest)
+            if moved is None or (moved.reason is None) != (change.reason is None):
+                raise HTTPException(409, "文件已变化，请刷新审核列表后再试")
             shown = _shown_hashes(db, root) if change.reason is None and meme is None else []
             return _view(moved, meme, shown)
 

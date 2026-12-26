@@ -356,6 +356,116 @@ class TestInbox(IsolatedAsyncioTestCase):
         await self.inspect_and_import(raw)
         assert (await self.admin.get("/status")).json()["waiting"] == 1
 
+    async def test_previews_reuse_the_listing_and_follow_moves(self):
+        files = {f"{i}.png": _picture(i) for i in range(5)}
+        for name, raw in files.items():
+            self.drop(name, raw)
+        queue = await self.queue()
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            for name, raw in files.items():
+                url = f"/inbox/{queue[name]['digest']}/image"
+                assert (await self.admin.get(url)).content == raw
+            assert not scan.called
+        (self.inbox / "0.png").rename(self.inbox / "changed.png")
+        url = f"/inbox/{queue['0.png']['digest']}/image"
+        assert (await self.admin.get(url)).content == files["0.png"]
+
+    async def test_preview_does_not_serve_replacement_with_same_stat(self):
+        before, after = _picture(1), _picture(2)
+        size = max(len(before), len(after))
+        path = self.drop("a.png", before.ljust(size, b"\0"))
+        old = (await self.queue())[path.name]["digest"]
+        stat = path.stat()
+        path.write_bytes(after.ljust(size, b"\0"))
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert (await self.admin.get(f"/inbox/{old}/image")).status_code == 404
+        assert (await self.queue())[path.name]["digest"] == sha256(path.read_bytes()).hexdigest()
+
+    async def test_similarity_reads_originals_only_when_a_picture_waits(self):
+        raw = _gradient(False)
+        item_id = (await self.inspect_and_import(raw))["id"]
+        original = self.root / "original"
+        reads = []
+        read = Path.read_bytes
+
+        def record(path: Path) -> bytes:
+            if path.parent == original:
+                reads.append(path)
+            return read(path)
+
+        with patch.object(Path, "read_bytes", record):
+            assert await self.queue() == {}
+            self.drop("accepted.jpg", raw)
+            self.drop("rejected.png", _picture(2), rejected="重复了")
+            assert [p["state"] for p in (await self.queue()).values()] == ["accepted", "rejected"]
+            assert not reads
+            self.drop("waiting.jpg", _gradient(False, quality=60))
+            assert (await self.queue())["waiting.jpg"]["similar"] == item_id
+            assert reads
+
+    async def test_empty_inbox_does_not_read_replaced_originals(self):
+        raw = _picture(1)
+        item_id = (await self.inspect_and_import(raw))["id"]
+        replaced = await self.admin.put(f"/library/{item_id}/image", content=_picture(2), headers={
+            "x-previous-digest": sha256(raw).hexdigest(), "content-type": "application/octet-stream"})
+        assert replaced.status_code == 200
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            assert await self.queue() == {}
+            assert (await self.admin.get("/status")).json()["waiting"] == 0
+            assert all(args[0] != self.root / "original" for args, _ in scan.call_args_list)
+
+    async def test_triage_keeps_every_copy_and_survives_refresh(self):
+        raw = _picture(1)
+        for name in ("a.png", "b.png"):
+            self.drop(name, raw)
+        (entry,) = (await self.queue()).values()
+        url = f"/inbox/{entry['digest']}"
+        for reason, state in (("重复了", "rejected"), (None, "waiting")):
+            result = await self.admin.put(url, json={"reason": reason})
+            assert result.status_code == 200 and result.json()["state"] == state
+            (current,) = (await self.queue()).values()
+            assert (current["state"], current["reason"]) == (state, reason)
+            folder = self.inbox / "退回" / reason if reason else self.inbox
+            assert {p.name: p.read_bytes() for p in folder.glob("*.png")} == {"a.png": raw, "b.png": raw}
+            assert (await self.admin.get(url + "/image")).content == raw
+
+    async def test_rejection_reports_a_copy_that_arrives_during_the_move(self):
+        raw = _picture(1)
+        source = self.drop("a.png", raw)
+        rename = Path.rename
+
+        def move(path: Path, target: Path) -> Path:
+            moved = rename(path, target)
+            if path == source:
+                self.drop("b.png", raw)
+            return moved
+
+        url = f"/inbox/{sha256(raw).hexdigest()}"
+        with patch.object(Path, "rename", move):
+            result = await self.admin.put(url, json={"reason": "太模糊"})
+        assert result.status_code == 409
+        assert (await self.queue())["b.png"]["state"] == "waiting"
+        assert (self.inbox / "退回" / "太模糊" / "a.png").read_bytes() == raw
+
+    async def test_rejecting_waiting_files_preserves_earlier_decisions(self):
+        raw = _picture(1)
+        older = self.drop("earlier.png", raw, rejected="不是奶蛙")
+        self.drop("a.png", raw)
+        self.drop("b.png", raw)
+        url = f"/inbox/{sha256(raw).hexdigest()}"
+        response = await self.admin.put(url, json={"reason": "重复了"})
+        assert response.status_code == 200
+        assert older.read_bytes() == raw
+        assert (self.inbox / "退回" / "重复了" / "a.png").read_bytes() == raw
+        assert (self.inbox / "退回" / "重复了" / "b.png").read_bytes() == raw
+        (current,) = (await self.queue()).values()
+        assert current["state"] == response.json()["state"] == "rejected"
+        assert current["reason"] == response.json()["reason"] == "不是奶蛙、重复了"
+        retry = await self.admin.put(url, json={"reason": "重复了"})
+        assert retry.json()["reason"] == current["reason"] and older.exists()
+        assert (await self.admin.put(url, json={"reason": None})).status_code == 200
+        assert {p.name for p in self.inbox.glob("*.png")} == {"earlier.png", "a.png", "b.png"}
+
     async def test_rejected_and_restored_move_the_real_file(self):
         raw = _picture(1)
         path = self.drop("a.jpg", raw)

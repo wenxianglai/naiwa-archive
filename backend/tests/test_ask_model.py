@@ -73,10 +73,48 @@ def test_return_keeps_both_preexisting_files(inbox):
     prefix = f"cat-{digest[:8]}"
     (target / "cat.jpg").write_bytes(b"first")
     (target / f"{prefix}.jpg").write_bytes(b"second")
-    assert ask_model.send_back(inbox / "cat.jpg", digest)
+    assert ask_model.send_back([inbox / "cat.jpg"], digest)
     assert {p.name: p.read_bytes() for p in target.iterdir()} == {
         "cat.jpg": b"first", f"{prefix}.jpg": b"second", f"{prefix}-2.jpg": b"cat"}
     assert not (inbox / "cat.jpg").exists()
+
+
+def test_model_reviews_identical_files_once_and_returns_every_copy(inbox, ask, capsys):
+    (inbox / "cat-copy.jpg").write_bytes(b"cat")
+    older = inbox / "退回" / "太模糊" / "earlier.jpg"
+    older.parent.mkdir(parents=True)
+    older.write_bytes(b"cat")
+    seen = ask("1", cat="no", fog="unsure", frog="yes", **{"cat-copy": "no"})
+    assert len(seen) == 3
+    assert waiting(inbox) == ["fog", "frog"]
+    assert older.read_bytes() == b"cat"
+    returned = inbox / ask_model.RETURNED
+    assert {p.name: p.read_bytes() for p in returned.iterdir()} == {"cat.jpg": b"cat", "cat-copy.jpg": b"cat"}
+    assert "1 张已经退回" in capsys.readouterr().out
+
+
+def test_model_does_not_return_a_replaced_copy(inbox, ask, capsys):
+    copy = inbox / "copy.jpg"
+    copy.write_bytes(b"cat")
+
+    def replace_other(path):
+        other = copy if path.name == "cat.jpg" else inbox / "cat.jpg"
+        other.write_bytes(b"new")
+        return "no"
+
+    ask("1", cat=replace_other, copy=replace_other, fog="yes", frog="yes")
+    assert {copy.read_bytes(), (inbox / "cat.jpg").read_bytes()} == {b"cat", b"new"}
+    assert "已经退回" not in capsys.readouterr().out
+
+
+def test_model_does_not_count_a_picture_that_still_waits(inbox, ask, capsys):
+    def new_copy(path):
+        (inbox / "later.jpg").write_bytes(path.read_bytes())
+        return "no"
+
+    ask("1", cat=new_copy, fog="no", frog="yes")
+    assert waiting(inbox) == ["frog", "later"]
+    assert "1 张已经退回" in capsys.readouterr().out
 
 
 def test_an_acceptance_during_inference_takes_priority(tmp_path, inbox, ask, capsys):
