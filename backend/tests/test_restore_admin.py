@@ -2,11 +2,12 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Timer
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import MagicMock, patch
 
@@ -14,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
 from admin.server import create_app
+from admin import restore
 from scripts.backup import backup, inventory
 from tests.stores import store
 
@@ -62,11 +64,28 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
     async def entry(self):
         return (await self.admin.get("/inbox")).json()["pictures"][0]
 
+    async def test_bulk_rechecks_scan_only_report_and_allows_manual_original(self):
+        assert "restore_issues" not in await self.entry()
+        folder = self.root / ".restore"
+        folder.mkdir()
+        (folder / f"{self.digest}.json").write_bytes(b'{"issues":["unclear"]}')
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+        assert (await self.entry())["state"] == "waiting"
+        assert not (await self.admin.get("/library")).json()["items"]
+        result = await self.admin.post(self.path + "/accept", json={})
+        assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.original
+
+    async def test_bulk_allows_clean_report(self):
+        self.issues = []
+        assert (await self.admin.post(self.path + "/restore")).json()["issues"] == []
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 200
+
     async def test_approve_restoration_preserves_both_versions(self):
         response = await self.admin.post(self.path + "/restore")
         assert response.json() == {"issues": self.issues, "restored": self.restored}
         assert (await self.admin.get(self.preview)).content == self.output
         assert (await self.entry())["restore_issues"] == self.issues
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
         assert not (await self.admin.get("/library")).json()["items"]
         result = await self.admin.post(self.accept, json={"name": "奶蛙", "tag": ["笑"]})
         item_id = result.json()["id"]
@@ -80,6 +99,16 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert "restore_issues" not in entry
         assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
         assert (await self.admin.post(self.path + "/restore")).status_code == 409
+
+    async def test_import_does_not_republish_the_original_after_restoration(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        item_id = (await self.admin.post(self.accept, json={})).json()["id"]
+        headers = {"content-type": "application/octet-stream", "x-digest": self.digest, "x-metadata": "{}"}
+        inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
+        imported = await self.admin.post("/import", content=self.original, headers=headers)
+        assert imported.json()["status"] == "duplicate"
+        assert inspected.json()["existing"]["id"] == imported.json()["id"] == item_id
+        assert len((await self.admin.get("/library")).json()["items"]) == 1
 
     async def test_changed_source_or_output_never_approved(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
@@ -177,6 +206,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             try:
                 assert await asyncio.to_thread(started.wait, 5)
                 assert (await self.admin.get(path)).json()["current"]
+                assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
                 assert (await self.admin.post(path, json=selection)).status_code == 409
                 assert (await self.admin.post(f"{path}/stale/stop")).status_code == 409
                 assert (await self.admin.post(f"{path}/{job['id']}/stop")).json()["state"] == "stopping"
@@ -204,6 +234,22 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             png.write_bytes(self.original)
             assert (await self.admin.post(self.path + "/restore")).status_code == 503
             assert (await self.admin.get(self.preview)).status_code == 409
+
+
+def test_worker_timeout_does_not_count_a_late_reply_from_a_child_process(tmp_path):
+    child = "import time; time.sleep(2); print('keep', flush=True)"
+    launcher = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    jobs = restore.Jobs(tmp_path)
+    with (patch("admin.restore._command", return_value=([sys.executable, "-c", launcher], os.environ.copy())),
+          patch("admin.restore.Timer", lambda _, kill: Timer(0.75, kill))):
+        jobs.start({"a" * 64: tmp_path / "image.png"})
+        for _ in range(150):
+            job = jobs.status()
+            if job.state != "running":
+                break
+            Event().wait(0.05)
+    assert job.state == "failed"
+    assert job.completed == 0
 
 
 def test_backup_excludes_restore_workspace(tmp_path):

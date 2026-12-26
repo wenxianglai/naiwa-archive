@@ -25,7 +25,11 @@ def picture(path, side=512, *, blurred=False):
 def run(monkeypatch, tmp_path):
     def invoke(source, *options, mark=False):
         def erase(image):
-            return Image.new("RGB", image.size, "red") if mark else None
+            if mark:
+                clean = image.copy()
+                clean.paste("red", (0, 0, 8, 8))
+                return clean
+            return None
 
         def enlarge(image):
             return image.resize((image.width * 2, image.height * 2))
@@ -62,6 +66,46 @@ def test_only_restore_detected_issues(tmp_path, run, side, blurred, issues):
             assert result.size == (side * (2 if "unclear" in issues else 1),) * 2
             assert result.getchannel("A").getextrema() == (123, 123)
             assert (result.getpixel((0, 0)) == (255, 0, 0, 123)) == marked
+
+
+@pytest.mark.parametrize("scan_only", [False, True])
+def test_sharp_watermark_does_not_hide_blur(tmp_path, scan_only):
+    path = tmp_path / "marked.png"
+    picture(path, blurred=True)
+    with Image.open(path) as source:
+        clean = source.convert("RGB")
+    marked = clean.copy()
+    draw = ImageDraw.Draw(marked)
+    for x in range(330, 480, 5):
+        draw.line((x, 470, x, 490), fill="black", width=2)
+    marked.save(path)
+    raw = path.read_bytes()
+    scene = restore_images.process(raw, tmp_path, lambda _: clean, lambda im: im.resize((1024, 1024)), scan_only)
+    assert scene == "both"
+    png = tmp_path / f"{sha256(raw).hexdigest()}.png"
+    if scan_only:
+        assert not png.exists()
+    else:
+        with Image.open(png) as preview:
+            assert preview.size == (1024, 1024)
+            assert preview.getpixel((660, 960)) == clean.getpixel((330, 480))
+
+
+def test_rescan_preserves_only_matching_verified_previews(tmp_path, run):
+    path = tmp_path / "a.png"
+    digest = picture(path, 200)
+    assert run(path) == 0
+    report = tmp_path / "out" / f"{digest}.json"
+    preview = report.with_suffix(".png")
+    expected = sha256(preview.read_bytes()).hexdigest()
+    assert run(path, "--scan-only") == 0
+    assert json.loads(report.read_text()).get("restored") == expected
+    assert run(path, "--scan-only", mark=True) == 0
+    assert "restored" not in json.loads(report.read_text())
+    assert run(path) == 0
+    preview.write_bytes(b"changed")
+    assert run(path, "--scan-only") == 0
+    assert "restored" not in json.loads(report.read_text())
 
 
 def test_scan_respects_limit_and_keeps_existing_preview(tmp_path, run):
