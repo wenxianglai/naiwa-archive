@@ -73,8 +73,9 @@ export function ExplorePage() {
 
   const text = useSettled(rawQuery.trim());
   const names = useNames(rawQuery !== '');
-  const { search, word } = planSearch(text, names);
-  const list = usePictures<FoundPictures>({ ...allPictures(search), text, word });
+  const list = usePictures(
+    ...planSearch(text, names).map(({ search, word }): FoundPictures => ({ ...allPictures(search), text, word })),
+  );
 
   useEffect(() => {
     document.title = '奶蛙档案馆 — 探索';

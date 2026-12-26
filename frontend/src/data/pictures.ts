@@ -162,8 +162,8 @@ const saved = keepOverReload<SavedArchive>('naiwa-archive', (last) => {
   const pictures = [...archive.get().pictures.values()].map(
     ({ record, liked }): [MemeResponse, boolean] => [record, liked],
   );
-  // 取到一半的列表不存，回来以后重新取
-  const lists = new Map([...archive.get().lists].filter(([, list]) => list.ids.length > 0));
+  // 还没有取到的列表不存，回来以后重新取。一张图片也没有的要存，这样刷新以后马上知道该显示哪一个
+  const lists = new Map([...archive.get().lists].filter(([, list]) => list.ids.length > 0 || list.status === 'ready'));
   const before = last?.owner === owner ? last : null;
   return {
     owner,
@@ -291,10 +291,14 @@ export interface ShownPictures<Shown extends Source = Source> {
   readonly retry: () => void;
 }
 
-/** 在页面里用一个列表。没有取过就去取 */
-export function usePictures<Shown extends Source>(source: Shown): ShownPictures<Shown> {
+/** 在页面里用一个列表。没有取过就去取。给了几个时，前一个里一张图片也没有，才用下一个 */
+export function usePictures<Shown extends Source>(...choices: readonly Shown[]): ShownPictures<Shown> {
   const { pictures, lists } = archive.use();
   const navigationType = useNavigationType();
+  const isNothing = ({ key }: Shown) => lists.get(key)?.status === 'ready' && lists.get(key)?.total === 0;
+  const source = choices.find((choice) => !isNothing(choice)) ?? choices[choices.length - 1];
+  // 前面那些现在没有图片，以后也许有，所以重新取的时候也算上
+  const inUse = choices.slice(0, choices.indexOf(source) + 1);
   const shownRef = useRef(source);
   const asked = lists.get(source.key) ?? NO_PICTURES;
   const isWaiting = asked.status === 'loading' && asked.ids.length === 0;
@@ -304,14 +308,16 @@ export function usePictures<Shown extends Source>(source: Shown): ShownPictures<
 
   // 点链接来的，从第一页重新取。返回、前进和刷新时留着原来的，页面才能回到原来滚动到的地方
   useEffect(() => {
-    if (navigationType === 'PUSH') void reload(source, source.first);
+    if (navigationType === 'PUSH') for (const each of inUse) void reload(each, each.first);
   }, []);
 
   // 没有取过，或者那以后换过账号
   useEffect(() => {
-    const now = archive.get().lists.get(source.key) ?? NO_PICTURES;
-    if (now.turn !== accountTurn) void reload(source, Math.max(source.first, now.ids.length));
-  }, [source.key, accountTurn]);
+    for (const each of inUse) {
+      const now = archive.get().lists.get(each.key) ?? NO_PICTURES;
+      if (now.turn !== accountTurn) void reload(each, Math.max(each.first, now.ids.length));
+    }
+  }, [inUse.map(({ key }) => key).join(), accountTurn]);
 
   return {
     source: shown,
