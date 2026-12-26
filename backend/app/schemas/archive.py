@@ -39,6 +39,9 @@ class SearchQuery(PageQuery):
     q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
         None, description="编号精确查询，或图片名称、标签和系列名子串查询"
     )
+    ask: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
+        None, description="访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面"
+    )
     tag: list[Label] = Field(default_factory=list, max_length=10, description="多次传 tag，全部匹配")
     series: Label | None = Field(None, description="系列名精确匹配")
     sort: Literal["newest", "oldest", "likes"] = Field("newest", description="最新、最早或点赞降序")

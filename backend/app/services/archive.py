@@ -33,6 +33,8 @@ def cursor_key(query: PageQuery, scope: str) -> str:
     filters = query.model_dump(exclude={"limit", "cursor"})
     if "tag" in filters:
         filters["tag"] = sorted(set(filters["tag"]))
+    if filters.get("ask") is None:
+        filters.pop("ask", None)  # Cursors of requests without it stay as they were.
     return digest(json.dumps([scope, filters], sort_keys=True))[:16]
 
 
@@ -74,10 +76,12 @@ class Archive:
     def detail(self, item_id: int) -> Detail:
         return Detail(data=self.get(item_id).as_meme(), liked_ids=self.liked_ids([item_id]))
 
-    def page(self, ordered_ids: Select, query: PageQuery, scope: str) -> MemePage:
+    def page(self, ordered_ids: Select, query: PageQuery, scope: str, first: list[int] | None = None) -> MemePage:
         # Only materialize IDs for counting and locating the v1 cursor, then fetch
         # at most 50 records. All queries share the same read snapshot.
         ids = self.db.scalars(ordered_ids).all()
+        if first:
+            ids = list(dict.fromkeys([*first, *ids]))
         key = cursor_key(query, scope)
         start = 0
         if query.cursor:
@@ -94,14 +98,25 @@ class Archive:
             next_cursor=token(key, batch[-1]) if start + len(batch) < len(ids) else None,
         )
 
-    def search(self, query: SearchQuery) -> MemePage:
+    def with_hashes(self, hashes: list[str]) -> list[int]:
+        """IDs of the pictures on display with these files, in the same order."""
+        rows = self.db.execute(select(Item.sha256, Item.id).where(
+            Item.sha256.in_(hashes), Item.deleted_at.is_(None)
+        )) if hashes else []
+        ids = {sha256: item_id for sha256, item_id in rows}
+        return [ids[value] for value in hashes if value in ids]
+
+    def search(self, query: SearchQuery, found: list[str] | None = None) -> MemePage:
+        """found: file hashes from the search model for query.ask, best first. They come before the rest."""
         stmt = select(Item.id).where(Item.deleted_at.is_(None))
+        # Without any other condition, everything would follow. Look for the words themselves instead.
+        words = query.q or (None if query.tag or query.series else query.ask)
         if query.series:
             stmt = stmt.where(Item.collection.has(Series.name == query.series))
         for label in sorted(set(query.tag)):
             stmt = stmt.where(Item.labels.any(MemeTag.label.has(Tag.name == label)))
-        if query.q:
-            term = query.q.lower()
+        if words:
+            term = words.lower()
             if term.isascii() and term.isdecimal():
                 number = int(term)
                 stmt = stmt.where(Item.id == number if number <= MAX_ID else False)
@@ -114,7 +129,7 @@ class Archive:
         if query.sort == "likes":
             stmt = stmt.order_by(Item.likes.desc())
         stmt = stmt.order_by(Item.id.asc() if query.sort == "oldest" else Item.id.desc())
-        return self.page(stmt, query, "memes")
+        return self.page(stmt, query, "memes", self.with_hashes(found or []))
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
