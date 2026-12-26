@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../naiwa';
 import { Icon } from '../../components/Icon';
 import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile } from '../../data/account';
+import { forgetWriter } from '../../data/comments';
 import { explain, isError } from '../../data/api';
 import { checkNewPassword, checkNickname } from '../auth/authValidation';
 import { PasswordField, TextField } from '../auth/fields';
@@ -94,6 +95,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
       case 'delete':
         return save({ password: passwordProblem }, async () => {
           await deleteAccount(password);
+          forgetWriter(profile.id);
           onLeave('账号已经注销');
         });
     }
@@ -262,7 +264,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
           {screen === 'delete' && !isDeleting && (
             <div className="screen">
               <p className="hint">
-                昵称、头像和点赞记录会从网站上删掉，找不回来，ID {profile.id} 也不能再登录。以前的备份里可能还会留一段时间。
+                昵称、头像和点赞记录会从网站上删掉，找不回来，ID {profile.id} 也不能再登录。以前的备份里可能还会留一段时间。你在这台设备上写的评论也会删掉。
               </p>
               <button className="button sheet-main" type="button" onClick={() => onBack(screen)}>
                 我再想想
