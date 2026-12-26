@@ -138,9 +138,9 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     } = await chooseFiles({ many: false });
     if (file) await replaceWith(file);
   }
-  async function replaceWith(file: Blob) {
+  async function replaceWith(file: Blob, restored?: string) {
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
-    const replaced = await api.replaceOriginal(picture, file);
+    const replaced = await api.replaceOriginal(picture, file, restored);
     await showReplaced(replaced);
     say(
       `${mention(picture)}换了图片`,
@@ -172,7 +172,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
               <RestoreButton
                 key={picture.digest}
                 source={picture}
-                onApply={async (restored) => replaceWith(await api.restored(picture, restored))}
+                onApply={async (restored) => replaceWith(await api.restored(picture, restored), restored)}
               />
             </div>
           )}

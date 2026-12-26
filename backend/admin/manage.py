@@ -15,9 +15,9 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, Avatar, MemeTag, Series, Tag
+from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, Tag
 from app.schemas.archive import Label
-from app.services.ingest import Metadata, decode, lock_writes, prepare, publish
+from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish
 from app.services.labels import resolve, assign_labels
 
 
@@ -155,9 +155,11 @@ def routes(root: Path, engine: Engine):
             return {"ok": True}
 
     @router.put("/library/{item_id}/image")
-    def replace(item_id: int, x_previous_digest: str = Header(),
+    def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
                 raw: bytes = Body(media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
+        if restored is not None and restored != digest:
+            raise HTTPException(409, "修复图已改变，请重新预览")
         with validated_image():
             new, files = prepare(raw, digest)
         with Session(engine) as db, db.begin():
@@ -167,8 +169,10 @@ def routes(root: Path, engine: Engine):
                 raise HTTPException(404, "找不到这张图片")
             if item.sha256 != x_previous_digest:
                 raise HTTPException(409, "图片已被替换，请刷新后重试")
-            if db.scalar(select(Item.id).where(Item.sha256 == digest)):
+            if digest == item.sha256 or db.scalar(select(Item.id).where(Item.id != item_id, matches_image(digest))):
                 raise HTTPException(409, "馆里已经有这张图片了，已下架的也算")
+            if restored and db.get(RestoreSource, item.sha256) is None:
+                db.add(RestoreSource(sha256=item.sha256, meme_id=item.id))
             for attr in ("sha256", "extension", "width", "height", "file_size"):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.

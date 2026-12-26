@@ -26,7 +26,7 @@ from admin import restore
 from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
-from app.models import ArchiveItem as Item
+from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
 from scripts.inbox_files import checked_file, move_without_overwrite, review_lock
@@ -148,6 +148,9 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
     library = {row.sha256: row for row in rows}
     replaced = {row.id: row for row in rows if row.media_version}
     if replaced:
+        for digest, item_id in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
+            if item_id in replaced:
+                library.setdefault(digest, replaced[item_id])
         for entry in _listing(root / "original"):
             match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
             if match and (row := replaced.get(int(match[1]))):
@@ -301,7 +304,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             selected = set(selection.digests) - _library(db, root).keys()
             files = {digest: entry.path.absolute() for digest, entry in _scan(inbox).items()
                      if digest in selected and entry.reason is None}
-        return jobs.start(files)
+            return jobs.start(files)
 
     router.get("/inbox/restore-jobs")(jobs.status)
     router.post("/inbox/restore-jobs/{job_id}/stop")(jobs.stop)
@@ -329,14 +332,17 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
 
     @router.post("/inbox/{digest}/restore")
     def restore_waiting(digest: str):
-        with changing():
-            raw = waiting_image(digest)
-        return restore.preview(root, raw)
+        with jobs.checking(digest):
+            with changing():
+                raw = waiting_image(digest)
+            return restore.preview(root, raw)
 
     @router.post("/inbox/{digest}/accept")
-    def accept(digest: str, metadata: Metadata, restored: str | None = None):
+    def accept(digest: str, metadata: Metadata, restored: str | None = None, bulk: bool = False):
         with changing():
             raw = waiting_image(digest)
+            if bulk:
+                jobs.check_bulk(digest)
             with validated_image():
                 if restored is None:
                     result = ingest(raw, metadata, root, engine)

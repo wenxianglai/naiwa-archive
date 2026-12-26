@@ -21,7 +21,7 @@ from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.ingest import Metadata, decode, ingest, lock_writes
+from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -133,7 +133,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     def inspect_image(raw: bytes = Body(b"", media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
         with Session(engine) as db:
-            row = db.scalar(select(ArchiveItem).where(ArchiveItem.sha256 == digest))
+            row = db.scalar(select(ArchiveItem).where(matches_image(digest)))
             if row:
                 return {"digest": digest, "existing": describe(row)}
         try:

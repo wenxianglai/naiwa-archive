@@ -268,8 +268,11 @@ export const api = {
     ),
   restored: async (picture: Picture, restored: string) => (await send(restoredImageOf(picture.digest, restored))).blob(),
   /** 换掉原图，别的都不变。返回换好的图片 */
-  replaceOriginal: (picture: Picture, file: Blob) =>
-    request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
+  replaceOriginal: (picture: Picture, file: Blob, restored?: string) =>
+    request<Picture>(
+      `library/${picture.id}/image${restored ? `?restored=${restored}` : ''}`,
+      raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
+    ),
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
@@ -290,11 +293,10 @@ export const api = {
   addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
   /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
   undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
-  accept: (entry: Entry, labels: Labels, restored?: string) =>
-    request<{ status: string; id: number }>(
-      `inbox/${entry.digest}/accept${restored ? `?restored=${restored}` : ''}`,
-      json('POST', labels),
-    ),
+  accept(entry: Entry, labels: Labels, review: 'bulk' | { restored?: string }) {
+    const query = review === 'bulk' ? '?bulk=true' : review.restored ? `?restored=${review.restored}` : '';
+    return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${query}`, json('POST', labels));
+  },
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
   reopen: (entry: Entry) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason: null })),
 
