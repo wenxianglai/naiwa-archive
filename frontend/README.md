@@ -33,6 +33,7 @@ cd frontend
 npm install
 npm run dev       # http://127.0.0.1:5173/
 npm run typecheck # 检查 TypeScript 类型
+npm test          # 改了点赞或账号以后运行，不用启动后端
 npm run build     # 检查类型，再打包到 frontend/dist/
 npm run build:admin # 打包后台到 backend/admin/dist/
 npm run preview   # 看打包好的网站，也在 5173 端口
@@ -93,6 +94,9 @@ frontend/
 ├── admin/index.html            # 后台的单页入口
 ├── naiwa.ts                    # API 客户端
 ├── smoke.mjs                   # 连着 Mock API 测试 naiwa.ts
+├── tests/                      # npm test 运行的测试
+│   ├── page.mjs                # 在 Node 里打开一个页面，运行 src/ 里的 hook
+│   └── switch-account.test.mjs # 赞还没有回音就换了账号，红心和点赞数对不对
 ├── design_system.md            # 颜色、字体、间距与组件规范
 ├── demo/
 │   ├── comments.json           # 图片详情里的示例评论，写评论的人的头像在 faces/
