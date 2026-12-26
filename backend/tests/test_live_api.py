@@ -61,7 +61,8 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
     async def test_admin_import_and_edit_are_immediately_visible(self):
         raw = (DOCS / "mock/images/2.png").read_bytes()
         before = {"name": "抱肚子", "tag": ["A_%", "模式"], "series": "系列A"}
-        after = {"name": "开心蛙", "tag": ["经典", "大笑"], "series": None}
+        tags = ["经典", "大笑"]
+        after = {"name": "开心蛙", "tag": tags, "series": None}
         admin = create_admin(self.root, engine=self.engine)
         async with admin.router.lifespan_context(admin), AsyncClient(
             transport=ASGITransport(app=admin), base_url="http://localhost",
@@ -94,7 +95,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         assert (await self.api.get("me/likes")).json()["data"] == page["data"]
         assert page["liked_ids"] == [1]
         assert (await self.api.get("series")).json()["data"] == []
-        assert {t["name"] for t in (await self.api.get("tags")).json()["data"]} == set(after["tag"])
+        assert {t["name"] for t in (await self.api.get("tags")).json()["data"]} == set(tags)
 
     async def test_likes_survive_restarts_and_concurrent_writes(self):
         self.add_image()

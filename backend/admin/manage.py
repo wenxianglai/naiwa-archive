@@ -113,10 +113,11 @@ def routes(root: Path, engine: Engine):
 
     @router.post("/vocabulary")
     def update(change: Vocabulary):
-        model, ref = (Tag, MemeTag.tag_id) if change.kind == "tag" else (Series, Item.series_id)
+        model, ref, query = ((Tag, MemeTag.tag_id, select(Tag)) if change.kind == "tag"
+                             else (Series, Item.series_id, select(Series)))
         with Session(engine) as db, db.begin():
             lock_writes(db)
-            row = db.scalar(select(model).where(model.name == change.name).with_for_update())
+            row = db.scalar(query.where(model.name == change.name).with_for_update())
             if change.action == "create":
                 if row:
                     raise HTTPException(409, "名称已存在")

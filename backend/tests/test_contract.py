@@ -36,7 +36,9 @@ class TestMockAccount(IsolatedAsyncioTestCase):
         os.environ.pop("NAIWA_MOCK_USERNAME", None)
         os.environ.pop("NAIWA_MOCK_PASSWORD", None)
         with patch.dict(os.environ, NAIWA_MOCK_PASSWORD=NEW):
-            assert configured_account().password.get_secret_value() == NEW
+            account = configured_account()
+            assert account is not None
+            assert account.password.get_secret_value() == NEW
         app = create_mock_app()
         async with app.router.lifespan_context(app), AsyncClient(
             transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
@@ -73,8 +75,10 @@ class TestContract(IsolatedAsyncioTestCase):
                     self.assertEqual((saved.size, saved.format), (source.size, source.format))
         spec = self.app.openapi()
         await signup(self.api)
-        calls = [(path, method, None) for path, handlers in spec["paths"].items()
-                 if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]]
+        calls: list[tuple[str, str, dict[str, str | int] | None]] = [
+            (path, method, None) for path, handlers in spec["paths"].items()
+            if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]
+        ]
         calls.extend([
             ("/api/v1/auth/register","post",{"username":"同名", "password":PASSWORD}),
             ("/api/v1/auth/logout","post",None),
@@ -92,7 +96,7 @@ class TestContract(IsolatedAsyncioTestCase):
             meta = spec["paths"][path][method]
             with self.subTest(path=path, method=method):
                 if path.endswith("reset-password"):
-                    assert recovery_code is not None
+                    assert body is not None and recovery_code is not None
                     body["recovery_code"] = recovery_code
                 res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body)
                 assert res.status_code == 200
@@ -172,6 +176,7 @@ class TestContract(IsolatedAsyncioTestCase):
                 response = await self.api.get(f"{path}?size={size}")
                 with Image.open(BytesIO(response.content)) as picture:
                     assert max(picture.size) == min(size, longest)
+                    assert picture.format is not None
                     assert Image.MIME[picture.format] == response.headers["content-type"]
                 if longest <= size:
                     assert response.content == original.content

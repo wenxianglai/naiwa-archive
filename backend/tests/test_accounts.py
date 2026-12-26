@@ -10,7 +10,7 @@ from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import Table, select
 from sqlalchemy.orm import Session
 
 from app.main import create_app
@@ -30,7 +30,9 @@ class Accounts(IsolatedAsyncioTestCase):
         (self.root / "original").mkdir()
         (self.root / "original/1.jpg").write_bytes(raw)
         with Session(self.engine) as db, db.begin():
-            db.execute(ArchiveItem.__table__.insert().values(
+            items = ArchiveItem.__table__
+            assert isinstance(items, Table)
+            db.execute(items.insert().values(
                 sha256=sha256(raw).hexdigest(), extension="jpg", width=900, height=600,
                 file_size=len(raw), likes=11))
             db.add(Tag(name="保留"))
@@ -99,7 +101,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.b.get("me")).json()["data"] == two["data"]
         assert (await self.a.get("users/2")).status_code == 404
         with Session(self.engine) as db:
-            user = db.get(User,1)
+            user = db.get_one(User, 1)
             assert user.username == "新的_用户"
             assert user.password_hash.startswith("$argon2id$") and PASSWORD not in user.password_hash
             assert user.recovery_code_hash != one["recovery_code"]
@@ -153,7 +155,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.b.post("auth/login",json=login)).status_code == 401
         assert (await self.b.post("auth/login",json={**login,"password":NEW})).status_code == 200
         with Session(self.engine) as db, db.begin():
-            db.scalar(select(UserSession)).expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+            db.scalars(select(UserSession)).one().expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
         assert (await self.b.get("me")).status_code == 401
 
     async def test_one_time_recovery(self):
@@ -184,7 +186,8 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.b.get("me/likes")).json()["liked_ids"] == [1]
         with Session(self.engine) as db:
             assert db.scalars(select(UserLike.user_id)).all() == [2]
-            assert db.get(User,1).deleted_at and not db.get(User,1).recovery_code_hash
+            user = db.get_one(User, 1)
+            assert user.deleted_at and not user.recovery_code_hash
 
     async def test_invalid_registration_rate_and_origin(self):
         for body in [{"username":"x","password":PASSWORD},{"username":"测试","password":token_urlsafe(3)},

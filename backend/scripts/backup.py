@@ -75,7 +75,7 @@ def restore(folder, target):
     url = database_url()
     if not re.fullmatch(r"naiwa_restore_[a-z0-9_]{1,40}", target) or target == url.database:
         raise ValueError("仅允许恢复到独立的 naiwa_restore_* 空数据库")
-    if url.host not in ("localhost", "127.0.0.1", "::1") and not url.host.startswith("/"):
+    if url.host is None or (url.host not in ("localhost", "127.0.0.1", "::1") and not url.host.startswith("/")):
         raise ValueError("仅支持本机恢复")
     verify(folder)
     destination = PROJECT / "storage" / target

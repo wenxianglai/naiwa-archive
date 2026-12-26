@@ -37,7 +37,7 @@ def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry
             raise ValueError(f"manifest 中的文件不存在或已跳过: {sorted(unknown)}")
     own_engine = engine is None
     engine = engine or database()
-    stats = Counter()
+    stats: Counter[str] = Counter()
     seen = set()
     try:
         check_schema(engine)
