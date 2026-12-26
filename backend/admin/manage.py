@@ -29,11 +29,12 @@ class Snapshot(Command):
     id: PositiveInt
     digest: str
     previous: Metadata
+    labels: Metadata | None = None  # What "label" gives to this picture.
 
 
 class Batch(Command):
     rows: list[Snapshot] = Field(min_length=1, max_length=5000)
-    action: Literal["edit", "trash", "restore"]
+    action: Literal["edit", "label", "trash", "restore"]
     add: list[Label] = []
     remove: list[Label] = []
     # Omitted means unchanged, explicit null means clear.
@@ -82,7 +83,9 @@ def routes(root: Path, engine: Engine):
     @router.post("/batch")
     def batch(change: Batch):
         previous = {r.id: r for r in change.rows}
+        given = [r.labels for r in change.rows if r.labels is not None]
         if (len(previous) != len(change.rows) or set(change.add).intersection(change.remove)
+                or len(given) != (len(change.rows) if change.action == "label" else 0)
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
             raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
         with Session(engine) as db, db.begin():
@@ -96,11 +99,14 @@ def routes(root: Path, engine: Engine):
                 if ((row.deleted_at is not None) != (change.action == "restore")
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
-                    raise HTTPException(409, f"#{row.id} 已改变，整批未修改，请刷新后重试")
+                    raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
             now = datetime.now(timezone.utc)
             if change.action == "edit":
                 labels = resolve(db, Tag, list(set(change.add)))
                 series = resolve(db, Series, [change.series])[change.series] if change.series else None
+            elif change.action == "label":
+                labels = resolve(db, Tag, list({name for target in given for name in target.tag}))
+                collections = resolve(db, Series, list({target.series for target in given if target.series}))
             for row in items:
                 if change.action == "edit":
                     kept = [link.label for link in row.labels if link.label.name not in change.remove]
@@ -108,6 +114,9 @@ def routes(root: Path, engine: Engine):
                     mapping.update((name, labels[name]) for name in change.add)
                     assign_labels(row, list(mapping.values()),
                                   series if "series" in change.model_fields_set else row.collection)
+                elif change.action == "label":
+                    target = previous[row.id].labels
+                    assign_labels(row, [labels[name] for name in target.tag], collections.get(target.series))
                 else:
                     row.deleted_at = now if change.action == "trash" else None
             return {"count": len(items)}
@@ -141,7 +150,7 @@ def routes(root: Path, engine: Engine):
                 row.name = change.new_name
             else:
                 if db.scalar(select(ref).where(ref == row.id).limit(1)):
-                    raise HTTPException(409, "仍有图片引用此项（包含回收站），无法删除")
+                    raise HTTPException(409, "还有图片在用这个名字，已下架的也算，所以删不掉")
                 db.delete(row)
             return {"ok": True}
 
@@ -159,7 +168,7 @@ def routes(root: Path, engine: Engine):
             if item.sha256 != x_previous_digest:
                 raise HTTPException(409, "图片已被替换，请刷新后重试")
             if db.scalar(select(Item.id).where(Item.sha256 == digest)):
-                raise HTTPException(409, "文件已在图库或回收站中")
+                raise HTTPException(409, "馆里已经有这张图片了，已下架的也算")
             for attr in ("sha256", "extension", "width", "height", "file_size"):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.

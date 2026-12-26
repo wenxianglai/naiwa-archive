@@ -1,0 +1,45 @@
+// 填表单时的检查，规则和接口的一样，见 docs/ACCOUNTS.md。返回要显示的提示，没有问题就返回空字符串
+
+/** 用户 ID 是昵称后面的数字，所以“12”和“小蛙#12”都是 12。看不出是几号时返回 null */
+export function parseUserId(text: string): number | null {
+  const digits = /^(?:.*#)?\s*(\d{1,15})$/.exec(text.normalize('NFKC').trim())?.[1];
+  return Number(digits) || null;
+}
+
+export function checkUserId(text: string): string {
+  if (!text.trim()) return '请填写用户 ID';
+  return parseUserId(text) ? '' : 'ID 是一个数字，例如 小蛙#12 里的 12';
+}
+
+export function checkNickname(text: string): string {
+  const nickname = text.trim();
+  if (!nickname) return '先取个昵称吧';
+  if (!/^[\u4e00-\u9fff\w]+$/.test(nickname)) return '只能用汉字、字母、数字和下划线';
+  return nickname.length < 2 || nickname.length > 20 ? '昵称要有 2 到 20 个字' : '';
+}
+
+// 登录时不检查长度，因为以前的密码可能更长。空格也算，所以不要去掉
+export function checkNewPassword(password: string): string {
+  if (!password) return '请填写密码';
+  const { length } = [...password]; // 一个表情也只算一位
+  if (length < 6) return '密码至少 6 位';
+  return length > 15 ? '密码最多 15 位' : '';
+}
+
+/** 换画面以后调用 */
+export function enterScreen(): void {
+  // 焦点放在新标题上：读屏软件会念出来，按 Tab 接着到第一个输入框或按钮
+  document.querySelector<HTMLElement>('h1')?.focus();
+
+  // 连点两下按钮时，第二下会落在新画面的按钮上，所以半秒内的第二下不算。
+  // detail 是连续点的第几下。手机和平板上可能一直是 1，所以那里每一下都不算。用键盘时是 0，照常处理
+  const isTouchScreen = window.matchMedia('(pointer: coarse)').matches;
+  const ignoreSecondClick = (event: MouseEvent) => {
+    if (event.detail > 1 || (event.detail === 1 && isTouchScreen)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  document.addEventListener('click', ignoreSecondClick, true);
+  window.setTimeout(() => document.removeEventListener('click', ignoreSecondClick, true), 500);
+}

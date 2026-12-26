@@ -12,8 +12,10 @@ from admin.inbox import count_waiting
 from admin.manage import as_utc, describe, to_iso
 from app.database import begin_request
 from app.models import ArchiveItem as Item, User, UserLike
+from app.services.accounts import remove_account
 
 DAYS = 14
+ACTIVITY_DAYS = 84
 
 
 def _utc_instant(day: date) -> datetime:
@@ -42,6 +44,19 @@ def _sum(db: Session, column, *clauses) -> int:
     return db.scalar(select(func.coalesce(func.sum(column), 0)).where(*clauses))
 
 
+def read_activity(db: Session) -> list[dict]:
+    """What people did in the last twelve weeks, the newest last. The library records only likes so far.
+    Like the overview, it leaves out pictures that were taken down."""
+    start = _utc_instant(date.today() - timedelta(days=ACTIVITY_DAYS - 1))
+    rows = db.execute(
+        select(UserLike.user_id, UserLike.meme_id, UserLike.created_at)
+        .join(Item, Item.id == UserLike.meme_id)
+        .where(UserLike.created_at >= start, Item.deleted_at.is_(None))
+        .order_by(UserLike.created_at, UserLike.meme_id)
+    )
+    return [{"user": user, "picture": picture, "kind": "like", "at": to_iso(at)} for user, picture, at in rows]
+
+
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
 
@@ -49,7 +64,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     def status():
         dialect = engine.dialect.name
         library = "" if dialect == "sqlite" else (engine.url.database or "")
-        return {"library": library, "temporary": dialect == "sqlite",
+        return {"library": library, "temporary": dialect == "sqlite", "storage": str(root),
                 "waiting": count_waiting(inbox, engine)}
 
     @router.get("/overview")
@@ -125,5 +140,21 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                 .order_by(UserLike.created_at.desc(), UserLike.meme_id.desc())
                 .limit(3)
             ).all()
+
+    @router.get("/activity")
+    def activity():
+        with Session(engine) as db:
+            begin_request(db, write=False)
+            return read_activity(db)
+
+    @router.delete("/users/{user_id}")
+    def delete_user(user_id: int):
+        with Session(engine) as db, db.begin():
+            begin_request(db, write=True)
+            user = db.get(User, user_id)
+            if user is None or user.deleted_at is not None:
+                raise HTTPException(404, "找不到这个用户")
+            remove_account(db, user)
+            return {"deleted": user_id}
 
     return router

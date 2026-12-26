@@ -29,7 +29,8 @@ py -3.11 -m venv .venv
 | `Naiwa: Setup PostgreSQL` | 仅首次配置本机 5432，需已有 PostgreSQL 和 postgres 密码。只用 Mock 可跳过 |
 | `Naiwa: Migrate Database` | 创建或升级 PostgreSQL tables。真实 API 和 Local Admin 启动前自动执行 |
 | `Naiwa: API (PostgreSQL)` | 默认 API，监听 127.0.0.1:8000，重启后保留图库和点赞 |
-| `Naiwa: Local Admin` | 独立的本机管理页面，监听 127.0.0.1:8765 |
+| `Naiwa: Local Admin` | 独立的本机管理页面，监听 127.0.0.1:8765。需要 Node.js 24，先在 `frontend/` 里运行一次 `npm ci` |
+| `Naiwa: Build Admin` | 打包管理页面。Local Admin 启动前自动执行 |
 | `Naiwa: API (Mock)` | 临时 SQLite 和 24 张测试图，重启后恢复初始状态，无需初始化正式图库 |
 | `Naiwa: Backup Archive` | 备份 PostgreSQL 和本地媒体并生成校验清单，恢复见 [Admin 指南](docs/ADMIN.md#backup) |
 | `Naiwa: Database Status` | 核对 database、schema、版本、图片数量及目录 |
@@ -38,7 +39,7 @@ py -3.11 -m venv .venv
 
 两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免登录状态被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
 
-升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。新版 Local Admin 的「批量整理」支持多选、分类管理、回收站、替换图片和官方头像。详见 [操作指南](docs/ADMIN.md)。
+升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。Local Admin 可以审核和上传新图，一次修改很多张图片，替换原图，管理合集、标签、用户和官方头像，查看用户的动态。详见 [操作指南](docs/ADMIN.md)。
 
 ### 验证真实图库
 
@@ -64,10 +65,12 @@ cd backend
 ../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-在另一个 Integrated Terminal 运行本机管理页面：
+在另一个 Integrated Terminal 打包并运行本机管理页面：
 
 ```sh
-cd backend
+cd frontend
+npm run build:admin
+cd ../backend
 ../.venv/bin/python -m admin --open
 ```
 
@@ -89,7 +92,7 @@ docker run --rm -p 127.0.0.1:8000:8000 naiwa-mock
 
 | 路径 | 内容 |
 | --- | --- |
-| `backend/admin/` | 本地标注、入库和 metadata 编辑 |
+| `backend/admin/` | 本地标注、入库和 metadata 编辑。页面在 `frontend/src/admin/` |
 | `backend/app/api/` | API routes、PostgreSQL transactions 和Session Cookie |
 | `backend/app/schemas/` | v1 请求与响应结构 |
 | `backend/app/services/` | 搜索、筛选、排序、分页、点赞与媒体处理 |

@@ -45,8 +45,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
             "X-Metadata": quote(json.dumps(metadata, ensure_ascii=False))})
 
     async def test_admin_is_separate_and_local(self):
-        assert (await self.client.get("/")).status_code == 200
-        assert (await self.client.get("/static/admin.js")).status_code == 200
+        assert (await self.client.get("/status")).status_code == 200
         assert (await self.client.get("/api/v1/memes")).status_code == 404
         assert (await self.client.get("/library", headers={"Host": "example.com"})).status_code == 400
         for extra in ({"Origin": "https://example.com"}, {"X-Naiwa-Admin": ""}):
@@ -66,7 +65,9 @@ class TestAdmin(IsolatedAsyncioTestCase):
             assert img.width == 320
 
     async def test_bad_import(self):
-        assert (await self.client.post("/inspect", headers=RAW, content=b"invalid")).status_code == 422
+        for raw in (b"invalid", b""):
+            response = await self.client.post("/inspect", headers=RAW, content=raw)
+            assert (response.status_code, response.json()["detail"]) == (422, "无法读取，请使用完整的静态 JPEG 或 PNG")
         assert (await self.insert(digest="changed")).status_code == 409
         assert (await self.insert({"likes": 99})).status_code == 422
         assert not (await self.client.get("/library")).json()["items"]

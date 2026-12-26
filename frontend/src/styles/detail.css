@@ -1,0 +1,345 @@
+/* 图片详情：面板在 components/PictureDetailModal.tsx 里，内容在 PictureDetail.tsx 里。
+   前半部分是宽屏上的对话框，后面是手机上从底部升起的面板、横着拿的手机和“减少动态效果”。 */
+
+/* --tallest 是图片最高能有多高。矮的窗口里它跟着变小，下面的按钮才不会被挤出去 */
+.detail {
+  --tallest: max(240px, 100vh - 300px);
+  width: calc(100% - 32px);
+  max-width: 512px;
+  max-height: calc(100% - 48px);
+  margin: 24px auto auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background-color: #FFFFFF;
+  color: var(--ink);
+  outline: none;
+  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .18);
+  scroll-padding-top: 62px; /* 用键盘往回走时，按钮不会藏在顶部的后面 */
+  animation: detail-appear 220ms cubic-bezier(.2, 0, 0, 1);
+}
+
+@keyframes detail-appear {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.detail::backdrop {
+  background-color: rgba(29, 29, 31, .6);
+}
+
+/* ---------- 顶部：返回，编号，关闭 ---------- */
+
+.detail-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  height: 60px;
+  align-items: center;
+  justify-content: center;
+  background-color: #FFFFFF;
+}
+
+/* 提示可以往下拉的小横条，只在手机上显示 */
+.detail-grip {
+  display: none;
+}
+
+.detail-code {
+  letter-spacing: .8px;
+}
+
+.detail-back,
+.detail-close {
+  position: absolute;
+  top: 8px;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+}
+
+.detail-back {
+  left: 12px;
+}
+
+.detail-back[hidden] {
+  display: none;
+}
+
+.detail-close {
+  right: 12px;
+  color: var(--muted);
+}
+
+/* ---------- 图片和按钮 ---------- */
+
+.detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 16px 20px;
+}
+
+/* 最大的宽度和比例由脚本按图片的大小和 --tallest 写上，所以图片载入之前就留好了位置。
+   原图载入以前，背景是它的预览图 */
+.detail-picture {
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 12px;
+  background-color: var(--panel);
+  background-size: cover;
+}
+
+.detail-actions {
+  display: flex;
+  justify-content: space-around;
+}
+
+.detail-actions button {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 min(16px, 4vw);
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.detail-actions [aria-pressed="true"] {
+  color: var(--red);
+}
+
+.detail-download {
+  display: flex;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9999px;
+  background-color: var(--ink);
+  color: #FFFFFF;
+}
+
+/* 在微信和 QQ 里，用“长按图片”的提示代替保存和分享 */
+.detail-hint {
+  display: none;
+  color: var(--muted);
+  text-align: center;
+}
+
+.detail-in-chat .detail-hint {
+  display: block;
+}
+
+.detail-in-chat :is(.detail-download, .detail-send) {
+  display: none;
+}
+
+/* ---------- 标签和系列 ---------- */
+
+.detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-tag {
+  position: relative;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background-color: var(--panel);
+  color: #5C5C61;
+}
+
+.detail-series {
+  position: relative;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 4px;
+}
+
+/* 看起来小，点的范围更大。标签上下左右都挨着别的标签，所以只到间隔的一半 */
+.detail-tag::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+
+.detail-series::after {
+  position: absolute;
+  inset: -12px -10px;
+  content: '';
+}
+
+/* 两边带横线的小标题 */
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.divider::before,
+.divider::after {
+  height: 1px;
+  flex: 1;
+  background-color: rgba(199, 199, 204, .7);
+  content: '';
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  row-gap: 10px;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+/* ---------- 相关奶蛙 ---------- */
+
+.related {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.related > * {
+  overflow: hidden;
+  aspect-ratio: 1;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background-color: var(--panel);
+}
+
+.related img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---------- 没有这张图片，或者没有加载出来 ---------- */
+
+.detail-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 0;
+  text-align: center;
+}
+
+.detail-note p {
+  color: var(--muted);
+}
+
+.detail-note .button {
+  margin-top: 12px;
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  .detail {
+    --tallest: clamp(160px, 92vh - 202px, 320px);
+    width: 100%;
+    max-width: none;
+    max-height: 92%;
+    margin: auto 0 0;
+    border: 0;
+    border-radius: 24px 24px 0 0;
+    overscroll-behavior: contain;
+    transition: transform 240ms cubic-bezier(.2, 0, 0, 1);
+    animation: detail-rise 360ms cubic-bezier(.2, 0, 0, 1);
+  }
+
+  @keyframes detail-rise {
+    from {
+      transform: translateY(100%);
+    }
+  }
+
+  /* 按住这里往下拉可以关闭详情，所以不让浏览器用手势滚动 */
+  .detail-top {
+    height: 62px;
+    touch-action: none;
+  }
+
+  .detail-back,
+  .detail-close {
+    top: 14px;
+  }
+
+  .detail-code {
+    margin-top: 10px;
+  }
+
+  .detail-grip {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin-left: -18px;
+    border-radius: 9999px;
+    background-color: var(--line);
+  }
+
+  .detail-body {
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- 矮的窗口，例如横着拿的手机 ---------- */
+
+/* 图片在左边，按钮和文字在右边。上下排的话，按钮会被图片挤到看不见的地方 */
+@media (min-width: 560px) and (max-height: 479px) {
+  .detail {
+    --tallest: calc(100vh - 140px);
+    max-width: 767px;
+  }
+
+  .detail-body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 24px;
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-left: max(16px, env(safe-area-inset-left));
+  }
+
+  .detail-body > * {
+    grid-column: 2;
+  }
+
+  /* 右边往下滚时，图片停在原来的地方 */
+  .detail-body > .detail-picture {
+    position: sticky;
+    top: 70px;
+    grid-row: 1 / span 6; /* 右边最多有 6 行 */
+    grid-column: 1;
+    align-self: start;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .detail {
+    animation: none;
+    transition: none !important; /* 往下拉时，脚本会改 style 属性里的过渡 */
+  }
+}
