@@ -178,6 +178,17 @@ class TestAsk(IsolatedAsyncioTestCase):
         for word in ("CAFÉ", "café"):
             assert 3 in (await self.ids(ask=word))[0]
 
+    async def test_suggestion_and_search_use_the_same_unicode_rules(self):
+        with Session(self.app.state.engine) as db, db.begin():
+            item = db.get(ArchiveItem, 3)
+            item.labels[0].label.name = "ΟΣΑ_%"
+            likely = [(text, [item.sha256]) for text in ("\ud800", "a\x00b")]
+        with patch.object(self.app.state.finder, "suggest", return_value=likely):
+            assert await self.suggested("ΟΣ") == ["ΟΣΑ_%"]
+        for word in ("ΟΣ", "οσα_%", "ΟΣΑ_%"):
+            assert 3 in (await self.ids(ask=word))[0]
+        assert 3 not in (await self.ids(ask="ΟΣΑ%%"))[0]
+
     async def suggested(self, q):
         response = await self.api.get("suggestions", params={"q": q})
         assert response.status_code == 200, response.text
