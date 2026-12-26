@@ -4,13 +4,9 @@
 
 ## 1. 先分清各个程序的职责
 
-```text
-VS Code Tasks
-  ├─ Local Admin  127.0.0.1:8765 ─┐
-  ├─ Backend API  127.0.0.1:8000 ─┼── PostgreSQL  127.0.0.1:5432  ← pgAdmin 4 / psql
-  └─ Batch Import CLI ────────────┘       └─ naiwa_archive → public → tables
-     这三个项目入口还共享磁盘上的 storage/postgres/ 图片文件
-```
+[![本机后台和批量导入工具把图片信息写到 PostgreSQL，把文件写到图片目录。pgAdmin 查看记录，图库 API 同时读取记录和文件。](diagrams/postgres.svg)](diagrams/postgres.svg)
+
+本机后台（`8765`）、批量导入工具和图库 API（`8000`）共用同一套数据。用 pgAdmin 或 psql 连接 PostgreSQL（`5432`），可以在 `naiwa_archive` 的 `public` 下查到图片编号和标签。原图和缩略图默认保存在 `storage/postgres/`。备份时两处都要保存。
 
 - **PostgreSQL Server** 是存取数据的后台进程。它可以同时管理多个 database。项目使用 `naiwa_archive`，其中的 `public` 是 schema，像存放 tables 的目录。schema 名叫 public 并不代表网站可以公开访问它。
 - **pgAdmin 4** 是可视化 client。**psql** 是命令行 client。它们连接同一个 Server。退出 client 后，Server 和数据仍在。浏览器里不要把 5432 当网站打开。
