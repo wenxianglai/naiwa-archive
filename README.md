@@ -1,120 +1,150 @@
 # 奶蛙档案馆 · Naiwa Archive
 
-面向简体中文手机用户的奶蛙图库。**Phase 3.3.1 · API v1.2.0** 的 20 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
+奶蛙档案馆是一个适合手机浏览的表情包图库。你可以按关键词找奶蛙，翻看合集和排行榜，或把原图保存到设备上。
 
-[PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [User System 计划](docs/PHASE-3.2.md) · [账号 API 与测试](docs/ACCOUNTS.md) · [API 清单](docs/API-QUICKSTART.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md) · [部署计划](docs/DEPLOYMENT.md)
+第一次使用，建议先在电脑上启动示例图库。它自带 40 张奶蛙，无需配置 PostgreSQL。重启后，示例图库会恢复原样，新注册的账号和点赞记录也会清空。想长期保存图片和点赞记录，见[搭建自己的图库](#搭建自己的图库)。
 
-## 同时启动前端和后端
+## 启动示例图库
 
-先安装 [Bun](https://bun.sh/) 1.4 或更高版本和 [Node.js](https://nodejs.org/) 24，在 `frontend/` 里运行一次 `npm ci`，再在项目根目录运行以下命令。
+安装 [Node.js 24](https://nodejs.org/) 和 [uv](https://docs.astral.sh/uv/)。在项目根目录打开终端，这里能看到 `frontend/`、`backend/` 和 `dev.mjs`。
 
-```sh
-bun run dev
-```
-
-打开 [首页](http://127.0.0.1:5173/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。按 Ctrl+C 同时结束两个服务。
-
-后端是独立的 Mock API，不需要 PostgreSQL。
-
-- **Python。** 有 `.venv` 就直接使用，创建方法见下一节。没有的话，请先安装 [uv](https://docs.astral.sh/uv/)，首次启动会自动下载 Python 3.11 和后端依赖，保存在项目目录之外。
-- **测试账号。** 在根目录 `.env` 里设置 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`，启动后可以在 Swagger UI 里用 ID 1 登录，详见[账号配置](docs/ACCOUNTS.md#mock-account)。
-
-## 在 VS Code 启动
-
-用 File → Open Folder 打开含有 `.vscode` 和 `backend` 的项目根目录。首次 clone 时先用 Terminal → New Terminal 安装 Python 3.11 环境。已安装依赖可直接开始下一步。
-
-**macOS / Linux**
-
-```sh
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements-dev.txt
-```
-
-**Windows PowerShell**
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements-dev.txt
-```
-
-用 `⇧⌘P`（Windows / Linux 用 `Ctrl+Shift+P`）打开 Command Palette，执行 **Tasks: Run Task**。
-
-| Task | 何时用 |
-| --- | --- |
-| `Naiwa: Setup PostgreSQL` | 仅首次配置本机 5432，需已有 PostgreSQL 和 postgres 密码。只用 Mock 可跳过 |
-| `Naiwa: Migrate Database` | 创建或升级 PostgreSQL tables。真实 API 和 Local Admin 启动前自动执行 |
-| `Naiwa: API (PostgreSQL)` | 默认 API，监听 127.0.0.1:8000，重启后保留图库和点赞 |
-| `Naiwa: Local Admin` | 独立的本机管理页面，监听 127.0.0.1:8765。需要 Node.js 24，先在 `frontend/` 里运行一次 `npm ci` |
-| `Naiwa: Build Admin` | 打包管理页面。Local Admin 启动前自动执行 |
-| `Naiwa: API (Mock)` | 临时 SQLite 和 24 张测试图，重启后恢复初始状态，无需初始化正式图库 |
-| `Naiwa: Backup Archive` | 备份 PostgreSQL 和本地媒体并生成校验清单，恢复见 [Admin 指南](docs/ADMIN.md#backup) |
-| `Naiwa: Database Status` | 核对 database、schema、版本、图片数量及目录 |
-| `Naiwa: Run Tests (PostgreSQL)` | 本地开发库中的独立临时 schema，结束时自动清理 |
-| `Naiwa: Run Tests` | 使用临时目录和测试数据运行 pytest |
-
-两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免登录状态被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
-
-升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。Local Admin 可以审核和上传新图，一次修改很多张图片，替换原图，管理合集、标签、用户和官方头像，查看用户的点赞动态。详见 [操作指南](docs/ADMIN.md)。
-
-### 验证真实图库
-
-1. 启动 `Naiwa: API (PostgreSQL)`，打开 [图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)。新图库返回空列表，绝不会自动填入样图。
-2. 同时启动 `Naiwa: Local Admin`。在 [本机管理页面](http://127.0.0.1:8765/) 导入图片或修改 name、tag 和 series。重新请求列表、分类或详情即可看到变化，无需重启。
-3. 用 [Swagger UI](http://127.0.0.1:8000/docs) 注册并保存数字 ID 和恢复码，点赞同一张图两次，检查 [已点赞列表](http://127.0.0.1:8000/api/v1/me/likes)。保持同一浏览器和 Cookie，重启真实 API 后应仍可看到记录。
-
-前端继续使用 `http://127.0.0.1:8000/api/v1` 或同源代理 `/api/v1`。使用 `credentials: 'include'`。本地联调不要混用 localhost 和 127.0.0.1。新增账号和头像接口，仍未开放公开上传和管理接口。请勿对外转发 Local Admin 端口。
-
-### 数据与升级
-
-首次运行真实图库先按 [PostgreSQL 指南](docs/POSTGRES.md) 设置根目录 `.env`。项目账号为 `naiwa_app`，默认 database 为 `naiwa_archive`。图片目录默认 `storage/postgres/{original,320,640}/`。修改 `NAIWA_STORAGE` 只会更改媒体目录，请同时核对 database。
-
-从 Phase 3.2 升级前，停止 API 和 Local Admin，执行 **Naiwa: Backup Archive**。确认备份成功后执行 **Naiwa: Migrate Database**，在 **Naiwa: Database Status** 确认 `pg_0004`。原图无需重新导入。旧图的 `name` 初始为 `null`。新增 Response 字段见 [Frontend API 清单](docs/API-QUICKSTART.md)。
-
-从 Phase 2 切换时使用全新的空 PostgreSQL database。保留旧 SQLite 和原图，需要时可重新导入。备份需同时保存 PostgreSQL dump 和图片文件。pg_0003 保留历史点赞总数和旧记录，新账号的已点赞为空。旧访客 Cookie 不再用于认证。
-
-## Integrated Terminal 备用命令
-
-以下命令从项目根目录开始。Windows 可将 `../.venv/bin/python` 改为 `../.venv/Scripts/python.exe`。
-
-```sh
-cd backend
-../.venv/bin/python -m alembic upgrade head
-../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-在另一个 Integrated Terminal 打包并运行本机管理页面：
+刚克隆项目时，先安装前端依赖。已经装过的工作区跳过这一步。
 
 ```sh
 cd frontend
-npm run build:admin
-cd ../backend
-../.venv/bin/python -m admin --open
+npm ci
+cd ..
 ```
 
-使用 Mock API 时先停止 8000 端口的真实 API。在 VS Code 中运行 **Naiwa: API (Mock)**。可在根目录 `.env` 设置仅供 Mock 使用的账号，详见[账号配置与导出](docs/ACCOUNTS.md#mock-account)。也可手动运行以下命令。
+在第一个终端启动示例图库。首次运行时，uv 会联网准备 Python 3.11 和后端依赖。
 
 ```sh
-cd backend
-../.venv/bin/python -m uvicorn app.mock:create_mock_app --factory --host 127.0.0.1 --port 8000
+uv run --python 3.11 --with-requirements backend/requirements.txt python -m uvicorn library:create_demo_app --factory --app-dir frontend/demo --host 127.0.0.1 --port 8000
 ```
 
-原有 Dockerfile 也可启动独立 Mock，未挂载本机正式图库。
+等终端显示 `Application startup complete`，保持它运行。在项目根目录打开第二个终端，启动网站。
 
 ```sh
-docker build -t naiwa-mock ./backend
-docker run --rm -p 127.0.0.1:8000:8000 naiwa-mock
+cd frontend
+npm run dev
 ```
 
-## 协作与测试
+打开[奶蛙档案馆首页](http://127.0.0.1:5173/)。本地访问时统一使用 `127.0.0.1`，因为 `localhost` 和它不共享登录状态。用完后在两个终端分别按 `Ctrl+C`。
 
-| 路径 | 内容 |
+## 找到并保存第一张奶蛙
+
+1. 在首页点 **进入档案馆**。到了登录页，点 **先逛逛** 就能浏览全部图片。
+2. 在 **探索** 页搜索“海边”。点一下搜到的图片，再点 **详细**。
+3. 确认图片编号是 `NW-000003`，点 **保存原图**。在微信或 QQ 内打开时，长按图片保存。
+
+要给图片点赞，在登录页输入用户 ID `1` 和启动时终端显示的密码。如果已[配置示例账号](docs/ACCOUNTS.md#mock-account)，用自己设置的密码。点图片上的爱心后，就能在个人主页的 **点赞记录** 里找到这张图。
+
+也可以打开[示例后台](http://127.0.0.1:5173/admin/)，在 **图片** 页搜索编号 `NW-000003`，查看这张图的合集和标签。
+
+## 系统架构
+
+下图展示本机运行的**真实图库**。从左上角的 React 前端开始看，沿实线跟踪请求，沿紫色虚线查看返回结果。
+
+[![React 前端通过 Vite 请求 FastAPI。后端从 PostgreSQL 查询记录，从图片目录读取文件。本机后台和批量导入工具把新图写入同一套存储。](docs/diagrams/architecture.svg)](docs/diagrams/architecture.svg)
+
+- **搜索时**，React 前端请求 `/api/v1/memes`，Vite 将请求转给 FastAPI。后端从 PostgreSQL 查出匹配的图片编号和标签。
+- **显示图片时**，前端按编号请求图片。后端从 `storage/postgres/` 读取缩略图或原图，返回给浏览器。
+- **点赞时**，后端验证登录状态，把谁赞了哪张图记入 PostgreSQL，再把最新赞数返回给前端。
+- **收录新图时**，本机后台和批量导入工具共用入库逻辑。程序先查重，再把图片信息写入数据库，把原图和按需生成的缩略图保存到图片目录。
+
+示例图库使用同一套接口，后端改用临时 SQLite 数据库和临时图片目录。重启示例图库不会改动真实图库。
+
+## 搭建自己的图库
+
+新建的真实图库是空的，第一张图需要自己导入。
+
+示例图库、真实图库 API 和 Mock API 都使用端口 `8000`，一次只能启动一个。切换前，先在运行原服务的终端按 `Ctrl+C`。
+
+### 准备 VS Code 任务
+
+如果还没装过[前端依赖](#启动示例图库)，先完成安装。用 VS Code 打开项目根目录，在终端创建 Python 环境并安装依赖。已有 Python 3.11 的 `.venv` 时跳过第一行。
+
+```sh
+uv venv --python 3.11 .venv
+uv pip install --python .venv -r backend/requirements-dev.txt
+```
+
+打开 VS Code 命令面板，选择 **Tasks: Run Task**。下文的 `Naiwa:` 任务都从这里启动。
+
+### 导入第一张图
+
+1. 在本机安装并启动 PostgreSQL，默认端口为 `5432`。按 [PostgreSQL 配置指南](docs/POSTGRES.md) 运行 `Naiwa: Setup PostgreSQL`。
+2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图，或在 **审核** 页处理 `inbox/` 里的图片。后台只供本机使用，别把端口开放到公网。
+3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
+4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
+
+## 按任务查文档
+
+| 我想做什么 | 从哪里开始 |
 | --- | --- |
-| `backend/admin/` | 本地标注、入库和 metadata 编辑。页面在 `frontend/src/admin/` |
-| `backend/app/api/` | API routes、PostgreSQL transactions 和Session Cookie |
-| `backend/app/schemas/` | v1 请求与响应结构 |
-| `backend/app/services/` | 搜索、筛选、排序、分页、点赞与媒体处理 |
-| `backend/app/models/`、`backend/migrations/` | SQLAlchemy models 和 Alembic migrations |
-| `backend/scripts/`、`backend/tests/` | CLI、导出规范、生成样例和测试 |
-| `frontend/`、`docs/` | 示例客户端、接入文档与静态样例 |
+| 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
+| 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
+| 整理图片、管理账号或备份图库 | [后台操作指南](docs/ADMIN.md) · [批量导入图片](docs/IMPORT.md) · [备份与恢复](docs/ADMIN.md#backup) |
+| 修改网站或后台页面 | [前端启动、页面路由与构建](frontend/README.md) · [界面设计规范](frontend/design_system.md) |
+| 接入搜索、分类和点赞 | [API 清单](docs/API-QUICKSTART.md) · [API 接入指南](docs/API.md) · [TypeScript 客户端](frontend/naiwa.ts) |
+| 调试注册、登录和找回密码 | [账号配置与测试](docs/ACCOUNTS.md) · [账号系统设计计划](docs/PHASE-3.2.md) |
+| 查看接口参数和返回值 | [本机 Swagger UI](http://127.0.0.1:8000/docs) · [OpenAPI 规范](docs/openapi.json) · [静态响应样例](docs/mock/) |
+| 修改数据库表结构 | [数据库迁移说明](backend/migrations/README.md) |
+| 了解项目范围和上线计划 | [产品范围](MVP.md) · [部署方案草案](docs/DEPLOYMENT.md) |
 
-在 backend 目录运行 `../.venv/bin/python -m pytest -q`。需要更新静态样例时才运行 `../.venv/bin/python -m scripts.export_contract`，该命令只使用临时 Mock 数据并重写 docs 下的样例和规范。前端 smoke test 仅在 Mock API 运行时，从项目根目录用 Node.js 24 执行 `node frontend/smoke.mjs`。本次保留 /api/v1 路径，点赞、取消点赞及已点赞列表新增 401 登录要求，需同步升级 client。
+## 用固定样例测试客户端
+
+要复现 API 文档里的 24 张测试图，先确认端口 `8000` 空闲。已安装前端依赖和 [Bun 1.4 或更高版本](https://bun.sh/) 时，在项目根目录运行 `bun run dev` 即可同时启动网站和 Mock API。用完后按 `Ctrl+C` 同时停止两个服务。
+
+如果只需要 Mock API，可以在[准备 VS Code 任务](#准备-vs-code-任务)后运行 `Naiwa: API (Mock)`，也可以在项目根目录用 uv 启动。
+
+```sh
+uv run --python 3.11 --with-requirements backend/requirements.txt python -m uvicorn app.mock:create_mock_app --factory --app-dir backend --host 127.0.0.1 --port 8000
+```
+
+服务启动后，在另一个终端的项目根目录运行 `node frontend/smoke.mjs`。这项测试依赖 Mock 的固定样例。
+
+## 项目目录结构
+
+网站和管理后台的页面都在 `frontend/src/`。要改后台界面，找 `frontend/src/admin/`。要改图片审核和入库逻辑，找 `backend/admin/`。
+
+```text
+naiwa-archive/
+├── README.md                 # 本地启动和使用指南
+├── MVP.md                    # 产品范围
+├── package.json              # 根目录的 Bun 命令
+├── dev.mjs                   # 同时启动网站和 Mock API
+├── .env.example              # 本机环境变量示例
+├── .vscode/tasks.json        # VS Code 启动、迁移和测试任务
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx           # 网站路由
+│   │   ├── pages/            # 探索、分类、排行等页面
+│   │   ├── components/       # 网站共用组件
+│   │   ├── features/         # 各页面的组件和交互逻辑
+│   │   ├── data/             # 接口请求、账号和图片状态
+│   │   ├── styles/           # 网站样式
+│   │   └── admin/            # 管理后台的页面、组件和样式
+│   ├── public/               # 网站图片和导览视频
+│   ├── demo/                 # 示例图库服务和样例数据
+│   ├── naiwa.ts              # TypeScript API 客户端
+│   └── smoke.mjs             # 使用 Mock API 的客户端冒烟测试
+├── backend/
+│   ├── app/
+│   │   ├── main.py           # 真实图库 API 入口
+│   │   ├── mock.py           # Mock API 入口
+│   │   ├── api/              # 接口路由
+│   │   ├── schemas/          # 请求和响应格式
+│   │   ├── models/           # 数据库模型
+│   │   └── services/         # 搜索、排序、点赞和图片处理
+│   ├── admin/                # 本机管理服务和图库管理逻辑
+│   ├── migrations/           # 数据库迁移脚本
+│   ├── scripts/              # 数据库配置、批量导入和备份工具
+│   └── tests/                # 后端测试
+├── docs/                     # 操作指南、接口规范和静态样例
+│   └── diagrams/             # 本文和后端指南中的 Archify 图表
+├── inbox/                    # 本机待审核的图片
+└── storage/                  # 本机图库文件和备份
+```
+
+这里列出常用路径，省略了依赖、缓存和构建产物。真实图库导入的原图和缩略图默认保存在 `storage/postgres/`。

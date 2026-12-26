@@ -2,6 +2,12 @@
 
 [开发计划](PHASE-3.2.md) · [完整清单](API-QUICKSTART.md) · [OpenAPI](openapi.json) · [TypeScript client](../frontend/naiwa.ts)
 
+## 刷新页面后，网站怎么知道我是谁？
+
+[![登录时服务器设置会话 Cookie。刷新后浏览器带上 Cookie 请求当前账号，服务器核对会话后返回资料或 401。](diagrams/accounts.svg)](diagrams/accounts.svg)
+
+登录成功后，浏览器保存 `naiwa_session`，数据库只保存会话令牌的摘要。刷新时调用 `GET /api/v1/me`。如果会话已过期，接口返回 `401`，页面切回访客状态。
+
 ## 前端需要先改的三处
 
 1. `PUT /memes/{id}/like`、`DELETE /memes/{id}/like`、`GET /me/likes` 未登录时返回 [401 AUTH_REQUIRED](mock/unauthorized.json)。点击点赞时可显示登录框，登录后重新取图再决定是否提交原操作，避免重复切换。访客看图时 liked_ids 为空。
