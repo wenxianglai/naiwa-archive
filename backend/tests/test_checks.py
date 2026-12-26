@@ -22,7 +22,7 @@ from admin import checks
 from admin.checks import STEPS, Answer, empty_library, time_import, try_import, visit
 from admin.server import create_app as create_admin
 from app.main import create_app as create_public
-from app.models import ArchiveItem as Item
+from app.models import ArchiveItem as Item, SimilarMeme
 from app.services.images import placeholder
 from app.services.ingest import Metadata, Result, ingest
 from scripts.export_contract import DOCS
@@ -308,6 +308,20 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         assert response.status_code == 429
         assert response.json() == {"detail": "一分钟里只能测几次账号，过一会儿再试"}
         assert (await self.client.get("/admin/users")).json() == []
+
+
+class TestSimilarPictures(IsolatedAsyncioTestCase):
+    async def test_the_best_one_comes_first(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        engine = self.enterContext(store(root))
+        for number in (1, 2, 3):
+            ingest(placeholder(number, "original")[0], Metadata(), root, engine)
+        with Session(engine) as db, db.begin():
+            db.add_all(SimilarMeme(meme_id=1, similar_id=other, position=n) for n, other in enumerate([3, 2]))
+        admin = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=create_admin(root, engine=engine, inbox=root / "inbox")), base_url="http://127.0.0.1:8765"))
+        assert (await admin.get("/checks/similar", params={"picture": 1})).json() == [3, 2]
+        assert (await admin.get("/checks/similar", params={"picture": 2})).json() == []
 
 
 class TestAdminAlone(IsolatedAsyncioTestCase):

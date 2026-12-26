@@ -1,4 +1,4 @@
-// 相关奶蛙：每张推荐的图片上面叠着它和左边那张有什么一样，叠得越高，排得越前。
+// 相关奶蛙：每张推荐的图片上面叠着它和左边那张有什么一样。按合集和标签找的，叠得越高，排得越前。
 import { thumbOf } from '../../data/library';
 import { nameOf, shortCount } from '../../format';
 import type { Related } from './algorithms';

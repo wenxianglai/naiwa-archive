@@ -8,14 +8,14 @@ from unittest import IsolatedAsyncioTestCase
 from urllib.parse import quote
 
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from admin.server import create_app as create_admin
 from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
-from app.models import ArchiveItem, UserLike, UserSession
+from app.models import ArchiveItem, SimilarMeme, UserLike, UserSession
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
@@ -159,6 +159,35 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         response = await self.api.get("memes", params={"series": "画廊", "tag": "经典"})
         assert response.json()["total"] == 1
         assert (await self.api.get("memes?q=%25")).json()["total"] == 0
+
+    async def test_related_shows_the_most_similar_pictures(self):
+        self.add_image(tags=["大笑"], series="画廊")
+        self.add_image("2.png", tags=["大笑"], series="画廊")
+        self.add_image("3.jpg")
+        self.add_image("4.png")
+        with Session(self.engine) as db, db.begin():
+            db.add_all(SimilarMeme(meme_id=a, similar_id=b, position=n)
+                       for a, b, n in [(1, 4, 0), (1, 2, 1), (1, 3, 2), (2, 4, 0)])
+
+        async def related(item_id, **query):
+            page = (await self.api.get(f"memes/{item_id}/related", params=query)).json()
+            return [row["id"] for row in page["data"]], page["total"], page["next_cursor"]
+
+        assert await related(1) == ([4, 2, 3], 3, None)
+        ids, total, cursor = await related(1, limit=2)
+        assert (ids, total) == ([4, 2], 3)
+        assert await related(1, limit=2, cursor=cursor) == ([3], 3, None)
+        assert await related(2) == ([4], 1, None)
+
+        with Session(self.engine) as db, db.begin():
+            removed = db.get(ArchiveItem, 4)
+            assert removed is not None
+            removed.deleted_at = func.now()
+        assert await related(1) == ([2, 3], 2, None)
+        stale = await self.api.get("memes/1/related", params={"cursor": cursor})
+        assert stale.status_code == 422 and stale.json()["error"]["code"] == "INVALID_CURSOR"
+        # 相似图片全部下架时，仍可按标签找到图片。
+        assert await related(2) == ([1], 1, None)
 
     async def test_missing_schema_blocks_startup(self):
         from app.database import fixture_database

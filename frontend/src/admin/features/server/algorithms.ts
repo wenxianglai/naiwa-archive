@@ -136,15 +136,22 @@ export interface Related {
 }
 
 export async function testRelated(id: number): Promise<Outcome<Related>> {
-  const page = await ask(`/memes/${id}/related`, { limit: '10' });
+  const [page, similar] = await Promise.all([ask(`/memes/${id}/related`, { limit: '10' }), api.similarTo(id)]);
   const online = picturesOnline();
   const source = online.find((picture) => picture.id === id)!;
   const found = picturesIn(page, online);
-  const expected = relatedTo(source, online);
+  const alike = similar.flatMap((other) => online.find((picture) => picture.id === other) ?? []);
+  const isByLooks = alike.length > 0; // 没有比较过的图片，按合集和标签找
+  const expected = isByLooks ? alike : relatedTo(source, online);
+  const isExpected = isSameList(found, expected.slice(0, 10));
   return {
     checks: [
-      check('同合集排在前面', isInOrder(found, sameSeriesFirst(source))),
-      check('相同标签多的在前', isSameList(found, expected.slice(0, 10))),
+      ...(isByLooks
+        ? [check('最像的在前', isExpected)]
+        : [
+            check('同合集排在前面', isInOrder(found, sameSeriesFirst(source))),
+            check('相同标签多的在前', isExpected),
+          ]),
       check('没有推荐自己', !found.includes(source)),
       check('数量对得上', page.total === expected.length),
     ],

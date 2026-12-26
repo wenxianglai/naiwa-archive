@@ -2,13 +2,14 @@
 import base64
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, MemeTag, Series, Tag, UserLike
+from app.models import ArchiveItem as Item, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size,
 )
@@ -63,7 +64,7 @@ class Archive:
             raise MissingMeme
         return item
 
-    def liked_ids(self, ids: list[int]) -> list[int]:
+    def liked_ids(self, ids: Sequence[int]) -> list[int]:
         if not ids or not self.user_id:
             return []
         liked = set(self.db.scalars(select(UserLike.meme_id).where(
@@ -77,7 +78,9 @@ class Archive:
     def page(self, ordered_ids: Select, query: PageQuery, scope: str) -> MemePage:
         # Only materialize IDs for counting and locating the v1 cursor, then fetch
         # at most 50 records. All queries share the same read snapshot.
-        ids = self.db.scalars(ordered_ids).all()
+        return self.page_ids(self.db.scalars(ordered_ids).all(), query, scope)
+
+    def page_ids(self, ids: Sequence[int], query: PageQuery, scope: str) -> MemePage:
         key = cursor_key(query, scope)
         start = 0
         if query.cursor:
@@ -118,6 +121,14 @@ class Archive:
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
+        alike = select(Item.id).join(SimilarMeme, SimilarMeme.similar_id == Item.id).where(
+            SimilarMeme.meme_id == item_id, Item.deleted_at.is_(None), Item.id != item_id
+        ).order_by(SimilarMeme.position)
+        ranked = self.db.scalars(alike).all()
+        if ranked:
+            # 重算或下架改变顺序后，旧游标不能再用。
+            return self.page_ids(ranked, query, f"related/{item_id}/{json.dumps(ranked)}")
+
         same = and_(Item.series_id.is_not(None), Item.series_id == item.series_id)
         common = select(func.count()).select_from(MemeTag).where(
             MemeTag.meme_id == Item.id, MemeTag.tag_id.in_([link.tag_id for link in item.labels])

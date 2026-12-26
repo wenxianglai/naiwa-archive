@@ -156,7 +156,11 @@ if (first.next_cursor !== null) {
 
 ### GET /memes/{id}/related
 
-示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+返回看上去最像这张的图片，最像的在前，最多 24 张，`total` 只算这些。模型觉得是同一张的不会出现。哪些图片像，由一个脚本事先比较好，见 [更新相关奶蛙](IMPORT.md#similar)。
+
+没有比较结果时按系列和标签找，例如刚收录或刚替换的图片，还有 Mock API。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。
+
+示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
 
 ### GET /tags 和 GET /series
 

@@ -82,6 +82,14 @@ class ArchiveItem(Created, Base):
         return f"{folder}/{self.id}{suffix}.{self.extension}"
 
 
+class SimilarMeme(Base):
+    """离线计算的相似图片，位置从 0 开始，最相似的排在前面。"""
+    __tablename__ = "similar_memes"
+    meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True)
+    similar_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True)
+    position: Mapped[int]
+
+
 class RestoreSource(Base):
     __tablename__ = "restore_sources"
     sha256: Mapped[str] = mapped_column(String(64), primary_key=True)

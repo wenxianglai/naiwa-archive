@@ -316,6 +316,8 @@ export const api = {
   website: () => request<Website>('checks'),
   /** 当作没有登录的访客，向网站的接口发一个 GET。path 例如 /memes/42 */
   call: (path: string) => request<Answer>(`checks/call?path=${encodeURIComponent(path)}`),
+  /** find_similar.py 给这张图片存下的编号，最像的在前。还没有比较过时是空的 */
+  similarTo: (picture: number) => request<readonly number[]>(`checks/similar?picture=${picture}`),
   /** 注册一个测试账号，把要用账号的接口都测一遍，再注销它。返回的名字就是 calls.ts 里的 id */
   callWithAccount: (picture: number, avatar: number | null) =>
     request<Readonly<Record<string, Answer>>>(

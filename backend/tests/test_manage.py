@@ -5,9 +5,11 @@ from unittest import IsolatedAsyncioTestCase
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from admin.server import create_app
 from app.main import create_app as public
+from app.models import SimilarMeme
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.stores import store
@@ -119,6 +121,17 @@ class TestManage(IsolatedAsyncioTestCase):
         with Image.open(BytesIO(raw("4.png"))) as image:
             assert (row["width"], row["height"]) == image.size
         assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
+
+    async def test_replace_forgets_what_the_old_picture_looked_like(self):
+        async def related(item_id):
+            return [row["id"] for row in (await self.api.get(f"memes/{item_id}/related")).json()["data"]]
+
+        with Session(self.engine) as db, db.begin():
+            db.add_all(SimilarMeme(meme_id=a, similar_id=b, position=n) for a, b, n in [(1, 3, 0), (3, 1, 0), (3, 2, 1)])
+        assert (await related(1), await related(3)) == ([3], [1, 2])
+        headers = {"X-Previous-Digest": self.rows[0]["digest"], "Content-Type": "application/octet-stream"}
+        assert (await self.admin.put("/library/1/image", content=raw("4.png"), headers=headers)).status_code == 200
+        assert (await related(1), await related(3)) == ([2, 3], [2])
 
     async def test_avatars_and_admin_scope(self):
         response = await self.admin.post("/avatars?name=笑",content=raw("1.jpg"),

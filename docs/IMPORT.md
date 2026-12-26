@@ -66,3 +66,26 @@ python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" \
 PostgreSQL 的 memes、series、tags 和 meme_tags 保存业务字段和内部 metadata（SHA-256、扩展名、文件大小、显示宽高）。`original/{id}.jpg` 或 `.png` 保留原始字节。按 EXIF 方向计算显示尺寸，仅当最长边超过 320 或 640 px 时，才在对应子目录生成等比 thumbnail。使用 `ArchiveItem.media_key(size)` 定位应返回的文件。无需为小图复制文件。
 
 每张图使用独立 transaction。Ctrl+C 中断后直接重跑同一命令，已提交的图片按 hash 跳过。文件写入阶段出错只清理本次新建的文件。提交一旦开始，即使结果不确定也不会删除刚写好的图片。强制结束或断电可能留下孤立文件。已有同名文件时新图使用 `{id}-{media_version}.{ext}`，保留原文件，不阻塞后续导入。替换图片也使用这个格式。读取请使用图片 API。回收站里的图片仍参与去重，需从回收站恢复。备份时停止写入，保存 PostgreSQL dump 和完整媒体目录。正式图库和 database 不进入 Git。
+
+<a id="similar"></a>
+
+## 5. 更新相关奶蛙
+
+[naiwa-yolo-model](https://github.com/JunWeiLi233/naiwa-yolo-model) 的模型比较图片长什么样，给每张图片找出最像的 24 张，存进 `similar_memes`。网站的相关奶蛙从那里读。不运行也可以，那时按系列和标签找。
+
+只有第一次要准备。安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，再把模型放在项目文件夹的旁边，大约 350 MB。Mac 要有 Apple 芯片和 macOS 14 以上。以下命令都从项目根目录执行。
+
+```sh
+git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model ../naiwa-yolo-model
+```
+
+每次收录一批新图片，或者替换过图片以后运行：
+
+```sh
+uv run backend/scripts/find_similar.py
+```
+
+- 第一次会下载 PyTorch。它在单独的环境里，后端不需要它。
+- 脚本把已经算好的图片特征保存在 `inbox/.similar.db`。下次运行时只为新图计算特征，再更新在架图片之间的排名。
+- 结果会替换上一次的。这时网站照常能用。按 Ctrl+C 停下以后，再运行一次就接着看。
+- Exit code 0 表示完成。1 表示有原图打不开，那些图片还是按系列和标签找。2 表示没有完成，上一次的结果还在，请按提示处理。例如没有模型、原图一张也打不开，或者 database 有问题。

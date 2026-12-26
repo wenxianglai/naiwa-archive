@@ -11,11 +11,11 @@ from fastapi import APIRouter, Body, Header, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, Tag
+from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
 from app.schemas.archive import Label
 from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish
 from app.services.labels import resolve, assign_labels
@@ -181,6 +181,8 @@ def routes(root: Path, engine: Engine):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.
             item.media_version = uuid4().hex
+            # 换图后，无论作为原图还是推荐图，旧排名都失效。
+            db.execute(delete(SimilarMeme).where(or_(SimilarMeme.meme_id == item_id, SimilarMeme.similar_id == item_id)))
             publish(root, item, files)
             return describe(item)
 
