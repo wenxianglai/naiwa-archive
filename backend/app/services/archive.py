@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +25,7 @@ class MissingMeme(Exception):
 
 MAX_ID = 2**63 - 1
 SUGGESTED = 8
+INVALID_WORD = re.compile(r"[\x00\ud800-\udfff]")
 
 
 def digest(value: str) -> str:
@@ -118,14 +120,13 @@ class Archive:
         for label in sorted(set(query.tag)):
             stmt = stmt.where(Item.labels.any(MemeTag.label.has(Tag.name == label)))
         if words:
-            term = words.lower()
-            if term.isascii() and term.isdecimal():
-                number = int(term)
+            if words.isascii() and words.isdecimal():
+                number = int(words)
                 stmt = stmt.where(Item.id == number if number <= MAX_ID else False)
             else:
-                # Treat '%' and '_' literally on both backends.
+                # 交给同一数据库处理两边的大小写，避免 Python 和数据库按不同规则转换。
                 def matches(name):
-                    return func.lower(name).contains(term, autoescape=True)
+                    return name.icontains(words, autoescape=True)
                 stmt = stmt.where(or_(matches(Item.name), Item.collection.has(matches(Series.name)),
                                       Item.labels.any(MemeTag.label.has(matches(Tag.name)))))
         if query.sort == "likes":
@@ -154,7 +155,7 @@ class Archive:
 
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
         """likely: from the search model. Only what finds a picture on display is offered, then names of tags and series."""
-        typed = typed.lower()
+        typed = typed.casefold()
         if typed.isascii() and typed.isdecimal():  # An ID.
             return Suggestions(data=[])
         here = set(self.db.scalars(select(Item.sha256).where(
@@ -162,11 +163,12 @@ class Archive:
         ))) if likely else set()
         words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
         names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
-        names = [name for name in names if typed in name.lower() and name.lower() != typed]
-        names.sort(key=lambda name: not name.lower().startswith(typed))
+        names = [name for name in names if typed in name.casefold() and name.casefold() != typed]
+        names.sort(key=lambda name: not name.casefold().startswith(typed))
         # 纯数字会按图片编号查询，不能作为模型词或同名标签返回。
         valid = (word for word in [*words, *names]
-                 if 1 <= len(word) <= 80 and not (word.isascii() and word.isdecimal()))
+                 if 1 <= len(word) <= 80 and not INVALID_WORD.search(word)
+                 and not (word.isascii() and word.isdecimal()))
         return Suggestions(data=list(dict.fromkeys(valid))[:SUGGESTED])
 
     def favorites(self, query: PageQuery) -> MemePage:
