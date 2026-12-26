@@ -281,6 +281,13 @@ th[aria-sort='ascending'] .icon {
   gap: 8px;
 }
 
+.picture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .shot {
   display: flex;
   width: 100%;

@@ -60,7 +60,7 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0004` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0005` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 

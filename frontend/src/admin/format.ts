@@ -1,4 +1,14 @@
+import type { RestoreIssue } from './data/api';
+
 const twoDigits = (number: number) => String(number).padStart(2, '0');
+
+export const restoreReason = (issues: readonly RestoreIssue[]) =>
+  issues.map((issue) => (issue === 'watermark' ? '水印' : '模糊或分辨率低')).join('、');
+
+export function restoreAction(issues: readonly RestoreIssue[]) {
+  if (issues.includes('watermark')) return issues.includes('unclear') ? '先去水印再高清' : '仅去水印';
+  return issues.includes('unclear') ? '仅高清' : '保留原图';
+}
 
 /** 图片的编号，和网站上的一样：42 → NW-000042 */
 export const codeOf = (id: number) => `NW-${String(id).padStart(6, '0')}`;

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
 import { LabelEditor, Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
+import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry } from '../../data/api';
 import { names } from '../../data/library';
 import { codeOf, sizeOf, weightOf } from '../../format';
@@ -12,6 +13,7 @@ import {
   askReason,
   changeForm,
   desk,
+  markRestore,
   pickReason,
   REASONS,
   reject,
@@ -97,6 +99,14 @@ function WaitingForm({ entry }: { entry: Entry }) {
         <dd className="number" id="fact-bytes">
           {weightOf(entry.bytes)}
         </dd>
+        {!isAsking && (
+          <>
+            <dt>修复</dt>
+            <dd>
+              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} />
+            </dd>
+          </>
+        )}
       </dl>
 
       {isAsking ? (

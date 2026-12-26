@@ -22,10 +22,11 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session
 
+from admin import restore
 from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
-from app.models import ArchiveItem as Item
+from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
 from scripts.inbox_files import checked_file, move_without_overwrite, review_lock
@@ -45,7 +46,7 @@ class Triage(BaseModel):
     reason: Reason | None = None
 
 
-class Undo(BaseModel):
+class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     digests: list[str]
 
@@ -147,6 +148,9 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
     library = {row.sha256: row for row in rows}
     replaced = {row.id: row for row in rows if row.media_version}
     if replaced:
+        for digest, item_id in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
+            if item_id in replaced:
+                library.setdefault(digest, replaced[item_id])
         for entry in _listing(root / "original"):
             match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
             if match and (row := replaced.get(int(match[1]))):
@@ -226,6 +230,7 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
 
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
+    jobs = restore.Jobs(root)
     moving = Lock()
     added: dict[str, tuple[Path, os.stat_result]] = {}
 
@@ -251,6 +256,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
             add_opinions(pictures, inbox, originals)
+            restore.add_reports(root, pictures)
             return {"folder": str(inbox), "pictures": pictures}
 
     @router.post("/inbox")
@@ -271,7 +277,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             return {"digest": digest, "state": "waiting", "added": True}
 
     @router.post("/inbox/undo")
-    def undo(change: Undo):
+    def undo(change: Selection):
         """Deletes copies that `add` made. A file that came here another way stays, and so does a decided one."""
         removed = []
         with changing(), Session(engine) as db:
@@ -292,6 +298,17 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                     continue  # Moved to 退回, or in use by another program.
         return {"removed": removed}
 
+    @router.post("/inbox/restore-jobs")
+    def start_restore(selection: Selection):
+        with changing(), Session(engine) as db:
+            selected = set(selection.digests) - _library(db, root).keys()
+            files = {digest: entry.path.absolute() for digest, entry in _scan(inbox).items()
+                     if digest in selected and entry.reason is None}
+            return jobs.start(files)
+
+    router.get("/inbox/restore-jobs")(jobs.status)
+    router.post("/inbox/restore-jobs/{job_id}/stop")(jobs.stop)
+
     @router.get("/inbox/{digest}/image")
     def image(digest: str):
         entry = _scan(inbox).get(digest)
@@ -299,26 +316,41 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             raise HTTPException(404, "找不到这张图片")
         return FileResponse(entry.path, media_type=_media_type(entry.path))
 
-    @router.post("/inbox/{digest}/accept")
-    def accept(digest: str, metadata: Metadata):
+    def waiting_image(digest: str) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
-        if not inbox.is_dir():
+        entry = _scan(inbox).get(digest)
+        if entry is None or entry.reason is not None:
             raise HTTPException(409, conflict)
+        with Session(engine) as db:
+            if digest in _library(db, root):
+                raise HTTPException(409, conflict)
+        raw = entry.path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digest:
+            _forget(entry.path)
+            raise HTTPException(409, conflict)
+        return raw
+
+    @router.post("/inbox/{digest}/restore")
+    def restore_waiting(digest: str):
+        with jobs.checking(digest):
+            with changing():
+                raw = waiting_image(digest)
+            return restore.preview(root, raw)
+
+    @router.post("/inbox/{digest}/accept")
+    def accept(digest: str, metadata: Metadata, restored: str | None = None, bulk: bool = False):
         with changing():
-            entry = _scan(inbox).get(digest)
-            if entry is None or entry.reason is not None:
-                raise HTTPException(409, conflict)
-            with Session(engine) as db:
-                if digest in _library(db, root):
-                    raise HTTPException(409, conflict)
-            raw = entry.path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != digest:
-                _forget(entry.path)
-                raise HTTPException(409, conflict)
+            raw = waiting_image(digest)
+            if bulk:
+                jobs.check_bulk(digest)
             with validated_image():
-                result = ingest(raw, metadata, root, engine)
+                if restored is None:
+                    result = ingest(raw, metadata, root, engine)
+                else:
+                    preview = restore.read_preview(root, digest, restored)
+                    result = ingest(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
-                raise HTTPException(409, conflict)
+                raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
             added.pop(digest, None)
             return result
 
