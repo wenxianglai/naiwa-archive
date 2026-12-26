@@ -168,6 +168,11 @@
   width: 9%;
 }
 
+/* 不然名称一长，auto 布局会把列撑宽去迁就它，ellipsis 就不生效了 */
+.pictures {
+  table-layout: fixed;
+}
+
 .pictures .row-button img {
   width: 56px;
   height: 56px;

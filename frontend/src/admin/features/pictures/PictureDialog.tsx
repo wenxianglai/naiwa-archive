@@ -9,9 +9,10 @@ import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
 import { chooseFiles } from '../../data/files';
 import { names, pictureWith, readLibrary } from '../../data/library';
-import { codeOf, count, dateOf, weightOf } from '../../format';
+import { codeOf, count, dateOf, mention, nameOf, weightOf } from '../../format';
 import { useArrowKeys, useKeys } from '../../hooks';
-import { formOf, labelsIn } from '../../labels';
+import type { LabelField } from '../../labels';
+import { focusedField, formOf, labelsIn } from '../../labels';
 import { attempt, say } from '../../messages';
 
 interface PictureDialogProps {
@@ -26,7 +27,7 @@ interface PictureDialogProps {
 function largeImage(picture: Picture): HTMLImageElement {
   const image = new Image();
   image.src = imageOf(picture.id, 640, picture.digest);
-  image.alt = codeOf(picture.id);
+  image.alt = nameOf(picture);
   return image;
 }
 
@@ -41,13 +42,18 @@ const isSame = (one: object, other: object) => JSON.stringify(one) === JSON.stri
 
 export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const labelsRef = useRef<HTMLDivElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const isMovingRef = useRef(false);
   // 画面上的图片和写着的合集、标签。存和读都要等一会儿，等完以后要用最新的，所以不用 useState。
   // picture 是打开时的样子，存的时候告诉后台。所以别的窗口先改了，后台就会拒绝，不会悄悄盖掉它
   const [shown] = useState(() =>
-    createStore({ picture: first, image: largeImage(first), form: formOf(first), number: 1, wasWriting: false }),
+    createStore({
+      picture: first,
+      image: largeImage(first),
+      form: formOf(first),
+      number: 1,
+      wasWriting: null as LabelField | null,
+    }),
   );
   const { picture, image, form, number, wasWriting } = shown.use();
   const allNames = names.use();
@@ -62,7 +68,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
       image: nextImage,
       form: formOf(next),
       number: shown.get().number + 1,
-      wasWriting: labelsRef.current?.contains(document.activeElement) ?? false,
+      wasWriting: focusedField(),
     });
   }
 
@@ -72,7 +78,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     const saved = await api.saveLabels(old, labelsIn(written));
     await readLibrary();
     goOn();
-    say(`${codeOf(old.id)} 已保存`, async () => {
+    say(`${mention(saved)}已保存`, async () => {
       await api.saveLabels(saved, labelsOf(old));
       await readLibrary();
       const now = pictureWith(old.id);
@@ -109,7 +115,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     await act([picture]);
     await readLibrary();
     dialogRef.current?.close();
-    say(`${code} 已${picture.deleted ? '上架' : '下架'}`, () => actBack([picture]).then(readLibrary));
+    say(`${mention(picture)}已${picture.deleted ? '上架' : '下架'}`, () => actBack([picture]).then(readLibrary));
   }
 
   /** 换了原图以后，还在写的合集和标签都不动 */
@@ -128,7 +134,10 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
     const replaced = await api.replaceOriginal(picture, file);
     await showReplaced(replaced);
-    say(`${code} 换了图片`, oldFile ? async () => showReplaced(await api.replaceOriginal(replaced, oldFile)) : undefined);
+    say(
+      `${mention(picture)}换了图片`,
+      oldFile ? async () => showReplaced(await api.replaceOriginal(replaced, oldFile)) : undefined,
+    );
   }
 
   return (
@@ -154,7 +163,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
           )}
         </div>
         <div className="edit-side">
-          <div ref={labelsRef}>
+          <div>
             <LabelEditor
               key={number}
               names={allNames}

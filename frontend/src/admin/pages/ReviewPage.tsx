@@ -75,7 +75,7 @@ function ReviewDesk() {
           <input
             id="search"
             type="search"
-            placeholder="搜索文件名、标签、合集"
+            placeholder="搜索名称、文件名、标签"
             aria-label="搜索图片"
             value={query}
             onChange={(event) => searchFor(event.target.value)}
@@ -135,7 +135,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
     >
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{entry.name}</b>
+        <b>{draft?.name ?? entry.name}</b>
         <small>{noteOf(entry, draft)}</small>
       </span>
     </button>

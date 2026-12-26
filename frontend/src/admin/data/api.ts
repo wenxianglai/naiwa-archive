@@ -2,6 +2,8 @@
 // 地址都是相对的，因为后台有时在 / 下面，有时在 /admin/ 下面。
 
 export interface Labels {
+  /** null 是没有名称 */
+  readonly name: string | null;
   readonly tag: readonly string[];
   /** null 是没有合集 */
   readonly series: string | null;
@@ -70,7 +72,12 @@ export interface Overview {
   readonly totals: { readonly pictures: number; readonly likes: number; readonly users: number };
   readonly users_this_month: number;
   readonly popular: readonly Picture[];
-  readonly changes: readonly { readonly id: number; readonly action: 'added' | 'removed'; readonly at: string }[];
+  readonly changes: readonly {
+    readonly id: number;
+    readonly name: string | null;
+    readonly action: 'added' | 'removed';
+    readonly at: string;
+  }[];
 }
 
 export interface User {
@@ -179,9 +186,9 @@ const raw = (method: string, file: Blob, headers?: Record<string, string>): Requ
   headers: { 'Content-Type': 'application/octet-stream', ...headers },
 });
 
-export const labelsOf = ({ tag, series }: Labels): Labels => ({ tag, series });
+export const labelsOf = ({ name, tag, series }: Labels): Labels => ({ name, tag, series });
 
-type Old = Pick<Picture, 'id' | 'digest' | 'tag' | 'series'>;
+type Old = Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>;
 
 // 改一张图片时，要带上改之前的样子。别的窗口先改了，服务器就会拒绝
 const before = (picture: Old) => ({ id: picture.id, digest: picture.digest, previous: labelsOf(picture) });

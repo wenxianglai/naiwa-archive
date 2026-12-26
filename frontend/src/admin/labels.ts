@@ -17,8 +17,19 @@ export interface SeriesChoice {
 }
 
 export interface LabelForm {
+  readonly name: string;
   readonly tags: TagChoice;
   readonly series: SeriesChoice;
+}
+
+/** 哪个输入框写在这里面，没有在写就是 null */
+export type LabelField = 'name' | 'tags';
+
+/** 焦点是不是写在合集和标签的控件里，在哪一格 */
+export function focusedField(): LabelField | null {
+  const editor = document.activeElement?.closest('.label-editor');
+  if (!editor) return null;
+  return document.activeElement?.id === 'picture-name' ? 'name' : 'tags';
 }
 
 /** 一段文字里的标签，用逗号或顿号分开 */
@@ -40,12 +51,14 @@ export function tagsIn({ chosen, text }: TagChoice): readonly string[] {
 /** 还没按回车的也算 */
 export const seriesIn = ({ chosen, text }: SeriesChoice) => text.trim() || chosen;
 
-export const formOf = ({ tag, series }: Labels): LabelForm => ({
+export const formOf = ({ name, tag, series }: Labels): LabelForm => ({
+  name: name ?? '',
   tags: { chosen: tag, text: '' },
   series: { chosen: series, text: '' },
 });
 
-export const labelsIn = ({ tags, series }: LabelForm): Labels => ({
+export const labelsIn = ({ name, tags, series }: LabelForm): Labels => ({
+  name: name.trim() || null,
   tag: tagsIn(tags),
   series: seriesIn(series) ?? null,
 });

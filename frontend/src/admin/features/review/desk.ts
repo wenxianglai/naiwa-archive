@@ -8,9 +8,9 @@ import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/dr
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
 import { waiting } from '../../data/status';
-import { codeOf, count } from '../../format';
-import type { LabelForm } from '../../labels';
-import { formOf, labelsIn } from '../../labels';
+import { codeOf, count, mention } from '../../format';
+import type { LabelField, LabelForm } from '../../labels';
+import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
 import type { Batch } from './intake';
 import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
@@ -31,8 +31,8 @@ interface Desk {
   readonly form: LabelForm;
   /** 换了图片，或者别的地方改了草稿，就加一。编辑控件看到它变了，就从头来过 */
   readonly formNumber: number;
-  /** 换上来以前，正在写上一张的标签 */
-  readonly wasWriting: boolean;
+  /** 换上来以前，正在写上一张的哪一格 */
+  readonly wasWriting: LabelField | null;
   /** 正在选为什么退回 */
   readonly isAsking: boolean;
   readonly reason: string | null;
@@ -46,9 +46,9 @@ const NEW_DESK: Desk = {
   query: '',
   list: [],
   images: [],
-  form: formOf({ tag: [], series: null }),
+  form: formOf({ name: null, tag: [], series: null }),
   formNumber: 0,
-  wasWriting: false,
+  wasWriting: null,
   isAsking: false,
   reason: null,
   problem: '',
@@ -81,9 +81,9 @@ function listShown(): readonly Entry[] {
   const { tab, query } = desk.get();
   const words = query.trim().toLowerCase();
   return entriesIn(tab).filter((entry) => {
-    const { tag = [], series } = readDraft(entry.digest) ?? {};
+    const { name, tag = [], series } = readDraft(entry.digest) ?? {};
     const code = entry.meme && codeOf(entry.meme);
-    const texts = [entry.name, code, entry.reason, entry.similar && '可能重复', series, ...tag]; // 没有的，join 会留空
+    const texts = [entry.name, name, code, entry.reason, entry.similar && '可能重复', series, ...tag]; // 没有的，join 会留空
     return texts.join(' ').toLowerCase().includes(words);
   });
 }
@@ -185,9 +185,9 @@ export function walk(step: 1 | -1): void {
 
 function formFor(entry?: Entry) {
   return {
-    form: formOf((entry && readDraft(entry.digest)) ?? { tag: [], series: null }),
+    form: formOf((entry && readDraft(entry.digest)) ?? { name: null, tag: [], series: null }),
     formNumber: desk.get().formNumber + 1,
-    wasWriting: document.activeElement?.closest('#labels') != null,
+    wasWriting: focusedField(),
   };
 }
 
@@ -263,7 +263,7 @@ export async function accept(): Promise<void> {
   });
   keepFocus('#accept');
   if (status === 'duplicate') say(`${codeOf(id)} 已经在图库里了`);
-  else say(`${codeOf(id)} 已通过`, () => undoAccept(id));
+  else say(`${mention({ id, name: labels.name })}已通过`, () => undoAccept(id));
 }
 
 /** 图库从来不删除图片，所以撤销通过就是下架 */

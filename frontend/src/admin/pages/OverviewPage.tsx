@@ -4,7 +4,7 @@ import { PageData } from '../components/PageData';
 import type { Entry, Overview } from '../data/api';
 import { api, imageOf, waitingImageOf } from '../data/api';
 import { DayChart } from '../features/overview/DayChart';
-import { codeOf, count, timeOf } from '../format';
+import { codeOf, count, nameOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
 
 const readOverview = () => Promise.all([api.inbox(), api.overview()]);
@@ -104,13 +104,13 @@ function Popular({ pictures }: { pictures: Overview['popular'] }) {
         <p className="muted">还没有图片</p>
       ) : (
         <ol className="top-list" id="popular">
-          {pictures.map(({ id, digest, likes }, index) => (
+          {pictures.map(({ id, name, digest, likes }, index) => (
             <li key={id}>
               <Link className="top-row" to={`/pictures/${codeOf(id)}`}>
                 <span className="top-rank number">{index + 1}</span>
                 <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
                 <span className="top-text">
-                  <b>{codeOf(id)}</b>
+                  <b>{nameOf({ id, name })}</b>
                 </span>
                 <span className="number muted">{count(likes)} 点赞</span>
               </Link>
@@ -130,12 +130,12 @@ function Changes({ changes }: { changes: Overview['changes'] }) {
         <p className="muted">还没有变动</p>
       ) : (
         <ul className="top-list" id="changes">
-          {changes.map(({ id, action, at }) => (
+          {changes.map(({ id, name, action, at }) => (
             <li key={`${id} ${action}`}>
               <Link className="top-row" to={`/pictures/${codeOf(id)}`}>
                 <img src={imageOf(id)} alt="" loading="lazy" />
                 <span className="top-text">
-                  <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{codeOf(id)}</b>
+                  <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{nameOf({ id, name })}</b>
                 </span>
                 <span className="number muted">{timeOf(at)}</span>
               </Link>

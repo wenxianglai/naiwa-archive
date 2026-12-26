@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
-import { codeOf, count, dateOf } from '../../format';
+import { codeOf, count, dateOf, nameOf } from '../../format';
 import type { Sort } from './filter';
 
 interface PictureTableProps {
@@ -47,7 +47,7 @@ export function PictureTable({ rows, sort, selected, onSort, onSelect, onOpen }:
         </thead>
         <tbody id="rows">
           {rows.map((picture) => {
-            const { id, digest, tag, series, likes, created_at, deleted } = picture;
+            const { id, digest, name, tag, series, likes, created_at, deleted } = picture;
             return (
               <tr key={id} data-id={id} data-deleted={deleted}>
                 <td>
@@ -64,8 +64,12 @@ export function PictureTable({ rows, sort, selected, onSort, onSelect, onOpen }:
                   <button className="row-button" type="button" onClick={() => onOpen(id)}>
                     <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
                     <span>
-                      <b>{codeOf(id)}</b>
-                      {tag.length > 0 && <small>{tag.join('、')}</small>}
+                      <b>{nameOf(picture)}</b>
+                      {name ? (
+                        <small>{[codeOf(id), tag.join('、')].filter(Boolean).join(' · ')}</small>
+                      ) : (
+                        tag.length > 0 && <small>{tag.join('、')}</small>
+                      )}
                     </span>
                   </button>
                 </th>

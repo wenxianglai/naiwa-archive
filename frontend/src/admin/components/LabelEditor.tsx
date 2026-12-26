@@ -3,7 +3,7 @@ import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import { useState } from 'react';
 import type { Names } from '../data/api';
 import { useMenu } from '../hooks';
-import type { LabelForm, SeriesChoice, TagChoice } from '../labels';
+import type { LabelField, LabelForm, SeriesChoice, TagChoice } from '../labels';
 import { isEnter, LONGEST_NAME, tagsIn } from '../labels';
 
 const MOST_USED = 12;
@@ -189,17 +189,38 @@ interface LabelEditorProps {
   readonly names: Names;
   readonly form: LabelForm;
   readonly disabled?: boolean;
-  /** 刚才正在写上一张图片的，就接着在这里写标签 */
-  readonly autoFocus?: boolean;
+  /** 刚才正在写上一张图片的哪一格，就接着在这里写那一格 */
+  readonly autoFocus?: LabelField | null;
   readonly onChange: (form: LabelForm) => void;
 }
 
-/** 改一张图片的合集和标签。换到别的图片时给它一个新的 key，不然上一张写过的名字还在 */
+/** 改一张图片的名称、合集和标签。换到别的图片时给它一个新的 key，不然上一张写过的名字还在 */
 export function LabelEditor({ names, form, disabled, autoFocus, onChange }: LabelEditorProps) {
   return (
     <fieldset className="label-editor" disabled={disabled}>
+      <div className="field">
+        <label className="label" htmlFor="picture-name">
+          名称
+        </label>
+        <input
+          className="input"
+          id="picture-name"
+          type="text"
+          autoComplete="off"
+          placeholder="给它起个名字"
+          maxLength={LONGEST_NAME}
+          autoFocus={autoFocus === 'name'}
+          value={form.name}
+          onChange={(event) => onChange({ ...form, name: event.target.value })}
+        />
+      </div>
       <SeriesPicker names={names} choice={form.series} onChange={(series) => onChange({ ...form, series })} />
-      <TagPicker names={names} choice={form.tags} autoFocus={autoFocus} onChange={(tags) => onChange({ ...form, tags })} />
+      <TagPicker
+        names={names}
+        choice={form.tags}
+        autoFocus={autoFocus === 'tags'}
+        onChange={(tags) => onChange({ ...form, tags })}
+      />
     </fieldset>
   );
 }

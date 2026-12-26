@@ -12,7 +12,7 @@ import { names, readLibrary } from '../data/library';
 import { CoverCandidates } from '../features/categories/CoverCandidates';
 import { CoverDialog } from '../features/categories/CoverDialog';
 import { useCategories, useOnline } from '../features/categories/useCategories';
-import { codeOf, count } from '../format';
+import { codeOf, count, nameOf } from '../format';
 import { useTitle } from '../hooks';
 import { LONGEST_NAME } from '../labels';
 import { say } from '../messages';
@@ -274,9 +274,9 @@ function Categories({ kind }: { kind: Kind }) {
             </button>
           </div>
           <div className="gallery-grid">
-            {category.shown.map(({ id, digest }) => (
+            {category.shown.map(({ id, digest, name }) => (
               <Link className="gallery-card" key={id} to={`/pictures/${codeOf(id)}`}>
-                <img src={imageOf(id, 640, digest)} alt={codeOf(id)} loading="lazy" />
+                <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
               </Link>
             ))}
           </div>

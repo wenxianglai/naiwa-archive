@@ -135,9 +135,20 @@ const Row = memo(
     return (
       <div className="upload-row" role="group" aria-label={row.file.name} data-locked={isLocked || undefined}>
         {!isBroken && <img src={row.url} alt="" onError={() => setIsBroken(true)} />}
-        <b className="upload-name" title={row.file.name}>
+        <b className="upload-file" title={row.file.name}>
           {row.file.name}
         </b>
+        {!isLocked && (
+          <input
+            className="upload-name"
+            type="text"
+            placeholder="给它起个名字"
+            aria-label="名称"
+            maxLength={LONGEST_NAME}
+            value={row.name}
+            onChange={(event) => upload.edit(row.key, { name: event.target.value })}
+          />
+        )}
         {!isLocked && (
           <input
             className="upload-tags"

@@ -27,8 +27,8 @@ function savedText(digest: string): string | null {
 
 function parse(text: string | null): Labels | null {
   try {
-    const { tag, series } = JSON.parse(text ?? '') as Labels;
-    return { tag, series };
+    const { name = null, tag, series } = JSON.parse(text ?? '') as Labels;
+    return { name, tag, series };
   } catch {
     return null; // 没有存过，或者存的坏了
   }
@@ -37,11 +37,11 @@ function parse(text: string | null): Labels | null {
 /** 没有草稿时返回 null */
 export const readDraft = (digest: string): Labels | null => parse(savedText(digest));
 
-function save(digest: string, { tag, series }: Labels, isElsewhere: boolean): void {
+function save(digest: string, { name, tag, series }: Labels, isElsewhere: boolean): void {
   try {
     // 什么都没有写时，就不留草稿
-    if (tag.length === 0 && series === null) localStorage.removeItem(PREFIX + digest);
-    else localStorage.setItem(PREFIX + digest, JSON.stringify({ tag, series }));
+    if (name === null && tag.length === 0 && series === null) localStorage.removeItem(PREFIX + digest);
+    else localStorage.setItem(PREFIX + digest, JSON.stringify({ name, tag, series }));
   } catch {
     // 浏览器不让存时，草稿就没有了，但是不能挡住审核
   }
@@ -54,7 +54,7 @@ export const keepDraft = (digest: string, labels: Labels) => save(digest, labels
 /** 不是在编辑控件里写的，例如 manifest.json 里的。正打开着这张图片的控件会换上它 */
 export const replaceDraft = (digest: string, labels: Labels) => save(digest, labels, true);
 
-const NOTHING: Labels = { tag: [], series: null };
+const NOTHING: Labels = { name: null, tag: [], series: null };
 export const dropDraft = (digest: string) => keepDraft(digest, NOTHING);
 /** 撤销了加入。正打开着这张图片的控件也要清空 */
 export const takeAwayDraft = (digest: string) => replaceDraft(digest, NOTHING);
