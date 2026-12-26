@@ -4,7 +4,7 @@
 
 ## 启动与构建
 
-在项目根目录运行 `bun run dev`，页面和一个测试用的后端会一起启动。然后打开 <http://127.0.0.1:5173/>。它启动下表里的哪一个后端，写在 `dev.mjs` 的第一行。
+在根目录执行 `bun run dev` 可启动 Mock API 和页面。使用本机 PostgreSQL 时运行 `bun run dev:real`，同时需要 Local Admin 时运行 `bun run dev:all`。打开 [Frontend](http://127.0.0.1:5173/)。详见[启动和升级说明](../README.md)。
 
 也可以分开启动。先启动一个后端，三个里选一个，它们都用 8000 端口：
 
