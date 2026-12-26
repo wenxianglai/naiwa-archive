@@ -34,10 +34,11 @@ export function planSearch(text: string, { tags, series }: KnownNames): readonly
     .replace(COMMON_WORDS, ' ')
     .split(' ')
     .filter(Boolean);
-  if (words.length === 0) return [step({})];
+  if (!typed) return [step({})];
 
   // 整句话也许就是一张图片的名字，里面有逗号、数字或“奶蛙”。页面不知道，所以先找整句话
-  const whole = text.slice(0, 80);
+  const whole = text.trim().slice(0, 80);
+  if (words.length === 0) return [step({ q: whole })];
   const wholeFirst = (...steps: SearchStep[]) => {
     const { q, tag } = steps[0].search;
     return q === whole && !tag ? steps : [step({ q: whole }), ...steps];
@@ -78,11 +79,9 @@ export function searchIn(pictures: readonly PictureItem[], text: string) {
     const isNumber = /^\d+$/.test(q);
     const wanted = simplify(q);
     const found = pictures.filter(({ id, name, tags, series }) => {
+      if (!tag.every((chosen) => tags.includes(chosen))) return false;
       if (isNumber) return id === Number(q);
-      return (
-        tag.every((chosen) => tags.includes(chosen)) &&
-        [name ?? '', series ?? '', ...tags].some((text) => simplify(text).includes(wanted))
-      );
+      return [name ?? '', series ?? '', ...tags].some((text) => simplify(text).includes(wanted));
     });
     if (found.length > 0) return { found, word };
   }
