@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/static/style.css">
-<link rel="icon" href="/static/frog.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="frog.svg">
 <title>奶蛙档案馆 · 本地管理</title>
-<script type="module" src="/static/admin.js"></script>
+<script type="module" src="admin.js"></script>
 </head>
 <body>
 <header>
-  <div class="brand"><img src="/static/frog.svg" alt=""><div>奶蛙档案馆<small>NAIWA ARCHIVE</small></div></div>
+  <a class="brand" href="../" title="回到后台"><img src="frog.svg" alt=""><div>奶蛙档案馆<small>NAIWA ARCHIVE</small></div></a>
   <nav>
     <button id="pending" aria-pressed="true"><i data-icon="inbox"></i>待导入 <b id="nNew">0</b></button>
     <button id="stored" aria-pressed="false"><i data-icon="archive"></i>已入库 <b id="nOld">0</b></button>
@@ -22,7 +22,7 @@
 <main>
   <section id="empty" hidden>
     <div id="drop">
-      <div class="art" aria-hidden="true"><div></div><div></div><div><img src="/static/frog.svg" alt=""></div><em>+</em></div>
+      <div class="art" aria-hidden="true"><div></div><div></div><div><img src="frog.svg" alt=""></div><em>+</em></div>
       <h1 id="emptyTitle">选择要标注的奶蛙</h1>
       <p id="emptyText">拖放图片到这里，或选择一个本地文件夹</p>
       <div class="row"><button class="primary" id="folderBtn"><i data-icon="folder"></i>选择文件夹</button><button class="outline" id="filesBtn"><i data-icon="plus"></i>选择图片</button></div>

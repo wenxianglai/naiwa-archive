@@ -1,0 +1,211 @@
+"""Scans the inbox folder, matches waiting pictures against the library, and triages them.
+
+An entry is identified by the SHA-256 of its bytes, not by its path, so the PUT route
+never builds a path from client input: it looks the digest up among the files on disk.
+"""
+import hashlib
+import os
+from dataclasses import dataclass, replace
+from io import BytesIO
+from pathlib import Path
+from threading import Lock
+from typing import Literal, get_args
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from PIL import Image
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from app.database import begin_request
+from app.models import ArchiveItem as Item
+from scripts.import_images import natural_key
+
+PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+REJECTED = "退回"
+Reason = Literal["不是奶蛙", "重复了", "太模糊", "带广告", "不合适"]
+REASONS: tuple[str, ...] = get_args(Reason)
+
+# Keyed by (path, size, mtime), so an edited or replaced file is read again.
+_CACHE: dict[tuple[str, int, float], tuple[str, int | None]] = {}
+
+
+class Triage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Reason | None = None
+
+
+@dataclass(frozen=True)
+class Entry:
+    digest: str
+    path: Path
+    name: str
+    size: int
+    reason: str | None  # The folder under 退回, None for the first level.
+    dhash: int | None
+
+
+def _is_picture(entry: os.DirEntry) -> bool:
+    return (not entry.name.startswith(".") and os.path.splitext(entry.name)[1].lower() in PICTURE_SUFFIXES
+            and entry.is_file(follow_symlinks=False))
+
+
+def _listing(folder: Path) -> list[os.DirEntry]:
+    try:
+        with os.scandir(folder) as it:
+            pictures = [entry for entry in it if _is_picture(entry)]
+    except OSError:
+        return []
+    return sorted(pictures, key=lambda entry: natural_key(Path(entry.name)))
+
+
+def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
+    found = [(entry, None) for entry in _listing(folder)]
+    for reason in REASONS:
+        found += [(entry, reason) for entry in _listing(folder / REJECTED / reason)]
+    return found
+
+
+def _dhash(raw: bytes) -> int | None:
+    try:
+        with Image.open(BytesIO(raw)) as source:
+            source.draft("L", (128, 128))
+            frame = source.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+            pixels = frame.tobytes()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
+            Image.DecompressionBombWarning):
+        return None
+    bits = 0
+    for row in range(8):
+        offset = row * 9
+        for col in range(8):
+            bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
+    return bits
+
+
+def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None]:
+    """SHA-256 and difference hash, cached by path, size and mtime. Raises OSError if unreadable."""
+    key = (str(path), stat.st_size, stat.st_mtime)
+    cached = _CACHE.get(key)
+    if cached is not None:
+        return cached
+    raw = path.read_bytes()
+    value = (hashlib.sha256(raw).hexdigest(), _dhash(raw))
+    _CACHE[key] = value
+    return value
+
+
+def _scan(folder: Path) -> dict[str, Entry]:
+    """digest -> the winning file. The first level is read first, so a waiting file
+    always wins over a rejected one with the same content."""
+    entries: dict[str, Entry] = {}
+    for dir_entry, reason in _candidates(folder):
+        try:
+            stat = dir_entry.stat()
+            digest, dhash = _fingerprint(Path(dir_entry.path), stat)
+        except OSError:
+            continue
+        if digest in entries:
+            continue
+        entries[digest] = Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash)
+    return entries
+
+
+def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
+    """(id, dhash) for every shown library picture whose original file can still be read."""
+    pairs = []
+    for item in db.scalars(select(Item).where(Item.deleted_at.is_(None))):
+        path = root / item.media_key("original")
+        try:
+            stat = path.stat()
+            _, dhash = _fingerprint(path, stat)
+        except OSError:
+            continue
+        if dhash is not None:
+            pairs.append((item.id, dhash))
+    return pairs
+
+
+def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
+    if dhash is None or not shown:
+        return None
+    distance, item_id = min((bin(dhash ^ item_hash).count("1"), item_id) for item_id, item_hash in shown)
+    return item_id if distance <= 6 else None
+
+
+def _view(entry: Entry, meme_id: int | None, shown: list[tuple[int, int]]) -> dict:
+    # The library comes first: another window or an upload can add a picture that was rejected here.
+    state = "accepted" if meme_id is not None else "rejected" if entry.reason else "waiting"
+    return {
+        "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
+        "reason": entry.reason if state == "rejected" else None, "meme": meme_id,
+        "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
+    }
+
+
+def _media_type(path: Path) -> str:
+    return "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+
+
+def _relocate(entry: Entry, reason: str | None, inbox: Path) -> Entry:
+    folder = inbox if reason is None else inbox / REJECTED / reason
+    target = folder / entry.name
+    if target.exists():
+        # The name is taken by unrelated content; this name belongs to this content alone.
+        target = folder / f"{target.stem}-{entry.digest[:8]}{target.suffix}"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        os.replace(entry.path, target)
+    except OSError as exc:
+        raise HTTPException(409, "移动不了这个文件，可能正被别的程序使用。请稍后再试") from exc
+    return replace(entry, path=target, name=target.name, reason=reason)
+
+
+def count_waiting(inbox: Path, engine: Engine) -> int:
+    with Session(engine) as db:
+        begin_request(db, write=False)
+        digests = {sha256 for (sha256,) in db.execute(select(Item.sha256))}
+        return sum(1 for entry in _scan(inbox).values() if entry.reason is None and entry.digest not in digests)
+
+
+def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
+    router = APIRouter()
+    moving = Lock()  # Between the check for a free name and the move, another request could take the name.
+
+    @router.get("/inbox")
+    def listing():
+        with Session(engine) as db:
+            begin_request(db, write=False)
+            entries = sorted(_scan(inbox).values(), key=lambda e: natural_key(e.path))
+            digest_to_id = dict(db.execute(select(Item.sha256, Item.id)).all())
+            shown = _shown_hashes(db, root)
+            pictures = [_view(entry, digest_to_id.get(entry.digest), shown) for entry in entries]
+            return {"folder": str(inbox), "pictures": pictures}
+
+    @router.get("/inbox/{digest}/image")
+    def image(digest: str):
+        entry = _scan(inbox).get(digest)
+        if entry is None:
+            raise HTTPException(404, "找不到这张图片")
+        return FileResponse(entry.path, media_type=_media_type(entry.path))
+
+    @router.put("/inbox/{digest}")
+    def triage(digest: str, change: Triage):
+        with moving, Session(engine) as db:
+            begin_request(db, write=False)
+            entry = _scan(inbox).get(digest)
+            if entry is None:
+                raise HTTPException(404, "找不到这张图片")
+            meme_id = db.scalar(select(Item.id).where(Item.sha256 == digest))
+            if change.reason == entry.reason:
+                shown = _shown_hashes(db, root) if entry.reason is None and meme_id is None else []
+                return _view(entry, meme_id, shown)
+            if entry.reason is None and meme_id is not None:
+                raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
+            moved = _relocate(entry, change.reason, inbox)
+            shown = _shown_hashes(db, root) if change.reason is None and meme_id is None else []
+            return _view(moved, meme_id, shown)
+
+    return router

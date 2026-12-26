@@ -41,7 +41,7 @@ const editable = () => current && (!isNew() || current.state === 'ready')
 const selected = () => pending.filter(r => r.state === 'ready' && r.include)
 const marked = r => r.tag.length > 0 || !!r.series
 const display = r => r.name ?? ('#' + r.id)
-const imageUrl = (r, size = 'original') => r.file ? r.url : '/library/' + r.id + '/image?size=' + size
+const imageUrl = (r, size = 'original') => r.file ? r.url : '../library/' + r.id + '/image?size=' + size
 const codeLength = s => [...s].length
 const draftKey = digest => 'naiwa:v1:' + digest
 
@@ -76,7 +76,7 @@ async function api(path, method = 'GET', body, extra = {}) {
   const headers = {'X-Naiwa-Admin': '1', ...extra}
   if (body) headers['Content-Type'] = body instanceof File ? 'application/octet-stream' : 'application/json'
   let response
-  try { response = await fetch(path, {method, body, headers}) }
+  try { response = await fetch('..' + path, {method, body, headers}) }
   catch { throw new Error('无法连接本地服务，请检查 VS Code 中的任务和源文件。') }
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作失败，请检查输入或本地服务')

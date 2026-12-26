@@ -209,7 +209,7 @@ export function organizer({$, api, ask, el, toast, lock, refresh, meta, imageUrl
       const box = el('div','','nameRow')
       if (avatar) {
         const pic = new Image()
-        pic.src = '/avatars/' + item.id + '/image'
+        pic.src = '../avatars/' + item.id + '/image'
         pic.alt = ''
         box.append(pic,el('strong',item.name),button(item.active ? '停用' : '启用',() => manage(() =>
           api('/avatars/'+item.id,'PUT',JSON.stringify({active:!item.active})))))

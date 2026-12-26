@@ -14,14 +14,17 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.database import begin_request, check_schema, database
-from admin.manage import describe, routes
+from app.database import PROJECT, begin_request, check_schema, database
+from admin import dashboard
+from admin import inbox as inbox_routes
+from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, ingest, lock_writes
 
 STATIC = Path(__file__).parent / "static"
+PAGES = Path(__file__).parent / "pages"
 
 
 class Edit(BaseModel):
@@ -30,8 +33,9 @@ class Edit(BaseModel):
     metadata: Metadata
 
 
-def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
+def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None) -> FastAPI:
     engine = engine or database()
+    inbox = inbox or (PROJECT / "inbox")
 
     @asynccontextmanager
     async def lifespan(app):
@@ -48,8 +52,9 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
         # Never accept a form post or a request initiated by a different website.
         if request.method not in ("GET", "HEAD"):
             origin = request.headers.get("origin")
-            if (request.headers.get("x-naiwa-admin") != "1" or
-                    (origin and origin != str(request.base_url).rstrip("/"))):
+            # The base URL of a mounted app ends in its path, which an Origin header never has.
+            own = f"{request.base_url.scheme}://{request.base_url.netloc}"
+            if request.headers.get("x-naiwa-admin") != "1" or (origin and origin != own):
                 return JSONResponse({"detail": "仅限本机管理页面操作"}, 403)
         result = await call_next(request)
         result.headers.update({
@@ -62,13 +67,9 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
-    app.include_router(routes(root, engine))
-
-    @app.get("/")
-    def home():
-        return FileResponse(STATIC / "index.html")
-
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.include_router(manage_routes(root, engine))
+    app.include_router(dashboard.routes(root, engine, inbox))
+    app.include_router(inbox_routes.routes(root, engine, inbox))
 
     @app.get("/library")
     def library():
@@ -134,5 +135,9 @@ def create_app(root: Path, *, engine: Engine | None = None) -> FastAPI:
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as exc:
             raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
+
+    # Static files last: a mount at "/" matches every path, so it must not hide the routes above.
+    app.mount("/static", StaticFiles(directory=STATIC, html=True), name="static")
+    app.mount("/", StaticFiles(directory=PAGES, html=True), name="pages")
 
     return app
