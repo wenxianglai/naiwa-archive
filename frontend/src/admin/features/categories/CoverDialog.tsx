@@ -4,7 +4,7 @@ import { CloseButton, Dialog } from '../../components/Dialog';
 import type { Kind, Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
 import { chooseCovers, chosenCovers, useSavedCovers } from '../../data/covers';
-import { codeOf } from '../../format';
+import { nameOf } from '../../format';
 import { say } from '../../messages';
 import type { Category } from './useCategories';
 
@@ -32,7 +32,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
     const other = ids.indexOf(id);
     if (other !== -1) ids[other] = ids[slot]; // 已经在另一格里，就换个位置，不然同一张会出现两次
     ids[slot] = id;
-    change(ids, '封面已更新');
+    change(ids, '封面已换，仅本机预览');
   }
 
   return (
@@ -43,7 +43,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
       </div>
       <div className="dialog-body">
         <div className="cover-picker-grid">
-          {pictures.map(({ id, digest }) => (
+          {pictures.map(({ id, digest, name }) => (
             <button
               className="cover-option"
               key={id}
@@ -51,7 +51,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
               aria-pressed={id === covers[slot]?.id}
               onClick={() => choose(id)}
             >
-              <img src={imageOf(id, 640, digest)} alt={codeOf(id)} loading="lazy" />
+              <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
             </button>
           ))}
           <button className="cover-option cover-option-reset" type="button" onClick={() => change([], '已恢复默认封面')}>

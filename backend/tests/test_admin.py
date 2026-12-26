@@ -97,6 +97,21 @@ class TestAdmin(IsolatedAsyncioTestCase):
         response = await self.client.put("/library/1", json={**body, "metadata": ORIGINAL})
         assert response.status_code == 409
 
+    async def test_name_and_legacy_edits(self):
+        await self.insert()
+        async def save(previous, metadata):
+            return await self.client.put("/library/1", json={"previous": previous, "metadata": metadata})
+
+        for name in (" ", "蛙" * 41):
+            assert (await save(ORIGINAL, {"name": name})).status_code == 422
+        name = "蛙" * 40
+        result = (await save(ORIGINAL, {"name": f" {name} "})).json()
+        assert result["name"] == name and result["tag"] == ORIGINAL["tag"]
+        assert (await save(ORIGINAL, {"name": "旧窗口"})).status_code == 409
+        assert (await save(ORIGINAL, CHANGE)).json()["name"] == name
+        previous = {**CHANGE, "name": name}
+        assert (await save(previous, {"name": None})).json()["name"] is None
+
     async def test_reorder_existing_tags(self):
         await self.insert()
         new = {"tag": ["大笑", "经典"], "series": "黑板前"}

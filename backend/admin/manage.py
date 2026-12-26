@@ -29,7 +29,7 @@ class Snapshot(Command):
     id: PositiveInt
     digest: str
     previous: Metadata
-    labels: Metadata | None = None  # What "label" gives to this picture.
+    labels: Metadata | None = None  # What "label" gives to this picture. The name stays as it is.
 
 
 class Batch(Command):
@@ -62,7 +62,7 @@ def to_iso(value: datetime) -> str:
 
 
 def describe(row: Item) -> dict:
-    return {**row.as_meme().model_dump(), "width": row.width, "height": row.height,
+    return {**row.as_meme().model_dump(),
             "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
             "filename": Path(row.media_key("original")).name, "bytes": row.file_size,
             "created_at": to_iso(row.created_at)}

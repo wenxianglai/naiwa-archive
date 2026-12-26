@@ -2,8 +2,7 @@
 import { Icon } from '../../../components/Icon';
 import { Avatar } from '../../components/Avatar';
 import type { User } from '../../data/api';
-import { thumbOf } from '../../data/library';
-import { codeOf } from '../../format';
+import { nameWith, thumbOf } from '../../data/library';
 import type { DayAction } from './activity';
 import { clock, KINDS, shortDate } from './activity';
 
@@ -33,7 +32,7 @@ export function Newest({ actions, users, today, onOpen }: NewestProps) {
               key={index}
               className="now"
               type="button"
-              aria-label={`${user.username}，${time} ${name} ${codeOf(picture)}`}
+              aria-label={`${user.username}，${time} ${name} ${nameWith(picture)}`}
               onClick={() => onOpen(user, day)}
             >
               <span className="now-face" data-kind={kind}>

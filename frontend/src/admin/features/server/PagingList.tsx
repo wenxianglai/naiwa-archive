@@ -1,6 +1,6 @@
 // 翻页：一页一页地看，每一页的最后告诉网站下一页从哪里开始。
 import { thumbOf } from '../../data/library';
-import { codeOf } from '../../format';
+import { nameOf } from '../../format';
 import type { ListPage } from './algorithms';
 
 interface PagingListProps {
@@ -14,8 +14,8 @@ export function PagingList({ pages }: PagingListProps) {
         <li key={index}>
           <span>第 {index + 1} 页</span>
           <div>
-            {pictures.map(({ id }) => (
-              <img key={id} src={thumbOf(id)} alt="" title={codeOf(id)} />
+            {pictures.map((picture) => (
+              <img key={picture.id} src={thumbOf(picture.id)} alt="" title={nameOf(picture)} />
             ))}
             {/* 每一页的前半段都一样，后半段才是从哪一张开始 */}
             <small>{cursor ? `→ ${cursor.slice(-10)}` : '到底了'}</small>

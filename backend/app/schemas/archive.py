@@ -1,6 +1,7 @@
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Id = Annotated[int, Field(ge=1)]
 Count = Annotated[int, Field(ge=0)]
@@ -17,6 +18,16 @@ class Meme(Contract):
     tag: list[Label]
     series: Label | None
     likes: Count
+    name: Label | None = Field(description="图片名称，未命名时返回 null")
+    width: int = Field(gt=0, description="原图按显示方向计算的宽度（px）")
+    height: int = Field(gt=0, description="原图按显示方向计算的高度（px）")
+    created_at: datetime = Field(description="首次收录时间（UTC），替换原图时保留")
+
+    @field_validator("created_at")
+    @classmethod
+    def utc_time(cls, value: datetime) -> datetime:
+        # SQLite returns naive UTC values. PostgreSQL may use any session timezone.
+        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 class PageQuery(Contract):
@@ -26,7 +37,7 @@ class PageQuery(Contract):
 
 class SearchQuery(PageQuery):
     q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
-        None, description="编号精确查询，或标签和系列名子串查询"
+        None, description="编号精确查询，或图片名称、标签和系列名子串查询"
     )
     tag: list[Label] = Field(default_factory=list, max_length=10, description="多次传 tag，全部匹配")
     series: Label | None = Field(None, description="系列名精确匹配")

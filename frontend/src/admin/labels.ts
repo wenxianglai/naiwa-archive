@@ -1,4 +1,4 @@
-// 编辑控件里的合集和标签，控件在 components/LabelEditor.tsx。
+// 编辑控件里的名称、合集和标签，控件在 components/LabelEditor.tsx。
 import type { KeyboardEvent } from 'react';
 import type { Labels } from './data/api';
 
@@ -17,8 +17,19 @@ export interface SeriesChoice {
 }
 
 export interface LabelForm {
+  readonly name: string;
   readonly tags: TagChoice;
   readonly series: SeriesChoice;
+}
+
+/** 换到别的图片以后，可以接着写的两格 */
+export type LabelField = 'name' | 'tags';
+
+/** 正在写编辑控件的哪一格，没有在写就是 null。正在选合集的，接着写标签 */
+export function focusedField(): LabelField | null {
+  const editor = document.activeElement?.closest('.label-editor');
+  if (!editor) return null;
+  return document.activeElement?.id === 'picture-name' ? 'name' : 'tags';
 }
 
 /** 一段文字里的标签，用逗号或顿号分开 */
@@ -40,12 +51,14 @@ export function tagsIn({ chosen, text }: TagChoice): readonly string[] {
 /** 还没按回车的也算 */
 export const seriesIn = ({ chosen, text }: SeriesChoice) => text.trim() || chosen;
 
-export const formOf = ({ tag, series }: Labels): LabelForm => ({
+export const formOf = ({ name, tag, series }: Labels): LabelForm => ({
+  name: name ?? '',
   tags: { chosen: tag, text: '' },
   series: { chosen: series, text: '' },
 });
 
-export const labelsIn = ({ tags, series }: LabelForm): Labels => ({
+export const labelsIn = ({ name, tags, series }: LabelForm): Labels => ({
+  name: name.trim() || null,
   tag: tagsIn(tags),
   series: seriesIn(series) ?? null,
 });

@@ -4,7 +4,7 @@
 
 项目仓库为 [wenxianglai/naiwa-archive](https://github.com/wenxianglai/naiwa-archive)。后端由项目发起人负责，视觉设计与前端实现由前端伙伴负责。后端采用 Python 3.11、FastAPI、PostgreSQL、SQLAlchemy、Alembic 和 Pillow。服务器与域名尚未选定。
 
-Phase 3.2 [API v1.1.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
+Phase 3.3.1 [API v1.2.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
 
 ## 已确定的需求
 
@@ -26,14 +26,18 @@ Phase 3.2 [API v1.1.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数
 
 ### 图片数据
 
-每张奶蛙仅保留四个业务字段。下例中的标签仅作占位。
+公开 API 的 Meme 示例取自 Mock Data。
 
 ```json
 {
   "id": 1,
-  "tag": ["经典", "艺术"],
-  "series": null,
-  "likes": 0
+  "tag": ["经典", "大笑"],
+  "series": "黑板前",
+  "likes": 128,
+  "name": "捧腹大笑的奶蛙",
+  "width": 900,
+  "height": 600,
+  "created_at": "2026-01-01T00:00:00Z"
 }
 ```
 
@@ -43,6 +47,9 @@ Phase 3.2 [API v1.1.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数
 | `tag` | 字符串数组，包含该图片的所有标签 |
 | `series` | 字符串，每张图片最多属于一个系列，无系列时 API 固定返回 `null` |
 | `likes` | 总点赞数，非负整数 |
+| `name` | 可重名，去首尾空白后 1–40 个字符，未命名时为 null |
+| `width`、`height` | 按显示方向计算的原图像素尺寸 |
+| `created_at` | UTC 收录时间，换图后保留 |
 
 ### 图片格式与尺寸
 

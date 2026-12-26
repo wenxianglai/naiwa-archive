@@ -1,8 +1,8 @@
 // 接口回答了什么：图片、头像，或者每个名字有几张图片。
 import type { FoundPage, OfficialAvatar, User } from '../../data/api';
 import { avatarOf, imageOf } from '../../data/api';
-import { pictureWith, thumbOf } from '../../data/library';
-import { codeOf, count } from '../../format';
+import { nameWith, pictureWith, thumbOf } from '../../data/library';
+import { count } from '../../format';
 import type { Call } from './calls';
 import type { KeptAnswer } from './useCalls';
 
@@ -17,7 +17,7 @@ export function CallAnswer({ call, answer: { body, asked } }: CallAnswerProps) {
       return (
         <div className="got">
           {(body as FoundPage).data.slice(0, 8).map(({ id }) => (
-            <img key={id} src={thumbOf(id)} alt={codeOf(id)} title={codeOf(id)} />
+            <img key={id} src={thumbOf(id)} alt={nameWith(id)} title={nameWith(id)} />
           ))}
         </div>
       );
@@ -26,7 +26,7 @@ export function CallAnswer({ call, answer: { body, asked } }: CallAnswerProps) {
         <div className="got">
           <img
             src={imageOf(asked.picture, call.id === 'image' ? asked.size : 320, pictureWith(asked.picture)?.digest)}
-            alt={codeOf(asked.picture)}
+            alt={nameWith(asked.picture)}
           />
         </div>
       );

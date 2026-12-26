@@ -71,7 +71,7 @@ def main() -> int:
     parser.add_argument("source", type=Path, help="输入目录，只处理当前层")
     parser.add_argument("--tag", action="append", default=[], help="默认标签，可重复")
     parser.add_argument("--series", help="默认系列")
-    parser.add_argument("--manifest", type=Path, help="按文件名覆盖 tag 或 series 的 JSON")
+    parser.add_argument("--manifest", type=Path, help="按文件名设置 name、tag 或 series 的 JSON")
     parser.add_argument("--dry-run", action="store_true", help="验证并预览结果，不写入图库")
     args = parser.parse_args()
     try:

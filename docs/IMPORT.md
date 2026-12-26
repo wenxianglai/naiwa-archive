@@ -25,16 +25,16 @@ python -m scripts.import_images "$HOME/Pictures/naiwa-inbox"
 - 仅处理输入目录的第一层普通文件，跳过隐藏项、子目录和 symlink。输入目录不能放在当前媒体目录（默认 storage/postgres/）内。不会修改源文件。
 - 按自然顺序处理文件名，例如 2.png 先于 10.png。ID 从 1 开始递增，删除后不复用。写入失败回滚时可能跳号。
 - 通过内容识别 JPEG 和静态 PNG，包括实际内容符合要求的 .img 和无扩展名文件。GIF、APNG 动画、损坏或无法识别的图片会报错。保留原图的全部字节和 metadata，正式公开前请检查敏感信息。
-- SHA-256 完全相同则跳过，保留已有 ID、标签和系列。压缩、改图或更改 metadata 后可能得到不同文件。相同 ID 的已有文件不会被覆盖。
+- SHA-256 完全相同则跳过，保留已有 ID、名称、标签和系列。压缩、改图或更改 metadata 后可能得到不同文件。相同 ID 的已有文件不会被覆盖。
 - `--dry-run` 需要已经初始化的 database。验证格式、解码、预览生成和去重，不写入图片或记录，不预留 ID，也不保证正式写入时的空间及权限。
 
-## 3. 标签与系列
+## 3. 名称、标签与系列
 
-默认 `tag=[]`、`series=null`、`likes=0`。可重复传 `--tag` 设置整批默认标签。不同图片使用不同标签时可附加一个 UTF-8 JSON manifest，以完整文件名作为 key。
+默认 `name=null`、`tag=[]`、`series=null`、`likes=0`。可重复传 `--tag` 设置整批默认标签。不同图片使用不同标签时可附加一个 UTF-8 JSON manifest，以完整文件名作为 key。
 
 ```json
 {
-  "2.png": {"tag": ["经典", "大笑"], "series": "黑板前"},
+  "2.png": {"name": "捧腹大笑的奶蛙", "tag": ["经典", "大笑"], "series": "黑板前"},
   "10.img": {"tag": [], "series": null}
 }
 ```
@@ -45,7 +45,7 @@ python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" \
   --manifest "$HOME/Pictures/naiwa-inbox/manifest.json" --dry-run
 ```
 
-确认无误后去掉 `--dry-run`。指定的 manifest 文件本身会跳过。每项只覆盖明确提供的字段，省略的字段继承整批默认值。标签去除首尾空白并去重，单项和系列名长度为 1–40 字符。未知文件名、非法字段或空标签会在开始写入前拒绝整个 manifest。
+确认无误后去掉 `--dry-run`。指定的 manifest 文件本身会跳过。每项只覆盖明确提供的字段，省略的字段继承整批默认值。图片名称可重复，去首尾空白后为 1–40 个字符，未命名用 null 或省略 name。文件名只用于匹配，不会自动公开为名称。标签去除首尾空白并去重，单项和系列名长度为 1–40 字符。未知文件名、非法字段或空标签会在开始写入前拒绝整个 manifest。
 
 ## 4. 检查结果与恢复
 

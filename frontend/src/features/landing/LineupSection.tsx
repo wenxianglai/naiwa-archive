@@ -2,14 +2,14 @@ import type { RefObject } from 'react';
 import { Link } from 'react-router-dom';
 
 const LINEUP = [
-  { id: 1, width: 652, height: 723 },
-  { id: 2, width: 720, height: 654 },
-  { id: 3, width: 594, height: 1192 },
-  { id: 4, width: 466, height: 607 },
-  { id: 5, width: 719, height: 762 },
-  { id: 6, width: 555, height: 643 },
-  { id: 7, width: 578, height: 675 },
-  { id: 8, width: 589, height: 656 },
+  { id: 1, width: 462, height: 513 },
+  { id: 2, width: 413, height: 375 },
+  { id: 3, width: 389, height: 781 },
+  { id: 4, width: 362, height: 472 },
+  { id: 5, width: 470, height: 498 },
+  { id: 6, width: 284, height: 329 },
+  { id: 7, width: 449, height: 524 },
+  { id: 8, width: 380, height: 423 },
 ] as const;
 
 export function LineupSection({

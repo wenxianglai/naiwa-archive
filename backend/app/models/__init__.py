@@ -1,4 +1,4 @@
-"""Relational storage. The public v1 Meme keeps the same four fields."""
+"""Relational storage for the archive and accounts."""
 from datetime import datetime
 from typing import Literal
 
@@ -48,6 +48,7 @@ class ArchiveItem(Created, Base):
     )
 
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(40))
     series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id"), index=True)
     collection: Mapped[Series | None] = relationship(lazy="selectin")
     labels: Mapped[list[MemeTag]] = relationship(

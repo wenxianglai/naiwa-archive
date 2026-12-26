@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.1.0 · Phase 3.2**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.2.0 · Phase 3.3.1**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
 共 20 个操作。本文详述 9 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
@@ -64,18 +64,24 @@ type Meme = {
   series: string | null   // 最多一个系列，无系列时固定返回 null
   likes: number           // 含历史点赞的总数，整数且 >= 0
 }
+type MemeResponse = Meme & {
+  name: string | null     // 可重名，去首尾空白后 1–40 字符，未命名时为 null
+  width: number           // 原图像素，按 EXIF 显示方向计算
+  height: number
+  created_at: string      // ISO 8601 UTC 收录时间
+}
 type Page = {
-  data: Meme[]
+  data: MemeResponse[]
   liked_ids: number[]     // 仅本页中当前用户已点赞的 ID
   total: number           // 当前条件下的总数，不是本页长度
   next_cursor: string | null
 }
-type Detail = { data: Meme; liked_ids: number[] }
+type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```
 
-响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。业务对象只有四个字段，图片 URL 从 ID 推导。样图的宽高可以通过图片加载事件读取。
+响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。图片 URL 从 ID 推导。TypeScript client 保留四字段的 Meme 供旧缓存使用。所有图片 Response 对象统一为 MemeResponse，未命名时显示编号。可用原图宽高预留空间。替换原图会更新尺寸，保留名称和收录时间。请勿用收录时间推断首次出现时间。
 
 ## 3. 列表、搜索、筛选与排行
 
@@ -83,7 +89,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 | 查询参数 | 类型与默认值 | 规则 |
 | --- | --- | --- |
-| `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在任一标签或系列名中做子串匹配，忽略英文大小写 |
+| `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
 | `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，所有标签必须同时存在，重复值不改变结果 |
 | `series` | 可选字符串 | 单个系列精确匹配，去首尾空白后 1–40 字符。省略表示所有系列，也包含无系列图片 |
 | `sort` | 默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，同票按 ID 降序 |
@@ -97,6 +103,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 | 首页 | `GET /memes?limit=2` | #24、#23 |
 | 总榜 | `GET /memes?sort=likes&limit=2` | #3、#1，同为 128 赞 |
 | 精确编号 | `GET /memes?q=001` | #1 |
+| 图片名称 | `GET /memes?q=向日葵` | #9 |
 | 模糊搜索 | `GET /memes?q=黑板` | #22、#17、#5、#1 |
 | 组合筛选 | `GET /memes?tag=经典&series=画廊&sort=likes` | #4、#9 |
 | 双标签 | `GET /memes?tag=经典&tag=艺术` | #9、#4 |
@@ -106,8 +113,8 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```json
 {
   "data": [
-    {"id": 9, "tag": ["经典", "艺术", "大笑"], "series": "画廊", "likes": 82},
-    {"id": 4, "tag": ["经典", "艺术"], "series": "画廊", "likes": 120}
+    {"id": 9, "tag": ["经典", "艺术", "大笑"], "series": "画廊", "likes": 82, "name": "向日葵奶蛙", "width": 900, "height": 600, "created_at": "2026-01-01T00:08:00Z"},
+    {"id": 4, "tag": ["经典", "艺术"], "series": "画廊", "likes": 120, "name": null, "width": 480, "height": 360, "created_at": "2026-01-01T00:03:00Z"}
   ],
   "liked_ids": [],
   "total": 2,
@@ -142,7 +149,7 @@ if (first.next_cursor !== null) {
 
 ```json
 {
-  "data": {"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 128},
+  "data": {"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 128, "name": "捧腹大笑的奶蛙", "width": 900, "height": 600, "created_at": "2026-01-01T00:00:00Z"},
   "liked_ids": []
 }
 ```
@@ -246,7 +253,7 @@ async function copyOnClick(id: number) {
 
 ```json
 {
-  "data": [{"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 129}],
+  "data": [{"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 129, "name": "捧腹大笑的奶蛙", "width": 900, "height": 600, "created_at": "2026-01-01T00:00:00Z"}],
   "liked_ids": [1],
   "total": 1,
   "next_cursor": null

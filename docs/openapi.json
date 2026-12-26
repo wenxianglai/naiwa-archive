@@ -3,7 +3,7 @@
   "info": {
     "title": "奶蛙档案馆 API",
     "description": "本地 Mock。账号、图片和点赞均为临时测试数据，重启后还原。",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "paths": {
     "/api/v1/memes": {
@@ -63,10 +63,10 @@
                   "type": "null"
                 }
               ],
-              "description": "编号精确查询，或标签和系列名子串查询",
+              "description": "编号精确查询，或图片名称、标签和系列名子串查询",
               "title": "Q"
             },
-            "description": "编号精确查询，或标签和系列名子串查询"
+            "description": "编号精确查询，或图片名称、标签和系列名子串查询"
           },
           {
             "name": "tag",
@@ -1848,6 +1848,38 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Likes"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "图片名称，未命名时返回 null"
+          },
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Width",
+            "description": "原图按显示方向计算的宽度（px）"
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Height",
+            "description": "原图按显示方向计算的高度（px）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "首次收录时间（UTC），替换原图时保留"
           }
         },
         "additionalProperties": false,
@@ -1856,7 +1888,11 @@
           "id",
           "tag",
           "series",
-          "likes"
+          "likes",
+          "name",
+          "width",
+          "height",
+          "created_at"
         ],
         "title": "Meme"
       },

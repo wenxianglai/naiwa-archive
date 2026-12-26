@@ -350,7 +350,8 @@ export function TourSection({
       <div className="tour-row">
         <div className="film">
           <div className="film-box">
-            <video ref={videoRef} loop muted playsInline preload="auto" aria-label={film.label} />
+            {/* 视频有 3 到 4 MB，比整页的图片还大，所以滚到这里、开始播放时才下载。在那以前显示封面 */}
+            <video ref={videoRef} loop muted playsInline preload="none" aria-label={film.label} />
             <button
               type="button"
               className="skip skip-back"

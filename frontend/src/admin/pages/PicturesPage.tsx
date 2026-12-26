@@ -72,7 +72,7 @@ function Library() {
     return picture ? { picture, ids } : null;
   }
 
-  // 筛不中的图片不能还选着，不然会跟着一起下架。改了合集或标签以后，也可能不在筛选里了
+  // 筛不中的图片不能还选着，不然会跟着一起下架。改了名称、合集或标签以后，也可能不在筛选里了
   const visible = chosen.filter((picture) => isFound(picture, filter));
   if (visible.length < chosen.length) setSelected(new Set(visible.map(({ id }) => id)));
 
@@ -150,7 +150,7 @@ function Library() {
             <input
               id="search"
               type="search"
-              placeholder="搜索编号、标签、合集"
+              placeholder="搜索名称、编号、标签、合集"
               aria-label="搜索图片"
               value={words}
               onChange={(event) => {
@@ -348,9 +348,9 @@ function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarPr
   );
 }
 
-/** 下载一个 manifest.json，写着这些图片的合集和标签。格式和 docs/IMPORT.md 里的一样 */
+/** 下载一个 manifest.json，写着这些图片的名称、合集和标签。格式和 docs/IMPORT.md 里的一样 */
 function exportLabels(selected: readonly Picture[]): void {
-  const table = Object.fromEntries(selected.map(({ filename, tag, series }) => [filename, { tag, series }]));
+  const table = Object.fromEntries(selected.map(({ filename, name, tag, series }) => [filename, { name, tag, series }]));
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([JSON.stringify(table, null, 2)], { type: 'application/json' }));
   link.download = 'manifest.json';

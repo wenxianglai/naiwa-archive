@@ -1,5 +1,6 @@
 // 图库里的图片和名字，几个页面共用。每次打开页面都重新读一遍。
 import { createStore } from '../../data/store';
+import { codeOf, nameOf } from '../format';
 import type { Names, Picture } from './api';
 import { api, imageOf } from './api';
 
@@ -18,3 +19,8 @@ export const readNames = async () => names.set(await api.names());
 
 export const pictureWith = (id: number) => pictures.get().find((picture) => picture.id === id);
 export const thumbOf = (id: number) => imageOf(id, 320, pictureWith(id)?.digest);
+/** 这张图片的名称，图库还没读到它时用编号 */
+export const nameWith = (id: number) => {
+  const picture = pictureWith(id);
+  return picture ? nameOf(picture) : codeOf(id);
+};

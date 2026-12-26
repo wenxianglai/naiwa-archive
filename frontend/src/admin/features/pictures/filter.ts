@@ -45,7 +45,7 @@ export function writeFilter({ q, tag, series, status }: Filter): URLSearchParams
 }
 
 export function isFound(picture: Picture, { q, tag, series, status }: Filter): boolean {
-  const text = `${codeOf(picture.id)} ${picture.tag.join(' ')} ${picture.series ?? ''}`.toLowerCase();
+  const text = `${picture.name ?? ''} ${codeOf(picture.id)} ${picture.tag.join(' ')} ${picture.series ?? ''}`.toLowerCase();
   return (
     (series === '' || picture.series === series) &&
     (tag === '' || picture.tag.includes(tag)) &&

@@ -7,6 +7,7 @@ import { PageData } from '../components/PageData';
 import type { User } from '../data/api';
 import { api } from '../data/api';
 import { readLibrary } from '../data/library';
+import { activityName } from '../data/status';
 import type { DayAction, Period } from '../features/activity/activity';
 import {
   ALL_DAYS,
@@ -58,7 +59,7 @@ function lastVisitOf(user: User, own: readonly DayAction[]): Date | null {
 }
 
 export function ActivityPage() {
-  useTitle('动态');
+  useTitle(activityName.use());
   return <PageData read={readActivity}>{(data) => <Activity {...data} />}</PageData>;
 }
 
@@ -194,10 +195,13 @@ interface NothingProps {
 
 /** 这段时间里什么也没有 */
 function Nothing({ user, visit, period }: NothingProps) {
+  const name = activityName.use();
   if (!user) {
     return (
       <section className="empty">
-        <h2 className="title-large">近 {period.name}没有动态</h2>
+        <h2 className="title-large">
+          近 {period.name}没有{name}
+        </h2>
       </section>
     );
   }
@@ -205,7 +209,7 @@ function Nothing({ user, visit, period }: NothingProps) {
   return (
     <section className="gone">
       <Avatar user={user} />
-      <h2 className="title">{visit === null ? '还没有登录过' : `近 ${period.name}没有${isAway ? '来过' : '动态'}`}</h2>
+      <h2 className="title">{visit === null ? '还没有登录过' : `近 ${period.name}没有${isAway ? '来过' : name}`}</h2>
     </section>
   );
 }

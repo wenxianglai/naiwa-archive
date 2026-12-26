@@ -1,4 +1,4 @@
-// 图片页的编辑弹窗：改一张图片的合集和标签，换到下一张，替换图片，下架或上架。
+// 图片页的编辑弹窗：改一张图片的名称、合集和标签，换到下一张，替换图片，下架或上架。
 import { useEffect, useRef, useState } from 'react';
 import { createStore } from '../../../data/store';
 import { CloseButton, Dialog } from '../../components/Dialog';
@@ -9,14 +9,15 @@ import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
 import { chooseFiles } from '../../data/files';
 import { names, pictureWith, readLibrary } from '../../data/library';
-import { codeOf, count, dateOf, weightOf } from '../../format';
+import { codeOf, count, dateOf, mention, nameOf, weightOf } from '../../format';
 import { useArrowKeys, useKeys } from '../../hooks';
-import { formOf, labelsIn } from '../../labels';
+import type { LabelField } from '../../labels';
+import { focusedField, formOf, labelsIn } from '../../labels';
 import { attempt, say } from '../../messages';
 
 interface PictureDialogProps {
   readonly first: Picture;
-  /** 表格现在的顺序，方向键照着它走，改了标签以后表格变了也一样 */
+  /** 表格现在的顺序，方向键照着它走，改了图片以后表格变了也一样 */
   readonly ids: readonly number[];
   readonly onShow: (id: number) => void;
   /** 关上了，id 是最后看的那一张 */
@@ -26,11 +27,11 @@ interface PictureDialogProps {
 function largeImage(picture: Picture): HTMLImageElement {
   const image = new Image();
   image.src = imageOf(picture.id, 640, picture.digest);
-  image.alt = codeOf(picture.id);
+  image.alt = nameOf(picture);
   return image;
 }
 
-/** 读好了再换上去。不然慢的时候，画面上还是上一张，标签就会写错图片 */
+/** 读好了再换上去。不然慢的时候，画面上还是上一张，写的就会存到别的图片上 */
 async function loadImage(picture: Picture): Promise<HTMLImageElement> {
   const image = largeImage(picture);
   await image.decode().catch(() => {}); // 坏了的图片也要能打开
@@ -41,13 +42,18 @@ const isSame = (one: object, other: object) => JSON.stringify(one) === JSON.stri
 
 export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const labelsRef = useRef<HTMLDivElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const isMovingRef = useRef(false);
-  // 画面上的图片和写着的合集、标签。存和读都要等一会儿，等完以后要用最新的，所以不用 useState。
+  // 画面上的图片和写着的名称、合集、标签。存和读都要等一会儿，等完以后要用最新的，所以放在 createStore 里。
   // picture 是打开时的样子，存的时候告诉后台。所以别的窗口先改了，后台就会拒绝，不会悄悄盖掉它
   const [shown] = useState(() =>
-    createStore({ picture: first, image: largeImage(first), form: formOf(first), number: 1, wasWriting: false }),
+    createStore({
+      picture: first,
+      image: largeImage(first),
+      form: formOf(first),
+      number: 1,
+      wasWriting: null as LabelField | null,
+    }),
   );
   const { picture, image, form, number, wasWriting } = shown.use();
   const allNames = names.use();
@@ -62,7 +68,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
       image: nextImage,
       form: formOf(next),
       number: shown.get().number + 1,
-      wasWriting: labelsRef.current?.contains(document.activeElement) ?? false,
+      wasWriting: focusedField(),
     });
   }
 
@@ -72,7 +78,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     const saved = await api.saveLabels(old, labelsIn(written));
     await readLibrary();
     goOn();
-    say(`${codeOf(old.id)} 已保存`, async () => {
+    say(`${mention(saved)}已保存`, async () => {
       await api.saveLabels(saved, labelsOf(old));
       await readLibrary();
       const now = pictureWith(old.id);
@@ -104,15 +110,20 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     saveRef.current?.click();
   });
 
+  /** 下架或者上架，再关上弹窗。改过的也先存好 */
   async function flip() {
-    const [act, actBack] = picture.deleted ? [api.putUp, api.takeDown] : [api.takeDown, api.putUp];
-    await act([picture]);
+    const { picture: old, form: written } = shown.get();
+    const isChanged = !isSame(labelsIn(written), labelsOf(old));
+    const now = isChanged ? await api.saveLabels(old, labelsIn(written)) : old;
+    shown.set({ ...shown.get(), picture: now }); // 存好了、下架没有做成时，还可以再按一次
+    const [act, actBack] = now.deleted ? [api.putUp, api.takeDown] : [api.takeDown, api.putUp];
+    await act([now]);
     await readLibrary();
     dialogRef.current?.close();
-    say(`${code} 已${picture.deleted ? '上架' : '下架'}`, () => actBack([picture]).then(readLibrary));
+    say(`${mention(now)}已${now.deleted ? '上架' : '下架'}`, () => actBack([now]).then(readLibrary));
   }
 
-  /** 换了原图以后，还在写的合集和标签都不动 */
+  /** 换了原图以后，还在写的都不动 */
   async function showReplaced(replaced: Picture) {
     await readLibrary();
     const nextImage = await loadImage(replaced);
@@ -128,7 +139,10 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
     const replaced = await api.replaceOriginal(picture, file);
     await showReplaced(replaced);
-    say(`${code} 换了图片`, oldFile ? async () => showReplaced(await api.replaceOriginal(replaced, oldFile)) : undefined);
+    say(
+      `${mention(picture)}换了图片`,
+      oldFile ? async () => showReplaced(await api.replaceOriginal(replaced, oldFile)) : undefined,
+    );
   }
 
   return (
@@ -154,17 +168,15 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
           )}
         </div>
         <div className="edit-side">
-          <div ref={labelsRef}>
-            <LabelEditor
-              key={number}
-              names={allNames}
-              form={form}
-              disabled={picture.deleted}
-              autoFocus={wasWriting}
-              onChange={(next) => shown.set({ ...shown.get(), form: next })}
-            />
-          </div>
-          {picture.deleted && <p className="muted">先把图片上架，才能修改合集和标签。</p>}
+          <LabelEditor
+            key={number}
+            names={allNames}
+            form={form}
+            disabled={picture.deleted}
+            autoFocus={wasWriting}
+            onChange={(next) => shown.set({ ...shown.get(), form: next })}
+          />
+          {picture.deleted && <p className="muted">先把图片上架，才能修改名称、合集和标签。</p>}
           <dl className="facts">
             <dt>收录时间</dt>
             <dd>{dateOf(picture.created_at)}</dd>

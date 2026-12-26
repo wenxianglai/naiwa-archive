@@ -60,8 +60,8 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
 
     async def test_admin_import_and_edit_are_immediately_visible(self):
         raw = (DOCS / "mock/images/2.png").read_bytes()
-        before = {"tag": ["A_%", "模式"], "series": "系列A"}
-        after = {"tag": ["经典", "大笑"], "series": None}
+        before = {"name": "抱肚子", "tag": ["A_%", "模式"], "series": "系列A"}
+        after = {"name": "开心蛙", "tag": ["经典", "大笑"], "series": None}
         admin = create_admin(self.root, engine=self.engine)
         async with admin.router.lifespan_context(admin), AsyncClient(
             transport=ASGITransport(app=admin), base_url="http://localhost",
@@ -73,7 +73,11 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             })
             assert response.json()["id"] == 1
             detail = await self.api.get("memes/1")
-            assert detail.json()["data"] == {"id": 1, "likes": 0, **before}
+            stamp = detail.json()["data"]["created_at"]
+            assert stamp.endswith("Z")
+            common = {"id": 1, "width": 540, "height": 900, "created_at": stamp}
+            assert detail.json()["data"] == {**common, "likes": 0, **before}
+            assert (await self.api.get("memes?q=肚子")).json()["total"] == 1
             assert (await self.api.get("memes/1/image")).content == raw
             assert (await self.api.get("memes/1/image?size=320")).content == (self.root / "320/1.png").read_bytes()
             assert (await self.api.get("memes/1/image?size=640")).content == (self.root / "640/1.png").read_bytes()
@@ -84,7 +88,10 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             assert edit.status_code == 200
         assert (await self.api.get("memes?q=%25")).json()["total"] == 0
         page = (await self.api.get("memes?tag=经典&tag=大笑")).json()
-        assert page["data"] == [{"id": 1, "likes": 1, **after}]
+        assert page["data"] == [{**common, "likes": 1, **after}]
+        assert (await self.api.get("memes?q=肚子")).json()["total"] == 0
+        assert (await self.api.get("memes?q=开心&tag=经典")).json()["data"] == page["data"]
+        assert (await self.api.get("me/likes")).json()["data"] == page["data"]
         assert page["liked_ids"] == [1]
         assert (await self.api.get("series")).json()["data"] == []
         assert {t["name"] for t in (await self.api.get("tags")).json()["data"]} == set(after["tag"])

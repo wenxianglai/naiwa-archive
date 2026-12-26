@@ -95,12 +95,12 @@ function relatedTo(source: Picture, online: readonly Picture[]): readonly Pictur
 }
 
 /**
- * 数字是编号，要一模一样。别的是标签和合集的名字里的一段，不分大小写。
- * 数据库只会改英文字母的大小写，所以名字里有 É 这样的字母时，网站搜不到，这里会说有问题
+ * 数字是编号，要一模一样。别的是图片、标签和合集的名字里的一段，不分大小写。
+ * SQLite 只会改英文字母的大小写，所以示例图库里有名字用了 É 这样的字母时，网站搜不到，这里会说有问题
  */
-function matches({ id, tag, series }: Picture, text: string): boolean {
+function matches({ id, name, tag, series }: Picture, text: string): boolean {
   if (/^\d+$/.test(text)) return id === Number(text);
-  return [series ?? '', ...tag].some((name) => name.toLowerCase().includes(text.toLowerCase()));
+  return [name ?? '', series ?? '', ...tag].some((word) => word.toLowerCase().includes(text.toLowerCase()));
 }
 
 /* ---------- 测 ---------- */
@@ -175,9 +175,13 @@ export interface Searched {
 
 const MOST = 50; // 接口一次最多给这么多张
 
-/** 没有写关键词时试这几个：合集和标签的前两个字，一个编号，还有在数据库里有特别意思的 % 和 _ */
+/** 没有写关键词时试这几个：图片、合集和标签的名字的前两个字，一个编号，还有在数据库里有特别意思的 % 和 _ */
 function sampleWords(online: readonly Picture[]): readonly string[] {
-  const names = [online.find(({ series }) => series)?.series, online.find(({ tag }) => tag.length > 0)?.tag[0]];
+  const names = [
+    online.find(({ name }) => name)?.name,
+    online.find(({ series }) => series)?.series,
+    online.find(({ tag }) => tag.length > 0)?.tag[0],
+  ];
   const starts = names.flatMap((name) => (name ? [[...name].slice(0, 2).join('').trim()] : []));
   return [...starts, String(online[0].id), '%', '_'];
 }

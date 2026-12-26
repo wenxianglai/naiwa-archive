@@ -1,7 +1,7 @@
 // 排行：点赞最多的十张。
 import type { Picture } from '../../data/api';
 import { thumbOf } from '../../data/library';
-import { codeOf, shortCount } from '../../format';
+import { nameOf, shortCount } from '../../format';
 
 interface RankingChartProps {
   readonly ranking: readonly Picture[];
@@ -27,7 +27,7 @@ export function RankingChart({ ranking, onChoose }: RankingChartProps) {
             />
             <button
               type="button"
-              aria-label={`${codeOf(picture.id)}，${picture.likes} 个赞，看它的相关奶蛙`}
+              aria-label={`${nameOf(picture)}，${picture.likes} 个赞，看它的相关奶蛙`}
               onClick={() => onChoose(picture.id)}
             >
               <img src={thumbOf(picture.id)} alt="" />

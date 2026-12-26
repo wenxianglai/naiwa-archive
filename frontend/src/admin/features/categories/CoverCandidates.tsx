@@ -2,7 +2,7 @@
 import type { Kind, Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
 import { COVER_COUNT } from '../../data/covers';
-import { codeOf } from '../../format';
+import { nameOf } from '../../format';
 
 const HINT = { series: `点选最多 ${COVER_COUNT.series} 张作为封面`, tag: '点选 1 张作为趋势封面' };
 
@@ -30,7 +30,7 @@ export function CoverCandidates({ kind, pictures, chosen, onChoose }: CoverCandi
         </h2>
       </div>
       <div className="gallery-grid">
-        {pictures.map(({ id, digest }) => (
+        {pictures.map(({ id, digest, name }) => (
           <button
             className="gallery-card gallery-pick"
             key={id}
@@ -38,7 +38,7 @@ export function CoverCandidates({ kind, pictures, chosen, onChoose }: CoverCandi
             aria-pressed={chosen.includes(id)}
             onClick={() => toggle(id)}
           >
-            <img src={imageOf(id, 640, digest)} alt={codeOf(id)} loading="lazy" />
+            <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
           </button>
         ))}
       </div>

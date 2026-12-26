@@ -1,6 +1,6 @@
 // 搜索：每加一个条件还剩几张，下面是最新的 60 张，不符合条件的变淡。
 import { thumbOf } from '../../data/library';
-import { codeOf, count } from '../../format';
+import { count, nameOf } from '../../format';
 import type { Filter, Searched } from './algorithms';
 
 /** 图片最多的几个名字 */
@@ -31,7 +31,7 @@ export function SearchForm({ filter, series, tags, onChange }: SearchFormProps) 
         <input
           type="search"
           aria-label="关键词"
-          placeholder="编号、标签或合集"
+          placeholder="名称、编号、标签或合集"
           maxLength={80}
           value={filter.text}
           onChange={(event) => onChange({ ...filter, text: event.target.value })}
@@ -82,8 +82,14 @@ export function SearchFunnel({ searched: { online, steps, matching } }: { search
         ))}
       </ul>
       <div className="wall">
-        {online.slice(0, 60).map(({ id }) => (
-          <img key={id} src={thumbOf(id)} alt="" title={codeOf(id)} data-matching={matching.has(id)} />
+        {online.slice(0, 60).map((picture) => (
+          <img
+            key={picture.id}
+            src={thumbOf(picture.id)}
+            alt=""
+            title={nameOf(picture)}
+            data-matching={matching.has(picture.id)}
+          />
         ))}
       </div>
     </>

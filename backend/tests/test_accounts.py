@@ -14,9 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.main import create_app
-from app.models import ArchiveItem, Avatar, User, UserLike, UserSession, Visitor, VisitorLike
+from app.models import ArchiveItem, Avatar, MemeTag, Tag, User, UserLike, UserSession, Visitor, VisitorLike
 from app.services.accounts import hash_password
-from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.auth_helpers import NEW, PASSWORD, USERNAME, signup
 from tests.stores import store
@@ -27,10 +26,16 @@ class Accounts(IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.engine = self.enterContext(store(self.root, revision="pg_0002"))
         raw = (DOCS / "mock/images/1.jpg").read_bytes()
-        ingest(raw, Metadata(tag=["保留"]), self.root, self.engine)
+        # Seed the old schema without selecting columns added by later migrations.
+        (self.root / "original").mkdir()
+        (self.root / "original/1.jpg").write_bytes(raw)
         with Session(self.engine) as db, db.begin():
-            row = db.get(ArchiveItem, 1)
-            row.likes = 11
+            db.execute(ArchiveItem.__table__.insert().values(
+                sha256=sha256(raw).hexdigest(), extension="jpg", width=900, height=600,
+                file_size=len(raw), likes=11))
+            db.add(Tag(name="保留"))
+            db.flush()
+            db.add(MemeTag(meme_id=1, tag_id=1, position=0))
             digest = sha256(b"old").hexdigest()
             db.add(Visitor(visitor_hash=digest))
             db.flush()
@@ -63,7 +68,11 @@ class Accounts(IsolatedAsyncioTestCase):
             r = await self.a.request(method, path)
             assert r.status_code == 401 and r.json()["error"]["code"] == "AUTH_REQUIRED"
         detail = (await self.a.get("memes/1")).json()
-        assert detail == {"data":{"id":1,"likes":11,"tag":["保留"],"series":None},"liked_ids":[]}
+        created_at = detail["data"]["created_at"]
+        assert created_at.endswith("Z")
+        assert detail == {"data": {"id": 1, "likes": 11, "tag": ["保留"], "series": None,
+                                   "name": None, "width": 900, "height": 600, "created_at": created_at},
+                          "liked_ids": []}
         assert (await self.a.get("memes/1/image")).content == (DOCS / "mock/images/1.jpg").read_bytes()
         await signup(self.a)
         assert (await self.a.get("me/likes")).json()["total"] == 0
