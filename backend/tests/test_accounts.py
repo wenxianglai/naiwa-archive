@@ -6,6 +6,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
@@ -13,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException
 
 from app.main import create_app
 from app.models import ArchiveItem, Avatar, MemeTag, Tag, User, UserLike, UserSession, Visitor, VisitorLike
@@ -109,6 +111,15 @@ class Accounts(IsolatedAsyncioTestCase):
             assert user.recovery_code_hash != one["recovery_code"]
             sessions = db.scalars(select(UserSession.token_hash)).all()
             assert len(sessions) == 2 and self.a.cookies["naiwa_session"] not in sessions
+
+    async def test_http_exception_keeps_status_and_header(self):
+        for status, code in ((413, "INVALID_ARGUMENT"), (503, "INTERNAL_ERROR")):
+            error = HTTPException(status, headers={"Retry-After": "12"})
+            with patch("app.api.accounts.auth.current", side_effect=error):
+                response = await self.a.get("me")
+            assert response.status_code == status
+            assert response.headers["retry-after"] == "12"
+            assert response.json()["error"]["code"] == code
 
     async def test_username_characters_and_length(self):
         await signup(self.a, username="二〇二六")
