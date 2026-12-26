@@ -1,0 +1,551 @@
+.page-auth {
+/* 登录页和注册页共用的样式。颜色、重置和 .label-lg 这些文字样式在 base.css 里。
+
+   画面分两层：九只奶蛙（.frogs，由 FrogCrowd.tsx 画）散在四周，标题和表单（.middle）在中间。
+   脚本把页面的状态写在 <main class="stage"> 上：
+     data-form     true 正在填表单，false 已经填完
+     data-welcome  true 登录或注册成功了
+     data-peek     true 密码显示出来了 */
+
+&.stage {
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 680px;
+  /* clip 不会产生滚动容器，浏览器把输入框移进画面时，不会把整个画面推歪 */
+  overflow: hidden;
+  overflow: clip;
+}
+
+/* ---------- 奶蛙站在哪里 ----------
+   --x 和 --y 是奶蛙中心的位置，--width 是宽度占画面的百分之几，--turn 是转动的角度 */
+
+.blue    { --x: 1%;    --y: 50%; --width: 18.5; --turn: 90deg; }
+.void    { --x: 98.4%; --y: 64%; --width: 19.5; --turn: -90deg; }
+.zongzi  { --x: 15%;   --y: 18%; --width: 14.5; --turn: -10deg; }
+.apple   { --x: 79%;   --y: 14%; --width: 12;   --turn: 8deg; }
+.mouse   { --x: 94%;   --y: 40%; --width: 14;   --turn: -12deg; }
+.rooster { --x: 91%;   --y: 87%; --width: 13;   --turn: -6deg; }
+.egg     { --x: 26.5%; --y: 79%; --width: 10.5; --turn: 12deg; }
+.pink    { --x: 76%;   --y: 78%; --width: 15;   --turn: 6deg; }
+.classic { --x: 11%;   --y: 83%; --width: 13;   --turn: -8deg; }
+
+/* 填完以后，中间空出来，奶蛙站得近一些 */
+&[data-form="false"] .blue    { --x: 2.5%;  --y: 48%; --width: 18.5; --turn: 90deg; }
+&[data-form="false"] .void    { --x: 97.2%; --y: 55%; --width: 19.5; --turn: -90deg; }
+&[data-form="false"] .zongzi  { --x: 23%;   --y: 16%; --width: 14.5; --turn: -10deg; }
+&[data-form="false"] .apple   { --x: 55%;   --y: 13%; --width: 11.5; --turn: 8deg; }
+&[data-form="false"] .mouse   { --x: 86%;   --y: 18%; --width: 14.5; --turn: 10deg; }
+&[data-form="false"] .rooster { --x: 91%;   --y: 84%; --width: 13.5; --turn: -6deg; }
+&[data-form="false"] .egg     { --x: 29%;   --y: 79%; --width: 9.5;  --turn: 12deg; }
+&[data-form="false"] .pink    { --x: 75%;   --y: 75%; --width: 14.5; --turn: 6deg; }
+&[data-form="false"] .classic { --x: 11.5%; --y: 82%; --width: 12.5; --turn: -8deg; }
+
+@media (max-width: 767px) {
+  .blue    { --x: -5%;  --y: 19%;   --width: 34;   --turn: 90deg; }
+  .void    { --x: 105%; --y: 19%;   --width: 36;   --turn: -90deg; }
+  .zongzi  { --x: 25%;  --y: 9.5%;  --width: 24;   --turn: -8deg; }
+  .apple   { --x: 85%;  --y: 10%;   --width: 20;   --turn: 10deg; }
+  .mouse   { --x: 87%;  --y: 88%;   --width: 25;   --turn: 8deg; }
+  .rooster { --x: 14%;  --y: 87.5%; --width: 26;   --turn: -8deg; }
+  .egg     { --x: 38%;  --y: 89.5%; --width: 16.5; --turn: 10deg; }
+  .pink    { --x: 62%;  --y: 88.5%; --width: 25;   --turn: 4deg; }
+  .classic { --x: 56%;  --y: 9.5%;  --width: 20;   --turn: 0deg; }
+
+  [data-form="false"] .blue    { --x: 3%;  --y: 41%;   --width: 40; --turn: 90deg; }
+  [data-form="false"] .void    { --x: 98%; --y: 56.5%; --width: 43; --turn: -90deg; }
+  [data-form="false"] .zongzi  { --x: 23%; --y: 12%;   --width: 31; --turn: -10deg; }
+  [data-form="false"] .apple   { --x: 62%; --y: 11%;   --width: 22; --turn: 10deg; }
+  [data-form="false"] .mouse   { --x: 90%; --y: 25%;   --width: 29; --turn: 12deg; }
+  [data-form="false"] .rooster { --x: 13%; --y: 68%;   --width: 29; --turn: -8deg; }
+  [data-form="false"] .egg     { --x: 90%; --y: 75%;   --width: 21; --turn: 12deg; }
+  [data-form="false"] .pink    { --x: 53%; --y: 74%;   --width: 31; --turn: 6deg; }
+  [data-form="false"] .classic { --x: 9%;  --y: 24.5%; --width: 23; --turn: -14deg; }
+}
+
+/* ---------- 奶蛙的动作 ---------- */
+
+.frogs {
+  --lid: 0; /* 眼皮，0 睁开，1 闭上 */
+  position: absolute;
+  inset: 0;
+}
+
+/* 换画面时，奶蛙一只接一只移到新的位置。--order 是第几只，从 0 数起 */
+.frog {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: calc(var(--width) * 1%);
+  transform: translate(-50%, -50%);
+  transition:
+    left 900ms cubic-bezier(.3, 1.25, .4, 1) calc(var(--order) * 28ms),
+    top 900ms cubic-bezier(.3, 1.25, .4, 1) calc(var(--order) * 28ms),
+    width 900ms cubic-bezier(.3, 1, .4, 1) calc(var(--order) * 28ms);
+}
+
+.turn {
+  transform: rotate(var(--turn));
+  transition: transform 900ms cubic-bezier(.3, 1.2, .4, 1);
+}
+
+.rise {
+  animation: rise 900ms cubic-bezier(.16, 1, .3, 1) calc(var(--order) * 60ms) backwards;
+}
+
+&[data-welcome="true"] .hop {
+  animation: hop 620ms cubic-bezier(.3, 0, .3, 1) calc(var(--order) * 60ms) 2;
+}
+
+/* 相邻两只飘的方向和快慢都不同，看起来才不像在做操 */
+.drift {
+  position: relative;
+  animation: drift-left 7s ease-in-out calc(var(--order) * -1.9s) infinite;
+}
+
+.frog:nth-child(even) .drift {
+  animation-name: drift-right;
+}
+
+.frog:nth-child(4n + 2) .drift {
+  animation-duration: 8.3s;
+}
+
+.frog:nth-child(4n + 3) .drift {
+  animation-duration: 9.6s;
+}
+
+.frog:nth-child(4n) .drift {
+  animation-duration: 10.9s;
+}
+
+.shaking {
+  animation: shake 460ms ease-out;
+}
+
+/* ---------- 奶蛙的眼睛 ---------- */
+
+.drift img {
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.drift svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.pupil {
+  transition: transform 260ms cubic-bezier(.2, .7, .2, 1);
+}
+
+/* 闭眼时眼皮从上面落下来，--travel 是要落下的距离 */
+.lid {
+  transform: translateY(calc((var(--lid) - 1) * var(--travel)));
+  transition: transform 150ms cubic-bezier(.3, 0, .2, 1);
+}
+
+/* 眼睛快闭上时才露出睫毛 */
+.lash {
+  fill: none;
+  stroke-linecap: round;
+  opacity: clamp(0, calc((var(--lid) - .8) * 6), 1);
+  transition: opacity 110ms linear;
+}
+
+.frogs.closed,
+.frog.blinking {
+  --lid: 1;
+}
+
+/* 密码显示出来后，有一只会偷看 */
+&[data-peek="true"] .closed .classic {
+  --lid: .42;
+}
+
+/* ---------- 中间的标题、表单和按钮 ---------- */
+
+/* .middle 铺满画面，盖在奶蛙上面，只有表单和按钮能点 */
+.middle {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 24px 0;
+  pointer-events: none;
+}
+
+.fields,
+.enter {
+  pointer-events: auto;
+}
+
+.pop {
+  animation: pop 460ms cubic-bezier(.2, .9, .25, 1.12);
+}
+
+.big {
+  font-size: 104px;
+  line-height: 1.16;
+  letter-spacing: -.03em;
+  font-weight: 900;
+  text-align: center;
+  white-space: nowrap;
+  outline: none; /* 换画面时脚本把焦点放在标题上，不用画出来 */
+}
+
+.fields {
+  display: flex;
+  width: 100%;
+  max-width: 400px;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fields .big {
+  padding-bottom: 10px;
+  font-size: 64px;
+}
+
+.fields label {
+  display: block;
+  padding-bottom: 6px;
+}
+
+.field {
+  display: block;
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background-color: var(--panel);
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.field[aria-invalid="true"] {
+  outline: 2px solid var(--red);
+}
+
+/* Edge 自带的显示密码按钮，页面已经有自己的了 */
+.field::-ms-reveal {
+  display: none;
+}
+
+/* 没有提示时高度是 0，有提示时慢慢展开 */
+.problem {
+  height: 24px;
+  overflow: hidden;
+  color: var(--red);
+  font-size: 13px;
+  line-height: 24px;
+  transition: height 200ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.problem:empty {
+  height: 0;
+}
+
+.password {
+  position: relative;
+}
+
+.password .field {
+  padding-right: 52px;
+}
+
+.password button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--muted);
+}
+
+.password svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pill {
+  display: flex;
+  width: 100%;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, .9);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  transition: background-color 180ms ease-out, transform 180ms ease-out;
+}
+
+.pill:active {
+  transform: scale(.985);
+}
+
+.fields .pill {
+  margin-top: 6px;
+}
+
+/* 按钮下面的文字链接。两个时分在左右，一个时居中 */
+.links {
+  display: flex;
+  justify-content: space-between;
+  margin: -8px -8px 0;
+}
+
+.links > * {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  padding: 0 8px;
+  color: var(--muted);
+}
+
+.links > :only-child {
+  margin: 0 auto;
+}
+
+/* 填完以后的欢迎语和按钮 */
+.hello {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.note {
+  max-width: 20em;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.enter {
+  width: 100%;
+  max-width: 400px;
+  flex-shrink: 0;
+}
+
+.enter .pill {
+  margin-top: 32px;
+}
+
+@media (hover: hover) {
+  .pill:hover {
+    background-color: var(--panel);
+  }
+
+  .links > :hover {
+    color: var(--ink);
+  }
+}
+
+/* ---------- 只有注册页有的 ---------- */
+
+/* 密码强度，弱亮一格，中亮两格，强亮三格 */
+.strength {
+  --color: var(--red);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.strength[data-level="2"] {
+  --color: #B26B00;
+}
+
+.strength[data-level="3"] {
+  --color: #1E7E34;
+}
+
+.strength-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.strength-bars span {
+  height: 4px;
+  border-radius: 9999px;
+  background-color: #E5E5EA;
+  transition: background-color 200ms ease-out;
+}
+
+.strength-bars span:first-child,
+.strength[data-level="2"] .strength-bars span:nth-child(2),
+.strength[data-level="3"] .strength-bars span {
+  background-color: var(--color);
+}
+
+.strength-tip {
+  color: var(--color);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+/* ---------- 手机 ---------- */
+
+@media (max-width: 767px) {
+  .stage {
+    min-height: 600px;
+  }
+
+  /* 画面宽过 480px 后，奶蛙不再变大，只是站得更开 */
+  .frog {
+    width: min(var(--width) * 1%, var(--width) * 4.8px);
+  }
+
+  /* 按钮在屏幕底部，标题和表单在剩下的地方居中 */
+  .middle {
+    padding: 0 24px;
+  }
+
+  .fields,
+  .hello {
+    margin: auto 0;
+  }
+
+  .enter {
+    max-width: 432px;
+    padding: 12px 0 max(24px, env(safe-area-inset-bottom));
+  }
+
+  .enter .pill {
+    margin-top: 0;
+  }
+
+  .big {
+    font-size: 44px;
+  }
+
+  .fields .big {
+    padding-bottom: 2px;
+    font-size: 40px;
+  }
+
+  .hello {
+    gap: 10px;
+  }
+
+  .note {
+    font-size: 16px;
+  }
+
+  .field,
+  .pill {
+    height: 52px;
+  }
+
+  .pill {
+    font-size: 17px;
+  }
+}
+
+/* ---------- 屏幕不高 ---------- */
+
+/* 奶蛙缩小，填表单时收起三只 */
+@media (max-height: 700px) {
+  .turn {
+    scale: .78;
+  }
+
+  &[data-form="true"] :is(.classic, .blue, .void) {
+    visibility: hidden;
+  }
+}
+
+/* 横着拿手机时，欢迎语一屏放得下，表单两边的奶蛙不挡文字 */
+@media (max-height: 500px) {
+  &[data-form="false"] {
+    min-height: 360px;
+  }
+
+  &[data-form="true"] :is(.egg, .pink) {
+    visibility: hidden;
+  }
+}
+
+/* ---------- 减少动态效果 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .hop,
+  .drift,
+  .pop,
+  .shaking {
+    animation: none !important;
+  }
+
+  .frog,
+  .turn,
+  .pupil,
+  .lid,
+  .lash,
+  .problem,
+  .pill {
+    transition: none;
+  }
+}
+}
+
+@keyframes rise {
+  from { transform: scale(.2) rotate(-30deg); }
+  to { transform: none; }
+}
+
+@keyframes hop {
+  0%, 100% { transform: none; }
+  15% { transform: scale(1.05, .93); }
+  55% { transform: translateY(-22%) scale(.97, 1.04); }
+}
+
+@keyframes drift-left {
+  0%, 100% { transform: translate(0, 0) rotate(0); }
+  33% { transform: translate(-4%, 5%) rotate(-4deg); }
+  66% { transform: translate(4%, -4%) rotate(3deg); }
+}
+
+@keyframes drift-right {
+  0%, 100% { transform: translate(0, 0) rotate(0); }
+  33% { transform: translate(4%, -6%) rotate(4deg); }
+  66% { transform: translate(-3%, 4%) rotate(-3deg); }
+}
+
+@keyframes shake {
+  0%, 100% { transform: none; }
+  18% { transform: translateX(-12px); }
+  38% { transform: translateX(10px); }
+  58% { transform: translateX(-7px); }
+  78% { transform: translateX(4px); }
+}
+
+@keyframes pop {
+  from { transform: translateY(16px) scale(.96); }
+  to { transform: none; }
+}

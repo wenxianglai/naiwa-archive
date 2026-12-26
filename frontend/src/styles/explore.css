@@ -1,0 +1,164 @@
+.page-explore {
+/* 探索页：图片上的操作层，搜索没有结果时的建议，和瀑布流的结尾。
+   前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
+
+/* 只给读屏软件的标题，画面上看不见 */
+.unseen {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- 操作层：盖在点中的图片上，点赞和详细在右下角 ---------- */
+
+/* 图片的颜色 --tint 和点中的地方 --x --y 写在 style 属性里 */
+.actions {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px;
+  background-image: radial-gradient(
+    circle at var(--x) var(--y),
+    rgba(var(--tint), .38) 0%,
+    rgba(var(--tint), .56) 65%,
+    rgba(var(--tint), .66) 100%
+  );
+  backdrop-filter: blur(2.4px);
+  animation: ripple 500ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.action {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  color: var(--ink);
+  transition: background-color 300ms ease, color 300ms ease;
+}
+
+.action[aria-pressed="true"] {
+  background-color: var(--red);
+  color: #FFFFFF;
+}
+
+.action .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.action-like {
+  position: relative;
+  z-index: 1;
+}
+
+.action-open {
+  border: 1px solid rgba(255, 255, 255, .25);
+  background-color: rgba(29, 29, 31, .72);
+  color: #FFFFFF;
+}
+
+/* 看起来小，点的范围更大 */
+.action-like::after {
+  position: absolute;
+  inset: -2px;
+  content: '';
+}
+
+/* “详细”的范围是整张图片，所以在图片上再点一下就能打开 */
+.action-open::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+/* ---------- 没有找到：其他可以看的标签 ---------- */
+
+.nothing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nothing p {
+  width: 100%;
+  color: var(--muted);
+}
+
+/* ---------- 瀑布流的结尾 ---------- */
+
+.gallery-end {
+  padding: 16px 0;
+  color: var(--muted);
+  text-align: center;
+}
+
+.gallery-end a {
+  position: relative;
+  display: inline-block;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 4px;
+}
+
+/* 看起来小，点的范围有 44px 高 */
+.gallery-end a::after {
+  position: absolute;
+  inset: -12px -10px;
+  content: '';
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  .action {
+    height: 36px;
+  }
+
+  .action-like::after {
+    inset: -4px;
+  }
+}
+
+@media (max-width: 359px) {
+  .action {
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .actions {
+    animation: none;
+  }
+
+  .action {
+    transition: none;
+  }
+}
+}
+
+/* 带上 visibility，按钮才能在动画期间响应点击；否则 Chrome 要等动画结束 */
+@keyframes ripple {
+  from {
+    clip-path: circle(0% at var(--x) var(--y));
+    opacity: 0;
+    visibility: visible;
+  }
+
+  to {
+    clip-path: circle(150% at var(--x) var(--y));
+    opacity: 1;
+  }
+}

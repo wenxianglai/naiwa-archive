@@ -1,0 +1,316 @@
+/* 分类页：两排自己移动的话题、横着滑的合集，和跟着它们变化的图片。
+   前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
+
+.page-categories {
+@media (min-width: 768px) {
+  .content {
+    padding-top: 16px;
+  }
+}
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.part h1,
+.part h2 {
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -.25px;
+  font-weight: 600;
+}
+
+/* ---------- 趋势：两排话题，上面一排向左移动，下面一排向右 ---------- */
+
+/* 话题在左右两端淡出 */
+.trends {
+  --fade: 48px;
+  mask-image: linear-gradient(to right, transparent, black var(--fade), black calc(100% - var(--fade)), transparent);
+}
+
+/* 上下的内边距给键盘焦点的边框留出位置 */
+.trend-row {
+  overflow-x: auto;
+  padding: 4px 0;
+  scroll-padding: 0 var(--fade);
+  scrollbar-width: none;
+}
+
+.trend-track {
+  display: flex;
+  width: max-content;
+  gap: 8px;
+  padding-right: 8px;
+  animation: slide 120s linear infinite;
+}
+
+.trend-row:last-child .trend-track {
+  animation-duration: 160s;
+  animation-direction: reverse;
+}
+
+.trends[data-still="true"] .trend-track,
+.trend-track:hover {
+  animation-play-state: paused;
+}
+
+.topic {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: var(--panel);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+  white-space: nowrap;
+}
+
+.topic[aria-pressed="true"] {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: #FFFFFF;
+}
+
+.topic img {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+}
+
+/* ---------- 分类合集：横着滑的一条，宽屏两侧有箭头 ---------- */
+
+.collections {
+  position: relative;
+}
+
+/* 右边淡出，表示后面还有。右内边距和淡出一样宽，滑到头时最后一个合集就完整露出来。
+   其他三边的 4px 给选中的边框留出位置，由负的外边距抵消 */
+.strip {
+  --fade: 64px;
+  display: flex;
+  overflow-x: auto;
+  gap: 16px;
+  margin: -4px 0 -4px -4px;
+  padding: 4px var(--fade) 4px 4px;
+  scroll-behavior: smooth;
+  scroll-padding: 0 var(--fade) 0 4px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, black calc(100% - var(--fade)), transparent);
+}
+
+.collection {
+  display: flex;
+  width: 24rem;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 20px;
+  text-align: left;
+}
+
+.collection-pictures {
+  display: grid;
+  overflow: hidden;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  border-radius: 20px;
+}
+
+.collection-pictures img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  background-color: var(--panel);
+  object-fit: cover;
+}
+
+/* 这张图里有两只奶蛙，靠右裁切才完整露出一只 */
+.collection-pictures img[src$="naiwa-03.webp"] {
+  object-position: right;
+}
+
+.collection[aria-pressed="true"] .collection-pictures {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.collection-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px;
+}
+
+.collection-name {
+  font-size: 16px;
+  line-height: 22px;
+  letter-spacing: -.1px;
+  font-weight: 600;
+}
+
+.collection-about {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-about .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.arrow {
+  position: absolute;
+  top: 33.3333%;
+  z-index: 1;
+  display: flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, .1), 0 2px 4px -2px rgba(0, 0, 0, .1);
+  transform: translateY(-50%);
+}
+
+.arrow-left {
+  left: -16px;
+}
+
+.arrow-right {
+  right: -16px;
+}
+
+.arrow .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* 五个合集全部放得下，不用滑动，也就不要箭头和淡出 */
+@media (min-width: 129rem) {
+  .strip {
+    padding-right: 4px;
+    mask-image: none;
+  }
+
+  .arrow {
+    display: none;
+  }
+}
+
+/* ---------- 图片 ---------- */
+
+/* 标题一行和按钮一样高，按钮出现时图片不会往下跳 */
+.results {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.results .button {
+  flex-shrink: 0;
+}
+
+.count {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  letter-spacing: 0;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  .part h1,
+  .part h2 {
+    font-size: 16px;
+    line-height: 22px;
+    letter-spacing: -.1px;
+  }
+
+  .trends {
+    --fade: 24px;
+  }
+
+  .trend-track {
+    animation-duration: 220s;
+  }
+
+  .trend-row:last-child .trend-track {
+    animation-duration: 295s;
+  }
+
+  /* 负的外边距抵消页面两侧的 16px，合集可以滑到屏幕边缘 */
+  .strip {
+    --fade: 36px;
+    gap: 12px;
+    margin: -4px -16px;
+    padding-left: 16px;
+    scroll-behavior: auto;
+    scroll-padding-left: 16px;
+  }
+
+  .collection {
+    width: 18rem;
+  }
+
+  .collection-name {
+    font-size: 14px;
+    line-height: 20px;
+    letter-spacing: 0;
+    font-weight: 500;
+  }
+
+  .arrow {
+    display: none;
+  }
+
+  .results {
+    min-height: 44px;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+/* 话题不再移动，所以只放一遍，露出滚动条，开头那边也不淡出 */
+@media (prefers-reduced-motion: reduce) {
+  .trends {
+    mask-image: linear-gradient(to right, black calc(100% - var(--fade)), transparent);
+  }
+
+  .trend-row {
+    scrollbar-width: thin;
+  }
+
+  .trend-track {
+    padding-right: var(--fade);
+    animation: none;
+  }
+
+  .topic[aria-hidden="true"] {
+    display: none;
+  }
+
+  .strip {
+    scroll-behavior: auto;
+  }
+}
+}
+
+/* 每排放四遍同样的话题，移动四分之一正好接上开头 */
+@keyframes slide {
+  to {
+    transform: translateX(-25%);
+  }
+}

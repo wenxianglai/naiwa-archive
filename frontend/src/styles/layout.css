@@ -1,0 +1,386 @@
+/* 探索、分类、排行和个人主页共用的页面框架：顶栏、内容区、图片瀑布流和手机底部导航。
+   前半部分是宽屏布局，文件末尾是手机布局（宽度小于 768px）和“减少动态效果”。 */
+
+/* 页面铺满整个手机屏幕（viewport-fit=cover），横着拿时左右要避开刘海 */
+body {
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+/* 让 Chrome 记住滚动的距离，而不是某张图片。在分成几列的瀑布流里它会算错，刷新以后跳到别处 */
+html {
+  overflow-anchor: none;
+}
+
+.page {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: #FFFFFF;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 24px;
+}
+
+/* 导航和账号平分搜索框以外的宽度，搜索框才在正中。空间不够时由搜索框变窄 */
+.brand,
+.account {
+  display: flex;
+  min-width: max-content;
+  flex: 1;
+  align-items: center;
+}
+
+.brand {
+  gap: 24px;
+}
+
+.account {
+  justify-content: flex-end;
+}
+
+.logo {
+  border-radius: 9999px;
+}
+
+.logo img {
+  width: 3rem;
+  height: 3rem;
+}
+
+.nav {
+  display: flex;
+  gap: 24px;
+  color: var(--muted);
+}
+
+.nav [aria-current="page"] {
+  color: var(--ink);
+}
+
+/* 内边距让每个链接有 44px 见方、好点中，负的外边距让文字留在原来的位置 */
+.nav a {
+  margin: -12px -8px;
+  padding: 12px 8px;
+}
+
+.search {
+  position: relative;
+  width: 100%;
+  max-width: 32rem;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: var(--panel);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+}
+
+.search:focus-within {
+  border-color: var(--ink);
+  background-color: #FFFFFF;
+}
+
+.search > .icon {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 16px;
+  margin: auto 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* 输入框铺满整个搜索框，点哪里都能开始输入 */
+.search input {
+  display: block;
+  width: 100%;
+  padding: 12px 44px 12px 48px;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+/* 不用浏览器自带的清空按钮，因为有的浏览器没有 */
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  margin: auto 0;
+  border-radius: 9999px;
+}
+
+.account a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+}
+
+.account [aria-current="page"] {
+  border-color: var(--ink);
+}
+
+.avatar {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+.account-name {
+  overflow: hidden;
+  max-width: 96px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 内容区 ---------- */
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px 24px 4rem;
+}
+
+/* 页面自己滚动到一个按钮时，例如用键盘走到它，给顶栏留出位置。手机上还有底部导航。
+   不用 html 的 scroll-padding，因为那样在顶栏里打字时，页面也会往上跳 */
+.content :is(a, button, .actions) {
+  scroll-margin: 96px 0 16px;
+}
+
+/* 搜索的结果，例如“圣诞” 找到 1 只奶蛙 */
+.search-status {
+  margin-bottom: 16px;
+  text-wrap: balance;
+}
+
+/* 图片瀑布流。每列至少 240px 宽，屏幕越宽列数越多 */
+.gallery {
+  columns: 240px;
+  gap: 16px;
+}
+
+/* 图片载入之前，先显示一层很淡的颜色。--tint 写在 style 属性里 */
+.gallery article {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background-color: rgba(var(--tint), .12);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+  break-inside: avoid;
+}
+
+/* 高度由 width 和 height 属性的比例算出来，图片载入时页面不会跳动 */
+.gallery img {
+  width: 100%;
+  height: auto;
+}
+
+/* 整张图片是一个链接或者按钮 */
+.card {
+  display: block;
+  width: 100%;
+  touch-action: manipulation; /* 连着点两下不会放大页面 */
+  transition: transform 280ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.card:active {
+  transform: scale(.972);
+}
+
+.card:focus-visible {
+  border-radius: 16px;
+  outline-offset: -4px;
+}
+
+/* 点过赞的图片，右上角有一颗红心 */
+.liked-mark {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, .92);
+  color: var(--red);
+  pointer-events: none;
+}
+
+/* ---------- 描边按钮 ---------- */
+
+.button {
+  display: inline-flex;
+  min-width: 110px;
+  height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+}
+
+/* ---------- 手机底部导航 ---------- */
+
+.tabbar {
+  display: none;
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  .page {
+    min-height: 100dvh;
+  }
+
+  .bar {
+    padding: 12px 16px;
+  }
+
+  /* 手机上用底部导航，顶栏只留搜索框 */
+  .brand,
+  .account {
+    display: none;
+  }
+
+  .search {
+    max-width: none;
+  }
+
+  .search > .icon {
+    left: 14px;
+    width: 18px;
+    height: 18px;
+  }
+
+  /* 字号小于 16px 时，iPhone 点进输入框会自动放大页面。
+     负的外边距让搜索框看起来只有 38px 高，点的范围还是 44px */
+  .search input {
+    margin: -4px 0;
+    padding: 12px 44px 12px 40px;
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  .content {
+    gap: 16px;
+    padding: 8px 16px 6rem;
+  }
+
+  .content :is(a, button, .actions) {
+    scroll-margin: 78px 0 96px;
+  }
+
+  /* 至少两列，屏幕够宽时自动变成三列 */
+  .gallery {
+    columns: min(220px, 40vw);
+    gap: 12px;
+  }
+
+  .gallery article {
+    margin-bottom: 12px;
+  }
+
+  .button {
+    height: 44px;
+  }
+
+  /* 底部导航叠在内容上。渐变的空白处不接收点击，才能点到下面的图片 */
+  .tabbar {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    display: block;
+    margin-top: -6rem;
+    padding: 1.5rem 16px max(1rem, env(safe-area-inset-bottom));
+    background-image: linear-gradient(to top, #FFFFFF, rgba(255, 255, 255, .65), transparent);
+    pointer-events: none;
+  }
+
+  .tabbar nav {
+    display: grid;
+    max-width: 28rem;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    margin: 0 auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 9999px;
+    background-color: rgba(255, 255, 255, .8);
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, .1), 0 4px 6px -4px rgba(0, 0, 0, .1);
+    pointer-events: auto;
+  }
+
+  .tabbar a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 0;
+    border-radius: 9999px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1;
+    letter-spacing: .1px;
+    font-weight: 500;
+  }
+
+  .tabbar [aria-current="page"] {
+    background-color: var(--panel);
+    color: var(--ink);
+  }
+
+  .tabbar .avatar {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* 弹层打开时锁住背后的页面，避免手指滑动把弹层带出屏幕 */
+  html:has(.sheet, .detail[open]) {
+    overflow: hidden;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+
+  .card:active {
+    transform: none;
+  }
+}
