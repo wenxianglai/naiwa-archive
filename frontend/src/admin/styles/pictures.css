@@ -148,30 +148,27 @@
   padding-left: 0;
 }
 
-/* 名称最长 40 个字。列宽不固定的话，一个长名称会把整张表撑宽 */
+/* 名称最长 40 个字。列宽不固定的话，一个长名称会把整张表撑宽。图片那一列没有写宽度，剩下的都是它的 */
 .pictures {
   table-layout: fixed;
 }
 
+/* 放得下整个点击范围，不然它的右边会被图片的按钮盖住 */
 .pictures th:nth-child(1) {
-  width: 4%;
-}
-
-.pictures th:nth-child(2) {
-  width: 38%;
+  width: 64px;
 }
 
 .pictures th:nth-child(3) {
-  width: 15%;
+  width: 16%;
 }
 
 .pictures th:nth-child(4),
 .pictures th:nth-child(5) {
-  width: 13%;
+  width: 14%;
 }
 
 .pictures th:nth-child(6) {
-  width: 9%;
+  width: 10%;
 }
 
 .pictures .row-button img {
