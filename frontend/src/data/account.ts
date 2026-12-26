@@ -1,14 +1,14 @@
 // 现在登录的账号。登录以后，浏览器带着一个页面读不到的 Cookie，所以打开网站时要问一次接口：现在是谁
 import type { Profile, Registration, UpdateProfile } from '../../naiwa';
 import { api, isError } from './api';
-import { createStore } from './store';
+import { createStore, storageKey } from './store';
 
 /** null 是没有登录的访客，undefined 是还没有问到 */
 export type Account = Profile | null | undefined;
 
 // 上次的账号存在浏览器里，打开网站时先显示它，不用等接口。它只用来显示，能做什么由 Cookie 决定。
 // 退出以后只留下 ID，登录时不用再想自己是几号。密码和恢复码不能存在这里
-const ACCOUNT_KEY = 'naiwa-account';
+const ACCOUNT_KEY = storageKey('naiwa-account');
 interface Remembered {
   readonly profile?: Profile | null;
   readonly lastId?: number | null;

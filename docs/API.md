@@ -37,7 +37,7 @@ const firstImage = latest.data.length ? api.image(latest.data[0].id, 640) : null
 const hotTags = tags.data.slice(0, 5)
 ```
 
-真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。切换模式时建议使用独立浏览器 profile，防止Session Cookie 互相覆盖。
+真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。Mock 使用独立的 naiwa_mock_session Cookie。切换模式时关闭旧页面，重新打开首页。
 
 ## 2. 页面与接口速查
 

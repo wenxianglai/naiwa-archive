@@ -27,12 +27,19 @@ export function createStore<Value>(initial: Value): Store<Value> {
   };
 }
 
+// Mock 和 PostgreSQL 共用 5173，但相同的图片或用户 ID 可能指向不同数据。
+export function storageKey(key: string): string {
+  const data = import.meta.env.VITE_NAIWA_DATA;
+  return data ? key + ':' + data : key;
+}
+
 const [visit] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
 /** 是刷新，或者从别的网站返回。浏览器要回到原来滚动到的地方，那时图片就得已经在页面上 */
 const isReturning = visit?.type === 'reload' || visit?.type === 'back_forward';
 
 /** 刷新以后还在：离开页面时存下来，回来时读一次。只在这个标签页里，关掉就没有了 */
-export function keepOverReload<Saved>(key: string, save: () => Saved): Saved | null {
+export function keepOverReload<Saved>(name: string, save: () => Saved): Saved | null {
+  const key = storageKey(name);
   let saved: Saved | null = null;
   try {
     if (isReturning) saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Saved | null;

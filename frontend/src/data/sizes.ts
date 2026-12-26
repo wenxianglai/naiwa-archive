@@ -1,13 +1,13 @@
-// 图片的宽和高。接口里没有，要等图片载入以后才知道，所以知道以后就记在浏览器里。
+// 记住已加载的图片尺寸。
 // 再看到同一张图片时，一开始就能给它留好位置，页面不会跳动
-import { createStore } from './store';
+import { createStore, storageKey } from './store';
 
 export interface PictureSize {
   readonly width: number;
   readonly height: number;
 }
 
-const SIZES_KEY = 'naiwa-sizes';
+const SIZES_KEY = storageKey('naiwa-sizes');
 
 function readSizes(): Map<number, PictureSize> {
   try {
