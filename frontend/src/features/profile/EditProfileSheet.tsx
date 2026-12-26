@@ -1,107 +1,113 @@
-import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+// “编辑资料”对话框：一个列表，点一行打开那一项的画面。每一项怎么改由接口规定，见 docs/ACCOUNTS.md
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { Profile } from '../../../naiwa';
 import { Icon } from '../../components/Icon';
-import { findPicture } from '../../data/pictures';
-import type { VisitorAccount } from '../../data/visitor';
+import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile } from '../../data/account';
+import { explain, isError } from '../../data/api';
+import { checkNewPassword, checkNickname } from '../auth/authValidation';
+import { PasswordField, TextField } from '../auth/fields';
+import { RecoveryCard } from '../auth/RecoveryCard';
+import { type Problems, useAuthForm } from '../auth/useAuthForm';
+import { AvatarChoices } from './AvatarChoices';
+import type { EditScreen } from './useEditSteps';
 
-export type EditScreen = 'list' | 'avatar' | 'name' | 'handle' | 'bio';
-
-const EDIT_TITLES: Record<EditScreen, string> = {
+const TITLES: Record<EditScreen, string> = {
   list: '编辑资料',
   avatar: '头像',
-  name: '昵称',
-  handle: '用户名',
-  bio: '简介',
+  nickname: '昵称',
+  password: '修改密码',
+  recovery: '换恢复码',
+  logout: '退出登录',
+  delete: '注销账号',
 };
 
-const AVATAR_CHOICES = [42, 28, 45, 46, 47]
-  .map((id) => findPicture(id))
-  .filter((picture): picture is NonNullable<typeof picture> => Boolean(picture));
-
-/** 输入框下面的提示。只有昵称、用户名和简介有 */
-export function noteFor(
-  field: EditScreen | undefined,
-  draft: string,
-): { text: string; isError?: boolean } | null {
-  if (field === 'name') {
-    return draft.trim() ? { text: `${draft.length}/16` } : { text: '请填写昵称', isError: true };
-  }
-  if (field === 'handle') {
-    return /^[A-Za-z0-9_]*$/.test(draft)
-      ? { text: '' }
-      : { text: '只能用字母、数字和下划线', isError: true };
-  }
-  if (field === 'bio') return { text: `${draft.length}/60` };
-  return null;
-}
-
 interface EditProfileSheetProps {
-  editing: EditScreen;
-  visitor: VisitorAccount;
-  handle: string;
-  draft: string;
-  uploadError: string;
-  onOpenScreen: (screen: EditScreen) => void;
-  onGoBack: () => void;
-  onClose: () => void;
-  onDraftChange: (value: string) => void;
-  onUploadError: (message: string) => void;
-  onSave: () => void;
+  readonly screen: EditScreen;
+  readonly profile: Profile;
+  readonly onOpen: (screen: EditScreen) => void;
+  /** 从一个画面退回上一个 */
+  readonly onBack: (from: EditScreen) => void;
+  readonly onClose: () => void;
+  /** 这个账号在这里已经退出了。message 说明为什么 */
+  readonly onLeave: (message: string) => void;
 }
 
-export function EditProfileSheet({
-  editing,
-  visitor,
-  handle,
-  draft,
-  uploadError,
-  onOpenScreen,
-  onGoBack,
-  onClose,
-  onDraftChange,
-  onUploadError,
-  onSave,
-}: EditProfileSheetProps) {
-  const note = noteFor(editing, draft);
+export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onLeave }: EditProfileSheetProps) {
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const { valueOf, field, passwordField, otherProblem, isSending, submit, forgetSecrets } = useAuthForm({
+    nickname: profile.username,
+  });
+  const [avatarId, setAvatarId] = useState(profile.avatar_id);
+  const [avatarsVersion, setAvatarsVersion] = useState(0); // 加一就重新取头像列表
+  const [nextCode, setNextCode] = useState(''); // 换好以后，接口给的新恢复码
+  const [isDeleting, setIsDeleting] = useState(false); // 看过说明，还是要注销
 
-  function handleUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = ''; // 清空后，再选同一个文件也会触发 change
-    if (!file) return;
+  useEffect(() => {
+    forgetSecrets();
+    setNextCode('');
+    setIsDeleting(false);
+  }, [screen]);
 
-    const image = new Image();
-    image.onload = () => {
-      const { naturalWidth: width, naturalHeight: height } = image;
-      // 取中间的正方形，缩小到 192px，浏览器里才存得下
-      const side = Math.min(width, height);
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 192;
-      canvas.getContext('2d')?.drawImage(image, (width - side) / 2, (height - side) / 2, side, side, 0, 0, 192, 192);
-      onDraftChange(canvas.toDataURL('image/jpeg', 0.82));
-      URL.revokeObjectURL(image.src);
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(image.src);
-      onUploadError('这张图片打不开，换一张试试。');
-    };
-    image.src = URL.createObjectURL(file);
+  // 同一个画面里换了内容。刚才按的按钮不在了，所以焦点放在标题上
+  useEffect(() => {
+    if (nextCode || isDeleting) titleRef.current?.focus();
+  }, [nextCode, isDeleting]);
+
+  function explainProblem(error: unknown): Problems {
+    if (isError(error, 'AUTH_REQUIRED')) onLeave('登录已经过期');
+    if (isError(error, 'INVALID_AVATAR')) setAvatarsVersion((version) => version + 1);
+    return { [isError(error, 'INVALID_CREDENTIALS') ? 'password' : 'other']: explain(error) };
   }
 
-  function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing) return; // 正在用输入法选字
-    if (event.key === 'Escape') onGoBack();
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nickname = valueOf('nickname').trim();
+    const password = valueOf('password');
+    const newPassword = valueOf('new-password');
+    const passwordProblem = password ? '' : '请填写现在的密码';
 
-    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'text') {
-      event.preventDefault();
-      onSave();
+    const save = (found: Problems, send: () => Promise<void>) => void submit(found, send, explainProblem);
+    switch (screen) {
+      case 'avatar':
+        return save({}, async () => {
+          if (avatarId !== profile.avatar_id) await saveProfile({ avatar_id: avatarId });
+          onBack(screen);
+        });
+      case 'nickname':
+        return save({ nickname: checkNickname(nickname) }, async () => {
+          if (nickname !== profile.username) await saveProfile({ username: nickname });
+          onBack(screen);
+        });
+      case 'password':
+        return save({ password: passwordProblem, 'new-password': checkNewPassword(newPassword) }, async () => {
+          await changePassword(password, newPassword);
+          onLeave('密码改好了');
+        });
+      case 'recovery':
+        return save({ password: passwordProblem }, async () => setNextCode(await renewRecoveryCode(password)));
+      case 'logout':
+        return save({}, async () => {
+          await logOut();
+          onLeave('已经退出登录');
+        });
+      case 'delete':
+        return save({ password: passwordProblem }, async () => {
+          await deleteAccount(password);
+          onLeave('账号已经注销');
+        });
     }
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.nativeEvent.isComposing) return; // 正在用输入法选字
+    if (event.key === 'Escape' && !nextCode) onBack(screen);
 
     // 让焦点留在面板里：在最后一个控件上按 Tab 回到第一个，按 Shift + Tab 则相反
     if (event.key === 'Tab') {
-      const controls = [
-        ...event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input, textarea'),
-      ];
+      const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button, input')];
       const first = controls[0];
-      const last = controls[controls.length - 1];
+      const last = controls.at(-1);
       const [edge, next] = event.shiftKey ? [first, last] : [last, first];
       if (event.target === edge && next) {
         event.preventDefault();
@@ -110,151 +116,174 @@ export function EditProfileSheet({
     }
   }
 
-  const rows = [
-    { field: 'name' as const, label: '昵称', value: visitor.name },
-    { field: 'handle' as const, label: '用户名', value: handle },
-    { field: 'bio' as const, label: '简介', value: visitor.bio || '写一句话介绍自己吧' },
-  ];
+  const row = (to: EditScreen, value?: ReactNode) => (
+    <button className="row" type="button" data-screen={to} onClick={() => onOpen(to)}>
+      <span className="row-line">
+        <span className="row-label">{TITLES[to]}</span>
+        <span className="row-value">{value}</span>
+        <Icon name="chevron-right" />
+      </span>
+    </button>
+  );
+
+  const currentPassword = (
+    <PasswordField {...passwordField()} label="现在的密码" autoComplete="current-password" />
+  );
+  const problem = (
+    <p className="problem" role="alert">
+      {otherProblem}
+    </p>
+  );
+  const canSave = screen === 'avatar' || screen === 'nickname' || screen === 'password';
 
   return (
     <div className="edit">
-      <button className="scrim" type="button" aria-label="关闭编辑资料" tabIndex={-1} onClick={onClose} />
+      {/* 正在看新的恢复码时，点到外面不关。关掉就再也看不到了 */}
+      <button
+        className="scrim"
+        type="button"
+        aria-label="关闭编辑资料"
+        tabIndex={-1}
+        onClick={() => !nextCode && onClose()}
+      />
 
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="编辑资料" onKeyDown={handleKeyDown}>
+      <form
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={TITLES[screen]}
+        noValidate
+        onSubmit={handleSubmit}
+        onKeyDown={handleKeyDown}
+      >
         <div className="sheet-top">
-          {editing !== 'list' && (
-            <button className="sheet-button sheet-back" type="button" aria-label="返回" onClick={onGoBack}>
+          {screen !== 'list' && !nextCode && (
+            <button className="sheet-button sheet-back" type="button" aria-label="返回" onClick={() => onBack(screen)}>
               <Icon name="chevron-left" />
             </button>
           )}
-          <h2>{EDIT_TITLES[editing]}</h2>
+          <h2 ref={titleRef} tabIndex={-1}>
+            {nextCode ? '新的恢复码' : TITLES[screen]}
+          </h2>
           {/* key 不同，React 才不会把“保存”改成“关闭”。否则连点两下“保存”，第二下会关掉整个面板 */}
-          {editing === 'list' ? (
+          {screen === 'list' && (
             <button key="close" className="sheet-button sheet-close" type="button" aria-label="关闭" onClick={onClose}>
               <Icon name="close" />
             </button>
-          ) : (
-            <button key="save" className="save" type="button" disabled={!!note?.isError} onClick={onSave}>
-              保存
+          )}
+          {canSave && (
+            <button key="save" className="save" type="submit" aria-disabled={isSending}>
+              {isSending ? '保存中' : '保存'}
             </button>
           )}
         </div>
 
         <div className="sheet-body">
-          {editing === 'list' && (
+          {screen === 'list' && (
             <>
-              <button
-                className="row row-avatar"
-                type="button"
-                data-field="avatar"
-                onClick={() => onOpenScreen('avatar')}
-              >
-                <span className="row-line">
-                  <span className="row-label">头像</span>
-                  <img className="portrait" src={visitor.avatar} alt="" />
-                  <Icon name="chevron-right" />
-                </span>
-              </button>
-              {rows.map((row) => (
-                <button
-                  key={row.field}
-                  className="row"
-                  type="button"
-                  data-field={row.field}
-                  onClick={() => onOpenScreen(row.field)}
-                >
+              <div className="rows">
+                {row('avatar', <img className="portrait" src={avatarOf(profile)} alt="" />)}
+                {row('nickname', profile.username)}
+                <div className="row">
                   <span className="row-line">
-                    <span className="row-label">{row.label}</span>
-                    <span className="row-value">{row.value}</span>
-                    <Icon name="chevron-right" />
+                    <span className="row-label">用户 ID</span>
+                    <span className="row-value number">{profile.id}</span>
                   </span>
-                </button>
-              ))}
+                </div>
+              </div>
+              <div className="rows">
+                {row('password')}
+                {row('recovery')}
+                {row('logout')}
+                {row('delete')}
+              </div>
             </>
           )}
 
-          {editing === 'avatar' && (
-            <div className="avatar-form">
-              <img className="portrait" src={draft} alt="" />
-              <div className="choices" role="group" aria-label="选择头像">
-                {AVATAR_CHOICES.map((choice) => (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    aria-label={choice.title}
-                    aria-pressed={choice.src === draft}
-                    onClick={() => onDraftChange(choice.src)}
-                  >
-                    <img src={choice.src} alt="" />
-                  </button>
-                ))}
-              </div>
-              <label className="upload label-lg">
-                <Icon name="plus" />
-                上传图片
-                <input type="file" accept="image/*" aria-label="上传头像图片" onChange={handleUpload} />
-              </label>
-              <span className="note" aria-live="polite" data-error={!!uploadError}>
-                {uploadError}
-              </span>
+          {screen === 'avatar' && (
+            <div className="screen">
+              <img className="portrait portrait-large" src={avatarOf({ avatar_id: avatarId })} alt="" />
+              <AvatarChoices key={avatarsVersion} chosenId={avatarId} onChoose={setAvatarId} />
+              {problem}
             </div>
           )}
 
-          {note && (
-            <div className="text-form">
-              {editing === 'name' && (
-                <label className="field">
-                  <input
-                    type="text"
-                    maxLength={16}
-                    autoComplete="off"
-                    aria-label="昵称"
-                    aria-describedby="edit-note"
-                    placeholder="给自己起个名字"
-                    value={draft}
-                    onChange={(event) => onDraftChange(event.target.value)}
-                  />
-                </label>
-              )}
-              {editing === 'handle' && (
-                <label className="field">
-                  <span className="field-prefix" aria-hidden="true">
-                    @
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={20}
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    aria-label="用户名"
-                    aria-describedby="edit-note"
-                    placeholder="username"
-                    value={draft}
-                    onChange={(event) => onDraftChange(event.target.value)}
-                  />
-                </label>
-              )}
-              {editing === 'bio' && (
-                <label className="field field-tall">
-                  <textarea
-                    rows={4}
-                    maxLength={60}
-                    aria-label="简介"
-                    aria-describedby="edit-note"
-                    placeholder="写一句话介绍自己吧"
-                    value={draft}
-                    onChange={(event) => onDraftChange(event.target.value)}
-                  />
-                </label>
-              )}
-              <span className="note" id="edit-note" data-error={!!note.isError} aria-live="polite">
-                {note.text}
-              </span>
+          {screen === 'nickname' && (
+            <div className="screen">
+              <TextField {...field('nickname')} label="昵称" autoComplete="nickname" />
+              <p className="hint">2 到 20 个字。后面的 #{profile.id} 是你的用户 ID，不会变。</p>
+              {problem}
+            </div>
+          )}
+
+          {screen === 'password' && (
+            <div className="screen">
+              {currentPassword}
+              <PasswordField
+                {...passwordField('new-password')}
+                label="新密码"
+                autoComplete="new-password"
+                placeholder="6 到 15 位"
+              />
+              <p className="hint">改好以后，所有设备都要用新密码重新登录。恢复码不变。</p>
+              {problem}
+            </div>
+          )}
+
+          {screen === 'recovery' && !nextCode && (
+            <div className="screen">
+              <p className="hint">忘了密码时，要用恢复码换一个新密码。换了恢复码以后，旧的马上就不能用了。</p>
+              {currentPassword}
+              {problem}
+              <button className="button sheet-main" type="submit" aria-disabled={isSending}>
+                {isSending ? '正在换…' : '换一个新的'}
+              </button>
+            </div>
+          )}
+          {screen === 'recovery' && nextCode && (
+            <div className="screen">
+              <RecoveryCard userId={profile.id} code={nextCode} />
+              <button className="button sheet-main" type="button" onClick={() => onBack(screen)}>
+                存好了
+              </button>
+            </div>
+          )}
+
+          {screen === 'logout' && (
+            <div className="screen">
+              <p className="hint">再登录时要用 ID {profile.id} 和密码。忘了密码的话，还要有恢复码。</p>
+              {problem}
+              <button className="button sheet-main" type="submit" aria-disabled={isSending}>
+                {isSending ? '正在退出…' : '退出登录'}
+              </button>
+            </div>
+          )}
+
+          {screen === 'delete' && !isDeleting && (
+            <div className="screen">
+              <p className="hint">
+                昵称、头像和点赞记录会从网站上删掉，找不回来，ID {profile.id} 也不能再登录。以前的备份里可能还会留一段时间。
+              </p>
+              <button className="button sheet-main" type="button" onClick={() => onBack(screen)}>
+                我再想想
+              </button>
+              <button className="button sheet-main sheet-danger" type="button" onClick={() => setIsDeleting(true)}>
+                继续注销
+              </button>
+            </div>
+          )}
+          {screen === 'delete' && isDeleting && (
+            <div className="screen">
+              <p className="hint">真的要注销 {profile.display_name} 吗？注销以后不能撤销。</p>
+              {currentPassword}
+              {problem}
+              <button className="button sheet-main sheet-danger" type="submit" aria-disabled={isSending}>
+                {isSending ? '正在注销…' : '永久注销'}
+              </button>
             </div>
           )}
         </div>
-      </div>
+      </form>
     </div>
   );
 }
