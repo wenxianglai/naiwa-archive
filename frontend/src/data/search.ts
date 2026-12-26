@@ -1,11 +1,12 @@
 // 搜索框里的文字怎么变成接口的查询。接口里，纯数字是编号，其他文字要整个出现在某个标签或系列的名字里。
-// 访客会写“第 15 号”“经典 奔跑”“圣诞节快乐”，所以先在这里换成接口找得到的
+// 访客会写“第 15 号”“经典 奔跑”“圣诞节快乐”，所以先在这里换成接口找得到的。
+// 原话也给接口，放在 ask 里。后端开着搜索模型的话，图里看得出这个意思的图片排在最前面
 import type { Search } from '../../naiwa';
 import type { PictureItem } from './pictures';
 
 export interface SearchPlan {
   /** 给接口的查询。空的表示全部图片 */
-  readonly search: Pick<Search, 'q' | 'tag'>;
+  readonly search: Pick<Search, 'q' | 'tag' | 'ask'>;
   /** 实际搜索的词。和访客写的不一样时，页面要告诉他 */
   readonly word: string;
 }
@@ -39,7 +40,8 @@ export function planSearch(text: string, { tags, series }: KnownNames): SearchPl
   const number = /^(?:nw ?)?(\d+)$/.exec(words.join(' '))?.[1];
   if (number) return plan({ q: number });
 
-  if (isInName(typed)) return plan({ q: typed });
+  const ask = typed;
+  if (isInName(typed)) return plan({ ask, q: typed });
 
   // 几个词要同时符合。接口只能同时查几个标签，所以对得上一个标签的当作标签，剩下的合成一个词
   if (words.length > 1) {
@@ -49,16 +51,16 @@ export function planSearch(text: string, { tags, series }: KnownNames): SearchPl
     };
     const chosen = [...new Set(words.flatMap((word) => tagOf(word) ?? []))].slice(0, 10);
     const rest = words.filter((word) => !tagOf(word)).join(' ');
-    return plan({ tag: chosen, q: rest || undefined });
+    return plan({ ask, tag: chosen, q: rest || undefined });
   }
 
   const [word] = words;
-  if (isInName(word)) return plan({ q: word });
+  if (isInName(word)) return plan({ ask, q: word });
   // 找不到时，从末尾一个字一个字去掉，至少留两个汉字，所以“圣诞节快乐”也能找到“圣诞”的图片
   for (let shorter = word.slice(0, -1); /^\p{Script=Han}{2,}$/u.test(shorter); shorter = shorter.slice(0, -1)) {
-    if (isInName(shorter)) return plan({ q: shorter }, shorter);
+    if (isInName(shorter)) return plan({ ask, q: shorter }, shorter);
   }
-  return plan({ q: word });
+  return plan({ ask, q: word });
 }
 
 /** 在已经取到的图片里搜索，规则和接口的一样 */
