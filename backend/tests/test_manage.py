@@ -44,7 +44,7 @@ class TestManage(IsolatedAsyncioTestCase):
         return sorted((await self.admin.get("/library")).json()[group], key=lambda r:r["id"])
 
     async def test_batch_atomic_edit(self):
-        body = dict(action="edit", rows=self.rows[:2], add=["经典", "新"], remove=["笑"])
+        body: dict[str, object] = dict(action="edit", rows=self.rows[:2], add=["经典", "新"], remove=["笑"])
         assert (await self.admin.post("/batch", json=body)).status_code == 200
         a,b,c = await self.items()
         assert a["tag"] == b["tag"] == ["经典", "新"]

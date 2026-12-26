@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
+from typing import NotRequired, TypedDict
 from urllib.parse import unquote
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
@@ -25,6 +26,12 @@ from app.services.ingest import Metadata, decode, ingest, lock_writes
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
+
+
+class Library(TypedDict):
+    items: list[dict[str, object]]
+    trash: list[dict[str, object]]
+    storage: NotRequired[str]
 
 
 class Edit(BaseModel):
@@ -74,6 +81,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     @app.get("/library")
     def library():
+        data: Library
         with Session(engine) as db:
             begin_request(db, write=False)
             rows = db.scalars(select(ArchiveItem).order_by(ArchiveItem.id.desc()))

@@ -46,7 +46,9 @@ class TestMockAccount(IsolatedAsyncioTestCase):
         os.environ.pop("NAIWA_MOCK_USERNAME", None)
         os.environ.pop("NAIWA_MOCK_PASSWORD", None)
         with patch.dict(os.environ, NAIWA_MOCK_PASSWORD=NEW):
-            assert configured_account().password.get_secret_value() == NEW
+            account = configured_account()
+            assert account is not None
+            assert account.password.get_secret_value() == NEW
         app = create_mock_app()
         async with app.router.lifespan_context(app), AsyncClient(
             transport=ASGITransport(app=app), base_url="https://localhost/api/v1/"
@@ -89,8 +91,10 @@ class TestContract(IsolatedAsyncioTestCase):
         assert validator.is_valid("二〇二六") and validator.is_valid("𠮷野")
         assert not validator.is_valid("小🐸")
         await signup(self.api)
-        calls = [(path, method, None) for path, handlers in spec["paths"].items()
-                 if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]]
+        calls: list[tuple[str, str, dict[str, str | int] | None]] = [
+            (path, method, None) for path, handlers in spec["paths"].items()
+            if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]
+        ]
         calls.extend([
             ("/api/v1/auth/register","post",{"username":"同名", "password":PASSWORD}),
             ("/api/v1/auth/logout","post",None),
@@ -103,16 +107,18 @@ class TestContract(IsolatedAsyncioTestCase):
             ("/api/v1/me","delete",{"current_password":PASSWORD}),
         ])
         assert {(p,m) for p,m,_ in calls} == {(p,m) for p,v in spec["paths"].items() for m in v}
+        recovery_code = None
         for path, method, body in calls:
             meta = spec["paths"][path][method]
             with self.subTest(path=path, method=method):
                 if path.endswith("reset-password"):
-                    body["recovery_code"] = code
+                    assert body is not None and recovery_code is not None
+                    body["recovery_code"] = recovery_code
                 res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body,
                                              params={"q": "艺"} if path.endswith("suggestions") else None)
-                if path.endswith("recovery-code"):
-                    code = res.json()["recovery_code"]
                 assert res.status_code == 200
+                if path.endswith("recovery-code"):
+                    recovery_code = res.json()["recovery_code"]
                 formats = meta["responses"]["200"]["content"]
                 mime = res.headers["content-type"]
                 assert mime in formats
@@ -187,6 +193,7 @@ class TestContract(IsolatedAsyncioTestCase):
                 response = await self.api.get(f"{path}?size={size}")
                 with Image.open(BytesIO(response.content)) as picture:
                     assert max(picture.size) == min(size, longest)
+                    assert picture.format is not None
                     assert Image.MIME[picture.format] == response.headers["content-type"]
                 if longest <= size:
                     assert response.content == original.content
