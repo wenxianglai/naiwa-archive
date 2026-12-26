@@ -94,15 +94,16 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
-        if exc.status_code == 400:
-            return failure(400, "INVALID_ARGUMENT", "无法解析请求体，请使用 UTF-8 编码")
-        if exc.status_code == 405:
-            result = failure(405, "METHOD_NOT_ALLOWED", "不支持该请求方法")
-            result.headers.update(exc.headers or {})
-            return result
-        if exc.status_code == 404:
-            return failure(404, "NOT_FOUND", "找不到该接口")
-        result = failure(exc.status_code, "HTTP_ERROR", "请求未完成")
+        errors = {
+            400: ("INVALID_ARGUMENT", "无法解析请求体，请使用 UTF-8 编码"),
+            401: ("AUTH_REQUIRED", "请先登录"),
+            403: ("FORBIDDEN", "请求不允许"),
+            404: ("NOT_FOUND", "找不到该接口"),
+            405: ("METHOD_NOT_ALLOWED", "不支持该请求方法"),
+            429: ("RATE_LIMITED", "请求过于频繁"),
+        }
+        default = ("INTERNAL_ERROR", "服务暂时不可用") if exc.status_code >= 500 else ("INVALID_ARGUMENT", "请求参数不合法")
+        result = failure(exc.status_code, *errors.get(exc.status_code, default))
         result.headers.update(exc.headers or {})
         return result
 
