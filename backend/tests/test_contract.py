@@ -87,15 +87,17 @@ class TestContract(IsolatedAsyncioTestCase):
             ("/api/v1/me","delete",{"current_password":PASSWORD}),
         ])
         assert {(p,m) for p,m,_ in calls} == {(p,m) for p,v in spec["paths"].items() for m in v}
+        recovery_code = None
         for path, method, body in calls:
             meta = spec["paths"][path][method]
             with self.subTest(path=path, method=method):
                 if path.endswith("reset-password"):
-                    body["recovery_code"] = code
+                    assert recovery_code is not None
+                    body["recovery_code"] = recovery_code
                 res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body)
-                if path.endswith("recovery-code"):
-                    code = res.json()["recovery_code"]
                 assert res.status_code == 200
+                if path.endswith("recovery-code"):
+                    recovery_code = res.json()["recovery_code"]
                 formats = meta["responses"]["200"]["content"]
                 mime = res.headers["content-type"]
                 assert mime in formats

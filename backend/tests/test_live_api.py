@@ -15,7 +15,7 @@ from admin.server import create_app as create_admin
 from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
-from app.models import ArchiveItem, UserLike, UserSession
+from app.models import UserLike, UserSession
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
