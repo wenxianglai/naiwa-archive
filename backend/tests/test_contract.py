@@ -16,6 +16,16 @@ from scripts.export_contract import DOCS, artifacts
 
 
 class TestMockAccount(IsolatedAsyncioTestCase):
+    async def test_secure_cookie_requires_https(self):
+        with patch.dict(os.environ, NAIWA_SECURE_COOKIE="1"):
+            app = create_fixture_app()
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+        ) as api:
+            await signup(api)
+            assert (await api.get("me")).status_code == 401
+            assert (await api.get("https://localhost/api/v1/me")).status_code == 200
+
     def test_optional_credentials_and_redacted_errors(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
             assert configured_account() is None
@@ -39,7 +49,7 @@ class TestMockAccount(IsolatedAsyncioTestCase):
             assert configured_account().password.get_secret_value() == NEW
         app = create_mock_app()
         async with app.router.lifespan_context(app), AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+            transport=ASGITransport(app=app), base_url="https://localhost/api/v1/"
         ) as api:
             assert (await api.get("me")).status_code == 401
             assert (await api.post("auth/login", json={"user_id": 1, "password": NEW})).status_code == 401
@@ -55,7 +65,8 @@ class TestMockAccount(IsolatedAsyncioTestCase):
 
 class TestContract(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.app = create_fixture_app()
+        with patch.dict(os.environ, NAIWA_ORIGINS="http://localhost:5173", NAIWA_SECURE_COOKIE="0"):
+            self.app = create_fixture_app()
         await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
         self.transport = ASGITransport(app=self.app)
         self.base = "http://localhost/api/v1/"
@@ -63,7 +74,7 @@ class TestContract(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.api.aclose)
 
     async def test_openapi_and_fixtures(self):
-        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
+        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1"):
             files = await artifacts()
         for filename, contents in files.items():
             if filename.endswith(".json"):
@@ -72,6 +83,11 @@ class TestContract(IsolatedAsyncioTestCase):
                 with Image.open(DOCS / filename) as saved, Image.open(BytesIO(contents)) as source:
                     self.assertEqual((saved.size, saved.format), (source.size, source.format))
         spec = self.app.openapi()
+        username = spec["components"]["schemas"]["Register"]["properties"]["username"]
+        Draft202012Validator.check_schema(username)
+        validator = Draft202012Validator(username)
+        assert validator.is_valid("二〇二六") and validator.is_valid("𠮷野")
+        assert not validator.is_valid("小🐸")
         await signup(self.api)
         calls = [(path, method, None) for path, handlers in spec["paths"].items()
                  if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]]

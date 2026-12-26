@@ -19,7 +19,11 @@ BACKUPS = PROJECT / "storage/backups"
 
 
 def utility(command, url, *args):
-    binary = shutil.which(command) or f"/Library/PostgreSQL/18/bin/{command}"
+    binary = shutil.which(command)
+    if not binary and sys.platform == "darwin":
+        binary = shutil.which(f"/Library/PostgreSQL/18/bin/{command}")
+    if not binary:
+        raise ValueError(f"找不到 {command}，请将 PostgreSQL 的 bin 目录加入 PATH 后重试")
     env = os.environ.copy()
     if url.password:
         env["PGPASSWORD"] = url.password
@@ -38,12 +42,17 @@ def inventory(folder):
     if not media.is_dir():
         raise ValueError("缺少 media 目录")
     files.extend(p for p in sorted(media.rglob("*")) if not p.is_dir() or p.is_symlink())
-    return {str(p.relative_to(folder)): digest(p) for p in files}
+    return {p.relative_to(folder).as_posix(): digest(p) for p in files}
 
 
 def verify(folder):
-    expected = json.loads((folder / "checksums.json").read_text())
-    if inventory(folder) != expected:
+    expected = json.loads((folder / "checksums.json").read_text(encoding="utf-8"))
+    if not isinstance(expected, dict):
+        raise ValueError("备份校验清单格式错误")
+    # 旧版 Windows 清单使用反斜线。不同键归一化后若重名，不能静默覆盖。
+    normalized = {key.replace("\\", "/"): value for key, value in expected.items()}
+    actual = inventory(folder)
+    if actual != expected and (len(normalized) != len(expected) or actual != normalized):
         raise ValueError("备份文件校验不一致，已停止")
     print(f"校验通过：{len(expected)} 个文件")
 
@@ -65,7 +74,7 @@ def backup():
             shutil.copytree(source, folder / "media", symlinks=True)
     finally:
         engine.dispose()
-    (folder / "checksums.json").write_text(json.dumps(inventory(folder), indent=2))
+    (folder / "checksums.json").write_text(json.dumps(inventory(folder), indent=2), encoding="utf-8")
     verify(folder)
     print(f"备份完成：{folder}")
     return folder

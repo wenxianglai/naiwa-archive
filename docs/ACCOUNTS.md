@@ -34,7 +34,7 @@ type OK = { ok: true }
 type Avatars = { data: { id: number; name: string }[] }
 ```
 
-- user_id 为正整数，注册后用响应的 data.id 登录。同名、同头像不代表同一个人。username 去除两端空格后为 2–20 个汉字、英文字母、数字或下划线。用户角色不能由客户端设置。
+- user_id 为正整数，注册后用响应的 data.id 登录。同名、同头像不代表同一个人。username 去除两端空格后为 2–20 个字符，按 Unicode 码点计数。允许统一汉字（包括扩展区）、〇、英文字母、数字 0–9 和下划线，例如「二〇二六」「𠮷野」。用户角色不能由客户端设置。
 - 用户名展示用只读的 `data.display_name`，例如 `小蛙#2`。注册或编辑只提交原始 `username`，例如 `小蛙`。改名后后缀保持不变。登录仍输入数字 ID。
 - 注册、修改和重置时新密码为 6–15 个字符，包含两端，保留空格和中文。登录和验证当前密码仍接受最长 128 个字符的旧密码，前端不要截断。当前实现通过 Argon2id 储存密码，参见 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
 - avatar_id 为空时由前端展示默认头像。传 null 清空。只可选官方提供且启用的头像。若清单为空仍可注册。
@@ -62,13 +62,15 @@ await api.login(me.data.id, password)
 
 | HTTP | error.code | 前端操作 |
 |---|---|---|
+| 400 | INVALID_ARGUMENT | 检查请求体是否以 UTF-8 编码 |
 | 401 | AUTH_REQUIRED | 回到访客状态，按需提示登录 |
 | 401 | INVALID_CREDENTIALS | 检查登录 ID / 密码或当前密码 |
 | 401 | INVALID_RECOVERY | 核对 ID 和最新 Recovery Code |
 | 403 | FORBIDDEN | 检查当前前端 Origin 与后端允许列表 |
+| 404 | NOT_FOUND | 找不到头像时显示默认头像 |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
-| 422 | INVALID_ARGUMENT | 检查字段类型、长度或多余参数 |
-| 429 | RATE_LIMITED | 暂停请求，按 Retry-After 等待 |
+| 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
+| 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待 |
 
 <a id="mock-account"></a>
 ## 本机 Mock 账号

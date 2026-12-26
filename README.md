@@ -53,7 +53,9 @@ py -3.11 -m venv .venv
 
 两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免登录状态被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
 
-升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。新版 Local Admin 的「批量整理」支持多选、分类管理、回收站、替换图片和官方头像。详见 [操作指南](docs/ADMIN.md)。
+升级到 Phase 3.2 时，先停止旧版 API 和 Admin，完成备份。复用原有的 `.venv`，在项目根目录执行上方对应系统的 `python -m pip install -r backend/requirements-dev.txt` 那一行，补齐账号功能所需的 `argon2-cffi` 等依赖。然后运行 **Naiwa: Migrate Database**，完成后重启 API 和 Admin。只用 Mock 时也要更新依赖。
+
+新版 Local Admin 的「批量整理」支持多选、分类管理、回收站、替换图片和官方头像。详见 [操作指南](docs/ADMIN.md)。
 
 ### 验证真实图库
 
