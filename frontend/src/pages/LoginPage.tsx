@@ -20,9 +20,9 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isRecovery = searchParams.has('recover');
-  // 从点赞来的，登录以后替他点上，再回到原来的页面
+  // 从点赞或者评论来的，登录以后替他点上赞（评论没有要点的图片），再回到原来的页面
   const state = useLocation().state as (Partial<LoginErrand> & { isFromLogin?: boolean }) | null;
-  const errand = state?.like && state.steps ? { like: state.like, steps: state.steps } : undefined;
+  const errand = state?.steps ? { like: state.like, steps: state.steps } : undefined;
 
   const { valueOf, field, passwordField, isSending, isPasswordShown, submit, forgetSecrets } = useAuthForm(
     { 'user-id': String(lastUserId() ?? '') },
@@ -72,7 +72,7 @@ export function LoginPage() {
       const found = { ...problems, password: password ? '' : '请填写密码' };
       const send = async () => {
         await logIn(userId, password);
-        if (errand) void likeAfterLogin(errand.like);
+        if (errand?.like !== undefined) void likeAfterLogin(errand.like);
       };
       void submit(found, send, explainProblem);
     }

@@ -1,4 +1,4 @@
-/* 探索、分类、排行和个人主页共用的页面框架：顶栏、内容区、图片墙和手机底部导航。
+/* 探索、分类、排行、图片详情和个人主页共用的页面框架：顶栏、内容区、图片墙和手机底部导航。
    前半部分是宽屏布局，文件末尾是手机布局（宽度小于 768px）和“减少动态效果”。 */
 
 /* 页面铺满整个手机屏幕（viewport-fit=cover），横着拿时左右要避开刘海 */
@@ -175,6 +175,11 @@ html {
    不用 html 的 scroll-padding，因为那样在顶栏里打字时，页面也会往上跳 */
 .content :is(a, button, .actions) {
   scroll-margin: 96px 0 16px;
+}
+
+/* 走到输入框时，浏览器只看光标，不看 scroll-margin */
+html:has(.content textarea:focus) {
+  scroll-padding: 96px 0 16px;
 }
 
 /* 搜索的结果，例如“圣诞” 找到 1 只奶蛙 */
@@ -400,6 +405,10 @@ html {
     scroll-margin: 78px 0 96px;
   }
 
+  html:has(.content textarea:focus) {
+    scroll-padding: 78px 0 96px;
+  }
+
   /* 至少两列，屏幕够宽时自动变成三列 */
   .gallery {
     grid-template-columns: repeat(auto-fill, minmax(min(220px, 40vw), 1fr));
@@ -461,7 +470,7 @@ html {
   }
 
   /* 弹层打开时锁住背后的页面，避免手指滑动把弹层带出屏幕 */
-  html:has(.sheet, .detail[open]) {
+  html:has(.sheet) {
     overflow: hidden;
   }
 }

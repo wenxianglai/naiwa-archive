@@ -5,12 +5,20 @@ import { useNavigationType } from 'react-router-dom';
 import type { Meme, Page, Pagination, Search } from '../../naiwa';
 import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
 import { api, isError } from './api';
+import { sampleFacts } from './samples';
 import { createStore, keepOverReload } from './store';
 
 export interface PictureItem {
   readonly id: number;
-  /** 编号，例如 NW-000029。接口里的图片没有标题，所以页面上用编号称呼它 */
+  /** 编号，例如 NW-000029 */
   readonly code: string;
+  /** 接口里还没有名字、日期和作者，见 samples.ts。不知道的是 null，页面上不显示。没有名字时用编号称呼图片 */
+  readonly name: string | null;
+  /** 第一次出现的年月，例如 2025.08 */
+  readonly firstSeen: string | null;
+  /** 收进档案馆的日期，例如 2026.12.01 */
+  readonly addedOn: string | null;
+  readonly author: string | null;
   readonly href: string;
   readonly tags: readonly string[];
   /** 有的图片不属于任何系列 */
@@ -58,8 +66,20 @@ export function allPictures(search: Omit<Search, 'limit' | 'cursor'> = {}, first
 
 export const relatedPictures = (id: number): Source => ({
   key: `related ${id}`,
-  first: 3,
-  getPage: (page) => api.related(id, page),
+  first: 15,
+  // 相近的不够时，用点赞最多的补满
+  getPage: async (page) => {
+    const related = await api.related(id, page);
+    const { limit = PAGE } = page;
+    if (related.data.length >= limit) return related;
+    const popular = await api.list({ sort: 'likes', limit: limit + 1 }); // 里面可能有这张图片自己
+    const others = popular.data.filter((meme) => meme.id !== id && !related.data.some((other) => other.id === meme.id));
+    return {
+      ...related,
+      data: [...related.data, ...others].slice(0, limit),
+      liked_ids: [...related.liked_ids, ...popular.liked_ids],
+    };
+  },
 });
 
 const LIKED = 'liked';
@@ -72,10 +92,10 @@ export const likedPictures: Source = {
 
 export const codeOf = (id: number): string => 'NW-' + String(id).padStart(6, '0');
 
-/** 网址里打开的是哪一张图片，例如 #NW-000029 是 29。不是图片就返回 null */
-export function pictureIdFrom(hash: string): number | null {
-  const id = Number(/^#NW-(\d{6,15})$/.exec(hash)?.[1]);
-  return id > 0 && '#' + codeOf(id) === hash ? id : null;
+/** 网址里打开的是哪一张图片，例如 NW-000029 是 29。不是图片就返回 null */
+export function pictureIdFrom(code: string): number | null {
+  const id = Number(/^NW-(\d{6,15})$/.exec(code)?.[1]);
+  return id > 0 && codeOf(id) === code ? id : null;
 }
 
 /** 接口给的图片。tag 只读，这样页面里的图片也能传进来 */
@@ -86,7 +106,8 @@ function describePicture({ id, tag, series, likes }: Record, liked: boolean, lik
   return {
     id,
     code,
-    href: '#' + code,
+    ...sampleFacts({ id, tags: tag }),
+    href: '/picture/' + code,
     tags: tag,
     series,
     likes,
@@ -119,14 +140,27 @@ function putList(key: string, changes: Partial<PictureList>): void {
   archive.set({ ...archive.get(), lists });
 }
 
-const saved = keepOverReload('naiwa-pictures', () => ({
-  owner: getAccount()?.id ?? null,
-  pictures: [...archive.get().pictures.values()].map(
+interface SavedArchive {
+  /** 是谁看的。没有登录时是 null */
+  readonly owner: number | null;
+  readonly pictures: [Record, boolean][];
+  readonly lists: [string, PictureList][];
+}
+
+const saved = keepOverReload<SavedArchive>('naiwa-pictures', (last) => {
+  const owner = getAccount()?.id ?? null;
+  const pictures = [...archive.get().pictures.values()].map(
     ({ id, tags, series, likes, liked }): [Record, boolean] => [{ id, tag: tags, series, likes }, liked],
-  ),
+  );
   // 取到一半的列表不存，回来以后重新取
-  lists: [...archive.get().lists].filter(([, list]) => list.ids.length > 0),
-}));
+  const lists = new Map([...archive.get().lists].filter(([, list]) => list.ids.length > 0));
+  const before = last?.owner === owner ? last : null;
+  return {
+    owner,
+    pictures: [...(before?.pictures ?? []).filter(([{ id }]) => !archive.get().pictures.has(id)), ...pictures],
+    lists: [...(before?.lists ?? []).filter(([key]) => !lists.has(key)), ...lists],
+  };
+});
 // 换过账号的话，存下来的是别人点的赞
 if (saved && saved.owner === (getAccount()?.id ?? null)) {
   archive.set({
@@ -280,7 +314,7 @@ export function usePictures<Shown extends Source>(source: Shown): ShownPictures<
   };
 }
 
-/** 一张图片，用在详情里。先显示已经知道的，再向接口要最新的 */
+/** 一张图片，用在详情里。先显示已经知道的，再向接口要最新的。id 是 null 时，网址里的编号写错了 */
 export function usePicture(id: number | null) {
   const { pictures } = archive.use();
   const [problem, setProblem] = useState<'missing' | 'failed' | null>(null);
@@ -305,9 +339,10 @@ export function usePicture(id: number | null) {
   }, [id, attempt, accountTurn]);
 
   const known = id === null ? undefined : pictures.get(id);
+  const isMissing = id === null || problem === 'missing';
   return {
-    picture: problem === 'missing' ? undefined : known,
-    isMissing: problem === 'missing',
+    picture: isMissing ? undefined : known,
+    isMissing,
     hasFailed: problem === 'failed' && !known,
     retry: () => setAttempt((count) => count + 1),
   };

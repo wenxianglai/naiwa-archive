@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { useNavigationType, useSearchParams } from 'react-router-dom';
+import { Link, useNavigationType, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
@@ -106,9 +106,9 @@ export function CategoriesPage() {
         </div>
         <PictureWall list={list} label={names.join(' · ') || '全部图片'}>
           {(picture, image) => (
-            <a className="card" href={picture.href} aria-label={picture.label}>
+            <Link className="card" to={picture.href} aria-label={picture.label}>
               {image}
-            </a>
+            </Link>
           )}
         </PictureWall>
         <ListEnd list={{ ...list, retry: handleRetry }} />

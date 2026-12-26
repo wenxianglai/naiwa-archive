@@ -27,11 +27,19 @@ const COLLECTION_COVERS = 3;
 const ASKED_TOGETHER = 4; // 一次问几个分类的封面。问得太多，图片就要排在它们后面
 
 const names: Store<Names> = createStore(
-  keepOverReload('naiwa-names', () => names.get()) ?? { tags: [], series: [], status: 'loading' },
+  keepOverReload<Names>('naiwa-names', (last) => (names.get().status === 'ready' ? names.get() : (last ?? names.get()))) ?? {
+    tags: [],
+    series: [],
+    status: 'loading',
+  },
 );
 /** 每个分类的封面。key 是 'tag 经典' 或者 'series 经典原图' */
 type Covers = ReadonlyMap<string, readonly number[]>;
-const covers: Store<Covers> = createStore<Covers>(new Map(keepOverReload('naiwa-covers', () => [...covers.get()])));
+const covers: Store<Covers> = createStore<Covers>(
+  new Map(
+    keepOverReload<[string, readonly number[]][]>('naiwa-covers', (last) => [...new Map([...(last ?? []), ...covers.get()])]),
+  ),
+);
 
 let isFresh = false; // 打开网站以后问过没有。刷新时先显示存下来的，再问一次
 let loadingNames: Promise<void> | null = null;
