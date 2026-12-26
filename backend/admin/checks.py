@@ -12,6 +12,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, JsonValue, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -22,6 +23,7 @@ from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
 from app.database import begin_request, fixture_database
 from app.models import ArchiveItem as Item, Base
+from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
 from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
@@ -55,7 +57,7 @@ def keeps_contract(method: str, path: str, kind: str, content: bytes) -> bool:
     """Whether a 200 brought what this address promises: a picture, or JSON with the right fields."""
     address = f"/api/v1{path}".partition("?")[0]
     for route in CONTRACT:
-        if method in route.methods and route.path_regex.match(address):
+        if isinstance(route, APIRoute) and method in (route.methods or ()) and route.path_regex.match(address):
             if route.response_model is None:
                 return kind.startswith("image/")
             try:
@@ -125,7 +127,8 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
                        {"username": "后台的测试账号", "password": old, "avatar_id": avatar})
         if account.code != 200:
             return answers
-        user, code, password = account.body["data"]["id"], account.body["recovery_code"], old
+        registered = WithRecovery.model_validate(account.body, extra="ignore")
+        user, code, password = registered.data.id, registered.recovery_code, old
 
         call("like", "PUT", f"/memes/{picture}/like")
         call("likes", "GET", "/me/likes")
@@ -134,7 +137,7 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
         call("edit", "PATCH", "/me", {"username": "改过名字的测试账号"})
         recovery = call("recovery", "POST", "/me/recovery-code", {"current_password": password})
         if recovery.code == 200:
-            code = recovery.body["recovery_code"]
+            code = WithRecovery.model_validate(recovery.body, extra="ignore").recovery_code
         # Both of these end every login.
         if call("password", "PUT", "/me/password", {"current_password": password, "new_password": new}).code == 200:
             password = new
@@ -191,7 +194,7 @@ def try_import() -> dict[str, bool]:
     with empty_library() as (root, engine):
         first, second = (ingest(picture, Metadata(), root, engine) for _ in range(2))
         with Session(engine) as db:
-            item = db.get(Item, first.id)
+            item = db.get_one(Item, first.id)
             previews = [root / item.media_key(size) for size in ("320", "640")]
 
         broken = root / "broken"
@@ -283,7 +286,7 @@ def routes(root: Path, engine: Engine) -> APIRouter:
             raise HTTPException(403, "正式图库里不测会改数据的接口")
         answers = visit(Visitor(address), picture, avatar)
         if answers["register"].code == 200:
-            forget(answers["register"].body["data"]["id"])
+            forget(WithRecovery.model_validate(answers["register"].body, extra="ignore").data.id)
         if any(answer.code == 429 for answer in answers.values()):
             raise HTTPException(429, "一分钟里只能测几次账号，过一会儿再试")
         return answers
