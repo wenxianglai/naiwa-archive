@@ -26,11 +26,11 @@ uv run --python 3.11 --with-requirements backend/requirements.txt python -m uvic
 ```sh
 cd frontend
 npm install
-npm run dev         # http://127.0.0.1:5173/，后台在 /admin/
-npm run typecheck   # 检查 TypeScript 类型，包括后台
-npm run build       # 检查类型，再打包到 frontend/dist/，里面没有后台
+npm run dev       # http://127.0.0.1:5173/
+npm run typecheck # 检查 TypeScript 类型
+npm run build     # 检查类型，再打包到 frontend/dist/
 npm run build:admin # 打包后台到 backend/admin/dist/
-npm run preview     # 看打包好的网站，也在 5173 端口
+npm run preview   # 看打包好的网站，也在 5173 端口
 ```
 
 - **示例账号。** ID 是 1。仓库是公开的，所以密码不在代码里。在项目根目录的 `.env` 里写好 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`，示例图库和 Mock API 都用它们。没有写的话，示例图库每次启动换一个新密码，写在终端里，Mock API 没有账号。也可以注册一个新账号。
@@ -82,9 +82,7 @@ frontend/
 ├── design_system.md            # 颜色、字体、间距与组件规范
 ├── demo/
 │   ├── library.json            # 示例图库的图片、标签、点赞数、头像和账号
-│   ├── library.py              # 用后端的代码和 library.json 启动示例图库
-│   ├── activity.json           # 后台的动态页里的示例：谁在什么时候做了什么
-│   └── faces/                  # 示例里的人的头像
+│   └── library.py              # 用后端的代码和 library.json 启动示例图库
 ├── public/
 │   ├── images/                 # 首页和示例图库的图片，SVG logo
 │   └── video/                  # 首页导览演示视频（桌面 / 手机）
@@ -150,7 +148,7 @@ frontend/
 | 点赞动态，在示例图库里叫动态 | `#/activity` | [ActivityPage.tsx](./src/admin/pages/ActivityPage.tsx)，图表在 `features/activity/` |
 | 服务器 | `#/server` | [ServerPage.tsx](./src/admin/pages/ServerPage.tsx)，接口、算法和图表在 `features/server/` |
 
-`bun run dev` 启动以后，在 <http://127.0.0.1:5173/admin/> 马上就看得到改动。8765 端口的后台用的是打包好的页面，所以要先运行 `npm run build:admin`，再刷新浏览器。
+示例图库和页面启动以后（见 [启动与构建](#启动与构建)），在 <http://127.0.0.1:5173/admin/> 马上就看得到改动。8765 端口的后台用的是打包好的页面，所以要先运行 `npm run build:admin`，再刷新浏览器。`npm run typecheck` 也检查后台，`npm run build` 打包的网站里没有后台。
 
 改后台时要知道的：
 
@@ -159,8 +157,9 @@ frontend/
 - **做完以后用 `say()` 告诉用户。** 它的第二个参数是按“撤销”时要做的事。后台不先问“确定吗”，所以能撤销的都要给它。
 - **只在 `data/` 里请求后台。** 请求都写在 `data/api.ts` 里。
 - **后台禁止 `data:` 图片、写在 HTML 里的脚本和 `style` 属性。** 规则在 `backend/admin/server.py`。所以图片都是 `src/admin/images/` 里的文件，不要写进 CSS。React 的 `style` 可以用。
-- **没有写完的东西存在浏览器里。** 审核和上传时写的合集和标签，键是 `naiwa:v1:` 加文件的 SHA-256。合集和趋势的封面在 `naiwa-admin-covers`，服务器页最近的测试在 `naiwa-admin-tests`。键变了，以前存的就看不到了。
-- **动态页里只有点赞是真的。** 图库还没有地方存评论、收藏和投稿。示例图库里的来自 `demo/activity.json`，由 `demo/library.py` 加上。所以这一页在正式图库里叫“点赞动态”，名字在 `data/status.ts` 里。图库以后有了它们，就在 `backend/admin/dashboard.py` 的 `read_activity` 里一起返回，再改这个名字，页面不用改。
+- **图片的名称可以没有，也可以重复。** 显示时用 `format.ts` 的 `nameOf`，没有名称时它给编号。地址、`key` 和要找图片的地方，一直用编号。
+- **没有写完的东西存在浏览器里。** 审核和上传时写的名称、合集和标签，键是 `naiwa:v1:` 加文件的 SHA-256。合集和趋势的封面在 `naiwa-admin-covers`，服务器页最近的测试在 `naiwa-admin-tests`。键变了，以前存的就看不到了。
+- **动态页里只有点赞是真的。** 图库还没有地方存评论、收藏和投稿。示例图库里的来自 `demo/activity.json`，头像在 `demo/faces/`，由 `demo/library.py` 加上。所以这一页在正式图库里叫“点赞动态”，名字在 `data/status.ts` 里。图库以后有了它们，就在 `backend/admin/dashboard.py` 的 `read_activity` 里一起返回，再改这个名字，页面不用改。
 - **服务器页有三处要跟着后端改。** API 的列表在 `features/server/calls.ts`，少了一个时后端的测试会失败。算法的规则在 `features/server/algorithms.ts`，改了 `backend/app/services/archive.py` 里的排序或筛选，这里也要改，不然页面会说算法有问题。收录的步骤在 `backend/admin/checks.py` 的 `time_import`，它要和 `ingest` 一样。
 - **“图片变多时”的数字在 `features/server/growth.json`。** 改了上面的算法以后，按 [POSTGRES.md](../docs/POSTGRES.md) 准备好数据库，在 `backend/` 里运行 `python -m scripts.measure_growth`，它会重新量，再写这个文件。
 
