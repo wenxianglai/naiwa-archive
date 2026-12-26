@@ -13,6 +13,8 @@ interface CallAnswerProps {
 
 export function CallAnswer({ call, answer: { body, asked } }: CallAnswerProps) {
   switch (call.shows) {
+    case 'words':
+      return <p>{(body as { data: string[] }).data.join(' · ') || '没有匹配的提示词'}</p>;
     case 'pictures':
       return (
         <div className="got">

@@ -288,6 +288,9 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         listing = (await self.client.get("/admin/checks/call", params={"path": "/memes"})).json()
         assert listing["code"] == 200 and listing["body"]["total"] == 1
 
+        suggestions = (await self.client.get("/admin/checks/call", params={"path": "/suggestions?q=hao"})).json()
+        assert suggestions["code"] == 200 and isinstance(suggestions["body"]["data"], list)
+
         image = (await self.client.get("/admin/checks/call",
                                        params={"path": f"/memes/{self.picture}/image"})).json()
         assert image["code"] == 200 and image["body"] is None

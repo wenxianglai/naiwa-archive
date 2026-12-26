@@ -1,4 +1,4 @@
-// 网站的 20 个接口：叫什么，怎样测，怎样才算正常。
+// 网站接口：叫什么，怎样测，怎样才算正常。
 // tests/test_checks.py 会对照 docs/openapi.json，网站多了接口，这里也要加上。
 import type { Answer } from '../../data/api';
 import { createSavedStore } from '../../data/savedStore';
@@ -14,11 +14,12 @@ export interface Call {
   /** 只读，但是要登录 */
   readonly needsLogin?: boolean;
   /** 测完以后给用户看什么：几张图片、选着的那一张、几个头像、一个头像，或者每个名字有几张图片 */
-  readonly shows?: 'pictures' | 'picture' | 'faces' | 'face' | 'counts';
+  readonly shows?: 'pictures' | 'picture' | 'faces' | 'face' | 'counts' | 'words';
 }
 
 export const CALLS: readonly Call[] = [
   { id: 'list', group: '图片', name: '浏览和搜索', method: 'GET', path: '/memes', shows: 'pictures' },
+  { id: 'suggestions', group: '图片', name: '搜索提示', method: 'GET', path: '/suggestions', shows: 'words' },
   { id: 'one', group: '图片', name: '单张奶蛙', method: 'GET', path: '/memes/{id}', shows: 'picture' },
   { id: 'image', group: '图片', name: '图片文件', method: 'GET', path: '/memes/{id}/image', shows: 'picture' },
   { id: 'related', group: '图片', name: '相关奶蛙', method: 'GET', path: '/memes/{id}/related', shows: 'pictures' },
@@ -53,6 +54,7 @@ export interface Options {
 export function pathOf({ id, path }: Call, { picture, avatar, size, sort }: Options): string {
   const address = path.replace('{id}', String(id === 'avatar' ? avatar : picture));
   if (id === 'list') return `${address}?sort=${sort}`;
+  if (id === 'suggestions') return `${address}?q=hao`;
   return id === 'image' ? `${address}?size=${size}` : address;
 }
 

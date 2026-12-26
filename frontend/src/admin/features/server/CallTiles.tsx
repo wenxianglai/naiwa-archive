@@ -1,4 +1,4 @@
-// 20 个接口，每个一块：正不正常，用了几毫秒。
+// 每个接口一块，显示状态和耗时。
 import type { Call, Run } from './calls';
 import { CALLS, codeText, shareOf, slowestOf, stateOf } from './calls';
 import { Mark, STATE_NAMES } from './Mark';
