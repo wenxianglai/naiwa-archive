@@ -136,7 +136,7 @@ export async function isPicture(file: File): Promise<boolean> {
   return isJpeg || isPng;
 }
 
-/** 以前的记事本会存成 GBK，当成 UTF-8 来读，标签就成了乱码 */
+/** 以前的记事本会存成 GBK，当成 UTF-8 来读，里面的中文就成了乱码 */
 async function textOf(file: File): Promise<string> {
   const bytes = await file.arrayBuffer();
   try {
@@ -168,7 +168,7 @@ function checkLabels(value: unknown): Labels {
   };
 }
 
-/** 有一处不对就整个不收，不然有的图片会悄悄少了标签 */
+/** 有一处不对就整个不收，不然有的图片会悄悄少了名称或标签 */
 async function readManifest(manifest: File, files: readonly File[]): Promise<ReadonlyMap<string, Labels>> {
   const names = new Set(files.map(({ name }) => name));
   if (names.size < files.length) throw new Error(`有文件同名，分不清 ${MANIFEST} 说的是哪一个，请分开选`);

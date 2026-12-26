@@ -72,7 +72,7 @@ function Library() {
     return picture ? { picture, ids } : null;
   }
 
-  // 筛不中的图片不能还选着，不然会跟着一起下架。改了合集或标签以后，也可能不在筛选里了
+  // 筛不中的图片不能还选着，不然会跟着一起下架。改了名称、合集或标签以后，也可能不在筛选里了
   const visible = chosen.filter((picture) => isFound(picture, filter));
   if (visible.length < chosen.length) setSelected(new Set(visible.map(({ id }) => id)));
 

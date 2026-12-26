@@ -35,7 +35,7 @@ interface NameInputProps extends Omit<ComponentPropsWithoutRef<'input'>, 'onChan
   readonly onText: (text: string) => void;
 }
 
-/** 写新名字的小输入框 */
+/** 写新合集、新标签的小输入框 */
 function NameInput({ onText, ...props }: NameInputProps) {
   return (
     <input
@@ -194,7 +194,7 @@ interface LabelEditorProps {
   readonly onChange: (form: LabelForm) => void;
 }
 
-/** 改一张图片的名称、合集和标签。换到别的图片时给它一个新的 key，不然上一张写过的名字还在 */
+/** 改一张图片的名称、合集和标签。换到别的图片时给它一个新的 key，不然上一张写过的新合集和新标签还在 */
 export function LabelEditor({ names, form, disabled, autoFocus, onChange }: LabelEditorProps) {
   return (
     <fieldset className="label-editor" disabled={disabled}>

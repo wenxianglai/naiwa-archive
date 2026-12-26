@@ -17,7 +17,7 @@ import { attempt, say } from '../../messages';
 
 interface PictureDialogProps {
   readonly first: Picture;
-  /** 表格现在的顺序，方向键照着它走，改了标签以后表格变了也一样 */
+  /** 表格现在的顺序，方向键照着它走，改了图片以后表格变了也一样 */
   readonly ids: readonly number[];
   readonly onShow: (id: number) => void;
   /** 关上了，id 是最后看的那一张 */
@@ -31,7 +31,7 @@ function largeImage(picture: Picture): HTMLImageElement {
   return image;
 }
 
-/** 读好了再换上去。不然慢的时候，画面上还是上一张，标签就会写错图片 */
+/** 读好了再换上去。不然慢的时候，画面上还是上一张，写的就会存到别的图片上 */
 async function loadImage(picture: Picture): Promise<HTMLImageElement> {
   const image = largeImage(picture);
   await image.decode().catch(() => {}); // 坏了的图片也要能打开
@@ -44,7 +44,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
   const dialogRef = useRef<HTMLDialogElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const isMovingRef = useRef(false);
-  // 画面上的图片和写着的名称、合集、标签。存和读都要等一会儿，等完以后要用最新的，所以不用 useState。
+  // 画面上的图片和写着的名称、合集、标签。存和读都要等一会儿，等完以后要用最新的，所以放在 createStore 里。
   // picture 是打开时的样子，存的时候告诉后台。所以别的窗口先改了，后台就会拒绝，不会悄悄盖掉它
   const [shown] = useState(() =>
     createStore({
@@ -163,16 +163,14 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
           )}
         </div>
         <div className="edit-side">
-          <div>
-            <LabelEditor
-              key={number}
-              names={allNames}
-              form={form}
-              disabled={picture.deleted}
-              autoFocus={wasWriting}
-              onChange={(next) => shown.set({ ...shown.get(), form: next })}
-            />
-          </div>
+          <LabelEditor
+            key={number}
+            names={allNames}
+            form={form}
+            disabled={picture.deleted}
+            autoFocus={wasWriting}
+            onChange={(next) => shown.set({ ...shown.get(), form: next })}
+          />
           {picture.deleted && <p className="muted">先把图片上架，才能修改名称、合集和标签。</p>}
           <dl className="facts">
             <dt>收录时间</dt>

@@ -118,7 +118,7 @@ function noteOf(entry: Entry, draft: Labels | null) {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return entry.reason;
   if (entry.similar) return '可能重复'; // 比草稿要紧
-  // 草稿里的合集和标签连成一行，代替还没确定的大小
+  // 草稿里的合集和标签连成一行。都没有写，就写文件的大小
   return [draft?.series, draft?.tag.join('、')].filter(Boolean).join(' · ') || weightOf(entry.bytes);
 }
 

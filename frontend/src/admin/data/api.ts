@@ -224,7 +224,7 @@ export const api = {
   putUp: (pictures: readonly Old[]) => changeMany('restore', pictures),
   /** 一次改很多张展示中的图片。有一张已经被别的窗口改过，就一张也不改 */
   changeLabels: (pictures: readonly Old[], change: LabelChange) => changeMany('edit', pictures, change),
-  /** 给每张图片自己的名称、合集和标签。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
+  /** 给每张图片自己的合集和标签，名称不变。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
   giveLabels(pictures: readonly Old[], labels: readonly Labels[]) {
     const rows = pictures.map((picture, index) => ({ ...before(picture), labels: labelsOf(labels[index]) }));
     return request<unknown>('batch', json('POST', { action: 'label', rows }));
@@ -232,7 +232,7 @@ export const api = {
 
   /** 原图的文件 */
   original: async (picture: Picture) => (await send(imageOf(picture.id, 'original', picture.digest))).blob(),
-  /** 换掉原图，编号、标签和点赞都不变。返回换好的图片 */
+  /** 换掉原图，别的都不变。返回换好的图片 */
   replaceOriginal: (picture: Picture, file: Blob) =>
     request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
 

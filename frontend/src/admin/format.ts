@@ -8,7 +8,6 @@ interface Named {
   readonly name: string | null;
 }
 
-/** 图片的名称，没有就是编号 */
 export const nameOf = ({ id, name }: Named): string => name ?? codeOf(id);
 
 /** 消息的开头，后面直接写“已保存”：有名称就是「名称」，没有就是编号和一个空格 */

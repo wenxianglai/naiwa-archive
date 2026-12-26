@@ -96,7 +96,7 @@ function relatedTo(source: Picture, online: readonly Picture[]): readonly Pictur
 
 /**
  * 数字是编号，要一模一样。别的是图片、标签和合集的名字里的一段，不分大小写。
- * 数据库只会改英文字母的大小写，所以名字里有 É 这样的字母时，网站搜不到，这里会说有问题
+ * SQLite 只会改英文字母的大小写，所以示例图库里有名字用了 É 这样的字母时，网站搜不到，这里会说有问题
  */
 function matches({ id, name, tag, series }: Picture, text: string): boolean {
   if (/^\d+$/.test(text)) return id === Number(text);

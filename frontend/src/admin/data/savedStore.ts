@@ -1,7 +1,7 @@
 // 和网站的 store.ts 里的小仓库一样，但是内容存在浏览器里。
 import { createStore } from '../../data/store';
 
-/** 存在浏览器里的内容，几个标签页共用，关掉后台以后还在。parse 只留下能用的部分，没有存过时拿到 null */
+/** 几个标签页共用，关掉后台以后还在。parse 只留下能用的部分，没有存过时拿到 null */
 export function createSavedStore<Value>(key: string, parse: (saved: unknown) => Value) {
   const read = (): Value => {
     try {

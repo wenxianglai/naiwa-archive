@@ -1,4 +1,4 @@
-// 顶栏要知道的：有几张图片等审核，和动态页叫什么。
+// 有几张图片等审核，和动态页叫什么。顶栏和别的页面都用。
 import { createStore } from '../../data/store';
 import { api } from './api';
 

@@ -243,7 +243,7 @@ async function decide<Result>(entry: Entry, action: () => Promise<Result>): Prom
 
 /**
  * 按过的按钮不见了，就把键盘的焦点交给 selector 的按钮。没有图片了，就交给标题。
- * 焦点还在别的地方就不动它，不然正在写标签的人按一下空格，就会通过下一张
+ * 焦点还在别的地方就不动它，不然正在写名称的人按一下空格，就会通过下一张
  */
 function keepFocus(selector: string): void {
   const { activeElement } = document;
@@ -259,7 +259,7 @@ export async function accept(): Promise<void> {
   const labels = labelsIn(desk.get().form);
   const { status, id } = await decide(entry, async () => {
     const result = await api.accept(entry, labels);
-    dropDraft(entry.digest); // 写的已经在图库里了
+    dropDraft(entry.digest); // 图片已经在图库里了，草稿用不着了
     return result;
   });
   keepFocus('#accept');
@@ -349,7 +349,7 @@ async function addBatch(batch: Batch): Promise<void> {
     return;
   }
 
-  // 一个文件夹要加好一会儿。这时去看了别的图片，或者正在搜索、写标签、选退回的原因，就留在那里
+  // 一个文件夹要加好一会儿。这时去看了别的图片，或者正在搜索、写名称和标签、选退回的原因，就留在那里
   const isWriting = document.activeElement?.closest('#labels, .search') != null;
   const isBusy = wanted !== before || isWriting || desk.get().isAsking;
   const first = batch.pictures.find(({ added }) => added) ?? batch.pictures.find(({ state }) => state === 'waiting');

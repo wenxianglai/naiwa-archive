@@ -28,7 +28,7 @@ export interface UploadRow {
   readonly series: string;
   /** 正在写的新合集。没有在写就是 null */
   readonly newSeries: string | null;
-  /** 在这里写过合集或标签 */
+  /** 在这里写过名称、合集或标签 */
   readonly isEdited: boolean;
   /** 检查过才有 */
   readonly digest: string;
@@ -193,7 +193,7 @@ function createUpload() {
     change(key, { isSending: true });
     try {
       const { status, id } = await api.add(row.file, row.digest, labels);
-      dropDraft(row.digest); // 写的已经在图库里了
+      dropDraft(row.digest); // 图片已经在图库里了，草稿用不着了
       if (status === 'duplicate') {
         change(key, { state: 'locked', known: { id } });
         return null;
