@@ -29,7 +29,7 @@ class Snapshot(Command):
     id: PositiveInt
     digest: str
     previous: Metadata
-    labels: Metadata | None = None  # What "label" gives to this picture.
+    labels: Metadata | None = None  # What "label" gives to this picture. The name stays as it is.
 
 
 class Batch(Command):

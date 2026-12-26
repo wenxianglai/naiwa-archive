@@ -54,7 +54,7 @@ py -3.11 -m venv .venv
 
 两个 API task 都使用 8000，任选一个。切换前在对应 Integrated Terminal 按 Ctrl+C。两个模式使用相同的 Cookie 名，切换测试时请用不同的浏览器 profile，避免登录状态被替换。只做静态布局也可直接使用 [docs/mock/](docs/mock/)。
 
-升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。Local Admin 可以审核和上传新图，一次修改很多张图片，替换原图，管理合集、标签、用户和官方头像，查看用户的动态。详见 [操作指南](docs/ADMIN.md)。
+升级到 Phase 3.2 时停止旧版 API 和 Admin，备份后运行 migration，再重新启动两个 Tasks。Local Admin 可以审核和上传新图，一次修改很多张图片，替换原图，管理合集、标签、用户和官方头像，查看用户的点赞动态。详见 [操作指南](docs/ADMIN.md)。
 
 ### 验证真实图库
 

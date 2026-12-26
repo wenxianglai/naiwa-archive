@@ -28,8 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SEED = json.loads((ROOT / "frontend/demo/library.json").read_text(encoding="utf-8"))["pictures"]
 SERIES = sorted({p["series"] for p in SEED if p["series"]})
 TAGS = sorted({name for p in SEED for name in p["tag"]})
-# The word that finds the most pictures, because their number decides how long a search takes.
-WORD = max(SERIES + TAGS, key=lambda word: sum(any(word in name for name in [p["series"] or "", *p["tag"]]) for p in SEED))
+WORD = "奶蛙"  # In every name, so it finds all pictures. Their number decides how long a search takes.
 OUT = ROOT / "frontend/src/admin/features/server/growth.json"
 SIZES = [120, 500, 1000, 2000, 5000, 10000, 20000]
 ROUNDS, CALLS, WARMUP = 5, 20, 5
