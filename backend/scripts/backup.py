@@ -62,7 +62,8 @@ def backup():
             db.exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
             db.exec_driver_sql("SELECT 1 FROM public.memes LIMIT 1")
             utility("pg_dump", url, "-Fc", "-n", "public", "-f", str(folder / "archive.dump"))
-            shutil.copytree(source, folder / "media", symlinks=True)
+            shutil.copytree(source, folder / "media", symlinks=True,
+                            ignore=lambda path, names: {".restore"} if Path(path) == source else set())
     finally:
         engine.dispose()
     (folder / "checksums.json").write_text(json.dumps(inventory(folder), indent=2))

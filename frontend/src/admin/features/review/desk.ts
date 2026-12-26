@@ -2,7 +2,7 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Entry, EntryState } from '../../data/api';
+import type { Entry, EntryState, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
@@ -174,7 +174,10 @@ export async function openEntry(entry?: Entry): Promise<void> {
   const { shown } = desk.get();
   // 已经打开的不用再打开，不然队列会滚动
   const isSame = entry?.state === shown?.state && entry?.similar === shown?.similar && entry?.twin === shown?.twin;
-  if (entry && entry.digest === wanted && isSame) return;
+  if (entry && entry.digest === wanted && shown?.digest === wanted && isSame) {
+    if (entry !== shown) update({ shown: entry });
+    return;
+  }
   wanted = entry?.digest;
   const loading = entry ? loadImages(entry) : [];
   // 坏了的图片也要打开，这样才能退回它
@@ -281,12 +284,36 @@ function keepFocus(selector: string): void {
     ?.focus({ preventScroll: true });
 }
 
-export async function accept(): Promise<void> {
+export async function refreshAfterRestore() {
+  const { pictures } = await api.inbox();
+  if (desk.get().tab !== 'waiting') return;
+  const reports = new Map(pictures.map((entry) => [entry.digest, entry.restore_issues]));
+  const entries = desk.get().entries.map((entry) => {
+    const issues = reports.get(entry.digest);
+    return issues && entry.state === 'waiting' ? { ...entry, restore_issues: issues } : entry;
+  });
+  update({ entries });
+  await draw(wanted);
+}
+
+export function markRestore(digest: string, issues: readonly RestoreIssue[]) {
+  const { entries, group, shown } = desk.get();
+  if (shown?.digest !== digest || shown.state !== 'waiting') return;
+  const checked = { ...shown, restore_issues: issues };
+  update({
+    shown: checked,
+    entries: entries.map((entry) => (entry.digest === digest ? checked : entry)),
+    group: isIn(group, checked) ? group : 'all',
+  });
+  update({ list: listShown() });
+}
+
+export async function accept(restored?: string): Promise<void> {
   const entry = readyEntry();
   if (!entry) return;
   const labels = labelsIn(desk.get().form);
   const { status, id } = await decide(entry, async () => {
-    const result = await api.accept(entry, labels);
+    const result = await api.accept(entry, labels, restored);
     dropDraft(entry.digest); // 图片已经在图库里了，草稿用不着了
     return result;
   });
@@ -380,7 +407,10 @@ async function finishRound(round: Round): Promise<void> {
   try {
     await read(); // 别的窗口可能刚退回了几张
     // 刚回到这个页面时，还没有读到有哪些图片
-    await acceptRound(round, ({ digest }) => (entryWith(digest)?.state ?? 'waiting') === 'waiting');
+    await acceptRound(round, ({ digest }) => {
+      const current = entryWith(digest);
+      return !current || (current.state === 'waiting' && isIn('clear', current));
+    });
     await read();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;

@@ -5,6 +5,7 @@ import { CloseButton, Dialog } from '../../components/Dialog';
 import { LabelEditor } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { ReadyImage } from '../../components/ReadyImage';
+import { RestoreButton } from '../../components/RestoreButton';
 import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
 import { chooseFiles } from '../../data/files';
@@ -135,7 +136,9 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     const {
       files: [file],
     } = await chooseFiles({ many: false });
-    if (!file) return;
+    if (file) await replaceWith(file);
+  }
+  async function replaceWith(file: Blob) {
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
     const replaced = await api.replaceOriginal(picture, file);
     await showReplaced(replaced);
@@ -162,9 +165,16 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
         <div className="edit-picture">
           <ReadyImage className="shot" image={image} href={imageOf(picture.id, 'original', picture.digest)} />
           {!picture.deleted && (
-            <PressButton className="text-button" onPress={replace}>
-              替换图片
-            </PressButton>
+            <div className="picture-actions">
+              <PressButton className="text-button" onPress={replace}>
+                替换图片
+              </PressButton>
+              <RestoreButton
+                key={picture.digest}
+                source={picture}
+                onApply={async (restored) => replaceWith(await api.restored(picture, restored))}
+              />
+            </div>
           )}
         </div>
         <div className="edit-side">

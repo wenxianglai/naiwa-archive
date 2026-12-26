@@ -84,14 +84,19 @@ def lock_writes(db: Session) -> None:
         db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
 
 
-def publish(root: Path, item: ArchiveItem, files: dict[str, bytes]) -> None:
+def publish(root: Path, item: ArchiveItem, files: dict[str, bytes],
+            previous: tuple[str, bytes] | None = None) -> None:
     # Leave unknown files untouched, including orphans from a killed writer.
-    if any(os.path.lexists(root / item.media_key(size)) for size in files):
+    if previous or any(os.path.lexists(root / item.media_key(size)) for size in files):
         item.media_version = uuid4().hex
+    targets = {root / item.media_key(size): contents for size, contents in files.items()}
+    if previous:
+        # 与替换图片共用历史版本的命名规则，审核时仍能认出原件。
+        extension, original = previous
+        targets[root / "original" / f"{item.id}-{uuid4().hex}.{extension}"] = original
     created = []
     try:
-        for size, contents in files.items():
-            path = root / item.media_key(size)
+        for path, contents in targets.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
                 created.append(path)
@@ -107,10 +112,19 @@ def publish(root: Path, item: ArchiveItem, files: dict[str, bytes]) -> None:
     # be unknown. A later retry can reuse the row or publish to a fresh path.
 
 
-def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_run: bool = False) -> Result:
+def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_run: bool = False,
+           previous: bytes | None = None) -> Result:
     digest = hashlib.sha256(raw).hexdigest()
+    digests = [digest]
+    history = None
+    if previous is not None:
+        extension, source = decode(previous)
+        source.close()
+        history = (extension, previous)
+        digests.append(hashlib.sha256(previous).hexdigest())
+    duplicate = select(ArchiveItem.id).where(ArchiveItem.sha256.in_(digests))
     with Session(engine) as db:
-        existing = db.scalar(select(ArchiveItem.id).where(ArchiveItem.sha256 == digest))
+        existing = db.scalar(duplicate)
     if existing is not None:
         return Result(status="duplicate", id=existing)
     item, files = prepare(raw, digest)
@@ -118,12 +132,12 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
         return Result(status="ready")
     with Session(engine, expire_on_commit=False) as db, db.begin():
         lock_writes(db)
-        existing = db.scalar(select(ArchiveItem.id).where(ArchiveItem.sha256 == digest))
+        existing = db.scalar(duplicate)
         if existing is not None:
             return Result(status="duplicate", id=existing)
         item.name = metadata.name
         set_labels(db, item, metadata.tag, metadata.series)
         db.add(item)
         db.flush()
-        publish(root, item, files)
+        publish(root, item, files, history)
     return Result(status="imported", id=item.id)
