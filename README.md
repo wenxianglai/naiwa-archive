@@ -8,18 +8,27 @@
 
 在 VS Code 打开项目根目录。先安装 [Bun](https://bun.sh/) 1.4+、Node.js 24 和下节的 Python 环境。首次安装 Frontend 依赖，或 frontend/package-lock.json 变更后，在根目录执行 `npm ci --prefix frontend`。没有 .venv 时，启动脚本会尝试用已安装的 [uv](https://docs.astral.sh/uv/) 准备 Python 3.11 和依赖。
 
-**日常使用真实图库**时，确认 PostgreSQL 已运行且完成下方的首次配置，在 VS Code Terminal 执行以下命令。也可以通过 Tasks: Run Task 选择 **Naiwa: Dev All (PostgreSQL)**。
+### 选择启动模式
 
-```sh
-bun run dev:all
-```
+在项目根目录按需运行其中一条命令。
 
-等 Terminal 显示「PostgreSQL 已就绪」，打开 [Frontend](http://127.0.0.1:5173/)、[Local Admin](http://127.0.0.1:8765/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。Vite 将 /api/v1 转发到 8000。Admin 独立监听本机 8765。导入、注册、改名和点赞会持久化，刷新页面可查看最新数据。按 **Control + C** 一起关闭本次启动的服务，PostgreSQL 继续运行。
+| 我想做什么 | 启动命令 | 数据怎么保存 |
+| --- | --- | --- |
+| 浏览自己收录的图片，保留账号和点赞 | `bun run dev`（默认） | 使用真实图库，需先[配置并启动 PostgreSQL](#首次配置和升级)。修改会永久保存 |
+| 快速体验网站、调试页面，或还没安装 PostgreSQL | `bun run dev:demo` | 使用自带 40 张图片的临时图库。重启后还原，不影响真实图库 |
+
+等终端显示 **PostgreSQL 已就绪** 或 **示例图库 已就绪**，打开[探索页](http://127.0.0.1:5173/explore)或 [Swagger UI](http://127.0.0.1:8000/docs)。新建的真实图库是空的，需要先[导入图片](docs/IMPORT.md)。如果连接数据库失败，启动脚本会退出，不会自动切换图库。
+
+**切换模式**时，先关闭旧页面，在启动服务的终端按 `Ctrl+C`，再运行另一条命令并重新打开网站。两种模式共用网站端口 `5173` 和 API 端口 `8000`。停止网站后 PostgreSQL 仍会运行。
+
+### 其他命令
+
+需要同时打开[本机管理后台](http://127.0.0.1:8765/)时，运行 `bun run dev:all`，或在 VS Code 的 **Tasks: Run Task** 中选择 **Naiwa: Dev All (PostgreSQL)**。
 
 | 根目录命令 | 启动服务或执行操作 |
 |---|---|
-| `bun run dev` | Vite 5173 + Mock API 8000，24 张临时示例图，重启还原 |
-| `bun run dev:real` | Vite 5173 + PostgreSQL API 8000 |
+| `bun run dev:real` | 等同于 `bun run dev`，启动网站和真实图库 |
+| `bun run dev:mock` | 启动网站和 Mock API，使用固定的 24 张测试图，供客户端冒烟测试使用 |
 | `bun run dev:all` | Vite 5173 + PostgreSQL API 8000 + Local Admin 8765 |
 | `bun run admin` | 单独启动真实图库 Local Admin 8765 |
 | `bun run test` | 临时 SQLite 环境的 Backend tests 和 Frontend TypeScript typecheck |
@@ -31,9 +40,9 @@ bun run dev:all
 
 - **新数据库**先完成 [PostgreSQL 配置](docs/POSTGRES.md)，再执行 `bun run db:migrate` 和 `bun run db:status`。
 - **已有图库**升级前先停止网站与 Admin，执行 `bun run db:backup`，确认校验通过，再执行 `bun run db:migrate` 和 `bun run db:status`。Phase 3.3.1 对应 pg_0004。Bun 启动真实服务时只检查 schema，数据库连接或检查失败会退出，不会切到 Mock。
-- **切换模式**前先关闭旧页面，停止上一条命令。Bun 启动的两种模式分别使用独立的 Session Cookie 和前端缓存。Mock 账号可按[账号配置](docs/ACCOUNTS.md#mock-account)设置。
+- **登录状态**和前端缓存按真实图库、示例图库、Mock 分开保存。测试账号可按[账号配置](docs/ACCOUNTS.md#mock-account)设置。
 - **端口被占用**时检查 VS Code 的 Tasks: Show Running Tasks。先在对应 Terminal 按 Control + C，或用 Tasks: Terminate Task 结束旧任务。同一端口无需再启动第二份服务。
-- **可选联调检查**适用于 macOS / Linux。准备好真实数据库，关闭本地服务后运行 `.venv/bin/python scripts/check_dev.py`。脚本逐个启动和关闭四种服务组合，只读验证图片、Vite proxy、端口冲突和数据库不可用时的退出行为。
+- **可选联调检查**适用于 macOS / Linux。准备好真实数据库，关闭本地服务后运行 `.venv/bin/python scripts/check_dev.py`。脚本逐个启动和关闭各模式，只读验证图片、Vite 代理、端口冲突和数据库不可用时的退出行为。
 
 ## 在 VS Code 启动
 

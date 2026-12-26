@@ -73,7 +73,10 @@ async function ready(services) {
 }
 
 async function serve() {
-  const mock = mode === 'dev'
+  const demo = mode === 'dev:demo'
+  const mock = mode === 'dev:mock'
+  const data = demo ? 'demo' : mock ? 'mock' : 'real'
+  const label = demo ? '示例图库' : mock ? 'Mock' : 'PostgreSQL'
   const withAdmin = mode === 'admin' || mode === 'dev:all'
   const withWeb = mode !== 'admin'
   if (withWeb && !existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
@@ -84,19 +87,20 @@ async function serve() {
   }
   if (withAdmin) urls.set(8765, '/')
   await Promise.all([...urls.keys()].map(checkPort))
-  if (!mock) {
+  if (data === 'real') {
     console.log('【真实图库】PostgreSQL · 修改会永久保存')
     if (await python('scripts.db_status').exited !== 0) {
-      throw Error('请检查 PostgreSQL 和 .env。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
+      throw Error('请检查 PostgreSQL 和 .env。只想体验网站可运行 bun run dev:demo。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
     }
-  } else console.log('【Mock】临时图库 · 重启后还原')
+  } else console.log('【' + label + '】临时图库 · 重启后还原')
 
   const services = []
   if (withWeb) {
-    const app = mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
+    const app = demo ? ['library:create_demo_app', '--factory', '--app-dir', resolve('frontend/demo')]
+      : mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
     services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000')])
-    services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort'],
-      'frontend', { VITE_NAIWA_DATA: mock ? 'mock' : 'real' })])
+    services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort',
+      ...(demo ? ['--mode', 'demo'] : [])], 'frontend', { VITE_NAIWA_DATA: data })])
   }
   if (withAdmin) services.push(['Local Admin', python('admin')])
   const exited = Promise.race(services.map(async ([name, child]) => {
@@ -105,7 +109,7 @@ async function serve() {
   }))
   await Promise.race([ready(urls), exited])
   if (stopping) return
-  console.log('\n' + (mock ? 'Mock' : 'PostgreSQL') + ' 已就绪 · Ctrl+C 一起关闭')
+  console.log('\n' + label + ' 已就绪 · Ctrl+C 一起关闭')
   if (withWeb) console.log('Frontend    http://127.0.0.1:5173/\nSwagger UI  http://127.0.0.1:8000/docs')
   if (withAdmin) console.log('Local Admin http://127.0.0.1:8765/')
   await exited
@@ -122,7 +126,7 @@ async function main() {
       if (!existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
       return start(['node', 'node_modules/typescript/bin/tsc', '--noEmit'], 'frontend').exited
     }
-    case 'dev': case 'dev:real': case 'dev:all': case 'admin':
+    case 'dev': case 'dev:demo': case 'dev:mock': case 'dev:real': case 'dev:all': case 'admin':
       await serve()
       return 0
     default: throw Error('未知命令 ' + mode)

@@ -4,7 +4,15 @@
 
 ## 启动与构建
 
-在根目录执行 `bun run dev` 可启动 Mock API 和页面。使用本机 PostgreSQL 时运行 `bun run dev:real`，同时需要 Local Admin 时运行 `bun run dev:all`。打开 [Frontend](http://127.0.0.1:5173/)。详见[启动和升级说明](../README.md)。
+在项目根目录选择一条命令启动网站和后端，再打开[探索页](http://127.0.0.1:5173/explore)。切换图库前先关闭旧页面，在原终端按 `Ctrl+C`。详见[启动和升级说明](../README.md#选择启动模式)。
+
+```sh
+bun run dev       # 默认使用真实图库，先配置并启动 PostgreSQL，修改会永久保存
+bun run dev:demo  # 临时示例图库，自带 40 张图片，重启后还原
+bun run dev:mock  # 固定的 24 张测试图片，供客户端冒烟测试使用
+bun run dev:real  # 等同于 bun run dev
+bun run dev:all   # 真实图库和本机管理后台
+```
 
 也可以分开启动。先启动一个后端，三个里选一个，它们都用 8000 端口：
 

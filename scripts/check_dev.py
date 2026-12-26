@@ -48,7 +48,8 @@ def check(mode, ports):
             if 5173 in ports:
                 assert "text/html" in get(5173, "/").headers["content-type"]
                 spec = get(8000, "/openapi.json").json()["info"]
-                assert ("本地 Mock" in spec["description"]) == (mode == "dev")
+                expected = {"dev:mock": "本地 Mock", "dev:demo": "示例图库"}.get(mode, "PostgreSQL")
+                assert expected in spec["description"]
                 path = "/api/v1/memes?limit=1"
                 page = get(5173, path).json()
                 assert page == get(8000, path).json()
@@ -56,8 +57,10 @@ def check(mode, ports):
                     item = page["data"][0]
                     assert "name" in item and item["width"] > 0
                     assert get(5173, f"/api/v1/memes/{item['id']}/image?size=320").content
-                if mode == "dev":
+                if mode == "dev:mock":
                     assert page["total"] == 24
+                if mode == "dev:demo":
+                    assert page["total"] == 40
                 print(mode, "API via Vite", page["total"], flush=True)
             if 8765 in ports:
                 rows = get(8765, "/library").json()["items"]
@@ -85,7 +88,8 @@ if __name__ == "__main__":
     if os.name != "posix":
         raise SystemExit("This process group test needs macOS or Linux.")
     for mode, ports in (("dev:all", PORTS), ("dev", PORTS[:2]),
-                         ("dev:real", PORTS[:2]), ("admin", PORTS[2:])):
+                         ("dev:real", PORTS[:2]), ("dev:demo", PORTS[:2]),
+                         ("dev:mock", PORTS[:2]), ("admin", PORTS[2:])):
         check(mode, ports)
     with socket.socket() as occupied:
         occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -96,7 +100,8 @@ if __name__ == "__main__":
         assert conflict.returncode and "8765" in conflict.stderr
         assert not any(map(listening, PORTS[:2]))
     print("Port conflict OK")
-    failed = subprocess.run(["bun", "run", "dev:all"], cwd=ROOT, timeout=15, capture_output=True,
-                            env={**os.environ, "NAIWA_DB_HOST": HOST, "NAIWA_DB_PORT": "1"})
-    assert failed.returncode and not any(map(listening, PORTS))
+    for mode in ("dev", "dev:all"):
+        failed = subprocess.run(["bun", "run", mode], cwd=ROOT, timeout=15, capture_output=True,
+                                env={**os.environ, "NAIWA_DB_HOST": HOST, "NAIWA_DB_PORT": "1"})
+        assert failed.returncode and not any(map(listening, PORTS))
     print("Unavailable PostgreSQL stops startup OK")

@@ -10,7 +10,7 @@
 
 ## API contract
 
-Base URL 为 `/api/v1`。所有写入参数以 JSON body 提交，fetch 使用 `credentials: 'include'`。所有成功状态为 200。服务设置 HttpOnly 的 `naiwa_session`（Mock 使用独立的 `naiwa_mock_session`），前端不读取 token。个人资料仅当前账号可见。
+Base URL 为 `/api/v1`。所有写入参数以 JSON body 提交，fetch 使用 `credentials: 'include'`。所有成功状态为 200。真实图库使用 `naiwa_session`，示例图库使用 `naiwa_demo_session`，Mock 使用 `naiwa_mock_session`。这三种 Cookie 都设置了 HttpOnly，前端不读取 token。个人资料仅当前账号可见。
 
 | Method 和 Path | Body | 成功结果 |
 |---|---|---|

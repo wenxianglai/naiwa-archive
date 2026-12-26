@@ -27,7 +27,7 @@ export function createStore<Value>(initial: Value): Store<Value> {
   };
 }
 
-// Mock 和 PostgreSQL 共用 5173，但相同的图片或用户 ID 可能指向不同数据。
+// 三种图库共用 5173 端口，相同的编号可能对应不同的图片或账号。
 export function storageKey(key: string): string {
   const data = import.meta.env.VITE_NAIWA_DATA;
   return data ? key + ':' + data : key;

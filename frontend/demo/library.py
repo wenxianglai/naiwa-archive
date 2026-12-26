@@ -68,6 +68,7 @@ def create_demo_app() -> FastAPI:
     root = Path(temp.name)
     app = create_app(root, engine=fixture_database(root))
     app.state.temp_storage = temp
+    app.state.session_cookie = "naiwa_demo_session"
     app.description = "页面用的示例图库。账号、图片和点赞都是临时的，重启后还原。"
     Base.metadata.create_all(app.state.engine)
 
