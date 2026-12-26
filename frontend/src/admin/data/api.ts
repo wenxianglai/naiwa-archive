@@ -168,7 +168,10 @@ async function send(path: string, { headers, ...options }: RequestInit = {}): Pr
   }
   if (response.ok) return response;
   const answer = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-  throw new Error(typeof answer?.detail === 'string' ? answer.detail : '没有成功，请刷新页面再试');
+  if (typeof answer?.detail === 'string') throw new Error(answer.detail);
+  // 后台的 404 都写着 detail，没有写的就是别的后端，例如 Mock API
+  if (response.status === 404) throw new Error('8000 端口上的后端没有后台。请启动示例图库，正式图库的后台在 8765 端口上');
+  throw new Error('没有成功，请刷新页面再试');
 }
 
 async function request<Answer>(path: string, options?: RequestInit): Promise<Answer> {

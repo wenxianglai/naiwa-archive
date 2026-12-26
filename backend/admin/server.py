@@ -147,7 +147,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     @app.get("/")
     def page():
         if not (PAGES / "index.html").is_file():
-            return PlainTextResponse("后台的页面还没有打包。先在 frontend/ 文件夹运行 npm run build:admin，再刷新这里。", 503)
+            return PlainTextResponse("后台的页面还没有打包。先在 frontend/ 文件夹运行 npm run build:admin，再刷新这里。")
         return FileResponse(PAGES / "index.html")
 
     app.mount("/assets", StaticFiles(directory=PAGES / "assets", check_dir=False))

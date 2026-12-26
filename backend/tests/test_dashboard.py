@@ -459,7 +459,7 @@ class TestServing(IsolatedAsyncioTestCase):
         app = create_app(self.root, engine=self.engine)
         async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
             missing = await client.get("/")
-            assert missing.status_code == 503 and "npm run build:admin" in missing.text
+            assert missing.status_code == 200 and "npm run build:admin" in missing.text
             (pages / "assets").mkdir()
             (pages / "index.html").write_text("<title>后台</title>", encoding="utf-8")
             (pages / "assets/index.js").write_text("1", encoding="utf-8")
