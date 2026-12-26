@@ -1,4 +1,4 @@
-// Node 24+。仅用于本机 Phase 3.2 Mock。模拟浏览器自动保存和回传 Cookie。
+// Node 24+。仅用于本机 Phase 3.3.1 Mock。模拟浏览器自动保存和回传 Cookie。
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createNaiwa, ApiError } from './naiwa.ts'
@@ -18,6 +18,12 @@ globalThis.fetch = async (url, init) => {
   return response
 }
 const client = createNaiwa('http://127.0.0.1:8000/api/v1/')
+const detail = (await client.detail(1)).data
+assert.equal(detail.name, '捧腹大笑的奶蛙')
+assert.deepEqual([detail.width, detail.height], [900, 600])
+assert.equal(detail.created_at, '2026-01-01T00:00:00Z')
+assert.equal((await client.detail(2)).data.name, null)
+assert.deepEqual((await client.list({q:'向日葵'})).data.map(row => row.id), [9])
 const query = {tag:['经典','艺术'], limit:1}
 const first = await client.list(query)
 assert.equal(first.data[0].id, 9)

@@ -6,7 +6,11 @@
       "大笑"
     ],
     "series": "黑板前",
-    "likes": 129
+    "likes": 129,
+    "name": "捧腹大笑的奶蛙",
+    "width": 900,
+    "height": 600,
+    "created_at": "2026-01-01T00:00:00Z"
   },
   "liked_ids": [
     1

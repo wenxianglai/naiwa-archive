@@ -69,7 +69,7 @@ export function organizer({$, api, ask, el, toast, lock, refresh, meta, imageUrl
       if ($('ostate').value === 'noseries' && row.series) return false
       if (value('otag') && !row.tag.includes(value('otag'))) return false
       if (value('oseries') && row.series !== value('oseries')) return false
-      return ['#'+row.id,...row.tag,row.series || ''].some(s => s.toLowerCase().includes(query))
+      return ['#'+row.id,row.name || '',...row.tag,row.series || ''].some(s => s.toLowerCase().includes(query))
     })
     $('results').textContent = visible.length + ' 张'
     $('cards').replaceChildren(...visible.map((row,i) => {
@@ -82,7 +82,7 @@ export function organizer({$, api, ask, el, toast, lock, refresh, meta, imageUrl
       const caption = el('span','#' + row.id)
       caption.append(el('small',row.series || ''))
       card.append(image, caption, el('small',row.tag.join(' · ') || '无标签'),el('i','✓'))
-      card.title = ['#' + row.id,row.series,...row.tag].filter(Boolean).join(' · ')
+      card.title = ['#' + row.id,row.name,row.series,...row.tag].filter(Boolean).join(' · ')
       card.onclick = e => toggle(i,e.shiftKey)
       return card
     }))
@@ -159,7 +159,7 @@ export function organizer({$, api, ask, el, toast, lock, refresh, meta, imageUrl
     if (!file) return
     const [row] = selected()
     execute(async () => {
-      if (!await ask('替换 #' + row.id + ' 的原图？',file.name + '\n保留原编号、标签、系列与点赞。旧文件会保留在磁盘上。','确认替换')) return
+      if (!await ask('替换 #' + row.id + ' 的原图？',file.name + '\n保留原编号、名称、标签、系列与点赞。旧文件会保留在磁盘上。','确认替换')) return
       await api('/library/'+row.id+'/image','PUT',file,{'X-Previous-Digest':row.digest})
       await reload()
       toast('已替换 #' + row.id)

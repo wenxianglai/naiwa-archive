@@ -37,7 +37,7 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     (source / ".hidden").write_bytes(original)
     (source / "nested").mkdir()
     manifest = source / "manifest.json"
-    manifest.write_text('{"2.png":{"tag":[" 艺术 ","艺术"],"series":null}}')
+    manifest.write_text('{"2.png":{"name":" 画作 ","tag":[" 艺术 ","艺术"],"series":null}}')
     defaults = Metadata(tag=["经典"], series="画廊")
 
     assert run(source, root, defaults, manifest, True, engine=engine) == 0
@@ -47,7 +47,10 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     assert run(source, root, defaults, manifest, False, engine=engine) == 0
     with Session(engine) as session:
         first, second = session.scalars(select(ArchiveItem).order_by(ArchiveItem.id)).all()
-        assert first.as_meme().model_dump() == {"id": 1, "tag": ["艺术"], "series": None, "likes": 0}
+        assert first.as_meme().model_dump(exclude={"created_at"}) == {
+            "id": 1, "tag": ["艺术"], "series": None, "likes": 0,
+            "name": "画作", "width": 800, "height": 400}
+        assert second.name is None
         assert second.tag == ["经典"] and second.series == "画廊"
         assert second.extension == "jpg" and second.id == 2
         assert (root / first.media_key("original")).read_bytes() == original
