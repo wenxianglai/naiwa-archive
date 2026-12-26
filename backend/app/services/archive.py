@@ -83,7 +83,8 @@ class Archive:
         ids = self.db.scalars(ordered_ids).all()
         if first:
             ids = list(dict.fromkeys([*first, *ids]))
-        key = cursor_key(query, scope)
+        # 模型超时或重新排序时，即使上一页末项仍在，也不能沿用原来的位置。
+        key = cursor_key(query, scope if not first else f"{scope}/{json.dumps(first)}")
         start = 0
         if query.cursor:
             try:
@@ -159,11 +160,14 @@ class Archive:
         here = set(self.db.scalars(select(Item.sha256).where(
             Item.sha256.in_({value for _, values in likely for value in values}), Item.deleted_at.is_(None)
         ))) if likely else set()
-        words = [text for text, values in likely if not here.isdisjoint(values)]
+        words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
         names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
         names = [name for name in names if typed in name.lower() and name.lower() != typed]
         names.sort(key=lambda name: not name.lower().startswith(typed))
-        return Suggestions(data=list(dict.fromkeys([*words, *names]))[:SUGGESTED])
+        # 纯数字会按图片编号查询，不能作为模型词或同名标签返回。
+        valid = (word for word in [*words, *names]
+                 if 1 <= len(word) <= 80 and not (word.isascii() and word.isdecimal()))
+        return Suggestions(data=list(dict.fromkeys(valid))[:SUGGESTED])
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(UserLike.meme_id).join(Item).where(
