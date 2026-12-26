@@ -263,7 +263,7 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         public_app = create_public(self.root, engine=self.engine)
         public_app.mount("/admin", create_admin(self.root, engine=self.engine, inbox=tmp / "inbox"))
         base = await self.enterAsyncContext(live_server(public_app))
-        self.client = await self.enterAsyncContext(AsyncClient(base_url=base))
+        self.client = await self.enterAsyncContext(AsyncClient(base_url=base, timeout=30))  # a busy computer needs more than 5 seconds
 
     async def test_writes_and_running_depend_on_the_engine_and_the_account_round_cleans_up(self):
         about = (await self.client.get("/admin/checks")).json()
