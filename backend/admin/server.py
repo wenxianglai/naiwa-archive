@@ -100,9 +100,16 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             row = db.get(ArchiveItem, item_id, with_for_update=True)
             if row is None or row.deleted_at is not None:
                 raise HTTPException(404, "这条档案已不存在")
-            if row.tag != change.previous.tag or row.series != change.previous.series:
+            # A legacy editor can still save tags without overwriting a newer name.
+            fields = change.metadata.model_fields_set
+            editing_name = "name" in fields
+            if (row.tag != change.previous.tag or row.series != change.previous.series
+                    or (editing_name and row.name != change.previous.name)):
                 raise HTTPException(409, "其他窗口已修改此图。请记下当前修改并刷新页面后再试。")
-            set_labels(db, row, change.metadata.tag, change.metadata.series)
+            if editing_name:
+                row.name = change.metadata.name
+            set_labels(db, row, change.metadata.tag if "tag" in fields else row.tag,
+                       change.metadata.series if "series" in fields else row.series)
             return describe(row)
 
     @app.post("/inspect")
@@ -128,7 +135,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         try:
             metadata = Metadata.model_validate_json(unquote(x_metadata))
         except ValidationError as exc:
-            raise HTTPException(422, "合集和标签要写 1 到 40 个字") from exc
+            raise HTTPException(422, "图片名称、合集和标签要写 1 到 40 个字") from exc
         try:
             return ingest(raw, metadata, root, engine)
         except FileExistsError as exc:

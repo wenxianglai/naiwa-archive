@@ -31,7 +31,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
 
     app = FastAPI(
         title="奶蛙档案馆 API",
-        version="1.1.0",
+        version="1.2.0",
         description="PostgreSQL 图库。登录后可点赞或管理自己的账号。",
         lifespan=lifespan,
         redoc_url=None,
