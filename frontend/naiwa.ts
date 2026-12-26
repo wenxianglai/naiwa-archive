@@ -14,6 +14,8 @@ export type Success = { ok: boolean }
 export type Pagination = { limit?: number; cursor?: string | null }
 export type Search = Pagination & {
   q?: string
+  /** 访客写的原话，给搜索模型看 */
+  ask?: string
   tag?: string[]
   series?: string | null
   sort?: 'newest' | 'oldest' | 'likes'
