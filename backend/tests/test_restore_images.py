@@ -225,6 +225,12 @@ def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
     {"scene": "both", "box": [0, 0, 20, 20]},
     {"scene": "unknown"},
     {"scene": "keep", "box": [0, 0, 128, 128]},
+    {"scene": "enhance", "fill": [[0, 0, 4, 4]]},
+    {"scene": "erase", "fill": [[True, 0, 4, 4]]},
+    {"scene": "erase", "fill": [[0, 0, 20, 0]]},
+    {"scene": "erase", "fill": [[0, 0, 256, 256]]},
+    {"scene": "erase", "box": [32, 32, 100, 100], "fill": [[30, 32, 40, 40]]},
+    {"scene": "both", "fill": [[0, 0, 4, 4]] * 9},
 ])
 def test_invalid_review_does_not_fall_back_to_auto(tmp_path, run, review):
     path = tmp_path / "original.png"
@@ -232,6 +238,34 @@ def test_invalid_review_does_not_fall_back_to_auto(tmp_path, run, review):
     (tmp_path / "scenes.json").write_text(json.dumps({digest: review}))
     assert run(path, "--review-dir", str(tmp_path), mark=True) == 1
     assert not (tmp_path / "out" / f"{digest}.json").exists()
+
+
+def test_fill_residual_inside_inset_before_enlarging(tmp_path):
+    pytest.importorskip("cv2")
+    image = Image.new("RGB", (128, 128), "white")
+    image.paste("blue", (40, 40, 49, 49))
+    image.paste("black", (10, 10, 15, 15))
+    path = tmp_path / "sample.png"
+    image.save(path)
+    raw = path.read_bytes()
+    digest = sha256(raw).hexdigest()
+    rule = {"scene": "both", "box": [32, 32, 96, 96], "fill": [[40, 40, 49, 49]]}
+    (tmp_path / "scenes.json").write_text(json.dumps({digest: rule}))
+
+    def erase(inset, *, reviewed):
+        assert reviewed and inset.size == (64, 64)
+        clean = inset.copy()
+        clean.putpixel((60, 60), (255, 0, 0))
+        return clean
+
+    reviews = restore_images.read_reviews(tmp_path)
+    restore_images.process(raw, tmp_path, erase, lambda im: im.resize((256, 256)), False, reviews)
+    image.paste("white", (40, 40, 49, 49))
+    image.putpixel((92, 92), (255, 0, 0))
+    with Image.open(tmp_path / f"{digest}.png") as result:
+        assert result.size == (256, 256)
+        assert result.tobytes() == image.resize((256, 256)).tobytes()
+    assert json.loads((tmp_path / f"{digest}.json").read_bytes())["review"] == rule
 
 
 def test_review_does_not_count_jpeg_metadata_as_a_change(tmp_path):

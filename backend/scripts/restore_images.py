@@ -30,6 +30,11 @@ REPORT_VERSION = 3
 SCENE_ISSUES = dict(SCENES.values())
 
 
+def valid_box(box, minimum: int) -> bool:
+    return (isinstance(box, list) and len(box) == 4 and all(type(n) is int for n in box)
+            and 0 <= box[0] <= box[2] - minimum and 0 <= box[1] <= box[3] - minimum)
+
+
 def read_reviews(folder: Path) -> dict[str, dict]:
     path = folder / "scenes.json"
     if path.is_symlink():
@@ -42,15 +47,18 @@ def read_reviews(folder: Path) -> dict[str, dict]:
         raise ValueError("复核清单必须按原图 SHA-256 索引")
     for digest, review in reviews.items():
         if (not re.fullmatch("[0-9a-f]{64}", digest) or not isinstance(review, dict)
-                or review.keys() - {"scene", "box"} or not isinstance(review.get("scene"), str)
+                or review.keys() - {"scene", "box", "fill"} or not isinstance(review.get("scene"), str)
                 or review["scene"] not in SCENE_ISSUES):
             raise ValueError("复核记录的摘要或处理方式无效")
-        if "box" in review:
-            box = review["box"]
-            if (review["scene"] not in ("erase", "both") or not isinstance(box, list)
-                    or len(box) != 4 or any(type(n) is not int for n in box)
-                    or not 0 <= box[0] <= box[2] - 32 or not 0 <= box[1] <= box[3] - 32):
-                raise ValueError("复核记录中的内图范围无效")
+        if ("box" in review or "fill" in review) and review["scene"] not in ("erase", "both"):
+            raise ValueError("只有去水印时可以指定修补区域")
+        if "box" in review and not valid_box(review["box"], 32):
+            raise ValueError("复核记录中的内图范围无效")
+        if "fill" in review:
+            regions = review["fill"]
+            if (not isinstance(regions, list) or not 1 <= len(regions) <= 8
+                    or not all(valid_box(region, 1) for region in regions)):
+                raise ValueError("复核记录中的残留水印范围无效")
     return reviews
 
 
@@ -124,6 +132,22 @@ def load(models: Path):
     return erase, enlarge
 
 
+def fill_residuals(clean: Image.Image, box: tuple, regions: list) -> Image.Image:
+    left, top, right, bottom = box
+    mask = Image.new("L", clean.size)
+    for x, y, r, b in regions:
+        if x < left or y < top or r > right or b > bottom:
+            raise ValueError("残留水印超出去水印范围")
+        mask.paste(255, (x - left, y - top, r - left, b - top))
+    if mask.histogram()[255] * 10 > clean.width * clean.height:
+        raise ValueError("残留水印修补面积超过去水印范围的十分之一")
+
+    import cv2
+    import numpy as np
+
+    return Image.fromarray(cv2.inpaint(np.asarray(clean), np.asarray(mask), 5, cv2.INPAINT_TELEA))
+
+
 def erase_reviewed(rgb: Image.Image, review: dict, erase) -> None:
     box = tuple(review.get("box", (0, 0, rgb.width, rgb.height)))
     if box[2] > rgb.width or box[3] > rgb.height:
@@ -140,6 +164,10 @@ def erase_reviewed(rgb: Image.Image, review: dict, erase) -> None:
                                     changed.resize(inset.size, Image.Resampling.BOX))
     if clean is None or ImageChops.difference(clean, inset).getbbox() is None:
         raise ValueError("复核区域未检出可去除的水印")
+    if "fill" in review:
+        clean = fill_residuals(clean, box, review["fill"])
+        if ImageChops.difference(clean, inset).getbbox() is None:
+            raise ValueError("局部修补后图片没有变化")
     rgb.paste(clean, box)
 
 
