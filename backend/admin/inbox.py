@@ -72,7 +72,7 @@ def _listing(folder: Path) -> list[os.DirEntry]:
 
 
 def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
-    found = [(entry, None) for entry in _listing(folder)]
+    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder)]
     for reason in REASONS:
         found += [(entry, reason) for entry in _listing(folder / REJECTED / reason)]
     return found

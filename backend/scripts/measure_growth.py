@@ -39,7 +39,8 @@ def seed(db, lo, hi, series_ids, tag_ids):
     """Insert memes [lo, hi). They repeat the 40 pictures of the demo, so every label keeps its share.
 
     Each picture has a name, because a search also reads the names, and that takes time."""
-    rows, links = [], []
+    rows = []
+    links: list[dict[str, int]] = []
     for i in range(lo, hi):
         sample = SEED[i % len(SEED)]
         rows.append({
@@ -58,7 +59,7 @@ def seed(db, lo, hi, series_ids, tag_ids):
 
 def middle_cursor(db, size):
     """The cursor of a visitor who has read half of the pictures."""
-    query = SearchQuery(limit=10)
+    query = SearchQuery.model_validate({"limit": 10})
     ids = db.scalars(select(ArchiveItem.id).where(ArchiveItem.deleted_at.is_(None))
                      .order_by(ArchiveItem.id.desc())).all()
     return token(cursor_key(query, "memes"), ids[size // 2 - 1])
@@ -69,22 +70,22 @@ def algorithms(size, cursor):
     related_ids = cycle(range(1, size + 1, max(1, size // 20)))
 
     def related(archive):
-        result = archive.related(next(related_ids), PageQuery(limit=10))
+        result = archive.related(next(related_ids), PageQuery.model_validate({"limit": 10}))
         assert 0 < len(result.data) <= 10 and result.total >= len(result.data)
         return result
 
     def search(archive):
-        result = archive.search(SearchQuery(q=WORD, limit=50))
+        result = archive.search(SearchQuery.model_validate({"q": WORD, "limit": 50}))
         assert 0 < len(result.data) <= 50 and result.total >= len(result.data)
         return result
 
     def rank(archive):
-        result = archive.search(SearchQuery(sort="likes", limit=10))
+        result = archive.search(SearchQuery.model_validate({"sort": "likes", "limit": 10}))
         assert len(result.data) == min(10, size) and result.total == size
         return result
 
     def paging(archive):
-        result = archive.search(SearchQuery(limit=10, cursor=cursor))
+        result = archive.search(SearchQuery.model_validate({"limit": 10, "cursor": cursor}))
         assert len(result.data) == 10 and result.total == size
         return result
 
@@ -112,15 +113,15 @@ def measure(engine, fn):
 
 
 def main():
-    table = {name: [] for name in ("related", "search", "rank", "paging")}
+    table: dict[str, list[float]] = {name: [] for name in ("related", "search", "rank", "paging")}
     print(f"{'pictures':>8}  " + "  ".join(f"{name:>17}" for name in table))
     with store(ROOT, revision="head") as engine:
         with Session(engine) as db:
             db.execute(insert(Series), [{"name": name} for name in SERIES])
             db.execute(insert(Tag), [{"name": name} for name in TAGS])
             db.commit()
-            series_ids = dict(db.execute(select(Series.name, Series.id)).all())
-            tag_ids = dict(db.execute(select(Tag.name, Tag.id)).all())
+            series_ids = {name: ident for name, ident in db.execute(select(Series.name, Series.id))}
+            tag_ids = {name: ident for name, ident in db.execute(select(Tag.name, Tag.id))}
 
         done = 0
         for size in SIZES:
