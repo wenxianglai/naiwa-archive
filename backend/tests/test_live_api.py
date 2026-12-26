@@ -21,7 +21,7 @@ from scripts.export_contract import DOCS
 
 
 def client(app, cookies=None):
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost/api/v1/", cookies=cookies)
+    return AsyncClient(transport=ASGITransport(app=app), base_url="https://localhost/api/v1/", cookies=cookies)
 
 
 class TestLiveAPI(IsolatedAsyncioTestCase):

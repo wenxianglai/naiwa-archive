@@ -839,6 +839,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -903,6 +913,16 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
             "content": {
               "application/json": {
                 "schema": {
@@ -1042,6 +1062,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1172,6 +1202,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       },
@@ -1234,6 +1274,16 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
             "content": {
               "application/json": {
                 "schema": {
@@ -1312,6 +1362,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1376,6 +1436,16 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
             "content": {
               "application/json": {
                 "schema": {
@@ -1628,7 +1698,7 @@
                 "type": "string",
                 "maxLength": 20,
                 "minLength": 2,
-                "pattern": "^[一-鿿a-zA-Z0-9_]+$"
+                "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$"
               },
               {
                 "type": "null"
@@ -2005,7 +2075,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 2,
-            "pattern": "^[一-鿿a-zA-Z0-9_]+$",
+            "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
             "title": "Username"
           },
           "password": {

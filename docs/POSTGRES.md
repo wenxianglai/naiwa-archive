@@ -137,6 +137,8 @@ SELECT count(*) FROM public.memes;
 
 Phase 3.1 推荐使用 [Backup Archive 和隔离恢复](ADMIN.md#backup)。下方是手动操作方法。
 
+备份和恢复前，请确认终端能找到 `pg_dump` 和 `pg_restore`。Windows 上可将 PostgreSQL 安装目录下的 `bin` 加入 `PATH`，然后重启 VS Code。自动备份的 `checksums.json` 统一使用正斜线，校验时也能读取旧版 Windows 使用反斜线的清单。
+
 **备份要同时保存 database 和图片。** 停止所有写入，保留 PostgreSQL 运行。pgAdmin 中右键 naiwa_archive → Backup…，选择 Custom 格式和新的文件名，再执行 Backup。复制完整的 `storage/postgres/` 到同一备份批次。也可用 [pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html)。从项目根目录的新 Terminal 执行以下命令，适用于默认媒体目录。
 
 ```sh

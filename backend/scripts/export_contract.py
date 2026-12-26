@@ -23,7 +23,7 @@ async def artifacts() -> dict[str, bytes]:
     app = create_fixture_app(account)
     files = {"openapi.json": encode(app.openapi())}
     async with app.router.lifespan_context(app), AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+        transport=ASGITransport(app=app), base_url="https://localhost/api/v1/"
     ) as api:
         async def sample(name, path, method="GET", status=200):
             response = await api.request(method, path)

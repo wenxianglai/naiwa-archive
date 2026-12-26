@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -89,7 +90,10 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.a.get("me")).json() == {"data":one["data"]}
         assert (await self.a.get("avatars")).json() == {"data":[{"id":1,"name":"可用"}]}
         assert (await self.a.get("avatars/1/image")).headers["content-type"] == "image/png"
-        assert (await self.a.get("avatars/2/image")).status_code == 404
+        for avatar_id in (2, 999):
+            missing = await self.a.get(f"avatars/{avatar_id}/image")
+            assert missing.status_code == 404
+            assert missing.json()["error"] == {"code": "NOT_FOUND", "message": "找不到头像"}
         for body in [{"role":"admin"},{"id":2},{"display_name":"冒名#2"},{"avatar_id":2},{"avatar_id":50},{"username":None},{}]:
             assert (await self.a.patch("me",json=body)).status_code == 422
         r = await self.a.patch("me",json={"avatar_id":None,"username":"新的_用户"})
@@ -105,6 +109,32 @@ class Accounts(IsolatedAsyncioTestCase):
             assert user.recovery_code_hash != one["recovery_code"]
             sessions = db.scalars(select(UserSession.token_hash)).all()
             assert len(sessions) == 2 and self.a.cookies["naiwa_session"] not in sessions
+
+    async def test_username_characters_and_length(self):
+        await signup(self.a, username="二〇二六")
+        for name in ("𠮷野", "㐀㐀", "𠮷" * 20, "Ab_42", "蛙\U00033479"):
+            response = await self.a.patch("me", json={"username": name})
+            assert response.status_code == 200 and response.json()["data"]["username"] == name
+        for name in ("𠮷", "𠮷" * 21, "小🐸", "张 三", "小蛙#2"):
+            assert (await self.a.patch("me", json={"username": name})).status_code == 422
+
+    async def test_malformed_credentials_and_body(self):
+        headers = {"Content-Type": "application/json"}
+        bad = await self.a.post("auth/login", content=b'{"password":"\xff"}', headers=headers)
+        assert bad.status_code == 400 and bad.json()["error"]["code"] == "INVALID_ARGUMENT"
+        await signup(self.a)
+        broken = PASSWORD + "\ud83d"
+        for path, payload in (
+            ("auth/login", {"user_id": 1, "password": broken}),
+            ("auth/register", {"username": USERNAME, "password": broken}),
+            ("auth/reset-password", {"user_id": 1, "recovery_code": broken, "new_password": NEW}),
+            ("auth/reset-password", {"user_id": 1, "recovery_code": NEW, "new_password": broken}),
+            ("me/recovery-code", {"current_password": broken}),
+        ):
+            response = await self.a.post(path, content=json.dumps(payload).encode(), headers=headers)
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "INVALID_ARGUMENT"
+            assert PASSWORD not in response.text
 
     async def test_password_boundaries(self):
         short, long = token_urlsafe(12)[:6], token_urlsafe(12)[:15]
@@ -197,5 +227,5 @@ class Accounts(IsolatedAsyncioTestCase):
         assert r.status_code == 403
         responses = [await self.a.post("auth/login",json={"user_id":i,"password":NEW}) for i in range(1,12)]
         assert responses[0].json() == responses[1].json()
-        assert responses[-1].status_code == 429 and "retry-after" in responses[-1].headers
+        assert responses[-1].status_code == 429 and responses[-1].headers["retry-after"] == "60"
         assert "no-store" in responses[-1].headers["cache-control"]

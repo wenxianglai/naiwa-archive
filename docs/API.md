@@ -278,6 +278,7 @@ await api.setLiked(1, false)
 
 | HTTP | code | 触发示例 | 建议 |
 | --- | --- | --- | --- |
+| 400 | `INVALID_ARGUMENT` | 账号请求体包含无法解码的字节 | 使用 UTF-8 编码发送 JSON |
 | 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
 | 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
 | 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |

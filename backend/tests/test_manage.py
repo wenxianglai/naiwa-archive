@@ -36,7 +36,7 @@ class TestManage(IsolatedAsyncioTestCase):
         api = public(self.root, engine=self.engine)
         await self.enterAsyncContext(api.router.lifespan_context(api))
         self.api = await self.enterAsyncContext(AsyncClient(
-            transport=ASGITransport(app=api), base_url="http://localhost/api/v1/"))
+            transport=ASGITransport(app=api), base_url="https://localhost/api/v1/"))
         await signup(self.api)
         self.rows = [snapshot(r) for r in await self.items()]
 
