@@ -217,17 +217,17 @@ class TestTimeImportMatchesIngest(TestCase):
 
     def assert_same_artifacts(self, raw: bytes) -> None:
         with empty_library() as (expected_root, expected_engine):
-            expected = ingest(raw, Metadata(tag=["测试"], series="测试"), expected_root, expected_engine)
+            expected = ingest(raw, Metadata(name="测试", tag=["测试"], series="测试"), expected_root, expected_engine)
             with Session(expected_engine) as db:
                 row = db.get(Item, expected.id)
-                fields = (row.sha256, row.file_size, row.width, row.height, row.extension, row.tag, row.series)
+                fields = (row.sha256, row.file_size, row.width, row.height, row.extension, row.name, row.tag, row.series)
                 files = {name: (expected_root / row.media_key(name)).read_bytes()
                         for name in ("original", "320", "640") if (expected_root / row.media_key(name)).is_file()}
         with empty_library() as (actual_root, actual_engine):
             time_import(raw, actual_root, actual_engine)
             with Session(actual_engine) as db:
                 row = db.scalars(select(Item)).one()
-                assert (row.sha256, row.file_size, row.width, row.height, row.extension, row.tag, row.series) == fields
+                assert (row.sha256, row.file_size, row.width, row.height, row.extension, row.name, row.tag, row.series) == fields
                 for name, content in files.items():
                     assert (actual_root / row.media_key(name)).read_bytes() == content
 

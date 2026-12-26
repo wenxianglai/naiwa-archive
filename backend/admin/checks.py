@@ -234,6 +234,7 @@ def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
         lock_writes(db)
         done()
         db.scalar(known)
+        item.name = "测试"
         set_labels(db, item, ["测试"], "测试")
         db.add(item)
         db.flush()

@@ -37,12 +37,14 @@ RNG = Random(2026)
 
 
 def seed(db, lo, hi, series_ids, tag_ids):
-    """Insert memes [lo, hi). They repeat the 40 pictures of the demo, so every label keeps its share."""
+    """Insert memes [lo, hi). They repeat the 40 pictures of the demo, so every label keeps its share.
+
+    Each picture has a name, because a search also reads the names, and that takes time."""
     rows, links = [], []
     for i in range(lo, hi):
         sample = SEED[i % len(SEED)]
         rows.append({
-            "id": i + 1, "series_id": series_ids[sample["series"]],
+            "id": i + 1, "name": f"第 {i + 1} 张奶蛙", "series_id": series_ids[sample["series"]],
             "likes": max(0, sample["likes"] + RNG.randint(-30, 30)),
             "sha256": hashlib.sha256(f"growth-{i}".encode()).hexdigest(),
             "extension": "jpg", "width": 640, "height": 640, "file_size": 65536,
