@@ -5,7 +5,6 @@ import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
-import { toggleBookmark, useIsBookmarked } from '../data/bookmarks';
 import { useNames } from '../data/categories';
 import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
@@ -55,22 +54,6 @@ function useSettled(text: string): string {
     return () => window.clearTimeout(timer);
   }, [text]);
   return text === '' ? '' : settled;
-}
-
-function BookmarkAction({ id }: { id: number }) {
-  const saved = useIsBookmarked(id);
-  return (
-    <button
-      className="action action-save label-md"
-      type="button"
-      aria-label={saved ? '取消收藏' : '收藏'}
-      aria-pressed={saved}
-      onClick={() => toggleBookmark(id)}
-    >
-      <Icon name={saved ? 'star-filled' : 'star'} />
-      {saved ? '已收藏' : '收藏'}
-    </button>
-  );
 }
 
 export function ExplorePage() {
@@ -195,7 +178,6 @@ export function ExplorePage() {
                     if (event.target === event.currentTarget) putAway();
                   }}
                 >
-                  <BookmarkAction id={picture.id} />
                   <button
                     className="action action-like label-md number"
                     type="button"

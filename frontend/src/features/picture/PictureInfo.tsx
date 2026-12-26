@@ -1,9 +1,8 @@
-// 图片详情里的信息：编号和名字、点赞和收藏、标签、所在的系列和档案信息
+// 图片详情里的信息：编号和名字、点赞、标签、所在的系列和档案信息
 import type { RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { api } from '../../data/api';
-import { toggleBookmark, useIsBookmarked } from '../../data/bookmarks';
 import { allPictures, usePictures, type PictureItem } from '../../data/pictures';
 import type { PictureSize } from '../../data/sizes';
 
@@ -25,20 +24,13 @@ function SeriesCard({ series }: { series: string }) {
   );
 }
 
-function Pills({ picture }: { picture: PictureItem }) {
-  const { id, likes, likeNote, liked, heart, toggleLiked } = picture;
-  const isSaved = useIsBookmarked(id);
+function LikeButton({ picture }: { picture: PictureItem }) {
+  const { likes, likeNote, liked, heart, toggleLiked } = picture;
   return (
-    <>
-      <button type="button" aria-label={`点赞，${likeNote ?? likes}`} aria-pressed={liked} onClick={toggleLiked}>
-        <Icon name={heart} />
-        {likeNote ?? likes}
-      </button>
-      <button className="picture-save" type="button" aria-pressed={isSaved} onClick={() => toggleBookmark(id)}>
-        <Icon name={isSaved ? 'star-filled' : 'star'} />
-        {isSaved ? '已收藏' : '收藏'}
-      </button>
-    </>
+    <button type="button" aria-label={`点赞，${likeNote ?? likes}`} aria-pressed={liked} onClick={toggleLiked}>
+      <Icon name={heart} />
+      {likeNote ?? likes}
+    </button>
   );
 }
 
@@ -90,7 +82,7 @@ export function PictureInfo({ code, picture, original, headingRef }: PictureInfo
           </h1>
         </div>
         {/* 一开始就留好位置，按钮来到时标题不会跳 */}
-        <div className="picture-pills label-lg number">{picture && <Pills picture={picture} />}</div>
+        <div className="picture-pills label-lg number">{picture && <LikeButton picture={picture} />}</div>
         {picture && picture.tags.length > 0 && (
           <div className="picture-tags label-md">
             {picture.tags.map((tag) => (

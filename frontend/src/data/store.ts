@@ -1,4 +1,4 @@
-// 页面共用的内容都放在这样的小仓库里：账号、图片、分类、评论和收藏。内容变了以后，用到它的组件会重新显示
+// 页面共用的内容都放在这样的小仓库里：账号、图片、分类和评论。内容变了以后，用到它的组件会重新显示
 import { useSyncExternalStore } from 'react';
 
 export interface Store<Value> {

@@ -129,7 +129,6 @@
   min-height: 44px;
   order: -1;
   justify-self: end;
-  gap: 8px;
   margin-bottom: 16px;
 }
 
@@ -148,11 +147,6 @@
 
 .picture-pills [aria-pressed="true"] {
   color: var(--red);
-}
-
-/* 变成“已收藏”时，按钮还是一样宽 */
-.picture-save {
-  min-width: 100px;
 }
 
 /* 标签看起来小，点的范围更大。行距要够，上下两行的范围才不会叠在一起 */

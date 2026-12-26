@@ -57,20 +57,9 @@
   height: 16px;
 }
 
-.action-save,
 .action-like {
   position: relative;
   z-index: 1;
-}
-
-.action-save {
-  background-color: #FFFFFF;
-  color: var(--ink);
-}
-
-.action-save[aria-pressed="true"] {
-  background-color: var(--ink);
-  color: #FFFFFF;
 }
 
 .action-open {
@@ -82,7 +71,6 @@
 }
 
 /* 看起来小，点的范围更大 */
-.action-save::after,
 .action-like::after {
   position: absolute;
   inset: -2px;
