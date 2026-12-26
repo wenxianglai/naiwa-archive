@@ -1,5 +1,5 @@
 // 自己给合集和标签选的封面。图库里还没有地方放，所以只存在这个浏览器里，网站上还是点赞最多的。
-import { createSavedStore } from '../../data/store';
+import { createSavedStore } from './savedStore';
 import type { Kind, Picture } from './api';
 
 /** 有几张封面 */
