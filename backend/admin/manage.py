@@ -158,8 +158,12 @@ def routes(root: Path, engine: Engine):
     def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
                 raw: bytes = Body(media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
-        if restored is not None and restored != digest:
-            raise HTTPException(409, "修复图已改变，请重新预览")
+        if restored is not None:
+            from admin.restore import read_preview
+
+            if restored != digest:
+                raise HTTPException(409, "修复图已改变，请重新预览")
+            read_preview(root, x_previous_digest, restored)
         with validated_image():
             new, files = prepare(raw, digest)
         with Session(engine) as db, db.begin():

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from admin.manage import validated_image
 from app.database import PROJECT, setting
 from app.services.ingest import decode
-from scripts.restore_images import REPORT_VERSION
+from scripts.restore_images import REPORT_VERSION, SCENE_ISSUES, read_reviews
 
 SCRIPT = PROJECT / "backend" / "scripts" / "restore_images.py"
 _running = Lock()
@@ -25,6 +25,7 @@ _running = Lock()
 
 class Preview(BaseModel):
     version: int = Field(default=1, exclude=True)
+    review: dict | None = Field(default=None, exclude=True)
     issues: list[Literal["watermark", "unclear"]]
     restored: str | None = None
 
@@ -44,6 +45,23 @@ def _read_report(file: Path) -> Preview | None:
     return None
 
 
+def _reviews(folder: Path) -> dict[str, dict]:
+    try:
+        return read_reviews(folder)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "无法读取人工复审记录，请检查 .restore/scenes.json") from exc
+
+
+def _issues(folder: Path, digest: str, reviews: dict[str, dict]) -> list[str] | None:
+    if digest in reviews:
+        return SCENE_ISSUES[reviews[digest]["scene"]]
+    report = _read_report(folder / f"{digest}.json")
+    # 旧版自动检测仍可提示单独审核，已撤销的人工复审不再生效。
+    if report and report.review is None:
+        return report.issues
+    return None
+
+
 def add_reports(root: Path, pictures: list[dict]) -> None:
     folder = _report_folder(root)
     if folder is None:
@@ -51,10 +69,16 @@ def add_reports(root: Path, pictures: list[dict]) -> None:
     waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
     if not waiting:
         return
+    try:
+        reviews = read_reviews(folder)
+    except (OSError, ValueError):
+        return
+    candidates = waiting.keys() & reviews.keys()
     with suppress(OSError):
-        for file in folder.glob("*.json"):
-            if file.stem in waiting and (report := _read_report(file)):
-                waiting[file.stem]["restore_issues"] = report.issues
+        candidates.update(file.stem for file in folder.glob("*.json") if file.stem in waiting)
+    for digest in candidates:
+        if (issues := _issues(folder, digest, reviews)) is not None:
+            waiting[digest]["restore_issues"] = issues
 
 
 def _target(root: Path, digest: str) -> Path:
@@ -66,9 +90,12 @@ def _target(root: Path, digest: str) -> Path:
     raise HTTPException(404, "找不到修复图")
 
 
-def _cached(target: Path) -> tuple[Preview, bytes | None] | None:
+def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, bytes | None] | None:
+    review = _reviews(review_dir or target.parent).get(target.stem)
     result = _read_report(target.with_suffix(".json"))
-    if result is None or result.version != REPORT_VERSION:
+    if result is None or result.version != REPORT_VERSION or result.review != review:
+        return None
+    if review and result.issues != SCENE_ISSUES[review["scene"]]:
         return None
     if not result.issues and result.restored is None:
         return result, None
@@ -167,10 +194,11 @@ def preview(root: Path, raw: bytes) -> Preview:
             snapshot.write_bytes(raw)
             out = Path(folder) / "out"
             out.mkdir()
-            _run_preview([*command, "--source", str(snapshot), "--out", str(out)], env)
+            _run_preview([*command, "--source", str(snapshot), "--out", str(out),
+                          "--review-dir", str(target.parent)], env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
-            generated = _cached(png)
+            generated = _cached(png, review_dir=target.parent)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")
             result, data = generated
@@ -227,7 +255,7 @@ class Jobs:
             if digest in self.pending or digest in self.previews:
                 raise HTTPException(409, "正在去水印高清，请等任务结束后再试")
         folder = _report_folder(self.root)
-        if folder and (report := _read_report(folder / f"{digest}.json")) and report.issues:
+        if folder and _issues(folder, digest, _reviews(folder)):
             raise HTTPException(409, "图片待修复，请单独审核")
 
     def status(self) -> Job:
@@ -247,6 +275,7 @@ class Jobs:
             raise HTTPException(409, "选中的图片都不在待审核列表里了")
         command, env = _command()
         out = _target(self.root, next(iter(files))).parent
+        _reviews(out)
         with self.lock:
             if not _running.acquire(blocking=False):
                 raise HTTPException(409, "模型正在处理图片，请稍后再试")
