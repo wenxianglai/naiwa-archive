@@ -23,7 +23,7 @@ const simplify = (text: string): string => text.normalize('NFKC').toLowerCase().
 const COMMON_WORDS = /奶蛙|表情包|图片|编号|第|号|\bno\b/g;
 
 /** 依次试的几步，越往后越宽。前一步一张图片也没有，才走下一步 */
-export function planSearch(text: string, { tags, series }: KnownNames): readonly SearchStep[] {
+export function planSearch(text: string, { tags, series }: KnownNames, submitted = true): readonly SearchStep[] {
   const step = (search: SearchStep['search'], word = text): SearchStep => ({ search, word });
   const allNames = [...tags, ...series].map(({ name }) => simplify(name));
   const isInName = (word: string) => allNames.some((name) => name.includes(word));
@@ -39,8 +39,8 @@ export function planSearch(text: string, { tags, series }: KnownNames): readonly
   // 整句话也许就是一张图片的名字，里面有逗号、数字或“奶蛙”。页面不知道，所以先找整句话
   const whole = [...text.trim()].slice(0, 80).join('');
   const number = /^(?:nw ?)?(\d+)$/.exec(words.join(' '))?.[1];
-  // 只在首次查询时把原话发给模型。编号和后续放宽条件的查询走普通搜索。
-  const exact = step(number ? { q: whole } : { q: whole, ask: whole });
+  // 输入时只预览文字结果。提交后只把原话发给模型，编号和放宽条件的查询仍走普通搜索。
+  const exact = step(number || !submitted ? { q: whole } : { q: whole, ask: whole });
   if (words.length === 0) return [exact];
   const wholeFirst = (...steps: SearchStep[]) => {
     const { q, tag } = steps[0].search;

@@ -21,7 +21,7 @@ class LocalModel:
     """每个 API 进程最多一个 CPU 子进程。缓存和词表命中无需等待模型启动。"""
 
     def __init__(self, python: str, index: Path):
-        self.command = [python, "-X", "utf8", str(WORKER), str(index)]
+        self.command = [python, "-E", "-X", "utf8", str(WORKER), str(index)]
         self.lock = Lock()
         self.process: subprocess.Popen[str] | None = None
         self.idle: Timer | None = None
