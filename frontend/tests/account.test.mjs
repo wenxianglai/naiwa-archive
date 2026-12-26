@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { act } from 'react'
+import detail from '../../docs/mock/detail.json' with { type: 'json' }
+import me from '../../docs/mock/me.json' with { type: 'json' }
+import { openPage } from './page.mjs'
+
+const member = () => Response.json(me)
+const guest = () => Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status: 401 })
+
+test('登录后，旧账号查询和旧点赞列表的 401 都不能清空新账号', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { api } = await page.load('data/api.ts')
+  const old = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/login') ? member() : old.promise.then(guest))
+  const check = account.checkAccount()
+  const likes = account.asMember(api.liked())
+  await account.logIn(me.data.id, 'test-only')
+  old.resolve()
+  await check
+  await assert.rejects(likes, { code: 'AUTH_REQUIRED' })
+  assert.deepEqual(account.getAccount(), me.data)
+})
+
+test('退出以后，旧账号查询的成功响应不能恢复登录', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const old = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/me') ? old.promise : member())
+  await account.logIn(me.data.id, 'test-only')
+  const check = account.checkAccount()
+  await account.logOut()
+  old.resolve(member())
+  await check
+  assert.equal(account.getAccount(), null)
+})
+
+test('别的标签页换了账号，旧账号修改资料的响应不能覆盖当前账号', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const old = Promise.withResolvers()
+  const next = { ...me.data, id: me.data.id + 1 }
+  t.mock.method(globalThis, 'fetch', async (url, { method }) => {
+    if (method === 'PATCH') return old.promise
+    return url.endsWith('/login') ? member() : Response.json({ data: next })
+  })
+  await account.logIn(me.data.id, 'test-only')
+  const saved = account.saveProfile({ username: '奶蛙' })
+  await account.checkAccount()
+  old.resolve(member())
+  await assert.rejects(saved, { code: 'ACCOUNT_CHANGED' })
+  assert.deepEqual(account.getAccount(), next)
+})
+
+test('点赞卡住期间换账号，不把排队的赞发给新账号', { timeout: 3000 }, async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { api } = await page.load('data/api.ts')
+  const writes = []
+  const next = { ...me.data, id: me.data.id + 1 }
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.endsWith('/login')) return member()
+    if (url.endsWith('/me')) return Response.json({ data: next })
+    writes.push(url)
+    if (writes.length === 1) return new Promise(() => {})
+    return Response.json({ data: { id: 3, liked: true, likes: 1 } })
+  })
+  await account.logIn(me.data.id, 'test-only')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const first = account.asMember(api.setLiked(1, true))
+  const second = account.asMember(api.setLiked(2, true))
+  await account.checkAccount()
+  const third = account.asMember(api.setLiked(3, true))
+  t.mock.timers.tick(15_000)
+  await assert.rejects(first, { code: 'TIMEOUT' })
+  await assert.rejects(second, { code: 'ACCOUNT_CHANGED' })
+  await third
+  assert.deepEqual(writes, ['/api/v1/memes/1/like', '/api/v1/memes/3/like'])
+})
+
+test('写入超时后重新查询当前账号', { timeout: 3000 }, async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/me') ? member() : new Promise(() => {}))
+  const login = account.logIn(me.data.id, 'test-only')
+  await Promise.resolve()
+  t.mock.timers.tick(15_000)
+  await assert.rejects(login, { code: 'TIMEOUT' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(account.getAccount(), me.data)
+})
+
+test('登录后补赞，详情返回前已经换账号就不再写入', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { likeAfterLogin } = await page.load('data/pictures.ts')
+  const old = Promise.withResolvers()
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, { method, body }) => {
+    if (method === 'GET') return old.promise
+    writes.push(url)
+    if (url.endsWith('/login')) return Response.json({ data: { ...me.data, id: JSON.parse(body).user_id } })
+    return member()
+  })
+  await account.logIn(me.data.id, 'test-only')
+  const like = likeAfterLogin(1)
+  await account.logOut()
+  await account.logIn(me.data.id + 1, 'test-only')
+  old.resolve(Response.json({ ...detail, liked_ids: [] }))
+  await like
+  assert.deepEqual(writes, ['/api/v1/auth/login', '/api/v1/auth/logout', '/api/v1/auth/login'])
+})
+
+test('点赞失败后马上重试成功，旧计时器不能撤销新点赞', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { usePicture } = await page.load('data/pictures.ts')
+  let tries = 0
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.endsWith('/me')) return member()
+    if (!url.endsWith('/like')) return Response.json({ ...detail, liked_ids: [] })
+    if (++tries === 1) return new Response(null, { status: 503 })
+    return Response.json({ data: { id: 1, liked: true, likes: detail.data.likes + 1 } })
+  })
+  await account.checkAccount()
+  const shown = await page.show(() => usePicture(1).picture)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  window.setTimeout = setTimeout
+  await act(() => shown().toggleLiked())
+  assert.equal(shown().likeNote, '没有成功')
+  await act(() => shown().toggleLiked())
+  assert.equal(shown().liked, true)
+  await act(() => t.mock.timers.tick(1600))
+  assert.equal(shown().likeNote, null)
+  assert.equal(shown().liked, true)
+  assert.equal(shown().likes, detail.data.likes + 1)
+})

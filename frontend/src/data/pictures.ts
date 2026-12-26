@@ -351,17 +351,21 @@ async function setLiked(id: number, liked: boolean): Promise<void> {
   try {
     press.before = (await asMember(api.setLiked(id, liked))).data;
   } catch (error) {
-    if (isError(error, 'AUTH_REQUIRED')) askToLogIn(id);
+    if (isError(error, 'AUTH_REQUIRED') && getAccount() === null) askToLogIn(id);
     else hasFailed = true;
   }
   if (turn !== accountTurn || count !== press.count) return; // 换了账号，或者后面又点了一下
 
   presses.delete(id);
-  likesChangedAt.set(id, ++clock);
+  const version = ++clock;
+  likesChangedAt.set(id, version);
   showLikes(id, press.before, hasFailed ? '没有成功' : undefined);
   if (hasFailed) {
     window.setTimeout(() => {
-      if (!presses.has(id) && turn === accountTurn) showLikes(id, press.before);
+      const current = archive.get().pictures.get(id);
+      if (turn === accountTurn && likesChangedAt.get(id) === version && current?.likeNote) {
+        putPictures([{ ...current, likeNote: null }]);
+      }
     }, 1600);
   }
 }
@@ -376,8 +380,10 @@ function toggleLiked(id: number): void {
 /** 访客点赞时去登录了。登录以后先看这个账号有没有点过，没有才点，不然会变成取消 */
 export async function likeAfterLogin(id: number): Promise<void> {
   try {
+    const turn = accountTurn;
     const since = clock;
     const { data, liked_ids } = await api.detail(id);
+    if (turn !== accountTurn) return;
     keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
     if (liked_ids.length === 0) await setLiked(id, true);
   } catch {

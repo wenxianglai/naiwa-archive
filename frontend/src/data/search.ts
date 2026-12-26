@@ -71,11 +71,9 @@ export function searchIn(pictures: readonly PictureItem[], text: string) {
   const { q = '', tag = [] } = search;
   const isNumber = /^\d+$/.test(q);
   const found = pictures.filter(({ id, tags, series }) => {
+    if (!tag.every((name) => tags.includes(name))) return false;
     if (isNumber) return id === Number(q);
-    return (
-      tag.every((name) => tags.includes(name)) &&
-      [...tags, series ?? ''].some((name) => simplify(name).includes(q))
-    );
+    return [...tags, series ?? ''].some((name) => simplify(name).includes(q));
   });
   return { found, word };
 }
