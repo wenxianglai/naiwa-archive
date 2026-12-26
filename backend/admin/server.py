@@ -36,6 +36,7 @@ class Library(TypedDict):
 
 class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    digest: str
     previous: Metadata
     metadata: Metadata
 
@@ -111,7 +112,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             # A legacy editor can still save tags without overwriting a newer name.
             fields = change.metadata.model_fields_set
             editing_name = "name" in fields
-            if (row.tag != change.previous.tag or row.series != change.previous.series
+            if (row.sha256 != change.digest or row.tag != change.previous.tag or row.series != change.previous.series
                     or (editing_name and row.name != change.previous.name)):
                 raise HTTPException(409, "其他窗口已修改此图。请记下当前修改并刷新页面后再试。")
             if editing_name:

@@ -163,7 +163,11 @@ if (first.next_cursor !== null) {
 
 ### GET /memes/{id}/related
 
-示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+优先返回[离线计算](IMPORT.md#similar)的画面相似图片，最像的在前，最多 24 张。排除自身和已下架的图片。`total` 为仍可展示的推荐数量。排名变化导致游标失效时，请从第一页重新请求。
+
+没有可展示的相似图片时，按同一非空系列或至少一个共同标签筛选。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。
+
+Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
 
 ### GET /suggestions
 

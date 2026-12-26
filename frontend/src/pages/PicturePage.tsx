@@ -14,7 +14,7 @@ import { PictureStage } from '../features/picture/PictureStage';
 
 const BAR_HEIGHT = 56; // 手机上顶栏的高度，见 picture.css
 
-/** 系列或标签相近的图片。电脑上是 15 张，手机上是 12 张 */
+/** 优先展示画面相似的图片，电脑上最多 15 张，手机上最多 12 张。 */
 function RelatedPictures({ id }: { id: number }) {
   const { pictures, status } = usePictures(relatedPictures(id));
   const most = window.matchMedia('(max-width: 767px)').matches ? 12 : 15;

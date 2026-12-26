@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING or __package__:
-    from .inbox_files import checked_file, move_without_overwrite, review_lock
+    from .inbox_files import move_copies, review_lock
 else:
-    from inbox_files import checked_file, move_without_overwrite, review_lock
+    from inbox_files import move_copies, review_lock
 
 PROJECT = Path(__file__).resolve().parents[2]
 RESULTS = ".model.jsonl"  # admin/opinions.py reads it
@@ -46,11 +46,15 @@ def digest_of(path: Path) -> str | None:
         return None
 
 
-def pictures_in(folder: Path) -> dict[str, Path]:
-    """digest -> file. Only the first level, because the rejected pictures are in folders."""
+def pictures_in(folder: Path) -> dict[str, list[Path]]:
+    """只读第一层目录。相同内容只推理一次，退回时保留每份文件。"""
     files = sorted(path for path in (folder.iterdir() if folder.is_dir() else [])
                    if path.suffix.lower() in SUFFIXES and not path.name.startswith(".") and path.is_file())
-    return {digest: path for path in files if (digest := digest_of(path))}
+    groups: dict[str, list[Path]] = {}
+    for path in files:
+        if digest := digest_of(path):
+            groups.setdefault(digest, []).append(path)
+    return groups
 
 
 def rows_in(results: Path) -> dict[str, dict]:
@@ -65,21 +69,19 @@ def rows_in(results: Path) -> dict[str, dict]:
     return rows
 
 
-def send_back(path: Path, digest: str, originals: Path | None = None) -> bool:
-    """Moves the file, like 退回 on 审核. Another file with the same name stays as it is."""
-    target = path.parent / RETURNED / path.name
+def send_back(paths: list[Path], digest: str, originals: Path | None = None) -> bool:
+    """推理结束后，在审核锁内核对图库和每份待审文件。"""
+    inbox = paths[0].parent
     try:
-        with review_lock(path.parent):
+        with review_lock(inbox):
             # 推理时有人通过了这张图。原图按字节保存，只有大小相同的才需要重读。
             if originals is not None and originals.is_dir():
-                size = path.stat().st_size
+                size = paths[0].stat().st_size
                 for original in originals.iterdir():
                     if original.suffix.lower() in SUFFIXES and original.stat().st_size == size:
                         if sha256(original.read_bytes()).hexdigest() == digest:
                             return False
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with checked_file(path, digest) as staged:
-                move_without_overwrite(staged, target, digest)
+            move_copies(paths, inbox / RETURNED, digest)
     except OSError:
         return False  # Another program has the file open. The picture stays on 审核, which shows the answer.
     return True
@@ -178,12 +180,13 @@ def main() -> int:
         return 1
 
     results = args.inbox / RESULTS
-    library = pictures_in(args.library / "original")
-    waiting = {digest: path for digest, path in pictures_in(args.inbox).items() if digest not in library}
+    library = {digest: paths[-1] for digest, paths in pictures_in(args.library / "original").items()}
+    waiting = {digest: paths for digest, paths in pictures_in(args.inbox).items() if digest not in library}
     before = rows_in(results)
     answers = {digest: row["answer"] for digest, row in before.items() if row["model"] == version}
-    left = {digest: path for digest, path in waiting.items() if digest not in answers}
-    returned = status = 0
+    left = {digest: paths[-1] for digest, paths in waiting.items() if digest not in answers}
+    returned: set[str] = set()
+    status = 0
     if left:
         print(f"有 {len(left)} 张新图片，正在打开模型。第一次要下载 1.5 GB", flush=True)
         try:
@@ -192,20 +195,24 @@ def main() -> int:
                 remember(digest, path)
             with results.open("a", encoding="utf-8") as file:
                 print(file=file)  # The program may have been stopped within a line.
-                for digest, path, row in look_at(left, {*library, *answers}, ask):
+                for digest, _, row in look_at(left, {*library, *answers}, ask):
                     answers[digest] = row["answer"]
                     line = json.dumps({"digest": digest, "model": version, **row}, ensure_ascii=False)
                     print(line, file=file, flush=True)
                     was_no = before.get(digest, {}).get("answer") == "no"  # Then somebody has brought it back since.
                     if row["answer"] == "no" and not was_no:
-                        returned += send_back(path, digest, args.library / "original")
+                        if send_back(waiting[digest], digest, args.library / "original"):
+                            returned.add(digest)
         except KeyboardInterrupt:
             print("\n停下了。看过的都存好了，再运行一次会接着看")
             status = 130
     count = Counter(answers.get(digest) for digest in waiting)
     print(f"是奶蛙 {count['yes']} 张，说不准 {count['unsure']} 张，不是奶蛙 {count['no']} 张。刷新后台的审核页，就看得到")
     if returned:
-        print(f"不是奶蛙的 {returned} 张已经退回。请在“已退回”里看一眼，不对的可以重新审核")
+        # 推理期间可能有新副本进入待审目录。整批结束后只核对一次。
+        returned.difference_update(pictures_in(args.inbox))
+    if returned:
+        print(f"不是奶蛙的 {len(returned)} 张已经退回。请在“已退回”里看一眼，不对的可以重新审核")
     return status
 
 

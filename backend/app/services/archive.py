@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlalchemy import SQLColumnExpression, Select, and_, case, false, func, or_, select, tuple_
 from sqlalchemy.orm import Session, load_only, raiseload
 
-from app.models import ArchiveItem as Item, MemeTag, Series, Tag, UserLike
+from app.models import ArchiveItem as Item, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -153,6 +153,17 @@ class Archive:
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
+        ranked = self.db.scalars(
+            select(SimilarMeme.similar_id).join(Item, Item.id == SimilarMeme.similar_id)
+            .where(SimilarMeme.meme_id == item_id, Item.deleted_at.is_(None), Item.id != item_id)
+            .order_by(SimilarMeme.position)
+        ).all()
+        if ranked:
+            # 离线排名最多 24 张。重算或下架改变顺序后，旧游标不能再用。
+            priority = case({i: -pos for pos, i in enumerate(ranked)}, value=Item.id)
+            matches = select(Item).where(Item.id.in_(ranked), Item.deleted_at.is_(None))
+            return self.page(matches, query, f"related/{item_id}/{json.dumps(ranked)}", priority)
+
         same = and_(Item.series_id.is_not(None), Item.series_id == item.series_id)
         common = select(func.count()).select_from(MemeTag).where(
             MemeTag.meme_id == Item.id, MemeTag.tag_id.in_([link.tag_id for link in item.labels])

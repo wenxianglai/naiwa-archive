@@ -33,7 +33,16 @@ npm run dev
 
 也可在根目录用 Bun 1.4 或更新版本启动。运行 `bun run dev` 或 `bun run dev:demo` 会打开示例图库和网站，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。
 
-配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。升级前用 `bun run db:status` 查看状态，先用 `bun run db:backup` 备份，再用 `bun run db:migrate` 迁移。
+配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
+
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0006` 后重启服务。
+
+```sh
+uv pip install --python .venv -r backend/requirements-dev.txt
+bun run db:backup
+bun run db:migrate
+bun run db:status
+```
 
 ## 找到并保存第一张奶蛙
 

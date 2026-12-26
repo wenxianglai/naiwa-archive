@@ -19,9 +19,10 @@ from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
-from app.models import ArchiveItem, MemeTag, Series, Tag
+from app.models import ArchiveItem, MemeTag, Series, SimilarMeme, Tag
 from app.schemas.archive import PageQuery, SearchQuery
 from app.services.archive import Archive, cursor_key, token
+from scripts.find_similar import STORED
 from tests.stores import store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +42,7 @@ def seed(db, lo, hi, series_ids, tag_ids):
     Each picture has a name, because a search also reads the names, and that takes time."""
     rows = []
     links: list[dict[str, int]] = []
+    similar: list[dict[str, int]] = []
     for i in range(lo, hi):
         sample = SEED[i % len(SEED)]
         rows.append({
@@ -51,8 +53,12 @@ def seed(db, lo, hi, series_ids, tag_ids):
         })
         links.extend({"meme_id": i + 1, "tag_id": tag_ids[name], "position": pos}
                      for pos, name in enumerate(sample["tag"]))
+        offsets = RNG.sample(range(1, hi), min(STORED, hi - 1))
+        similar.extend({"meme_id": i + 1, "similar_id": (i + offset) % hi + 1, "position": pos}
+                       for pos, offset in enumerate(offsets))
     db.execute(insert(ArchiveItem), rows)
     db.execute(insert(MemeTag), links)
+    db.execute(insert(SimilarMeme), similar)
     db.commit()
     assert db.scalar(select(func.count()).select_from(ArchiveItem)) == hi, "seed did not land"
 
@@ -71,7 +77,7 @@ def algorithms(size, cursor):
 
     def related(archive):
         result = archive.related(next(related_ids), PageQuery.model_validate({"limit": 10}))
-        assert 0 < len(result.data) <= 10 and result.total >= len(result.data)
+        assert result.total == STORED and len(result.data) == 10
         return result
 
     def search(archive):
@@ -129,7 +135,7 @@ def main():
                 seed(db, done, size, series_ids, tag_ids)
             done = size
             with engine.begin() as conn:
-                conn.exec_driver_sql("ANALYZE memes, meme_tags, tags, series")  # and nothing outside this schema
+                conn.exec_driver_sql("ANALYZE memes, meme_tags, similar_memes, tags, series")
             with Session(engine) as db:
                 cursor = middle_cursor(db, size)
 

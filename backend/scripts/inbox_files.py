@@ -1,7 +1,7 @@
 """审核页和独立模型脚本共用的文件操作，只依赖标准库。"""
 import os
 import sys
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
@@ -58,3 +58,12 @@ def checked_file(path: Path, digest: str):
             move_without_overwrite(staged, path, digest)
         with suppress(OSError):
             folder.rmdir()
+
+
+def move_copies(paths: list[Path], folder: Path, digest: str) -> None:
+    """在审核锁内调用。等所有副本都核对通过，再按原文件名逐份归档。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        staged = [stack.enter_context(checked_file(path, digest)) for path in paths]
+        for copy in staged:
+            move_without_overwrite(copy, folder / copy.name, digest)

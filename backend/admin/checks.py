@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
 from app.database import begin_request, fixture_database
-from app.models import ArchiveItem as Item, Base
+from app.models import ArchiveItem as Item, Base, SimilarMeme
 from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
 from app.services.accounts import get_user, remove_account
@@ -271,6 +271,12 @@ def routes(root: Path, engine: Engine) -> APIRouter:
     @router.get("/call")
     def call(path: str, request: Request) -> Answer:
         return Visitor(website(request)[0]).send("GET", path)
+
+    @router.get("/similar")
+    def similar(picture: int):
+        with Session(engine) as db:
+            return db.scalars(select(SimilarMeme.similar_id).where(SimilarMeme.meme_id == picture)
+                              .order_by(SimilarMeme.position)).all()
 
     def forget(user_id: int):
         """Deletes the test account if the website didn't, for example because it let nobody log in any more."""
