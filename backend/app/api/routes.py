@@ -35,8 +35,10 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
 
 @router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"])
 def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> MemePage:
+    # Ask before opening the transaction, so that a slow model never holds a connection.
+    found = request.app.state.finder(query.ask)
     with archive(request) as store:
-        return store.search(query)
+        return store.search(query, found)
 
 
 @router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=MISSING)

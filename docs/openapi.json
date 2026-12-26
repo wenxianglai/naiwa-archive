@@ -69,6 +69,26 @@
             "description": "编号精确查询，或图片名称、标签和系列名子串查询"
           },
           {
+            "name": "ask",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面",
+              "title": "Ask"
+            },
+            "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面"
+          },
+          {
             "name": "tag",
             "in": "query",
             "required": false,
