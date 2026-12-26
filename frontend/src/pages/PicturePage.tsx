@@ -1,6 +1,6 @@
 // 图片详情页：每张图片都有自己的网址，例如 /picture/NW-000029。
 // 手机布局、没有这张图片和没有加载出来的样子，都在这一个页面里
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
@@ -14,7 +14,7 @@ import { PictureStage } from '../features/picture/PictureStage';
 
 const BAR_HEIGHT = 56; // 手机上顶栏的高度，见 picture.css
 
-/** 系列或标签相近的图片。电脑上是 15 张，手机上是 12 张 */
+/** 优先展示画面相似的图片，电脑上最多 15 张，手机上最多 12 张。 */
 function RelatedPictures({ id }: { id: number }) {
   const { pictures, status } = usePictures(relatedPictures(id));
   const most = window.matchMedia('(max-width: 767px)').matches ? 12 : 15;
@@ -53,6 +53,17 @@ function OpenPicture({ code }: { code: string }) {
   useEffect(() => {
     if (navigationType === 'PUSH') headingRef.current?.focus({ preventScroll: true });
   }, []);
+
+  // 每张图只入场一次。重试或关闭“减少动态效果”时，已经看到的内容留在原位。
+  const [isOpening, setIsOpening] = useState(navigationType === 'PUSH');
+  useLayoutEffect(() => {
+    if (!isOpening) return;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const stop = () => setIsOpening(false);
+    if (!isThere || motion.matches) return stop();
+    motion.addEventListener('change', stop);
+    return () => motion.removeEventListener('change', stop);
+  }, [isOpening, isThere]);
 
   // 直接打开图片的网址时，前面没有可以返回的页面，就去探索页
   const navigate = useNavigate();
@@ -101,7 +112,7 @@ function OpenPicture({ code }: { code: string }) {
       </div>
 
       {isThere && (
-        <div className="picture-top">
+        <div className="picture-top" data-opening={isOpening}>
           <PictureStage id={id} picture={picture} title={title} imageRef={imageRef} />
           <aside className="picture-panel" aria-label="图片信息">
             <PictureInfo code={code} picture={picture} headingRef={headingRef} />
@@ -117,7 +128,7 @@ function OpenPicture({ code }: { code: string }) {
       )}
 
       {isMissing && (
-        <div className="picture-problem">
+        <div className="picture-problem notice-enter">
           <h1 className="headline-md">没有找到这张图片</h1>
           <p className="body-md">编号可能写错了，也可能图片已经移走了</p>
           <Link className="button label-lg" to="/explore">
@@ -126,7 +137,7 @@ function OpenPicture({ code }: { code: string }) {
         </div>
       )}
       {hasFailed && (
-        <div className="picture-problem">
+        <div className="picture-problem notice-enter">
           <h1 className="headline-md">图片没有加载出来</h1>
           <button className="button label-lg" type="button" onClick={retry}>
             再试一次

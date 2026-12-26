@@ -1,5 +1,5 @@
 import type { ChangeEvent } from 'react';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
@@ -95,7 +95,7 @@ function PickAll({ ids, selected, onSelect }: PickAllProps) {
   const number = ids.filter((id) => selected.has(id)).length;
   const isPartial = number > 0 && number < ids.length;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     boxRef.current!.indeterminate = isPartial;
   }, [isPartial]);
 

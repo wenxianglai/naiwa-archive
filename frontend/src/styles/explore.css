@@ -12,6 +12,12 @@
   white-space: nowrap;
 }
 
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+
 /* ---------- 操作层：盖在点中的图片上，点赞和详细在右下角 ---------- */
 
 /* 图片的颜色 --tint 和点中的地方 --x --y 写在 style 属性里 */
@@ -25,6 +31,14 @@
   justify-content: flex-end;
   gap: 6px;
   padding: 8px;
+}
+
+/* 只裁剪底色，手指点在另一角时，按钮也能马上点中 */
+.actions::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
   background-image: radial-gradient(
     circle at var(--x) var(--y),
     rgba(var(--tint), .38) 0%,
@@ -32,24 +46,37 @@
     rgba(var(--tint), .66) 100%
   );
   backdrop-filter: blur(2.4px);
-  animation: ripple 500ms cubic-bezier(.22, 1, .36, 1);
 }
 
 .action {
+  position: relative;
+  z-index: 1;
   display: flex;
   height: 32px;
   align-items: center;
   gap: 4px;
   padding: 0 12px;
   border-radius: 9999px;
-  background-color: #FFFFFF;
   color: var(--ink);
-  transition: background-color 300ms ease, color 300ms ease;
+}
+
+/* 两个底板从中间分开，文字和点击范围留在原位。 */
+.action::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-color: #FFFFFF;
+  pointer-events: none;
+  content: '';
 }
 
 .action[aria-pressed="true"] {
-  background-color: var(--red);
   color: #FFFFFF;
+}
+
+.action[aria-pressed="true"]::before {
+  background-color: var(--red);
 }
 
 .action .icon {
@@ -57,17 +84,20 @@
   height: 16px;
 }
 
-.action-like {
-  position: relative;
-  z-index: 1;
+.action-like::before {
+  transform-origin: right center;
 }
 
 .action-open {
-  position: relative;
-  z-index: 1;
+  border: 1px solid transparent;
+  color: #FFFFFF;
+}
+
+.action-open::before {
+  inset: -1px;
   border: 1px solid rgba(255, 255, 255, .25);
   background-color: rgba(29, 29, 31, .72);
-  color: #FFFFFF;
+  transform-origin: left center;
 }
 
 /* 看起来小，点的范围更大 */
@@ -132,6 +162,26 @@
   transform: rotate(180deg);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .action:hover::before {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+  }
+
+  .back-top:hover {
+    background-color: var(--panel);
+  }
+}
+
+.action:focus-visible {
+  outline-color: #FFFFFF;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.back-top:is(:active, [data-press]) {
+  background-color: var(--current);
+  border-color: var(--muted);
+}
+
 /* ---------- 手机布局 ---------- */
 
 @media (max-width: 767px) {
@@ -151,29 +201,75 @@
   }
 }
 
-/* ---------- 系统设置了“减少动态效果” ---------- */
-
-@media (prefers-reduced-motion: reduce) {
-  .actions {
-    animation: none;
+@media (prefers-reduced-motion: no-preference) {
+  .actions::before {
+    animation: ripple 220ms cubic-bezier(.2, 0, 0, 1);
   }
 
   .action {
+    transition: opacity 180ms ease-out, color 120ms ease-out;
+  }
+
+  .action::before {
+    transition: scale 260ms var(--overlay-ease), background-color 120ms ease-out, box-shadow var(--control-fade);
+  }
+
+  .action:is(:active, [data-press])::before {
+    scale: .96;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  .action-like .icon {
+    transition: scale 180ms var(--press-ease);
+  }
+
+  .action-like[aria-pressed="true"] .icon {
+    scale: 1.12;
+  }
+
+  .back-top {
+    transition: background-color var(--control-fade), border-color var(--control-fade);
+  }
+
+  .back-top .icon {
+    transition: translate 200ms var(--press-ease);
+  }
+
+  .back-top:is(:active, [data-press]) .icon {
+    translate: 0 -2px;
+    transition: translate 120ms ease-out;
+  }
+
+  @starting-style {
+    .action {
+      opacity: .4;
+    }
+
+    .action::before {
+      scale: .88 .78;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action:is(:active, [data-press]) {
+    opacity: .8;
+  }
+
+  .action,
+  .action::before {
     transition: none;
   }
 }
 }
 
-/* 带上 visibility，按钮才能在动画期间响应点击；否则 Chrome 要等动画结束 */
 @keyframes ripple {
   from {
     clip-path: circle(0% at var(--x) var(--y));
-    opacity: 0;
-    visibility: visible;
   }
 
   to {
     clip-path: circle(150% at var(--x) var(--y));
-    opacity: 1;
   }
 }

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Profile } from '../../../naiwa';
 import { ListEnd } from '../../components/ListEnd';
 import { PictureWall } from '../../components/PictureWall';
+import { SearchResults } from '../../components/SearchResults';
 import { avatarOf } from '../../data/account';
 import { likedPictures, usePictures } from '../../data/pictures';
 import { searchIn } from '../../data/search';
@@ -62,35 +63,39 @@ export function MemberProfile({ profile, searchText, onEdit }: MemberProfileProp
           </h2>
         )}
 
-        <div role="status">
-          {(isNothing || (text !== '' && found.length > 0)) && (
-            <p className="search-status title-md">{describeResult(text, word, found.length)}</p>
-          )}
-        </div>
-        {isNothing && (
-          <Link className="button label-lg" to={`/explore?${new URLSearchParams({ q: text })}`}>
-            在全部奶蛙里搜索
-          </Link>
-        )}
-
-        {isEmpty ? (
-          <ProfileEmptyState>
-            <h2>还没有点赞记录</h2>
-            <p>给奶蛙点个赞，下次就能在这里找到它。</p>
-            <Link className="button label-lg" to="/explore">
-              去探索
-            </Link>
-          </ProfileEmptyState>
-        ) : (
-          <PictureWall list={{ pictures: found, status: list.status }} label="点过赞的奶蛙">
-            {(picture, image) => (
-              <Link className="card" to={picture.href} aria-label={picture.label}>
-                {image}
-              </Link>
+        <SearchResults query={list.status === 'ready' && !isEmpty ? text : null} pictures={found}>
+          <div role="status">
+            {(isNothing || (text !== '' && found.length > 0)) && (
+              <p className="search-status title-md">
+                <span className={isNothing ? 'notice-text' : undefined}>{describeResult(text, word, found.length)}</span>
+              </p>
             )}
-          </PictureWall>
-        )}
-        <ListEnd list={list} />
+          </div>
+          {isNothing && (
+            <Link className="button label-lg" to={`/explore?${new URLSearchParams({ q: text })}`}>
+              在全部奶蛙里搜索
+            </Link>
+          )}
+
+          {isEmpty ? (
+            <ProfileEmptyState>
+              <h2>还没有点赞记录</h2>
+              <p>给奶蛙点个赞，下次就能在这里找到它。</p>
+              <Link className="button label-lg" to="/explore">
+                去探索
+              </Link>
+            </ProfileEmptyState>
+          ) : (
+            <PictureWall list={{ pictures: found, status: list.status }} label="点过赞的奶蛙">
+              {(picture, image) => (
+                <Link className="card" to={picture.href} aria-label={picture.label}>
+                  {image}
+                </Link>
+              )}
+            </PictureWall>
+          )}
+          <ListEnd list={list} />
+        </SearchResults>
       </section>
     </>
   );

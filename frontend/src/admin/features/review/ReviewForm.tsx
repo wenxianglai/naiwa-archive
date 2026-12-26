@@ -27,7 +27,7 @@ export function ReviewForm({ entry }: { entry: Entry }) {
     const code = codeOf(entry.meme!);
     return (
       <div className="form" data-state="accepted">
-        <p>
+        <p className="notice-enter" key={code}>
           已通过{' '}
           <b className="number" id="accepted-code">
             {code}
@@ -42,7 +42,7 @@ export function ReviewForm({ entry }: { entry: Entry }) {
   if (entry.state === 'rejected') {
     return (
       <div className="form" data-state="rejected">
-        <p>
+        <p className="notice-enter" key={entry.reason}>
           退回原因：<span id="rejected-reason">{entry.reason}</span>
         </p>
         {isModelsReason(entry) && <p className="muted">模型觉得不是奶蛙，不对就重新审核</p>}
@@ -67,7 +67,7 @@ function WaitingForm({ entry }: { entry: Entry }) {
   return (
     <div className="form" data-state="waiting">
       {doubt && (
-        <p className="warn" id="warning">
+        <p className="warn notice-enter" key={doubt.text} id="warning">
           <Icon name="info" />
           {doubt.text}
         </p>
@@ -149,7 +149,7 @@ function RejectPanel() {
         </PressButton>
       </div>
       <p className="problem" id="reason-problem" role="alert">
-        {problem}
+        {problem && <span className="notice-text" key={problem}>{problem}</span>}
       </p>
     </div>
   );

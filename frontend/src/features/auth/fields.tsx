@@ -24,10 +24,10 @@ function Input({ id, problem, onText, ...others }: Omit<FieldProps, 'label'>) {
   );
 }
 
-function Problem({ id, problem }: Pick<FieldProps, 'id' | 'problem'>) {
+export function Problem({ id, problem }: { readonly id?: string; readonly problem?: string }) {
   return (
-    <p className="problem" id={`${id}-problem`} role="alert">
-      {problem}
+    <p className="problem" id={id && `${id}-problem`} role="alert">
+      {problem && <span key={problem} className="notice-text">{problem}</span>}
     </p>
   );
 }
@@ -66,15 +66,10 @@ export function PasswordField({ label, isShown, onShow, children, ...input }: Pa
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onShow(!isShown)}
         >
-          {isShown ? (
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 10c2 3 5.2 5 9 5s7-2 9-5M5.5 13.2L3.8 15.6M9.5 14.8L8.7 17.7M14.5 14.8l.8 2.9M18.5 13.2l1.7 2.4" />
-            </svg>
-          )}
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path opacity={isShown ? 1 : 0} d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
+            <path opacity={isShown ? 0 : 1} d="M3 10c2 3 5.2 5 9 5s7-2 9-5M5.5 13.2L3.8 15.6M9.5 14.8L8.7 17.7M14.5 14.8l.8 2.9M18.5 13.2l1.7 2.4" />
+          </svg>
         </button>
       </div>
       <Problem {...input} />

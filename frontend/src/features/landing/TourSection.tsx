@@ -1,5 +1,6 @@
-import type { CSSProperties, RefObject } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { NextArrow } from './NextArrow';
 import { useArrowKeys } from './useArrowKeys';
 
 // 导览：一段视频，旁边是各个步骤。点步骤，视频跳过去；视频放到哪里，步骤就跟到哪里。
@@ -7,7 +8,7 @@ import { useArrowKeys } from './useArrowKeys';
 const STEPS = [
   { name: '逛图片墙', text: '奶蛙都在「探索」这面墙上。' },
   { name: '给它点赞', text: '点一下图片，点赞就会出现。' },
-  { name: '查看详情', text: '看它的来历和标签，还能保存原图。' },
+  { name: '查看详情', text: '看看它的标签，还能保存原图。' },
   { name: '按分类找', text: '想要哪种表情，去合集里翻一翻。' },
   { name: '看排行榜', text: '看看大家最喜欢谁，也给它点个赞。' },
   { name: '回到主页', text: '点赞过的，都替你存好了。' },
@@ -20,13 +21,13 @@ const FILMS = {
     src: '/video/visit-desktop.mp4',
     poster: '/images/poster-desktop.webp',
     label: '演示视频：从逛图片墙到编辑个人主页',
-    starts: [0, 8.033, 13.567, 22, 30.267, 38.6, 46.2],
+    starts: [0, 8.033, 12.033, 20.3, 28.567, 36.9, 44.5],
   },
   phone: {
     src: '/video/visit-phone.mp4',
     poster: '/images/poster-phone.webp',
     label: '演示视频：在手机上从逛图片墙到编辑个人主页',
-    starts: [0, 5.533, 9, 15.967, 23.8, 31.167, 36.8],
+    starts: [0, 5.533, 9.533, 16.5, 24.333, 31.7, 37.333],
   },
 } as const;
 
@@ -50,24 +51,20 @@ function progressTicks(step: number, part: number, isPhone: boolean) {
     const palest = place < here ? 0.4 : 0.17;
     const alpha = palest + (0.72 - palest) * weight;
     return {
-      length: (shortest + (longest - shortest) * weight).toFixed(1),
+      scale: ((shortest + (longest - shortest) * weight) / longest).toFixed(3),
       color: `rgba(29, 29, 31, ${alpha.toFixed(2)})`,
     };
   });
 }
 
-export function TourSection({
-  isPhone,
-  sectionRef,
-}: {
-  isPhone: boolean;
-  sectionRef: RefObject<HTMLElement | null>;
-}) {
+export function TourSection({ isPhone, isCurrent }: { isPhone: boolean; isCurrent: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stepsRef = useRef<HTMLOListElement | null>(null);
 
   const [step, setStep] = useState(0); // 视频放到第几步，从 0 数起
   const [part, setPart] = useState(0); // 这一步放了多少，从 0 到 1
+  const [isWaiting, setIsWaiting] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(
     () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -76,6 +73,7 @@ export function TourSection({
   const film = isPhone ? FILMS.phone : FILMS.wide;
   const filmRef = useRef(film);
   filmRef.current = film;
+  const downloadRef = useRef<AbortController | null>(null);
 
   const stepRef = useRef(step);
   stepRef.current = step;
@@ -91,12 +89,12 @@ export function TourSection({
   // 宽屏上名称竖着排，不能滑动，这里的代码不起作用
   useEffect(() => {
     const list = stepsRef.current;
-    if (!list) return;
+    if (!isPhone || !list) return;
 
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let current = stepRef.current;
-    let isTouching = false; // 手指还按着
-    let isByHand = false; // 现在的滚动是用手滑的，不是下面的 align 滚的
-    let hasSwiped = false;
+    let touch: { x: number; y: number; left: number } | null = null;
+    let swipeStart: number | null = null;
     let stopTimer = 0;
 
     const offsets = () => {
@@ -110,46 +108,79 @@ export function TourSection({
       const focused = list!.querySelector(':focus-visible');
       const items = [...list!.children];
       const index = focused ? items.indexOf(focused.closest('li')!) : current;
-      const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
       const target = offsets()[index];
       if (target !== undefined) {
-        list!.scrollTo({ left: target, behavior: isInstant || lessMotion.matches ? 'auto' : 'smooth' });
+        list!.scrollTo({ left: target, behavior: isInstant || motion.matches ? 'instant' : 'smooth' });
       }
     }
 
     function endSwipe() {
       window.clearTimeout(stopTimer);
-      isByHand = false;
-      hasSwiped = false;
+      touch = null;
+      swipeStart = null;
     }
 
-    function onMove(event: Event & { targetTouches?: TouchList }) {
-      if (event.targetTouches) {
-        isTouching = event.targetTouches.length > 0;
+    function settle() {
+      if (touch || swipeStart === null) return;
+      const left = list!.scrollLeft;
+      const moved = Math.abs(left - swipeStart) > 1;
+      endSwipe();
+      if (!moved) return;
+      const distances = offsets().map((offset) => Math.abs(offset - left));
+      const nearest = distances.indexOf(Math.min(...distances));
+      if (nearest !== current) {
+        current = nearest;
+        filmCtrlRef.current?.visit(nearest);
       }
-      if (event.type === 'touchmove' || event.type === 'wheel') isByHand = true;
-      if (event.type === 'scroll' && isByHand) hasSwiped = true;
-
-      // 手指离开，并且停稳以后
-      window.clearTimeout(stopTimer);
-      if (isTouching) return;
-      stopTimer = window.setTimeout(() => {
-        const wasSwiped = hasSwiped;
-        endSwipe();
-        const listOffsets = offsets();
-        const distances = listOffsets.map((offset) => Math.abs(offset - list!.scrollLeft));
-        const nearest = distances.indexOf(Math.min(...distances));
-        if (wasSwiped && nearest !== current) {
-          stepNamesCtrlRef.current?.show(nearest);
-          filmCtrlRef.current?.visit(nearest);
-        } else {
-          align();
-        }
-      }, 160);
     }
 
-    const events = ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'scroll', 'focusin'] as const;
-    for (const type of events) list.addEventListener(type, onMove, { passive: true });
+    // 浏览器完成惯性滚动和吸附后才换步骤。旧浏览器可能没有 scrollend。
+    function waitForStop() {
+      if (touch || swipeStart === null) return;
+      window.clearTimeout(stopTimer);
+      stopTimer = window.setTimeout(settle, 160);
+    }
+
+    function onTouch(event: TouchEvent) {
+      if (event.type === 'touchcancel' || event.touches.length > 1) return endSwipe();
+      if (event.type === 'touchend') {
+        touch = null;
+        return waitForStop();
+      }
+      const { clientX, clientY } = event.touches[0];
+      if (event.type === 'touchstart') {
+        window.clearTimeout(stopTimer);
+        touch = { x: clientX, y: clientY, left: list!.scrollLeft };
+      } else if (touch && swipeStart === null) {
+        const dx = Math.abs(clientX - touch.x);
+        const dy = Math.abs(clientY - touch.y);
+        if (Math.max(dx, dy) <= 6) return;
+        if (dx <= dy) return endSwipe();
+        swipeStart = touch.left;
+      }
+    }
+
+    function onWheel(event: WheelEvent) {
+      if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      swipeStart ??= list!.scrollLeft;
+      waitForStop();
+    }
+
+    function onFocus() {
+      if (!touch && list!.querySelector(':focus-visible')) align();
+    }
+
+    function onMotionChange() {
+      if (motion.matches && swipeStart === null) align(true);
+    }
+
+    const events = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
+    for (const type of events) list.addEventListener(type, onTouch, { passive: true });
+    list.addEventListener('wheel', onWheel, { passive: true });
+    list.addEventListener('scroll', waitForStop);
+    list.addEventListener('scrollend', settle);
+    list.addEventListener('focusin', onFocus);
+    motion.addEventListener('change', onMotionChange);
 
     stepNamesCtrlRef.current = {
       // 选了一步，或者窗口大小变了
@@ -162,15 +193,21 @@ export function TourSection({
       follow(nextStep) {
         if (nextStep === current) return;
         current = nextStep;
-        if (!hasSwiped) align();
+        if (swipeStart === null) align();
       },
     };
 
     return () => {
       window.clearTimeout(stopTimer);
-      for (const type of events) list.removeEventListener(type, onMove);
+      stepNamesCtrlRef.current = null;
+      for (const type of events) list.removeEventListener(type, onTouch);
+      list.removeEventListener('wheel', onWheel);
+      list.removeEventListener('scroll', waitForStop);
+      list.removeEventListener('scrollend', settle);
+      list.removeEventListener('focusin', onFocus);
+      motion.removeEventListener('change', onMotionChange);
     };
-  }, []);
+  }, [isPhone]);
 
   // 视频的播放和跳转
   useEffect(() => {
@@ -180,7 +217,6 @@ export function TourSection({
     let isInView = false;
     let goal: number | null = null; // 正要跳去第几步。到达以前，步骤不跟着视频变
     let misses = 0; // 连着几次没跳到
-    let downloadToken: object | null = null; // 正在进行或已经完成的下载，见 downloadFilm
     let downloadUrl = '';
 
     function play() {
@@ -210,20 +246,25 @@ export function TourSection({
     }
 
     async function downloadFilm() {
-      if (downloadToken) return;
-      const mine = {};
-      downloadToken = mine;
+      if (downloadRef.current) return;
+      const download = new AbortController();
+      downloadRef.current = download;
+      const { signal } = download;
+      setIsDownloading(true);
       try {
-        const blob = await (await fetch(filmRef.current.src)).blob();
-        if (mine !== downloadToken) return;
+        const blob = await (await fetch(filmRef.current.src, { signal })).blob();
+        if (signal.aborted) return;
         URL.revokeObjectURL(downloadUrl);
         downloadUrl = URL.createObjectURL(blob);
         video!.src = downloadUrl;
         resume();
       } catch {
-        if (mine !== downloadToken) return;
-        downloadToken = null;
+        if (signal.aborted) return;
+        downloadRef.current = null;
         goal = null;
+        setIsWaiting(false);
+      } finally {
+        if (!signal.aborted) setIsDownloading(false);
       }
     }
 
@@ -254,15 +295,23 @@ export function TourSection({
       const end = starts[newStep + 1] ?? video!.duration;
       const span = end - starts[newStep];
       const progress = span > 0 ? Math.max(0, Math.min(1, (time - starts[newStep]) / span)) : 0;
-      const newPart = Math.round(progress * 8) / 8; // 每一步只分 8 格，不用每次都重画
 
       if (newStep !== stepRef.current) {
         stepRef.current = newStep;
         setStep(newStep);
         stepNamesCtrlRef.current?.follow(newStep);
       }
-      setPart(newPart);
+      setPart(progress);
     }
+
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function onMotionChange() {
+      if (!motion.matches) return;
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      video!.pause();
+    }
+    motion.addEventListener('change', onMotionChange);
 
     // 看得到四分之一以上才放
     const observer = new IntersectionObserver(
@@ -306,6 +355,7 @@ export function TourSection({
 
     return () => {
       observer.disconnect();
+      motion.removeEventListener('change', onMotionChange);
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
       video.removeEventListener('seeked', checkArrival);
       video.removeEventListener('error', downloadFilm);
@@ -319,18 +369,25 @@ export function TourSection({
     const video = videoRef.current;
     if (!video) return;
     if (video.getAttribute('src') !== film.src) {
+      setIsWaiting(false);
+      setIsDownloading(false);
       video.src = film.src;
       video.poster = film.poster;
       video.currentTime = film.starts[stepRef.current] + 0.02;
       if (isPlayingRef.current) void video.play().catch(() => {});
     }
     stepNamesCtrlRef.current?.show(stepRef.current, true);
+    return () => {
+      downloadRef.current?.abort();
+      downloadRef.current = null;
+    };
   }, [film.src, film.poster, film.starts]);
 
-  const visitStep = useCallback((next: number) => {
+  // 去某一步，视频从这一步的开头放起
+  function visitStep(next: number) {
     stepNamesCtrlRef.current?.show(next);
     filmCtrlRef.current?.visit(next);
-  }, []);
+  }
 
   // 去上一步（-1）或下一步（1），到头了就绕回来。焦点在步骤的名称上时，跟着换
   function moveStep(way: number) {
@@ -340,18 +397,36 @@ export function TourSection({
     visitStep(next);
   }
 
-  useArrowKeys(sectionRef, moveStep);
+  useArrowKeys(isCurrent, moveStep);
 
   const ticks = progressTicks(step, part, isPhone);
 
   return (
-    <section ref={sectionRef} id="tour" className="tour" aria-label="使用导览">
+    <section id="tour" className="tour" aria-label="使用导览">
       <h2 className="big">跟着我逛一圈</h2>
       <div className="tour-row">
         <div className="film">
           <div className="film-box">
             {/* 视频有 3 到 4 MB，比整页的图片还大，所以滚到这里、开始播放时才下载。在那以前显示封面 */}
-            <video ref={videoRef} loop muted playsInline preload="none" aria-label={film.label} />
+            <video
+              ref={videoRef}
+              loop
+              muted
+              playsInline
+              preload="none"
+              aria-label={film.label}
+              onWaiting={() => setIsWaiting(true)}
+              onPlaying={() => setIsWaiting(false)}
+              onPause={() => setIsWaiting(false)}
+              onError={() => setIsWaiting(false)}
+              onEmptied={() => setIsWaiting(false)}
+            />
+            {isPlaying && isCurrent && (isWaiting || isDownloading) && (
+              <span className="film-wait loading-label" role="status">
+                <span className="loading-mark" aria-hidden="true" />
+                正在缓冲…
+              </span>
+            )}
             <button
               type="button"
               className="skip skip-back"
@@ -372,15 +447,10 @@ export function TourSection({
             onClick={() => filmCtrlRef.current?.toggle()}
           >
             <span>
-              {isPlaying ? (
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M8 5l11 7-11 7z" />
-                </svg>
-              )}
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path opacity={isPlaying ? 1 : 0} d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+                <path opacity={isPlaying ? 0 : 1} d="M8 5l11 7-11 7z" />
+              </svg>
             </span>
           </button>
         </div>
@@ -391,7 +461,7 @@ export function TourSection({
               <span
                 key={i}
                 className="tick"
-                style={{ '--length': `${t.length}px`, '--color': t.color } as CSSProperties}
+                style={{ '--scale': t.scale, '--color': t.color } as CSSProperties}
               />
             ))}
           </div>
@@ -404,16 +474,21 @@ export function TourSection({
                   style={{ '--color': STEP_COLORS[Math.abs(i - step)] } as CSSProperties}
                   onClick={() => visitStep(i)}
                 >
-                  <span className="step-number">{i + 1}</span>
+                  <span className="arrow">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M2 12h18M12.5 4l8 8-8 8" />
+                    </svg>
+                  </span>
                   <span className="name">{item.name}</span>
                 </button>
                 <p className="step-text">{item.text}</p>
               </li>
             ))}
           </ol>
-          <p className="step-text">{STEPS[step].text}</p>
+          <p key={step} className="step-text">{STEPS[step].text}</p>
         </div>
       </div>
+      <NextArrow to="lineup" />
     </section>
   );
 }

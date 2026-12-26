@@ -44,6 +44,9 @@ export function CallPanel(props: CallPanelProps) {
   const path = pathOf(call, options);
   const way = wayOf(call, writes, options.avatar);
   const run = runs.at(-1);
+  const failure = run && !isFine(call, run, writes)
+    ? problem ?? reasonOf(path, { ...run, body: answer?.body })
+    : null;
 
   // 换了图片、大小或者排序，手上的回答就是别的地址的，所以再测一次。
   // 用测试账号的不会，网站一分钟里只让登录几次
@@ -121,15 +124,13 @@ export function CallPanel(props: CallPanelProps) {
       </div>
       {run && (
         <>
-          <p className="code" data-state={stateOf(call, run, writes)}>
+          <p className="code notice-enter" key={`code-${run.code}`} data-state={stateOf(call, run, writes)}>
             <Mark state={stateOf(call, run, writes)} />
             <b>{codeText(run)}</b>
             {run.code > 0 && <span>{run.ms} ms</span>}
           </p>
           <PastRuns call={call} runs={runs} writes={writes} />
-          {!isFine(call, run, writes) && (
-            <p className="problem">{problem ?? reasonOf(path, { ...run, body: answer?.body })}</p>
-          )}
+          {failure && <p className="problem notice-enter" key={failure}>{failure}</p>}
           {answer?.code === 200 && <CallAnswer call={call} answer={answer} />}
         </>
       )}

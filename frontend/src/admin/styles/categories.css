@@ -37,10 +37,24 @@
   margin: 0 -8px;
   border-radius: 20px;
   text-align: left;
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--control-fade);
 }
 
-.category-row:hover,
+@media (hover: hover) and (pointer: fine) {
+  .category-row:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    background: var(--panel);
+  }
+
+  .cover-slot:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true'])::after {
+    opacity: 1;
+  }
+
+  .cover-option-reset:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+}
+
 .category-row[aria-pressed='true'] {
   background: var(--panel);
 }
@@ -93,6 +107,7 @@
 .edit-form {
   display: grid;
   gap: 24px;
+  scroll-margin-top: 80px;
 }
 
 /* 趋势只有一张圆的封面，表单在左边那些标签的正中间 */
@@ -175,12 +190,12 @@
   font-weight: 500;
   content: '更换';
   opacity: 0;
-  transition: opacity 150ms ease-out;
+  transition: opacity var(--control-fade);
 }
 
-.cover-slot:hover::after,
-.cover-slot:focus-visible::after {
+.cover-slot:is(:active, [data-press], :focus-visible):not(:disabled, [aria-disabled='true'], [aria-busy='true'])::after {
   opacity: 1;
+  transition-duration: 120ms;
 }
 
 .dialog-cover {
@@ -193,6 +208,7 @@
   gap: 10px;
   max-height: 380px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
 }
 
@@ -201,6 +217,7 @@
 }
 
 .cover-option {
+  transition: border-color 140ms ease-out;
   overflow: hidden;
   aspect-ratio: 1;
   padding: 0;
@@ -229,12 +246,7 @@
   color: var(--muted);
   font-size: 14px;
   font-weight: 500;
-  transition: border-color 150ms ease-out, color 150ms ease-out;
-}
-
-.cover-option-reset:hover {
-  border-color: var(--ink);
-  color: var(--ink);
+  transition: border-color var(--control-fade), color var(--control-fade);
 }
 
 .form-actions {

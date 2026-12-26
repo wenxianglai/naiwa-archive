@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PressButton } from '../../components/PressButton';
+import { Progress } from '../../components/Progress';
 import type { RestoreJob } from '../../data/api';
 import { api } from '../../data/api';
 import { count } from '../../format';
@@ -63,7 +64,7 @@ export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeo
   if (problem) {
     return (
       <div className="restore-batch">
-        <p role="alert">无法读取修复进度。{problem}</p>
+        <p className="notice-enter" key={problem} role="alert">无法读取修复进度。{problem}</p>
         <button className="text-button" type="button" onClick={retry}>重新读取</button>
       </div>
     );
@@ -74,11 +75,11 @@ export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeo
     <section className="restore-batch" aria-label="批量自动修复">
       <div>
         <p role="status">
-          <b>{titles[state]}</b>
+          <b className={state === 'idle' ? undefined : 'notice-text'} key={state}>{titles[state]}</b>
           {state !== 'idle' && <span className="number"> {count(completed)} / {count(total)}</span>}
           {active(job) && current && <span> · {current}</span>}
         </p>
-        {active(job) && <progress aria-label="修复进度" value={completed} max={total} />}
+        {active(job) && <Progress key={job.id} label="修复进度" completed={completed} total={total} />}
         {state === 'idle' ? (
           <p className="muted">逐张检测水印和清晰度，按需生成修复图。审核通过后才会发布。</p>
         ) : (
@@ -90,7 +91,7 @@ export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeo
             <span>失败 {count(failed)}</span>
           </p>
         )}
-        {error && <p className="problem" role="alert">{error}</p>}
+        {error && <p className="problem notice-enter" key={error} role="alert">{error}</p>}
       </div>
       {active(job) ? (
         <PressButton

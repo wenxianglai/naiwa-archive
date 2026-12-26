@@ -17,6 +17,10 @@ const LINKS = [
   { to: '/server', text: '服务器' },
 ];
 
+export function linkIndex(pathname: string) {
+  return LINKS.findIndex(({ to }) => to === pathname || pathname.startsWith(to + '/'));
+}
+
 export function Header() {
   const waitingCount = waiting.use();
   const activityText = activityName.use();
@@ -25,8 +29,15 @@ export function Header() {
 
   // 手机上这一排放不下时，把现在的页面移到看得到的地方。旁边的数字来了以后，它又会被挤出去
   useLayoutEffect(() => {
-    linksRef.current!.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [pathname, waitingCount]);
+    const links = linksRef.current!;
+    const active = links.querySelector('a:focus-visible') ?? links.querySelector('[aria-current]');
+    if (!active || links.scrollWidth <= links.clientWidth) return;
+    const rail = links.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    // 只移动导航本身，避免返回时把正文也滚回顶部。
+    if (tab.left < rail.left) links.scrollLeft += tab.left - rail.left;
+    else if (tab.right > rail.right) links.scrollLeft += tab.right - rail.right;
+  }, [pathname, waitingCount, activityText]);
 
   // replace 是 false 时，按已经打开的页面也会重新打开它
   return (

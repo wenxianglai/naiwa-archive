@@ -19,6 +19,13 @@
   line-height: 22px;
 }
 
+.field:focus {
+  background-color: #FFFFFF;
+  box-shadow: var(--focus-halo);
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
 .field[aria-invalid="true"] {
   outline: 2px solid var(--red);
 }
@@ -28,18 +35,26 @@
   display: none;
 }
 
-/* 没有提示时高度是 0，有提示时慢慢展开 */
+/* 按实际行数展开。文字清空后，一行的留白随过渡收起。 */
 .problem {
-  height: 24px;
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: 1fr;
+  min-height: 24px;
+  overflow-wrap: anywhere;
   color: var(--red);
   font-size: 13px;
   line-height: 24px;
-  transition: height 200ms cubic-bezier(.2, 0, 0, 1);
+  transition: 200ms cubic-bezier(.2, 0, 0, 1);
+  transition-property: grid-template-rows, min-height;
 }
 
 .problem:empty {
-  height: 0;
+  grid-template-rows: 0fr;
+  min-height: 0;
+}
+
+.problem > span {
+  overflow: hidden;
 }
 
 .password {
@@ -72,6 +87,55 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.password button[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .field:enabled:hover:not(:focus) {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .password button:hover {
+    color: var(--ink);
+  }
+}
+
+.password button:focus-visible {
+  color: var(--ink);
+}
+
+.password button:is(:active, [data-press]) {
+  background-color: var(--current);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .field {
+    transition: background-color var(--control-fade), box-shadow 140ms ease-out;
+  }
+
+  .password button {
+    transition: background-color var(--control-fade), color var(--control-fade);
+  }
+
+  .password path {
+    transition: opacity 120ms ease-out;
+  }
+
+  .password svg {
+    transition: scale 200ms var(--press-ease);
+  }
+
+  .password button[aria-pressed="true"] svg {
+    scale: 1.08;
+  }
+
+  .password button:is(:active, [data-press]) svg {
+    scale: .88;
+    transition: scale 120ms ease-out;
+  }
 }
 
 /* ---------- 用户 ID 和恢复码 ---------- */

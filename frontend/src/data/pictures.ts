@@ -286,6 +286,8 @@ export interface ShownPictures<Shown extends Source = Source> {
   readonly total: number;
   /** 还有没取到的 */
   readonly hasMore: boolean;
+  /** 新查询的第一张图片还没取到，屏幕上可能留着上次的结果 */
+  readonly waitingForFirstPage: boolean;
   readonly status: PictureList['status'];
   readonly loadMore: () => void;
   readonly retry: () => void;
@@ -324,6 +326,7 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
     pictures: list.ids.flatMap((id) => pictures.get(id) ?? []),
     total: list.total,
     hasMore: list.cursor !== null,
+    waitingForFirstPage: isWaiting,
     status: isWaiting ? 'loading' : list.status,
     loadMore: () => void loadMore(shown),
     retry: () => void (list.cursor ? loadMore(shown) : reload(shown, Math.max(shown.first, list.ids.length))),

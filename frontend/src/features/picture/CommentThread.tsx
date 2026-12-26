@@ -4,6 +4,7 @@ import { useAccount } from '../../data/account';
 import { authorOf, writeComment, type PictureComment } from '../../data/comments';
 import { CommentForm } from './CommentForm';
 import { CommentRow } from './CommentRow';
+import { useCommentMotion } from './useCommentMotion';
 
 const FEW = 2; // 回复比这多时先收起来
 
@@ -19,6 +20,8 @@ interface CommentThreadProps {
 export function CommentThread({ thread, replies, answered, onAnswer, onDelete }: CommentThreadProps) {
   const account = useAccount();
   const [isUnfolded, setIsUnfolded] = useState(false);
+  const visible = isUnfolded ? replies : replies.slice(0, FEW);
+  const repliesRef = useCommentMotion(visible);
   const isAnsweredHere = answered !== null && (answered.parentId ?? answered.id) === thread.id;
   const answeredName = answered && authorOf(answered, account).display_name;
 
@@ -36,9 +39,11 @@ export function CommentThread({ thread, replies, answered, onAnswer, onDelete }:
   return (
     <article className="comment-thread">
       <CommentRow comment={thread} onAnswer={onAnswer} onDelete={onDelete}>
-        {(isUnfolded ? replies : replies.slice(0, FEW)).map((reply) => (
-          <CommentRow key={reply.id} comment={reply} onAnswer={onAnswer} onDelete={onDelete} />
-        ))}
+        <div ref={repliesRef}>
+          {visible.map((reply) => (
+            <CommentRow key={reply.id} comment={reply} onAnswer={onAnswer} onDelete={onDelete} />
+          ))}
+        </div>
 
         {replies.length > FEW && (
           <button

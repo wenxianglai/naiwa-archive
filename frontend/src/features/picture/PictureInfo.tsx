@@ -28,7 +28,7 @@ function LikeButton({ picture }: { picture: PictureItem }) {
   return (
     <button type="button" aria-label={`点赞，${likeNote ?? likes}`} aria-pressed={liked} onClick={toggleLiked}>
       <Icon name={heart} />
-      {likeNote ?? likes}
+      {likeNote ? <span className="notice-text">{likeNote}</span> : likes}
     </button>
   );
 }
@@ -68,7 +68,7 @@ interface PictureInfoProps {
 
 export function PictureInfo({ code, picture, headingRef }: PictureInfoProps) {
   return (
-    <div className="picture-info">
+    <div className="picture-info" aria-busy={!picture}>
       <div className="picture-heading">
         <div className="picture-title">
           {picture?.name && <p className="picture-code number">{code}</p>}
@@ -91,7 +91,12 @@ export function PictureInfo({ code, picture, headingRef }: PictureInfoProps) {
 
       {picture?.series && <SeriesCard series={picture.series} />}
 
-      {picture && <Facts picture={picture} />}
+      {picture ? <Facts picture={picture} /> : (
+        <div className="picture-facts-wait">
+          <span className="loading-shape" aria-hidden="true" />
+          <span className="loading-shape" aria-hidden="true" />
+        </div>
+      )}
     </div>
   );
 }

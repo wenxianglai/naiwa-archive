@@ -12,6 +12,7 @@ import { UserDialog } from '../features/users/UserDialog';
 import { count, dateOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
 import { say } from '../messages';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const readUsers = () => Promise.all([api.users(), api.avatars()]);
 
@@ -31,6 +32,7 @@ interface UsersProps {
 
 function Users({ users, firstAvatars }: UsersProps) {
   const isAvatars = useParams().tab === 'avatars';
+  const listRef = useCollectionMotion(isAvatars ? '.avatar-card' : 'tbody > tr');
   const navigate = useNavigate();
   const [avatars, setAvatars] = useState(firstAvatars);
   const [words, setWords] = useState('');
@@ -43,7 +45,7 @@ function Users({ users, firstAvatars }: UsersProps) {
   const showTab = (address: string) => navigate(address, { replace: true });
 
   return (
-    <main className="page page-users">
+    <main className="page page-users" ref={listRef}>
       <div className="tools">
         <div className="tabs" role="tablist" aria-label="用户">
           <button type="button" role="tab" aria-selected={!isAvatars} onClick={() => showTab('/users')}>
@@ -104,7 +106,7 @@ function UserTable({ users, words, onOpen }: UserTableProps) {
   }
   if (found.length === 0) {
     return (
-      <section className="empty" id="not-found">
+      <section className="empty notice-enter" id="not-found">
         <h2 className="title-large">没有找到这个人</h2>
         <p>换个用户名或 ID 试试。</p>
       </section>

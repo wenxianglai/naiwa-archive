@@ -66,11 +66,14 @@ export function useRankingGlow(glowRef: RefObject<HTMLDivElement | null>) {
 
     // 动画加载好以后才有
     let animation: { play: (rank: MedalRank) => void; stop: () => void } | null = null;
+    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let activeRank: MedalRank | null = null;
     let timer = 0;
     let disposed = false;
 
     function show(rank: MedalRank) {
       window.clearTimeout(timer);
+      activeRank = rank;
       glow!.dataset.rank = String(rank);
       glow!.classList.add('shown');
       if (animation) animation.play(rank);
@@ -79,6 +82,12 @@ export function useRankingGlow(glowRef: RefObject<HTMLDivElement | null>) {
     // 等 60 毫秒再淡出。指针从照片移到台阶，或者移到旁边一名时，光效不会断
     function hide() {
       window.clearTimeout(timer);
+      activeRank = null;
+      if (lessMotion.matches) {
+        glow!.classList.remove('shown');
+        animation?.stop();
+        return;
+      }
       timer = window.setTimeout(() => {
         glow!.classList.remove('shown');
         // 淡出要 320 毫秒（见 ranking.css），以后再停止
@@ -87,6 +96,13 @@ export function useRankingGlow(glowRef: RefObject<HTMLDivElement | null>) {
     }
 
     controllerRef.current = { show, hide };
+
+    function syncMotion() {
+      animation?.stop();
+      if (activeRank !== null) animation?.play(activeRank);
+      else if (lessMotion.matches) hide();
+    }
+    lessMotion.addEventListener('change', syncMotion);
 
     // 手指开始滚动页面。光亮着时，榜单里的灰字看不清
     window.addEventListener('pointercancel', hide);
@@ -105,7 +121,6 @@ export function useRankingGlow(glowRef: RefObject<HTMLDivElement | null>) {
           return;
         }
 
-        const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
         let colors: RgbTriple[] = GLOW_COLORS[1].map(toNumbers); // 现在的颜色
         let target: RgbTriple[] = colors; // 要变成的颜色
         let time = 0; // 播放到第几秒
@@ -158,7 +173,7 @@ export function useRankingGlow(glowRef: RefObject<HTMLDivElement | null>) {
         };
 
         // 加载好以前，鼠标就已经停在领奖台上了
-        if (glow.classList.contains('shown')) animation.play(Number(glow.dataset.rank) as MedalRank);
+        if (activeRank !== null) animation.play(activeRank);
 
         cleanupWebgl = () => {
           cancelAnimationFrame(nextFrame);
@@ -174,6 +189,7 @@ export function useRankingGlow(glowRef: RefObject<HTMLDivElement | null>) {
     return () => {
       disposed = true;
       window.clearTimeout(timer);
+      lessMotion.removeEventListener('change', syncMotion);
       window.removeEventListener('pointercancel', hide);
       cleanupWebgl?.();
     };

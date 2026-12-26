@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
+import { Progress } from '../../components/Progress';
 import { api } from '../../data/api';
 import { chooseFiles } from '../../data/files';
 import { readLibrary } from '../../data/library';
@@ -90,8 +91,9 @@ function UploadDialog({ upload }: { upload: Upload }) {
           ))}
         </div>
         <div className="dialog-foot">
+          {checking > 0 && <Progress label="图片检查进度" completed={rows.length - checking} total={rows.length} />}
           {/* 都检查完了才能上架 */}
-          <PressButton className="button" disabled={checking > 0 || ready === 0} onPress={send}>
+          <PressButton className="button number" disabled={checking > 0 || ready === 0} onPress={send}>
             {checking > 0
               ? `正在检查 ${rows.length - checking} / ${rows.length}`
               : ready > 0
@@ -191,14 +193,14 @@ const Row = memo(
         <button
           className="icon-button"
           type="button"
-          aria-label="移除这张图片"
+          aria-label={row.isSending ? '正在上架' : '移除这张图片'}
           disabled={row.isSending}
           onClick={() => onRemove(row.key)}
         >
-          <Icon name="close" />
+          {row.isSending ? <span className="loading-mark" aria-hidden="true" /> : <Icon name="close" />}
         </button>
         {(row.known || row.problem) && (
-          <p className="problem" role="alert">
+          <p className="problem notice-enter" key={row.known?.id ?? row.problem} role="alert">
             {row.known ? <Known {...row.known} /> : row.problem}
           </p>
         )}

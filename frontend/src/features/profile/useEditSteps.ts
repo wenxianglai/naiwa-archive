@@ -5,17 +5,22 @@ import { useEffect, useRef, useState } from 'react';
 
 /** list 是第一个画面，其他的都从它打开。换头像也可以直接打开 */
 export type EditScreen = 'list' | 'avatar' | 'nickname' | 'password' | 'recovery' | 'logout' | 'delete';
+export type EditDirection = 'entry' | 'forward' | 'back';
 
 export function useEditSteps() {
-  const [screens, setScreens] = useState<readonly EditScreen[]>([]);
+  const [{ screens, direction }, setStep] = useState<{ screens: readonly EditScreen[]; direction: EditDirection }>({
+    screens: [],
+    direction: 'entry',
+  });
   const screensRef = useRef(screens);
   const lastScreensRef = useRef(screens);
   const openerRef = useRef<HTMLElement | null>(null);
 
   function showScreens(next: readonly EditScreen[]) {
-    if (next.length === screensRef.current.length) return;
+    const depth = screensRef.current.length;
+    if (next.length === depth) return;
     screensRef.current = next;
-    setScreens(next);
+    setStep({ screens: next, direction: depth === 0 ? 'entry' : next.length > depth ? 'forward' : 'back' });
   }
 
   // 焦点放在第一个输入框或按钮上。回到列表时放在刚才那一行，关掉以后放回当初点的按钮
@@ -24,7 +29,8 @@ export function useEditSteps() {
     if (last === screens) return;
     lastScreensRef.current = screens;
     const row = document.querySelector<HTMLElement>(`[data-screen="${last.at(-1)}"]`);
-    const control = document.querySelector<HTMLElement>('.sheet-body :is(button, input)');
+    const control = document.querySelector<HTMLElement>('.sheet-body :is(button, input)')
+      ?? document.querySelector<HTMLElement>('.sheet-back');
     (row ?? control ?? openerRef.current)?.focus({ preventScroll: true });
   }, [screens]);
 
@@ -51,6 +57,7 @@ export function useEditSteps() {
   return {
     /** 现在的画面。没有打开时是 undefined */
     screen: screens.at(-1),
+    direction,
     openScreen,
     /** 点页面上的按钮打开 */
     openEdit(screen: EditScreen, event: MouseEvent<HTMLElement>) {

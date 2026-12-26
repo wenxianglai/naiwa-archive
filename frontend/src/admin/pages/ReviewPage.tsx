@@ -29,6 +29,7 @@ import { ReviewForm } from '../features/review/ReviewForm';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const TABS: readonly (readonly [EntryState, string])[] = [
   ['waiting', '待审核'],
@@ -46,7 +47,8 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images } = desk.use();
+  const { tab, group, query, list, shown, images } = desk.use();
+  const queueRef = useCollectionMotion('.queue > .q', `${tab}/${group}`);
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
@@ -57,7 +59,7 @@ function ReviewDesk() {
   useLayoutEffect(scrollToRow, []); // 队列刚画出来
 
   return (
-    <main className="page page-review" data-drop="松手，放进待审核">
+    <main className="page page-review" data-drop="松手，放进待审核" ref={queueRef}>
       <div className="tools">
         <div className="tabs" role="tablist" aria-label="审核">
           {TABS.map(([name, text]) => (
@@ -177,7 +179,10 @@ function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: r
               {entryWith(entry.twin)?.name}，{sizeOf(otherImage)}
             </span>
             {accepting.has(entry.twin) ? (
-              <span>正在通过</span>
+              <span className="loading-label" role="status">
+                <span className="loading-mark" aria-hidden="true" />
+                正在通过
+              </span>
             ) : (
               <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
                 退回这张
@@ -205,7 +210,7 @@ function Empty() {
     <section className="empty" id="empty">
       <img src={flag} alt="" />
       <h2 className="title-large" id="empty-title" tabIndex={-1}>
-        {title}
+        <span className="notice-text" key={title}>{title}</span>
       </h2>
       <p id="empty-text">{text}</p>
       {!isSearching && tab === 'waiting' && (

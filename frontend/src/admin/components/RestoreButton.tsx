@@ -78,10 +78,19 @@ export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
           </div>
           <div className="dialog-body">
             {typeof preview === 'string' ? (
-              <p role="status">{preview === 'checking' ? '正在检测和修复…' : '没有发现水印或清晰度问题，已保留原图。'}</p>
+              <p role="status">
+                {preview === 'checking' ? (
+                  <span className="loading-label">
+                    <span className="loading-mark" aria-hidden="true" />
+                    正在检测和修复…
+                  </span>
+                ) : (
+                  <span className="notice-text">没有发现水印或清晰度问题，已保留原图。</span>
+                )}
+              </p>
             ) : (
               <>
-                <p role="status">
+                <p className="notice-enter" role="status">
                   <b>{restoreAction(preview.issues)}</b> · 疑似{restoreReason(preview.issues)}，请核对配字和细节。
                 </p>
                 <div className="restore-images">

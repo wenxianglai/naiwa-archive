@@ -26,11 +26,19 @@ export function AvatarChoices({ chosenId, onChoose }: AvatarChoicesProps) {
   }
   useEffect(load, []);
 
-  if (status === 'loading') return <p className="hint">正在加载…</p>;
+  if (status === 'loading') {
+    return (
+      <div className="choices" role="status" aria-label="正在加载头像">
+        {Array.from({ length: 6 }, (_, i) => (
+          <span key={i} className="loading-shape" aria-hidden="true" />
+        ))}
+      </div>
+    );
+  }
   if (status === 'failed') {
     return (
       <>
-        <p className="hint">头像没有加载出来</p>
+        <p className="hint notice-enter" role="alert">头像没有加载出来</p>
         <button className="button label-lg" type="button" onClick={load}>
           再试一次
         </button>

@@ -12,6 +12,24 @@ max-width: 720px;
   -webkit-appearance: none;
   background: var(--page) url("../images/chevron-down.svg") no-repeat right 14px center;
   font-weight: 500;
+  transition: background-color var(--control-fade), border-color var(--control-fade), box-shadow var(--control-fade);
+}
+
+.select:enabled:is(:focus, :active, [data-press]) {
+  border-color: var(--ink);
+}
+
+@media (forced-colors: active) {
+  .select {
+    appearance: auto;
+    background-image: none;
+    padding-right: 12px;
+  }
+}
+
+:is(.select, .upload-name, .upload-tags):enabled:is(:active, [data-press], :focus) {
+  background-color: #E5E5EA;
+  box-shadow: var(--focus-halo);
 }
 
 .drop-grid {
@@ -33,7 +51,7 @@ max-width: 720px;
   border-radius: 16px;
   background: var(--panel);
   text-align: center;
-  transition: border-color 150ms ease-out;
+  transition: border-color var(--control-fade), opacity var(--control-fade);
 }
 
 .drop .icon {
@@ -42,8 +60,21 @@ max-width: 720px;
   margin-bottom: 4px;
 }
 
-.drop:hover,
-&[data-over] .drop {
+@media (hover: hover) and (pointer: fine) {
+  :is(.drop, .select):hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    border-color: var(--ink);
+  }
+
+  :is(.upload-name, .upload-tags):enabled:hover:not(:focus, [aria-disabled='true'], [aria-busy='true']) {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .upload-row .problem a:hover:not([aria-disabled='true'], [aria-busy='true']) {
+    color: var(--ink);
+  }
+}
+
+&[data-over] .drop:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
   border-color: var(--ink);
 }
 
@@ -62,6 +93,11 @@ max-width: 720px;
 
 .upload-row:first-child {
   border-top: 0;
+}
+
+.dialog-foot .task-progress {
+  position: absolute;
+  inset: 4px 24px auto;
 }
 
 /* 收不了的文件，没有名称、标签和合集，原因放在它们的位置 */
@@ -85,8 +121,12 @@ max-width: 720px;
   background: var(--panel);
 }
 
-.upload-name:focus {
+:is(.upload-name, .upload-tags):focus {
   outline: 2px solid var(--ink);
+}
+
+:is(.upload-tags, .upload-name) {
+  transition: background-color 140ms ease-out, box-shadow 160ms ease-out;
 }
 
 .upload-row img {
@@ -110,10 +150,6 @@ max-width: 720px;
   background: var(--panel);
 }
 
-.upload-tags:focus {
-  outline: 2px solid var(--ink);
-}
-
 .upload-row .select,
 .upload-row .small-input {
   grid-area: series;
@@ -135,6 +171,11 @@ max-width: 720px;
   white-space: nowrap;
   text-decoration: underline;
   text-underline-offset: 3px;
+  transition: color 120ms ease-out;
+}
+
+.upload-row .problem a:is(:active, [data-press]):not([aria-disabled='true'], [aria-busy='true']) {
+  color: var(--ink);
 }
 
 @media (max-width: 860px) {

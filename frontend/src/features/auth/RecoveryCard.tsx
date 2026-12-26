@@ -9,6 +9,7 @@ interface RecoveryCardProps {
 
 export function RecoveryCard({ userId, code }: RecoveryCardProps) {
   const [isSaved, setIsSaved] = useState(false);
+  const [isCopying, setIsCopying] = useState(false);
   const [result, setResult] = useState('');
   const text = `奶蛙档案馆\n用户 ID：${userId}\n恢复码：${code}\n登录用 ID 和密码。忘了密码时，用恢复码换一个新的。\n`;
 
@@ -21,12 +22,16 @@ export function RecoveryCard({ userId, code }: RecoveryCardProps) {
   }, [isSaved]);
 
   async function handleCopy() {
+    if (isCopying) return;
+    setIsCopying(true);
     try {
       await navigator.clipboard.writeText(text);
       setIsSaved(true);
       setResult('已复制，找个安全的地方存好');
     } catch {
       setResult('没有复制成功，可以截图或者抄下来');
+    } finally {
+      setIsCopying(false);
     }
   }
 
@@ -49,7 +54,13 @@ export function RecoveryCard({ userId, code }: RecoveryCardProps) {
         <dd className="recovery-code number">{code}</dd>
       </dl>
       <div className="recovery-actions">
-        <button className="button label-lg" type="button" onClick={handleCopy}>
+        <button
+          className="button label-lg"
+          type="button"
+          aria-busy={isCopying}
+          aria-disabled={isCopying}
+          onClick={handleCopy}
+        >
           复制
         </button>
         <button className="button label-lg" type="button" onClick={handleDownload}>
@@ -57,7 +68,7 @@ export function RecoveryCard({ userId, code }: RecoveryCardProps) {
         </button>
       </div>
       <p className="recovery-note label-md" role="status">
-        {result || '恢复码只显示这一次，请现在存好'}
+        {result ? <span key={result} className="notice-text">{result}</span> : '恢复码只显示这一次，请现在存好'}
       </p>
     </div>
   );

@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { scrollToTop } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Picture } from '../data/api';
@@ -18,6 +19,7 @@ import { startUpload } from '../features/pictures/uploads';
 import { codeOf, count } from '../format';
 import { useDrop, useTitle } from '../hooks';
 import { say } from '../messages';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const PAGE = 30; // 一次多显示几张
 
@@ -50,6 +52,10 @@ function Library() {
   const [words, setWords] = useState(filter.q); // 搜索框里的字，地址里的去掉了两边的空格
   const [sort, setSort] = useState<Sort>({ key: 'date', direction: -1 });
   const [shown, setShown] = useState(PAGE);
+  const tableRef = useCollectionMotion(
+    'tbody > tr',
+    JSON.stringify([filter.series, filter.tag, filter.status.value, sort.key, sort.direction]),
+  );
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [isEditingMany, setIsEditingMany] = useState(false);
   const [goal, setGoal] = useState<FocusGoal | null>(null);
@@ -126,21 +132,18 @@ function Library() {
     setGoal({ id: last, ids, on: 'input' });
   }
 
+  const cancelScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => cancelScroll.current?.(), [params, code]);
+
   function backToTop() {
-    const isAtTop = window.scrollY === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: isAtTop ? 'auto' : 'smooth' });
-    // 滚动完再收起多出来的行。有的浏览器没有 scrollend
-    const timer = window.setTimeout(finish, isAtTop ? 0 : 600);
-    window.addEventListener('scrollend', finish);
-    function finish() {
-      window.clearTimeout(timer);
-      window.removeEventListener('scrollend', finish);
+    cancelScroll.current = scrollToTop(() => {
+      firstChipRef.current?.focus({ preventScroll: true });
       setShown(PAGE);
-    }
+    });
   }
 
   return (
-    <main className="page page-pictures" data-drop="松手，上传这些图片">
+    <main className="page page-pictures" data-drop="松手，上传这些图片" ref={tableRef}>
       <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
 
       <div className="tools">
@@ -234,7 +237,7 @@ function Library() {
         </section>
       )}
       {all.length > 0 && found.length === 0 && (
-        <section className="empty" id="no-results">
+        <section className="empty notice-enter" id="no-results">
           <h2 className="title-large">没有找到图片</h2>
           <p>换个词，或者清除筛选再试试。</p>
           <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>

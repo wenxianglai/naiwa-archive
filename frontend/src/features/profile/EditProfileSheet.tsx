@@ -1,16 +1,16 @@
 // “编辑资料”对话框：一个列表，点一行打开那一项的画面。每一项怎么改由接口规定，见 docs/ACCOUNTS.md
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../naiwa';
 import { Icon } from '../../components/Icon';
 import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile } from '../../data/account';
 import { explain, isError } from '../../data/api';
 import { checkNewPassword, checkNickname } from '../auth/authValidation';
-import { PasswordField, TextField } from '../auth/fields';
+import { PasswordField, Problem, TextField } from '../auth/fields';
 import { RecoveryCard } from '../auth/RecoveryCard';
 import { type Problems, useAuthForm } from '../auth/useAuthForm';
 import { AvatarChoices } from './AvatarChoices';
-import type { EditScreen } from './useEditSteps';
+import type { EditDirection, EditScreen } from './useEditSteps';
 
 const TITLES: Record<EditScreen, string> = {
   list: '编辑资料',
@@ -24,6 +24,7 @@ const TITLES: Record<EditScreen, string> = {
 
 interface EditProfileSheetProps {
   readonly screen: EditScreen;
+  readonly direction: EditDirection;
   readonly profile: Profile;
   readonly onOpen: (screen: EditScreen) => void;
   /** 从一个画面退回上一个 */
@@ -33,7 +34,7 @@ interface EditProfileSheetProps {
   readonly onLeave: (message: string) => void;
 }
 
-export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onLeave }: EditProfileSheetProps) {
+export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, onClose, onLeave }: EditProfileSheetProps) {
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const { valueOf, field, passwordField, otherProblem, isSending, submit, forgetSecrets } = useAuthForm({
     nickname: profile.username,
@@ -42,6 +43,34 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
   const [avatarsVersion, setAvatarsVersion] = useState(0); // 加一就重新取头像列表
   const [nextCode, setNextCode] = useState(''); // 换好以后，接口给的新恢复码
   const [isDeleting, setIsDeleting] = useState(false); // 看过说明，还是要注销
+  const step = screen === 'recovery' && nextCode ? 'new-code'
+    : screen === 'delete' && isDeleting ? 'confirm-delete'
+    : screen;
+
+  const lastHeight = useRef(0);
+  const measureBody = useCallback((body: HTMLDivElement | null) => {
+    if (!body) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const from = lastHeight.current;
+    let resize: Animation | undefined;
+    const stop = () => resize?.cancel();
+    if (from && !reduced.matches) {
+      const to = body.offsetHeight;
+      if (from !== to) {
+        resize = body.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+          duration: 240,
+          easing: getComputedStyle(body).getPropertyValue('--overlay-ease'),
+        });
+        reduced.addEventListener('change', stop);
+      }
+    }
+    return () => {
+      // 只记住换页瞬间的高度，连续返回时也不用保留上一页的表单。
+      lastHeight.current = body.offsetHeight;
+      reduced.removeEventListener('change', stop);
+      stop();
+    };
+  }, []);
 
   useEffect(() => {
     forgetSecrets();
@@ -129,11 +158,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
   const currentPassword = (
     <PasswordField {...passwordField()} label="现在的密码" autoComplete="current-password" />
   );
-  const problem = (
-    <p className="problem" role="alert">
-      {otherProblem}
-    </p>
-  );
+  const problem = <Problem problem={otherProblem} />;
   const canSave = screen === 'avatar' || screen === 'nickname' || screen === 'password';
 
   return (
@@ -149,6 +174,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
 
       <form
         className="sheet"
+        data-direction={step === screen ? direction : 'forward'}
         role="dialog"
         aria-modal="true"
         aria-label={TITLES[screen]}
@@ -162,7 +188,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
               <Icon name="chevron-left" />
             </button>
           )}
-          <h2 ref={titleRef} tabIndex={-1}>
+          <h2 key={step} ref={titleRef} tabIndex={-1}>
             {nextCode ? '新的恢复码' : TITLES[screen]}
           </h2>
           {/* key 不同，React 才不会把“保存”改成“关闭”。否则连点两下“保存”，第二下会关掉整个面板 */}
@@ -172,13 +198,13 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
             </button>
           )}
           {canSave && (
-            <button key="save" className="save" type="submit" aria-disabled={isSending}>
+            <button key="save" className="save" type="submit" aria-disabled={isSending} aria-busy={isSending}>
               {isSending ? '保存中' : '保存'}
             </button>
           )}
         </div>
 
-        <div className="sheet-body">
+        <div className="sheet-body" key={step} ref={measureBody}>
           {screen === 'list' && (
             <>
               <div className="rows">
@@ -235,7 +261,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
               <p className="hint">忘了密码时，要用恢复码换一个新密码。换了恢复码以后，旧的马上就不能用了。</p>
               {currentPassword}
               {problem}
-              <button className="button sheet-main" type="submit" aria-disabled={isSending}>
+              <button className="button sheet-main" type="submit" aria-disabled={isSending} aria-busy={isSending}>
                 {isSending ? '正在换…' : '换一个新的'}
               </button>
             </div>
@@ -253,7 +279,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
             <div className="screen">
               <p className="hint">再登录时要用 ID {profile.id} 和密码。忘了密码的话，还要有恢复码。</p>
               {problem}
-              <button className="button sheet-main" type="submit" aria-disabled={isSending}>
+              <button className="button sheet-main" type="submit" aria-disabled={isSending} aria-busy={isSending}>
                 {isSending ? '正在退出…' : '退出登录'}
               </button>
             </div>
@@ -277,7 +303,12 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
               <p className="hint">真的要注销 {profile.display_name} 吗？注销以后不能撤销。</p>
               {currentPassword}
               {problem}
-              <button className="button sheet-main sheet-danger" type="submit" aria-disabled={isSending}>
+              <button
+                className="button sheet-main sheet-danger"
+                type="submit"
+                aria-disabled={isSending}
+                aria-busy={isSending}
+              >
                 {isSending ? '正在注销…' : '永久注销'}
               </button>
             </div>

@@ -33,6 +33,7 @@
 /* 上下的内边距给键盘焦点的边框留出位置 */
 .trend-row {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   padding: 4px 0;
   scroll-padding: 0 var(--fade);
   scrollbar-width: none;
@@ -62,7 +63,7 @@
 }
 
 .trends[data-still="true"] .trend-track,
-.trend-track:hover {
+.trend-row[data-touch] .trend-track {
   animation-play-state: paused;
 }
 
@@ -104,6 +105,7 @@
   --fade: 64px;
   display: flex;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   gap: 16px;
   margin: -4px 0 -4px -4px;
   padding: 4px var(--fade) 4px 4px;
@@ -129,17 +131,26 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   border-radius: 20px;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.collection-cover {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 4 / 5;
+  background-color: var(--panel);
 }
 
 .collection-pictures img {
   width: 100%;
-  aspect-ratio: 4 / 5;
-  background-color: var(--panel);
+  height: 100%;
   object-fit: cover;
 }
 
-.collection:focus-visible {
-  outline: none;
+.collection[aria-pressed="true"] .collection-pictures {
+  outline-color: var(--ink);
 }
 
 .collection-text {
@@ -223,6 +234,11 @@
   flex-shrink: 0;
 }
 
+.part .loading-mark {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+}
+
 .count {
   margin-left: 4px;
   color: var(--muted);
@@ -230,6 +246,107 @@
   letter-spacing: 0;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trend-track:hover {
+    animation-play-state: paused;
+  }
+
+  .topic:hover,
+  .arrow:hover {
+    border-color: var(--ink);
+  }
+
+  .collection[aria-pressed="false"]:hover .collection-pictures {
+    outline-color: var(--line);
+  }
+}
+
+.topic:is(:active, [data-press]) img,
+.collection:is(:active, [data-press]) .collection-pictures {
+  opacity: .8;
+}
+
+.arrow:is(:active, [data-press]) {
+  background-color: var(--current);
+  border-color: var(--muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .strip {
+    scroll-snap-type: x proximity;
+  }
+
+  .collection {
+    scroll-snap-align: start;
+  }
+
+  .collection:last-child {
+    scroll-snap-align: end;
+  }
+
+  /* 趋势已经在横向移动，按排原地淡入，不再逐个移动话题和封面。 */
+  .trend-row,
+  .strip {
+    transition: opacity 240ms cubic-bezier(.2, 0, 0, 1);
+  }
+
+  .trend-row + .trend-row {
+    transition-delay: 18ms;
+  }
+
+  .strip {
+    transition-delay: 36ms;
+  }
+
+  @starting-style {
+    [data-arriving="true"] :is(.trend-row, .strip) {
+      opacity: .55;
+    }
+  }
+
+  .arrow .icon,
+  .topic img {
+    transition: scale 200ms var(--press-ease), opacity 120ms ease-out;
+  }
+
+  .topic:is(:active, [data-press]) img {
+    scale: .94;
+    transition: scale 120ms ease-out, opacity 120ms ease-out;
+  }
+
+  .arrow:is(:active, [data-press]) .icon {
+    scale: .9;
+    transition: scale 120ms ease-out, opacity 120ms ease-out;
+  }
+
+  .topic {
+    transition: border-color 160ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+  }
+
+  .collection-pictures {
+    transition: scale 200ms var(--press-ease), opacity 120ms ease-out, outline-color 180ms ease-out;
+  }
+
+  .collection:is(:active, [data-press]) .collection-pictures {
+    scale: .972;
+    transition: scale 120ms ease-out, opacity 120ms ease-out, outline-color 180ms ease-out;
+  }
+
+  .arrow {
+    transition: background-color var(--control-fade), border-color var(--control-fade);
+  }
+}
+
+@media (forced-colors: active) {
+  .topic[aria-pressed="true"] {
+    text-decoration: underline;
+  }
+
+  .collection[aria-pressed="false"] .collection-pictures {
+    outline: none;
+  }
 }
 
 /* ---------- 手机布局 ---------- */
@@ -288,6 +405,16 @@
 
 /* 话题不再移动，所以只放一遍，露出滚动条，开头那边也不淡出 */
 @media (prefers-reduced-motion: reduce) {
+  .trend-row,
+  .strip,
+  .topic,
+  .topic img,
+  .collection-pictures,
+  .arrow,
+  .arrow .icon {
+    transition: none;
+  }
+
   .trends {
     mask-image: linear-gradient(to right, black calc(100% - var(--fade)), transparent);
   }

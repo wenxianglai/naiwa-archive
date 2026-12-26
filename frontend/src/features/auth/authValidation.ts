@@ -33,7 +33,12 @@ export function enterScreen(): void {
   document.querySelector<HTMLElement>('h1')?.focus();
 
   // 连点两下按钮时，第二下会落在新画面的按钮上，所以半秒内的第二下不算。
-  // detail 是连续点的第几下。手机和平板上可能一直是 1，所以那里每一下都不算。用键盘时是 0，照常处理
+  // 触屏连点时 detail 可能一直是 1，Firefox 用回车打开链接时也可能是 1。
+  const guard = new AbortController();
+  const options = { capture: true, signal: guard.signal };
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') guard.abort();
+  }, options);
   const isTouchScreen = window.matchMedia('(pointer: coarse)').matches;
   const ignoreSecondClick = (event: MouseEvent) => {
     if (event.detail > 1 || (event.detail === 1 && isTouchScreen)) {
@@ -41,6 +46,6 @@ export function enterScreen(): void {
       event.stopPropagation();
     }
   };
-  document.addEventListener('click', ignoreSecondClick, true);
-  window.setTimeout(() => document.removeEventListener('click', ignoreSecondClick, true), 500);
+  document.addEventListener('click', ignoreSecondClick, options);
+  window.setTimeout(() => guard.abort(), 500);
 }

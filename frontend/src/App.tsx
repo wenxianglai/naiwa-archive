@@ -8,8 +8,10 @@ import {
   useLocation,
   useNavigationType,
 } from 'react-router-dom';
+import { sectionIndex } from './components/AppShell';
 import { IconSprite } from './components/Icon';
 import { LoginPrompt } from './components/LoginPrompt';
+import { NavigationMotion } from './components/NavigationMotion';
 import { pictureIdFrom } from './data/pictures';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ExplorePage } from './pages/ExplorePage';
@@ -19,6 +21,7 @@ import { PicturePage } from './pages/PicturePage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RankingPage } from './pages/RankingPage';
 import { SignupPage } from './pages/SignupPage';
+import { scrollToTop } from './scrollMotion';
 
 /** 打开一页时从哪里看起。返回、前进和刷新时，浏览器自己会回到原来的地方 */
 function StartPlace() {
@@ -35,26 +38,35 @@ function StartPlace() {
     document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' });
   }, []);
 
-  // 首页的滚动是平滑的（index.css）。从别的页面返回首页时，浏览器也会从顶部一路滑下去，
-  // 所以先关掉，等它回到原来的地方再打开
+  // 首页的滚动是平滑的，一次停在一节上（index.css）。从别的页面返回首页时，浏览器也会从顶部一路滑下去，
+  // 或者停回第一节。所以先关掉这两样，等它回到原来的地方再打开
   useLayoutEffect(() => {
     if (navigationType !== 'POP') return;
     const { style } = document.documentElement;
+    const turnOn = () => (style.scrollBehavior = style.scrollSnapType = '');
     style.scrollBehavior = 'auto';
-    const timer = window.setTimeout(() => (style.scrollBehavior = ''), 100);
+    style.scrollSnapType = 'none';
+    const timer = window.setTimeout(turnOn, 100);
     return () => {
       window.clearTimeout(timer);
-      style.scrollBehavior = '';
+      turnOn();
     };
   }, [location.pathname]);
 
-  // 点了链接，就从顶部看起
+  // 点了链接，就从顶部看起。顶栏的导览是 /#tour，直接去那一节
   useLayoutEffect(() => {
     // 点的就是现在这一页时，网址不变，React Router 用的是 REPLACE。
     // 搜索和选话题用的也是 REPLACE，但是网址变了，那时页面留在原来的地方
     const isSamePage = navigationType === 'REPLACE' && address === lastAddressRef.current;
     lastAddressRef.current = address;
-    if (navigationType === 'PUSH' || isSamePage) window.scrollTo({ top: 0, behavior: 'instant' });
+    if (navigationType !== 'PUSH' && !isSamePage) return;
+    if (isSamePage && !location.search && !location.hash && sectionIndex(location.pathname) >= 0) {
+      if (window.scrollY > 0) return scrollToTop();
+      return;
+    }
+    const section = location.hash && document.getElementById(location.hash.slice(1));
+    if (section) section.scrollIntoView({ behavior: 'instant' });
+    else window.scrollTo({ top: 0, behavior: 'instant' });
   }, [location, navigationType]);
 
   // 用“返回”离开一张图片，回到别的地址时，把焦点还给打开它的链接或者卡片。
@@ -91,6 +103,7 @@ export function App() {
       <IconSprite />
       <StartPlace />
       <LoginPrompt />
+      <NavigationMotion />
       <PictureLinks>
         <Routes>
           <Route path="/" element={<LandingPage />} />

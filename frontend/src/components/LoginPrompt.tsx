@@ -1,6 +1,6 @@
 // 访客点赞或者评论时，请他先登录。这两样都记在账号里，所以没有登录时做不了
 import type { MouseEvent } from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { closeLoginPrompt, useLoginPrompt } from '../data/account';
 import { Icon } from './Icon';
@@ -17,12 +17,16 @@ export function LoginPrompt() {
   const reason = useLoginPrompt();
   const location = useLocation();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const isComment = reason === 'comment';
+  const [lastReason, setLastReason] = useState(reason);
+  const isComment = (reason ?? lastReason) === 'comment';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (reason === null) dialog?.close();
-    else if (!dialog?.open) dialog?.showModal();
+    else {
+      setLastReason(reason);
+      if (!dialog?.open) dialog?.showModal();
+    }
   }, [reason]);
 
   // 去登录了，或者按了返回
@@ -30,7 +34,7 @@ export function LoginPrompt() {
 
   // 点外面的灰色背景也能关闭
   function handleClick(event: MouseEvent<HTMLDialogElement>) {
-    if (event.target === dialogRef.current) dialogRef.current?.close();
+    if (event.target === dialogRef.current) closeLoginPrompt();
   }
 
   const errand: LoginErrand | undefined =
@@ -40,12 +44,17 @@ export function LoginPrompt() {
     <dialog
       ref={dialogRef}
       className="login-prompt"
+      inert={reason === null}
       aria-labelledby="login-prompt-title"
-      onClose={closeLoginPrompt}
+      onCancel={closeLoginPrompt}
+      onClose={(event) => {
+        // close 事件排队触发，不能关掉刚重新打开的提示。
+        if (!event.currentTarget.open) closeLoginPrompt();
+      }}
       onClick={handleClick}
     >
       <div className="login-prompt-body">
-        <button className="login-prompt-close" type="button" aria-label="关闭" onClick={() => dialogRef.current?.close()}>
+        <button className="login-prompt-close" type="button" aria-label="关闭" onClick={closeLoginPrompt}>
           <Icon name="close" />
         </button>
         {!isComment && <Icon name="heart-filled" className="icon login-prompt-heart" />}

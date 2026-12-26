@@ -1,6 +1,7 @@
 // 图片页上面的筛选：合集、搜索和状态。
 import type { Ref } from 'react';
 import { Icon } from '../../../components/Icon';
+import { OptionList } from '../../../components/OptionList';
 import type { Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
 import { names, pictures } from '../../data/library';
@@ -111,15 +112,13 @@ export function StatusFilter({ status, onChange }: StatusFilterProps) {
         <span>{status.name}</span>
         <Icon name="chevron-down" />
       </button>
-      {menu.isOpen && (
-        <ul className="dropdown-menu" aria-label="状态" {...menu.list}>
-          {STATUSES.map((option, index) => (
-            <li key={option.value} aria-selected={option === status} {...menu.optionAt(index)}>
-              {option.name}
-            </li>
-          ))}
-        </ul>
-      )}
+      <OptionList className="dropdown-menu" aria-label="状态" {...menu.list}>
+        {menu.isOpen && STATUSES.map((option, index) => (
+          <li key={option.value} aria-selected={option === status} {...menu.optionAt(index)}>
+            {option.name}
+          </li>
+        ))}
+      </OptionList>
     </div>
   );
 }

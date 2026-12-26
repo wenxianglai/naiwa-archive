@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSuggestions } from '../data/suggestions';
 import { Icon } from './Icon';
+import { OptionList } from './OptionList';
 
 interface SearchBoxProps {
   placeholder: string;
@@ -10,7 +11,7 @@ interface SearchBoxProps {
   /** 页面正在搜索的词 */
   value: string;
   /** 边打字边搜的页面才有。没有的页面，按回车以后去探索页搜索 */
-  onChange?: (value: string) => void;
+  onChange?: (value: string, submitted?: boolean) => void;
   /** 打字时要不要猜访客想搜什么 */
   suggests: boolean;
 }
@@ -24,15 +25,14 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
 
-  // 打过字才显示提示，所以打开一个搜索结果的网址时，提示不会挡住图片
-  const [isTyping, setIsTyping] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'typing' | 'refining'>('idle');
   const [active, setActive] = useState(-1); // 用方向键选中的提示。-1 是没有选
-  const suggestions = useSuggestions(suggests && isTyping ? text : '');
+  const suggestions = useSuggestions(suggests && phase !== 'idle' ? text : '');
   const isOpen = suggestions.length > 0;
   useEffect(() => setActive(-1), [suggestions]);
 
   function close() {
-    setIsTyping(false);
+    setPhase('idle');
     setActive(-1);
   }
 
@@ -41,7 +41,8 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
     close();
     setText(words);
     if (onChange) {
-      if (words !== value) onChange(words);
+      // 即使网址已经是这个词，回车也要把预览切换为完整搜索。
+      if (suggests || words !== value) onChange(words, true);
       return;
     }
     const q = words.trim();
@@ -62,7 +63,7 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     // 正在用拼音选字时，这些键是给输入法的
-    if (!isOpen || event.nativeEvent.isComposing) return;
+    if (!isOpen || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const places = suggestions.length + 1; // 多出来的一个是搜索框自己
@@ -76,6 +77,7 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
   }
 
   function handleClear() {
+    close();
     handleInput('', false);
     inputRef.current?.focus();
   }
@@ -97,25 +99,34 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
           'aria-autocomplete': 'list',
           'aria-expanded': isOpen,
           'aria-controls': isOpen ? listId : undefined,
-          'aria-activedescendant': active >= 0 ? `${listId}-${active}` : undefined,
+          'aria-activedescendant': suggestions[active] !== undefined ? `${listId}-${active}` : undefined,
         })}
         onChange={(event) => {
-          setIsTyping(true);
-          handleInput(event.target.value, (event.nativeEvent as InputEvent).isComposing);
+          const words = event.target.value;
+          if (!words.trim()) setPhase('idle');
+          else if (isOpen) setPhase('refining');
+          else if (phase === 'idle') setPhase('typing');
+          handleInput(words, (event.nativeEvent as InputEvent).isComposing);
         }}
         onCompositionEnd={(event) => handleInput(event.currentTarget.value, false)}
         onKeyDown={handleKeyDown}
         onBlur={close}
       />
-      {onChange && text !== '' && (
+      {text !== '' && (
         <button className="search-clear" type="button" aria-label="清空搜索" onClick={handleClear}>
           <Icon name="close" />
         </button>
       )}
-      {isOpen && (
-        // 按下时不让搜索框失去焦点，不然还没点到，提示就收起来了
-        <ul className="suggestions" id={listId} role="listbox" aria-label="搜索提示" onMouseDown={(event) => event.preventDefault()}>
-          {suggestions.map((words, index) => (
+      {/* 继续输入时立即撤掉旧词，只有主动收起时才淡出。 */}
+      {(isOpen || phase === 'idle') && (
+        <OptionList
+          className="suggestions"
+          id={listId}
+          active={active}
+          aria-label="搜索提示"
+          data-enter={phase === 'typing'}
+        >
+          {isOpen && suggestions.map((words, index) => (
             <li
               key={words}
               id={`${listId}-${index}`}
@@ -127,7 +138,7 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
               <Suggestion words={words} typed={text.trim()} />
             </li>
           ))}
-        </ul>
+        </OptionList>
       )}
     </form>
   );

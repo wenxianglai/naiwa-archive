@@ -5,6 +5,7 @@ import { Avatar } from '../../components/Avatar';
 import type { User } from '../../data/api';
 import { avatarOf } from '../../data/api';
 import logo from '../../images/logo.svg';
+import { useCollectionMotion } from '../../useCollectionMotion';
 
 interface PeopleStripProps {
   readonly users: readonly User[];
@@ -16,6 +17,7 @@ interface PeopleStripProps {
 
 export function PeopleStrip({ users, chosen, chosenRef, onChoose }: PeopleStripProps) {
   const faces = [...new Set(users.flatMap(({ avatar_id }) => avatar_id ?? []))].slice(0, 4).map(avatarOf);
+  const peopleRef = useCollectionMotion('button > .avatar');
 
   // 人多的时候这一排放不下。从下面的图表打开一个人时，把这个人移到看得到的地方
   useLayoutEffect(() => {
@@ -26,7 +28,7 @@ export function PeopleStrip({ users, chosen, chosenRef, onChoose }: PeopleStripP
   }, [chosen, chosenRef]);
 
   return (
-    <div className="people" role="tablist" aria-label="看谁">
+    <div className="people" role="tablist" aria-label="看谁" ref={peopleRef}>
       <button
         type="button"
         role="tab"

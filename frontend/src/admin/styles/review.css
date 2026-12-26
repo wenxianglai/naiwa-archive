@@ -62,12 +62,9 @@
   font-size: 13px;
 }
 
-.restore-batch progress {
-  display: block;
-  width: 100%;
-  height: 8px;
+.restore-batch .task-progress {
+  height: 6px;
   margin: 8px 0;
-  accent-color: currentColor;
 }
 
 .restore-counts {
@@ -98,11 +95,17 @@
 }
 
 .q {
+  transition: background-color var(--control-fade);
   padding: 8px;
   border-radius: 16px;
 }
 
-.q:hover,
+@media (hover: hover) and (pointer: fine) {
+  .q:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    background: var(--panel);
+  }
+}
+
 .q[aria-pressed='true'] {
   background: var(--panel);
 }
@@ -176,7 +179,7 @@
 }
 
 .stage figcaption b,
-.stage figcaption span {
+.stage figcaption > span {
   display: block;
 }
 
@@ -274,6 +277,7 @@
   border-radius: 12px;
   background: var(--panel);
   object-fit: contain;
+  transition: opacity 180ms ease-out, scale 200ms var(--press-ease), filter 180ms ease-out;
 }
 
 .wall small {
@@ -284,6 +288,7 @@
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 140ms ease-out;
 }
 
 /* 先不通过的 */
@@ -307,7 +312,18 @@
     max-height: none;
     margin: 0;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     overflow-y: visible;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .queue {
+      scroll-snap-type: x proximity;
+    }
+
+    .q {
+      scroll-snap-align: start;
+    }
   }
 
   .q {

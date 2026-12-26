@@ -1,9 +1,11 @@
 // 服务器：网站的接口通不通，算法有没有做到该做的事。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
+import { revealInPage } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
+import { Progress } from '../components/Progress';
 import type { Picture, Website } from '../data/api';
 import { api } from '../data/api';
 import { pictures, readLibrary } from '../data/library';
@@ -33,6 +35,7 @@ import { commonNames, SearchForm, SearchFunnel } from '../features/server/Search
 import { useCalls } from '../features/server/useCalls';
 import { timeOf } from '../format';
 import { useTitle } from '../hooks';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const ALGORITHMS = [
   { id: 'related', name: '相关奶蛙' },
@@ -86,6 +89,8 @@ interface ServerTestsProps extends ServerData {
 function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const [params, setParams] = useSearchParams();
   const panelRef = useRef<HTMLDivElement>(null);
+  const cancelScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => cancelScroll.current?.(), []);
   const algorithmsRef = useRef<HTMLDivElement>(null);
   const commonSeries = commonNames(online.map(({ series }) => series), 5);
   // 最大的合集里最新的一张。只有自己的合集里，“相关奶蛙”没有东西可以比
@@ -93,6 +98,8 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const picture = online.find(({ id }) => String(id) === params.get('picture')) ?? example;
   const call = CALLS.find(({ id }) => id === params.get('call')) ?? CALLS[0];
   const algorithm = ALGORITHMS.find(({ id }) => id === params.get('algorithm')) ?? ALGORITHMS[0];
+  const callsRef = useCollectionMotion('.tiles');
+  const resultsRef = useCollectionMotion(':scope > div', algorithm.id);
 
   const [request, setRequest] = useState<Pick<Options, 'size' | 'sort'>>({ size: 640, sort: 'newest' });
   const options: Options = { ...request, picture: picture.id, avatar };
@@ -132,7 +139,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   /** 窄屏幕上，回答在所有接口的下面，按一下要能看见它 */
   function showCall({ id }: Call) {
     flushSync(() => show({ call: id }));
-    panelRef.current?.scrollIntoView({ block: 'nearest' });
+    if (panelRef.current) cancelScroll.current = revealInPage(panelRef.current);
   }
   /** 看另一张图片的相关奶蛙。按过的图片已经不在了，所以焦点交给上面的“相关奶蛙” */
   function showRelated(id: number) {
@@ -165,7 +172,9 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           {verdict && (
             <>
               <Mark state={verdict[0]} />
-              {verdict[1]}
+              <span className={waiting.length ? undefined : 'notice-text'} key={verdict[1]}>
+                {verdict[1]}
+              </span>
             </>
           )}
         </p>
@@ -175,11 +184,12 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
         <PressButton className="button button-small" onPress={onTestAll}>
           {waiting.length > 0 ? '测试中' : '全部测试'}
         </PressButton>
+        {waiting.length > 0 && <Progress label="接口测试进度" completed={total - waiting.length} total={total} />}
       </div>
 
       <section>
         <h2 className="title">接口</h2>
-        <div className="cols">
+        <div className="cols" ref={callsRef}>
           <CallTiles
             lastRuns={lastRuns}
             waiting={waiting}
@@ -219,7 +229,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
             </button>
           ))}
         </div>
-        <div className="cols">
+        <div className="cols" ref={resultsRef}>
           <div>
             {algorithm.id === 'related' && outcomes.related?.data && (
               <RelatedChart related={outcomes.related.data} onChoose={showRelated} />
@@ -256,6 +266,12 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           </div>
           <div>
             <ul className="checks">
+              {calls.round && !outcome && (
+                <li className="loading-label">
+                  <span className="loading-mark" aria-hidden="true" />
+                  正在检查算法…
+                </li>
+              )}
               {outcome?.checks.map(({ text, state }) => (
                 <li key={text}>
                   <Mark state={state} isNamed />

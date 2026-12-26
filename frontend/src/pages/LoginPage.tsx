@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { LoginErrand } from '../components/LoginPrompt';
 import { lastUserId, logIn, logOut, resetPassword, useAccount } from '../data/account';
@@ -36,7 +36,8 @@ export function LoginPage() {
   else screen = account ? 'welcome' : 'login';
 
   const lastScreenRef = useRef(screen);
-  useEffect(() => {
+  // 登录和找回密码共用密码框，在新画面绘制前清空旧值并恢复隐藏。
+  useLayoutEffect(() => {
     document.title = '奶蛙档案馆 — ' + (isRecovery ? '找回密码' : '登录');
     if (lastScreenRef.current === screen) return; // 刚打开页面，没有换画面
     lastScreenRef.current = screen;
@@ -95,7 +96,7 @@ export function LoginPage() {
 
       <form className="middle" noValidate onSubmit={handleSubmit}>
         {(screen === 'login' || screen === 'recovery') && (
-          <div className="fields pop">
+          <div key={screen} className="fields" data-screen={screen}>
             <h1 className="big" tabIndex={-1}>
               {isRecovery ? '找回密码' : '登录'}
             </h1>
@@ -115,10 +116,8 @@ export function LoginPage() {
                 placeholder="注册时存下来的，NAIWA- 开头"
               />
             )}
-            {/* key 不同，换画面时才不会把旧密码的输入框改成新密码的 */}
             {isRecovery ? (
               <PasswordField
-                key="new"
                 {...passwordField()}
                 label="新密码"
                 autoComplete="new-password"
@@ -126,7 +125,6 @@ export function LoginPage() {
               />
             ) : (
               <PasswordField
-                key="current"
                 {...passwordField()}
                 label="密码"
                 autoComplete="current-password"
@@ -134,7 +132,7 @@ export function LoginPage() {
               />
             )}
 
-            <button className="pill" type="submit" aria-disabled={isSending}>
+            <button className="pill" type="submit" aria-disabled={isSending} aria-busy={isSending}>
               {isRecovery ? (isSending ? '正在换…' : '换密码') : isSending ? '正在登录…' : '登录'}
             </button>
 
@@ -148,20 +146,26 @@ export function LoginPage() {
                   <Link to="/signup" state={errand && { ...errand, steps: errand.steps + 1 }}>
                     还没有账号？去注册
                   </Link>
-                  <button type="button" onClick={leave}>
-                    先逛逛
-                  </button>
                   <Link to="?recover" state={{ ...errand, isFromLogin: true }}>
                     忘记密码？
                   </Link>
                 </>
               )}
             </div>
+
+            {!isRecovery && (
+              <>
+                <p className="skip-divider body-md">不登录也能看全部奶蛙</p>
+                <button className="pill solid" type="button" onClick={leave}>
+                  先逛逛
+                </button>
+              </>
+            )}
           </div>
         )}
 
         {screen === 'new-code' && (
-          <div key="new-code" className="fields pop">
+          <div key={screen} className="fields">
             <h1 className="big" tabIndex={-1}>
               换好了
             </h1>
@@ -171,7 +175,7 @@ export function LoginPage() {
         )}
 
         {screen === 'welcome' && (
-          <div key="welcome" className="hello pop" role="status">
+          <div key={screen} className="hello" role="status">
             <h1 className="big" tabIndex={-1}>
               欢迎回来
             </h1>
@@ -183,7 +187,7 @@ export function LoginPage() {
         <div className="enter">
           {screen === 'welcome' && (
             <>
-              <button className="pill" type="button" onClick={leave}>
+              <button className="pill solid" type="button" onClick={leave}>
                 {errand ? '回去接着看' : '进入档案馆'}
               </button>
               <div className="links body-md">

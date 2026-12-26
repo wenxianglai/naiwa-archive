@@ -7,6 +7,7 @@ import { countLikes, deleteComment, useComments, writeComment, type PictureComme
 import type { PictureItem } from '../../data/pictures';
 import { CommentForm } from './CommentForm';
 import { CommentThread } from './CommentThread';
+import { useCommentMotion } from './useCommentMotion';
 
 interface Order {
   readonly by: 'hot' | 'new';
@@ -40,7 +41,8 @@ export function Comments({ picture }: { picture: PictureItem }) {
   const [order, setOrder] = useState(() => orderBy('hot', comments));
   const [answered, setAnswered] = useState<PictureComment | null>(null); // 正在回复哪一条，同时只有一个回复框
 
-  const threads = comments.filter(({ parentId }) => parentId === null);
+  const threads = putInOrder(comments.filter(({ parentId }) => parentId === null), order, account?.id);
+  const listRef = useCommentMotion(threads);
 
   function handleDelete(commentId: string) {
     deleteComment(commentId);
@@ -81,9 +83,9 @@ export function Comments({ picture }: { picture: PictureItem }) {
         )}
       </div>
 
-      <div className="comments-list">
-        {threads.length === 0 && <p className="comments-empty">还没有评论</p>}
-        {putInOrder(threads, order, account?.id).map((thread) => (
+      <div className="comments-list" ref={listRef}>
+        {threads.length === 0 && <p className="comments-empty notice-enter">还没有评论</p>}
+        {threads.map((thread) => (
           <CommentThread
             key={thread.id}
             thread={thread}

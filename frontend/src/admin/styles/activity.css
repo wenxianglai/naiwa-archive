@@ -48,7 +48,18 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   padding: 6px 0 32px;
   margin: -6px -10px 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .people {
+    scroll-snap-type: x proximity;
+  }
+
+  .people button {
+    scroll-snap-align: start;
+  }
 }
 
 /* 十几个人时铺满一行，人少时靠左 */
@@ -65,9 +76,15 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   line-height: 18px;
   font-weight: 500;
   white-space: nowrap;
+  transition: color var(--control-fade);
 }
 
-.people button:hover,
+@media (hover: hover) and (pointer: fine) {
+  .people button:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    color: var(--ink);
+  }
+}
+
 .people button[aria-selected='true'] {
   color: var(--ink);
 }
@@ -77,7 +94,6 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   height: 56px;
   outline: 2px solid transparent;
   outline-offset: 3px;
-  transition: outline-color 120ms ease-out;
 }
 
 .people button[aria-selected='true'] .avatar {
@@ -262,7 +278,7 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   min-width: 0;
   height: 100%;
   outline-offset: -2px;
-  transition: opacity 120ms ease-out;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
 }
 
 .bar[data-dim='true'] {
@@ -337,6 +353,11 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 }
 
 /* ---------- 刚刚 ---------- */
+
+.now,
+.heat-user {
+  transition: background-color var(--control-fade);
+}
 
 .now {
   display: flex;
@@ -484,10 +505,25 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   cursor: pointer;
 }
 
-.cells i:hover,
-.calendar i[data-shade]:not([data-shade='0']):hover,
+@media (hover: hover) and (pointer: fine) {
+  .cells i:hover,
+  .calendar i[data-shade]:not([data-shade='0']):hover {
+    box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px var(--ink);
+  }
+}
+
 .calendar i[data-current='true'] {
   box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px var(--ink);
+}
+
+.cells i,
+.calendar i[data-shade]:not([data-shade='0']) {
+  transition: box-shadow var(--control-fade), filter 180ms ease-out;
+
+  &:is(:active, [data-press]) {
+    filter: brightness(.7);
+    transition-duration: 120ms;
+  }
 }
 
 .heat-total {
@@ -571,10 +607,6 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   font-variant-numeric: tabular-nums;
 }
 
-.step .icon-button:disabled {
-  opacity: .3;
-}
-
 .lane {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
@@ -595,13 +627,31 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   margin-left: -22px;
   border-radius: 8px;
   box-shadow: 0 0 0 2px var(--page);
-  transition: scale 160ms ease-out;
 }
 
-.track a:hover,
 .track a:focus-visible {
   z-index: 2;
-  scale: 1.7;
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:not(:active, [data-press], [aria-disabled='true'], [aria-busy='true']) img {
+      scale: 1.7;
+      outline: 2px solid var(--ink);
+      pointer-events: none;
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .track a:hover:not(:focus-visible, [aria-disabled='true'], [aria-busy='true']) {
+    z-index: 1;
+
+    @media (prefers-reduced-motion: no-preference) {
+      &:not(:active, [data-press]) img {
+        scale: 1.7;
+        pointer-events: none;
+      }
+    }
+  }
 }
 
 .track img {

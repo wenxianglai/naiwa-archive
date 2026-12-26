@@ -87,7 +87,7 @@ export function AvatarDialog({ reload, onClosed }: AvatarDialogProps) {
           />
         </div>
         {problem && (
-          <p className="problem" role="alert">
+          <p className="problem notice-enter" key={problem} role="alert">
             {problem}
           </p>
         )}

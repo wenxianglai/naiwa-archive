@@ -1,0 +1,30 @@
+/* 独立提示从下方出现。按钮里的反馈只换文字，焦点和点击区域留在原位。 */
+.notice-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .notice-enter {
+    animation: notice-in 180ms cubic-bezier(.2, .75, .3, 1);
+  }
+
+  .notice-text {
+    animation: notice-change 160ms ease-out;
+  }
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+@keyframes notice-change {
+  from {
+    opacity: .35;
+    translate: 0 2px;
+  }
+}

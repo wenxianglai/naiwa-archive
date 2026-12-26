@@ -1,4 +1,5 @@
 import type { CSSProperties, FocusEvent, MouseEvent, TouchEvent, WheelEvent } from 'react';
+import { useRef } from 'react';
 import { api } from '../../data/api';
 import type { Category } from '../../data/categories';
 
@@ -6,12 +7,12 @@ import type { Category } from '../../data/categories';
 function stopRow(row: HTMLElement) {
   const track = row.firstElementChild;
   if (!(track instanceof HTMLElement) || track.style.animationName === 'none') return;
-  const moved = new DOMMatrixReadOnly(getComputedStyle(track).transform).m41;
+  const transform = getComputedStyle(track).transform;
+  if (transform === 'none') return;
+  const moved = new DOMMatrixReadOnly(transform).m41;
   track.style.animationName = 'none';
   row.scrollLeft -= moved;
 }
-
-const stopOnTouch = (event: TouchEvent<HTMLDivElement>) => stopRow(event.currentTarget);
 
 const stopOnSidewaysWheel = (event: WheelEvent<HTMLDivElement>) => {
   if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) stopRow(event.currentTarget);
@@ -50,6 +51,25 @@ interface TrendRowsProps {
 
 /** 趋势：两排自己移动的话题 */
 export function TrendRows({ topics, chosen, isStill, onChoose, onShowAll }: TrendRowsProps) {
+  // 按住时先暂停，只有横滑才交给手指。竖着翻页、轻点或缩放后仍可接着播放。
+  const start = useRef<{ clientX: number; clientY: number } | null>(null);
+  function hold(event: TouchEvent<HTMLDivElement>) {
+    event.currentTarget.dataset.touch = '';
+    start.current = event.touches.length === 1 ? event.touches[0] : null;
+  }
+  function move(event: TouchEvent<HTMLDivElement>) {
+    if (!start.current || event.touches.length !== 1) return;
+    const x = Math.abs(event.touches[0].clientX - start.current.clientX);
+    const y = Math.abs(event.touches[0].clientY - start.current.clientY);
+    if (Math.max(x, y) < 5) return;
+    start.current = null;
+    if (x > y) stopRow(event.currentTarget);
+  }
+  function release(event: TouchEvent<HTMLDivElement>) {
+    if (!event.targetTouches.length) delete event.currentTarget.dataset.touch;
+    start.current = null;
+  }
+
   const all = [ALL, ...topics];
   const isFew = all.length < FEW;
   // 图片多的话题排在前面，两排轮流放，所以两排都是从多到少
@@ -63,7 +83,10 @@ export function TrendRows({ topics, chosen, isStill, onChoose, onShowAll }: Tren
           <div
             key={row[0].name}
             className="trend-row"
-            onTouchStart={stopOnTouch}
+            onTouchStart={hold}
+            onTouchMove={move}
+            onTouchEnd={release}
+            onTouchCancel={release}
             onWheel={stopOnSidewaysWheel}
             onFocus={stopOnKeyboardFocus}
           >

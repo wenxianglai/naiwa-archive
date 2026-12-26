@@ -1,6 +1,7 @@
 // 写名称、选合集和标签的控件。审核页和图片页的编辑弹窗用整个，批量修改只用后两个。内容的样子见 labels.ts。
 import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import { useState } from 'react';
+import { OptionList } from '../../components/OptionList';
 import type { Names } from '../data/api';
 import { useMenu } from '../hooks';
 import type { LabelField, LabelForm, SeriesChoice, TagChoice } from '../labels';
@@ -156,14 +157,14 @@ export function TagPicker({ names, choice, label = '标签', autoFocus, onChange
             onKeyDown={handleKeyDown}
             {...menu.trigger}
           />
-          {menu.isOpen && (
-            <ul className="tag-menu" aria-label="已经有的标签" {...menu.list}>
-              {matches.map((name, index) => (
+          {matches.length > 0 && (
+            <OptionList className="tag-menu" aria-label="已经有的标签" {...menu.list}>
+              {menu.isOpen && matches.map((name, index) => (
                 <li key={name} aria-selected={false} {...menu.optionAt(index)}>
                   {name}
                 </li>
               ))}
-            </ul>
+            </OptionList>
           )}
         </div>
       </div>

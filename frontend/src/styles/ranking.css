@@ -93,7 +93,7 @@
 }
 
 /* 照片的下半截压在台阶上。链接和照片一样大，色块盖住的部分交给下面的标题链接 */
-.step > a {
+.podium-photo {
   position: relative;
   z-index: 1;
   display: block;
@@ -102,13 +102,23 @@
   margin-bottom: -48px;
 }
 
-.step img {
-  width: 100%;
+.podium-image {
+  display: block;
+}
+
+.step img,
+.podium-photo .thumbnail-wait,
+.podium-photo .thumbnail-failed,
+.podium-photo.loading-shape {
   aspect-ratio: 1;
   border: 4px solid #FFFFFF;
   border-radius: 24px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
   object-fit: cover;
+}
+
+.step img {
+  width: 100%;
 }
 
 .block {
@@ -167,7 +177,7 @@
   color: #FFFFFF;
 }
 
-.first > a {
+.first .podium-photo {
   max-width: 192px;
 }
 
@@ -197,6 +207,10 @@
 
 .third .place {
   font-size: 56px;
+}
+
+.step .block.loading-shape {
+  background-color: var(--panel);
 }
 
 /* ---------- 列表：第 4 名以后 ---------- */
@@ -271,6 +285,18 @@
   content: '';
 }
 
+/* 标题会截断长名字，焦点框画在覆盖整块的链接上。 */
+.block h2 a:focus-visible,
+.row-text h3 a:focus-visible {
+  outline: none;
+}
+
+.block h2 a:focus-visible::after,
+.row-text h3 a:focus-visible::after {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
 .row-meta {
   display: flex;
   flex-wrap: wrap;
@@ -301,7 +327,6 @@
   padding: 0 8px 0 12px;
   border-radius: 9999px;
   font-variant-numeric: tabular-nums;
-  transition: color 320ms ease-out;
 }
 
 .row-meta [aria-pressed="true"] {
@@ -331,6 +356,98 @@
   height: 16px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .row:has(a:hover) .thumb img,
+  .block button:hover,
+  .row-meta button:hover {
+    opacity: .86;
+  }
+
+  .more:hover {
+    background-color: var(--panel);
+  }
+}
+
+.row:has(a:focus-visible) .thumb img {
+  opacity: .86;
+}
+
+.step:has(a:is(:active, [data-press])) img,
+.row:has(a:is(:active, [data-press])) .thumb img {
+  opacity: .8;
+}
+
+.block button:is(:active, [data-press]),
+.row-meta button:is(:active, [data-press]),
+.more:is(:active, [data-press]) {
+  opacity: .75;
+}
+
+button[aria-pressed="true"] .icon {
+  scale: 1.12;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 先看冠军，两侧同时跟上。只动照片，名次、整行链接和焦点框留在原处。 */
+  [data-arriving="true"] {
+    .podium-image,
+    .row:nth-child(-n + 12) .thumb {
+      animation: arrive 260ms cubic-bezier(.2, 0, 0, 1) backwards;
+    }
+
+    :is(.second, .third) .podium-image {
+      animation-delay: 18ms;
+    }
+
+    .row:first-child .thumb {
+      animation-delay: 36ms;
+    }
+
+    .row:nth-child(n + 2):nth-child(-n + 12) .thumb {
+      animation-delay: 54ms;
+    }
+  }
+
+  .step img,
+  .thumb img {
+    transition: scale 200ms var(--press-ease), opacity var(--control-fade);
+  }
+
+  .step:has(a:is(:active, [data-press])) img,
+  .row:has(a:is(:active, [data-press])) .thumb img {
+    scale: .972;
+    transition: scale 120ms ease-out, opacity 120ms ease-out;
+  }
+
+  .block button,
+  .row-meta button,
+  .more {
+    transition: opacity var(--control-fade), background-color var(--control-fade), border-color var(--control-fade), color var(--control-fade);
+  }
+
+  button[aria-pressed] .icon {
+    transition: scale 180ms var(--press-ease);
+  }
+
+  button[aria-pressed]:is(:active, [data-press]) .icon {
+    scale: .9;
+    transition: scale 120ms ease-out;
+  }
+
+  .more .icon {
+    transition: translate 200ms var(--press-ease);
+  }
+
+  .more:is(:active, [data-press]) .icon {
+    translate: 0 2px;
+    transition: translate 120ms ease-out;
+  }
+
+  .back-top:is(:active, [data-press]) .icon {
+    translate: 0 -2px;
+  }
+}
+
 /* ---------- 手机布局 ----------
    min() 让窄于 360px 的屏幕按比例缩小，max() 让照片在宽于 480px 时跟着放大 */
 
@@ -344,13 +461,16 @@
     padding-top: 8px;
   }
 
-  .step > a {
+  .podium-photo {
     width: 100%;
     max-width: max(88px, 18.3vw);
     margin-bottom: -24px;
   }
 
-  .step img {
+  .step img,
+  .podium-photo .thumbnail-wait,
+  .podium-photo .thumbnail-failed,
+  .podium-photo.loading-shape {
     border-width: 3px;
     border-radius: 20px;
   }
@@ -378,7 +498,7 @@
     content: '';
   }
 
-  .first > a {
+  .first .podium-photo {
     max-width: max(104px, 21.6vw);
   }
 
@@ -438,7 +558,13 @@
   .content > h1,
   .row-text h3,
   .row-meta,
-  .row-meta button {
+  .step img,
+  .thumb img,
+  .block button,
+  .row-meta button,
+  button[aria-pressed] .icon,
+  .more,
+  .more .icon {
     transition: none;
   }
 

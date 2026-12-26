@@ -6,15 +6,17 @@ import { api, imageOf, waitingImageOf } from '../data/api';
 import { DayChart } from '../features/overview/DayChart';
 import { codeOf, count, nameOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const readOverview = () => Promise.all([api.inbox(), api.overview()]);
 
 export function OverviewPage() {
   useTitle('概览');
+  const overviewRef = useCollectionMotion('.strip-item > img, .facts-big > div, .top-row');
   return (
     <PageData read={readOverview}>
       {([{ pictures, folder }, overview]) => (
-        <main className="page page-overview">
+        <main className="page page-overview" ref={overviewRef}>
           <Waiting entries={pictures.filter(({ state }) => state === 'waiting')} folder={folder} />
           <div className="cols">
             <DayChart days={overview.days} />

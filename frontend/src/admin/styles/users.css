@@ -5,8 +5,14 @@
   width: 40%;
 }
 
-.table tr:hover .avatar {
-  background: var(--page);
+@media (hover: hover) and (pointer: fine) {
+  .table tr:hover .row-button:not(:disabled, [aria-disabled='true'], [aria-busy='true']) .avatar {
+    background: var(--page);
+  }
+
+  .avatar-pick:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    text-decoration-color: currentColor;
+  }
 }
 
 .user {
@@ -63,6 +69,10 @@
 }
 
 /* 停用的变淡，按钮不变 */
+.avatar-card :is(.avatar, b) {
+  transition: opacity 180ms ease-out;
+}
+
 .avatar-card[data-active='false'] :is(.avatar, b) {
   opacity: .5;
 }
@@ -84,11 +94,9 @@
   justify-self: center;
   gap: 8px;
   font-weight: 500;
-}
-
-.avatar-pick:hover {
-  text-decoration: underline;
+  text-decoration: underline transparent;
   text-underline-offset: 3px;
+  transition: text-decoration-color var(--control-fade), opacity var(--control-fade);
 }
 
 /* 拖着图片经过弹窗 */

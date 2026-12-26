@@ -68,9 +68,8 @@ export function SignupPage() {
       <FrogCrowd ref={frogsRef} stageRef={stageRef} />
 
       <form className="middle" noValidate onSubmit={handleSubmit}>
-        {/* key 不同，React 才会为欢迎语换上新的元素，它才会弹出来 */}
         {!isDone ? (
-          <div key="form" className="fields pop">
+          <div key="form" className="fields" data-screen="signup">
             <h1 className="big" tabIndex={-1}>
               注册
             </h1>
@@ -96,13 +95,15 @@ export function SignupPage() {
                       <span />
                       <span />
                     </div>
-                    <p className="strength-tip">{strength.tip}</p>
+                    <p className="strength-tip">
+                      <span key={strength.tip} className="notice-text">{strength.tip}</span>
+                    </p>
                   </div>
                 )}
               </div>
             </PasswordField>
 
-            <button className="pill" type="submit" aria-disabled={isSending}>
+            <button className="pill" type="submit" aria-disabled={isSending} aria-busy={isSending}>
               {isSending ? '正在注册…' : '注册'}
             </button>
 
@@ -113,7 +114,7 @@ export function SignupPage() {
             </div>
           </div>
         ) : (
-          <div key="hello" className="fields pop">
+          <div key="hello" className="fields">
             <h1 className="big" tabIndex={-1}>
               欢迎，奶家人
             </h1>
