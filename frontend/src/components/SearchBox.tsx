@@ -54,6 +54,7 @@ export function SearchBox({ placeholder, label, value, onChange, suggests }: Sea
   }
 
   function handleInput(words: string, isComposing: boolean) {
+    setActive(-1);
     setText(words);
     // 拼音打到一半又删掉时，词没有变。再写一次同样的网址，页面会跳回顶部
     if (!isComposing && words !== value) onChange?.(words);

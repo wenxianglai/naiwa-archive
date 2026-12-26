@@ -10,15 +10,10 @@ const known = new Map<string, readonly string[]>(); // 问过的不再问，删�
 
 export function useSuggestions(text: string): readonly string[] {
   const typed = text.trim().slice(0, LONGEST);
-  const [shown, setShown] = useState(NOTHING);
+  const [shown, setShown] = useState<{ typed: string; words: readonly string[] }>();
 
   useEffect(() => {
-    const before = typed === '' ? NOTHING : known.get(typed);
-    if (before) {
-      setShown(before);
-      return;
-    }
-    // 新的还没来时，先留着上一次的，这样不会一闪一闪
+    if (!typed || known.has(typed)) return;
     let isCurrent = true;
     const timer = window.setTimeout(() => {
       api
@@ -29,7 +24,7 @@ export function useSuggestions(text: string): readonly string[] {
         })
         .catch(() => NOTHING) // 没有提示也能搜索
         .then((words) => {
-          if (isCurrent) setShown(words);
+          if (isCurrent) setShown({ typed, words });
         });
     }, WAIT);
     return () => {
@@ -38,5 +33,6 @@ export function useSuggestions(text: string): readonly string[] {
     };
   }, [typed]);
 
-  return typed === '' ? NOTHING : shown;
+  // 新的提示返回前，不能让回车或点击提交上一个词的候选项。
+  return known.get(typed) ?? (shown?.typed === typed ? shown.words : NOTHING);
 }
