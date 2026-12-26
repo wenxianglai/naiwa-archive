@@ -9,7 +9,7 @@ const LONGEST = 80; // 接口最多收这么多字
 const known = new Map<string, readonly string[]>(); // 问过的不再问，删掉一个字时马上就有
 
 export function useSuggestions(text: string): readonly string[] {
-  const typed = text.trim().slice(0, LONGEST);
+  const typed = [...text.trim()].slice(0, LONGEST).join('');
   const [shown, setShown] = useState<{ typed: string; words: readonly string[] }>();
 
   useEffect(() => {
@@ -19,7 +19,8 @@ export function useSuggestions(text: string): readonly string[] {
       api
         .suggestions(typed)
         .then(({ data }) => {
-          known.set(typed, data);
+          // 删回同一个词时，先发出的请求可能最后才到，不能覆盖新的缓存。
+          if (isCurrent) known.set(typed, data);
           return data;
         })
         .catch(() => NOTHING) // 没有提示也能搜索
