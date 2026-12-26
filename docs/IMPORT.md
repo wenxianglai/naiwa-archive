@@ -15,6 +15,10 @@ python -m scripts.db_status
 
 ## 2. 导入正式图片
 
+[![每张图先查重再解码。试运行到此结束，正式导入在加锁后再查一次，只有新图才写入图库。](diagrams/import.svg)](diagrams/import.svg)
+
+看到 `ready` 表示试运行通过，图片还没入库。正式导入时，工具会在写入前再次查重，防止其他任务刚刚导入了同一张图。已有图片返回 `duplicate`，成功写入的新图返回 `imported`，处理失败则记录 `error`。
+
 保持在 `backend/`。默认媒体目录是项目内的 `storage/postgres/`。以下示例将输入目录设为 `~/Pictures/naiwa-inbox`，请按实际位置调整。
 
 ```sh

@@ -85,6 +85,10 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 ## 3. 列表、搜索、筛选与排行
 
+[![搜索向日葵后，Mock 接口返回编号 9。页面再按编号请求原图，接口查找记录并读取图片文件。](diagrams/api.svg)](diagrams/api.svg)
+
+以 Mock 里的“向日葵奶蛙”为例，先请求 `GET /api/v1/memes?q=向日葵`，从结果中取出 `id` 为 `9` 的记录。要显示原图，再请求 `GET /api/v1/memes/9/image`。列表只返回图片信息，图片接口才返回文件。
+
 ### GET /memes
 
 | 查询参数 | 类型与默认值 | 规则 |
