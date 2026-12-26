@@ -6,6 +6,7 @@ from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 from threading import BoundedSemaphore, Lock
 from time import monotonic
+from typing import Literal, overload
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -18,8 +19,8 @@ from sqlalchemy.orm import Session
 from app.database import begin_request
 from app.models import ArchiveItem, Avatar, User, UserLike, UserSession
 from app.schemas.accounts import Me, Profile, WithRecovery
+from app.schemas.archive import ErrorCode
 
-COOKIE = "naiwa_session"
 COOKIE_PATH = "/api/v1"
 LIFETIME = timedelta(days=30)
 _hasher = PasswordHasher(type=Type.ID, memory_cost=19456, time_cost=2, parallelism=1)
@@ -28,7 +29,7 @@ _hash_slots = BoundedSemaphore(4)
 
 
 class AccountError(Exception):
-    def __init__(self, status, code, message):
+    def __init__(self, status: int, code: ErrorCode, message: str):
         self.status, self.code, self.message = status, code, message
 
 
@@ -100,8 +101,16 @@ def get_user(db: Session, user_id: int, *, lock: bool = True):
     return db.scalar(stmt.with_for_update() if lock else stmt)
 
 
-def current(db: Session, request: Request, *, write=False, required=True) -> User | None:
-    token = request.cookies.get(COOKIE)
+@overload
+def current(db: Session, request: Request, *, write: bool = False, required: Literal[True] = True) -> User: ...
+
+
+@overload
+def current(db: Session, request: Request, *, write: bool = False, required: bool) -> User | None: ...
+
+
+def current(db: Session, request: Request, *, write: bool = False, required: bool = True) -> User | None:
+    token = request.cookies.get(request.app.state.session_cookie)
     if token and len(token) == 43:
         stmt = select(UserSession.user_id).where(
             UserSession.token_hash == digest(token), UserSession.expires_at > func.now())
@@ -128,19 +137,21 @@ def transaction(request: Request, *, write=True, throttle=False):
 def issue_session(db: Session, user: User, request: Request, response: Response):
     now = datetime.now(timezone.utc)
     user.last_login_at = now
-    old = request.cookies.get(COOKIE)
+    old = request.cookies.get(request.app.state.session_cookie)
     if old:
         db.execute(delete(UserSession).where(UserSession.token_hash == digest(old)))
     db.execute(delete(UserSession).where(UserSession.expires_at <= now))
     token = token_urlsafe(32)
     db.add(UserSession(token_hash=digest(token), user_id=user.id, expires_at=now + LIFETIME))
-    response.set_cookie(COOKIE, token, max_age=int(LIFETIME.total_seconds()), path=COOKIE_PATH,
+    response.set_cookie(request.app.state.session_cookie, token,
+                        max_age=int(LIFETIME.total_seconds()), path=COOKIE_PATH,
                         secure=request.app.state.secure_cookie or request.url.scheme == "https",
                         httponly=True, samesite="lax")
 
 
-def forget_cookie(response: Response):
-    response.delete_cookie(COOKIE, path=COOKIE_PATH, httponly=True, samesite="lax")
+def forget_cookie(request: Request, response: Response):
+    response.delete_cookie(request.app.state.session_cookie, path=COOKIE_PATH,
+                           httponly=True, samesite="lax")
 
 
 def revoke_all(db: Session, user: User):

@@ -1,18 +1,29 @@
 .page-ranking {
 /* 排行页：前三名的领奖台和第 4 名以后的列表。
    前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
+  --ranking-ink: var(--ink);
+  --ranking-muted: var(--muted);
+
+/* 背景亮起时，文字颜色跟着底色柔和过渡，避免灰色字在暖色或深色背景上发灰看不清 */
+&:has(.glow.shown[data-rank="1"]) {
+  --ranking-ink: #2D1B06;
+  --ranking-muted: rgba(69, 39, 9, .78);
+}
+
+&:has(.glow.shown[data-rank="2"]) {
+  --ranking-ink: #0F172A;
+  --ranking-muted: rgba(15, 23, 42, .72);
+}
+
+&:has(.glow.shown[data-rank="3"]) {
+  --ranking-ink: #2A1205;
+  --ranking-muted: rgba(58, 25, 8, .78);
+}
 
 @media (min-width: 768px) {
   .content {
     padding-top: 16px;
   }
-}
-
-.ranked-by {
-  color: var(--muted);
-  font-size: 14px;
-  letter-spacing: 0;
-  font-weight: 400;
 }
 
 /* ---------- 领奖台背后的光效 ----------
@@ -52,6 +63,11 @@
 /* 内容叠在光效上面 */
 .content {
   position: relative;
+}
+
+.content > h1 {
+  color: var(--ranking-ink);
+  transition: color 320ms ease-out;
 }
 
 /* ---------- 领奖台：第一名在中间，第二名在左边，第三名在右边 ---------- */
@@ -240,9 +256,12 @@
 }
 
 .row-text h3 {
+  color: var(--ranking-ink);
   font-size: 17px;
   line-height: 24px;
   font-weight: 500;
+  overflow-wrap: anywhere;
+  transition: color 320ms ease-out;
 }
 
 /* 标题是看得见的链接，整行都能点开图片 */
@@ -257,10 +276,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  color: var(--muted);
+  color: var(--ranking-muted);
   font-size: 13px;
   line-height: 18px;
   white-space: nowrap;
+  transition: color 320ms ease-out;
 }
 
 .row-tag {
@@ -281,7 +301,7 @@
   padding: 0 8px 0 12px;
   border-radius: 9999px;
   font-variant-numeric: tabular-nums;
-  transition: color 120ms ease-out;
+  transition: color 320ms ease-out;
 }
 
 .row-meta [aria-pressed="true"] {
@@ -298,6 +318,10 @@
   border: 1px solid var(--line);
   border-radius: 9999px;
   background-color: #FFFFFF;
+}
+
+.back-top .icon {
+  transform: rotate(180deg);
 }
 
 .block .icon,
@@ -410,7 +434,11 @@
 /* ---------- 系统设置了“减少动态效果” ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .glow {
+  .glow,
+  .content > h1,
+  .row-text h3,
+  .row-meta,
+  .row-meta button {
     transition: none;
   }
 

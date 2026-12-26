@@ -1,4 +1,4 @@
-/* 探索、分类、排行和个人主页共用的页面框架：顶栏、内容区、图片墙和手机底部导航。
+/* 探索、分类、排行、图片详情和个人主页共用的页面框架：顶栏、内容区、图片墙和手机底部导航。
    前半部分是宽屏布局，文件末尾是手机布局（宽度小于 768px）和“减少动态效果”。 */
 
 /* 页面铺满整个手机屏幕（viewport-fit=cover），横着拿时左右要避开刘海 */
@@ -129,6 +129,50 @@ html {
   border-radius: 9999px;
 }
 
+/* 打字时的提示，盖在页面上面 */
+.suggestions {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  left: 0;
+  overflow-y: auto;
+  max-height: calc(100vh - 96px);
+  margin: 0;
+  padding: 8px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 20px;
+  background-color: #FFFFFF;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+  list-style: none;
+}
+
+.suggestions li {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.suggestions li:hover,
+.suggestions [aria-selected="true"] {
+  background-color: var(--panel);
+}
+
+.suggestions .icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--muted);
+}
+
+.suggestions .typed {
+  color: var(--muted);
+}
+
 .account a {
   display: flex;
   align-items: center;
@@ -177,6 +221,11 @@ html {
   scroll-margin: 96px 0 16px;
 }
 
+/* 走到输入框时，浏览器只看光标，不看 scroll-margin */
+html:has(.content textarea:focus) {
+  scroll-padding: 96px 0 16px;
+}
+
 /* 搜索的结果，例如“圣诞” 找到 1 只奶蛙 */
 .search-status {
   margin-bottom: 16px;
@@ -189,6 +238,11 @@ html {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   gap: 16px;
+}
+
+/* 只有绝对定位的图片时，WebKit 算列宽会漏掉列间距。加载时占位图已参与排版。 */
+.gallery:not(:has(> .placeholder))::before {
+  content: '';
 }
 
 /* 在第几列、离顶部多远、有多高，由 components/PictureWall.tsx 算好写在 style 属性里 */
@@ -400,6 +454,10 @@ html {
     scroll-margin: 78px 0 96px;
   }
 
+  html:has(.content textarea:focus) {
+    scroll-padding: 78px 0 96px;
+  }
+
   /* 至少两列，屏幕够宽时自动变成三列 */
   .gallery {
     grid-template-columns: repeat(auto-fill, minmax(min(220px, 40vw), 1fr));
@@ -461,7 +519,7 @@ html {
   }
 
   /* 弹层打开时锁住背后的页面，避免手指滑动把弹层带出屏幕 */
-  html:has(.sheet, .detail[open]) {
+  html:has(.sheet) {
     overflow: hidden;
   }
 }

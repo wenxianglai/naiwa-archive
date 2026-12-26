@@ -32,7 +32,7 @@ def configured_account() -> Register | None:
     if not username and not password:
         return None
     try:
-        return Register(username=username, password=password, avatar_id=1)
+        return Register.model_validate({"username": username, "password": password, "avatar_id": 1})
     except ValidationError:
         # Pydantic validation errors can include the raw credential.
         raise ValueError("请同时设置有效的 NAIWA_MOCK_USERNAME 和 NAIWA_MOCK_PASSWORD，或同时留空") from None
@@ -48,6 +48,7 @@ def create_fixture_app(account: Register | None = None) -> FastAPI:
     root = Path(temp.name)
     app = create_app(root, engine=fixture_database(root))
     app.state.temp_storage = temp
+    app.state.session_cookie = "naiwa_mock_session"
     app.description = "本地 Mock。账号、图片和点赞均为临时测试数据，重启后还原。"
     Base.metadata.create_all(app.state.engine)
     seed = Path(__file__).parent / "services" / "seed.json"

@@ -43,6 +43,9 @@ def fixture_database(root: Path) -> Engine:
     @event.listens_for(engine, "connect")
     def configure(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
+        # SQLite 内置的 lower 只转换 ASCII。和提示词一样折叠大小写，词末的 Σ 也能匹配。
+        connection.create_function("lower", 1, lambda text: text.casefold() if text is not None else None,
+                                   deterministic=True)
 
     return engine
 

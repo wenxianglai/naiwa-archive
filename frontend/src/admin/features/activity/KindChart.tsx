@@ -1,0 +1,77 @@
+// 每一格做了什么：点赞、评论、收藏和投稿叠成一根柱子。停在一根柱子上时，上面的数字换成那一格的。
+import type { FocusEvent } from 'react';
+import { useState } from 'react';
+import { Icon } from '../../../components/Icon';
+import { count } from '../../format';
+import type { ActionKind, DayAction, Period } from './activity';
+import { axisTop, countSlots, slotName } from './activity';
+import { SlotDates } from './SlotDates';
+
+interface KindChartProps {
+  readonly actions: readonly DayAction[];
+  readonly kinds: readonly ActionKind[];
+  readonly period: Period;
+  /** 按了一根柱子 */
+  readonly onPick?: (slot: number) => void;
+}
+
+export function KindChart({ actions, kinds, period, onPick }: KindChartProps) {
+  const [hovered, setHovered] = useState<number | null>(null); // 鼠标或键盘停在第几格
+  const totals = countSlots(actions, period);
+  const top = axisTop(Math.max(...totals));
+  const parts = kinds.map(({ kind, name, icon }) => {
+    const own = actions.filter((action) => action.kind === kind);
+    return { kind, name, icon, total: own.length, slots: countSlots(own, period) };
+  });
+
+  function handleBlur(event: FocusEvent) {
+    if (!event.currentTarget.contains(event.relatedTarget)) setHovered(null);
+  }
+
+  return (
+    <section aria-label="每天做了什么">
+      <div className="head">
+        <div className="keys">
+          {parts.map(({ kind, name, icon, total, slots }) => (
+            <span className="key" key={kind} data-kind={kind}>
+              <Icon name={icon} />
+              {name}
+              <b>{count(hovered === null ? total : slots[hovered])}</b>
+            </span>
+          ))}
+        </div>
+        <span className="when muted number">{hovered === null ? `近 ${period.name}` : slotName(period, hovered)}</span>
+      </div>
+      <div className="chart">
+        <div className="axis" aria-hidden="true">
+          <span>{count(top)}</span>
+          <span>{count(top / 2)}</span>
+          <span>0</span>
+        </div>
+        <div className="plot" onMouseLeave={() => setHovered(null)} onBlur={handleBlur}>
+          <i />
+          <i />
+          {totals.map((_, slot) => (
+            <button
+              key={slot}
+              className="bar"
+              type="button"
+              data-dim={hovered !== null && hovered !== slot}
+              aria-label={[slotName(period, slot), ...parts.map(({ name, slots }) => `${name} ${slots[slot]}`)].join('，')}
+              onMouseEnter={() => setHovered(slot)}
+              onFocus={() => setHovered(slot)}
+              onClick={() => onPick?.(slot)}
+            >
+              {parts
+                .filter(({ slots }) => slots[slot] > 0)
+                .map(({ kind, slots }) => (
+                  <span key={kind} data-kind={kind} style={{ height: `${(slots[slot] / top) * 100}%` }} />
+                ))}
+            </button>
+          ))}
+        </div>
+        <SlotDates period={period} />
+      </div>
+    </section>
+  );
+}

@@ -14,8 +14,9 @@ export function checkUserId(text: string): string {
 export function checkNickname(text: string): string {
   const nickname = text.trim();
   if (!nickname) return '先取个昵称吧';
-  if (!/^[\u4e00-\u9fff\w]+$/.test(nickname)) return '只能用汉字、字母、数字和下划线';
-  return nickname.length < 2 || nickname.length > 20 ? '昵称要有 2 到 20 个字' : '';
+  if (!/^[\p{Unified_Ideograph}〇A-Za-z0-9_]+$/u.test(nickname)) return '只能用汉字、英文字母、数字和下划线';
+  const length = [...nickname].length;
+  return length < 2 || length > 20 ? '昵称要有 2 到 20 个字' : '';
 }
 
 // 登录时不检查长度，因为以前的密码可能更长。空格也算，所以不要去掉

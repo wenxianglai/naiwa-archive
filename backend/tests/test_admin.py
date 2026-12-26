@@ -1,3 +1,4 @@
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -33,6 +34,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
         with Image.new("RGBA", (720, 420)) as sample:
             sample.save(buf, "PNG")
         self.raw = buf.getvalue()
+        self.digest = sha256(self.raw).hexdigest()
 
     async def inspect(self):
         return (await self.client.post("/inspect", content=self.raw, headers=RAW)).json()
@@ -45,8 +47,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
             "X-Metadata": quote(json.dumps(metadata, ensure_ascii=False))})
 
     async def test_admin_is_separate_and_local(self):
-        assert (await self.client.get("/")).status_code == 200
-        assert (await self.client.get("/static/admin.js")).status_code == 200
+        assert (await self.client.get("/status")).status_code == 200
         assert (await self.client.get("/api/v1/memes")).status_code == 404
         assert (await self.client.get("/library", headers={"Host": "example.com"})).status_code == 400
         for extra in ({"Origin": "https://example.com"}, {"X-Naiwa-Admin": ""}):
@@ -66,7 +67,9 @@ class TestAdmin(IsolatedAsyncioTestCase):
             assert img.width == 320
 
     async def test_bad_import(self):
-        assert (await self.client.post("/inspect", headers=RAW, content=b"invalid")).status_code == 422
+        for raw in (b"invalid", b""):
+            response = await self.client.post("/inspect", headers=RAW, content=raw)
+            assert (response.status_code, response.json()["detail"]) == (422, "无法读取，请使用完整的静态 JPEG 或 PNG")
         assert (await self.insert(digest="changed")).status_code == 409
         assert (await self.insert({"likes": 99})).status_code == 422
         assert not (await self.client.get("/library")).json()["items"]
@@ -75,9 +78,10 @@ class TestAdmin(IsolatedAsyncioTestCase):
         await self.insert()
         engine = self.engine
         with Session(engine) as db, db.begin():
-            db.get(ArchiveItem, 1).likes = 17
+            db.get_one(ArchiveItem, 1).likes = 17
         snapshots = {p: p.read_bytes() for p in self.root.glob("*/*.png")}
-        response = await self.client.put("/library/1", json={"previous": ORIGINAL, "metadata": CHANGE})
+        body = {"digest": self.digest, "previous": ORIGINAL, "metadata": CHANGE}
+        response = await self.client.put("/library/1", json=body)
         assert response.status_code == 200
         async with AsyncClient(transport=ASGITransport(app=create_app(self.root, engine=self.engine)), base_url=ORIGIN) as other:
             item, = (await other.get("/library")).json()["items"]
@@ -87,7 +91,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
 
     async def test_reject_stale_and_invalid_edits(self):
         await self.insert()
-        body = {"previous": ORIGINAL, "metadata": CHANGE}
+        body = {"digest": self.digest, "previous": ORIGINAL, "metadata": CHANGE}
         assert (await self.client.put("/library/99", json=body)).status_code == 404
         for wrong in ({"likes": 9}, {"tag": [" "]}, {"series": "蛙" * 41}):
             response = await self.client.put("/library/1", json={**body, "metadata": wrong})
@@ -96,10 +100,29 @@ class TestAdmin(IsolatedAsyncioTestCase):
         response = await self.client.put("/library/1", json={**body, "metadata": ORIGINAL})
         assert response.status_code == 409
 
+    async def test_edit_requires_the_original_seen_by_the_editor(self):
+        await self.insert()
+        old, = (await self.client.get("/library")).json()["items"]
+        buf = BytesIO()
+        with Image.new("RGB", (80, 60), "green") as sample:
+            sample.save(buf, "PNG")
+        replaced = await self.client.put("/library/1/image", content=buf.getvalue(),
+                                         headers={**RAW, "X-Previous-Digest": old["digest"]})
+        assert replaced.status_code == 200
+        body = {"previous": ORIGINAL, "metadata": CHANGE}
+        assert (await self.client.put("/library/1", json=body)).status_code == 422
+        stale = await self.client.put("/library/1", json={**body, "digest": old["digest"]})
+        assert stale.status_code == 409
+        current, = (await self.client.get("/library")).json()["items"]
+        assert current["tag"] == ORIGINAL["tag"] and current["series"] == ORIGINAL["series"]
+        fresh = await self.client.put("/library/1", json={**body, "digest": current["digest"]})
+        assert fresh.status_code == 200 and fresh.json()["tag"] == ["艺术", "经典"]
+
     async def test_name_and_legacy_edits(self):
         await self.insert()
         async def save(previous, metadata):
-            return await self.client.put("/library/1", json={"previous": previous, "metadata": metadata})
+            body = {"digest": self.digest, "previous": previous, "metadata": metadata}
+            return await self.client.put("/library/1", json=body)
 
         for name in (" ", "蛙" * 41):
             assert (await save(ORIGINAL, {"name": name})).status_code == 422
@@ -114,7 +137,8 @@ class TestAdmin(IsolatedAsyncioTestCase):
     async def test_reorder_existing_tags(self):
         await self.insert()
         new = {"tag": ["大笑", "经典"], "series": "黑板前"}
-        result = await self.client.put("/library/1", json={"previous": ORIGINAL, "metadata": new})
+        body = {"digest": self.digest, "previous": ORIGINAL, "metadata": new}
+        result = await self.client.put("/library/1", json=body)
         assert result.status_code == 200
         item, = (await self.client.get("/library")).json()["items"]
         assert item["tag"] == new["tag"]

@@ -5,6 +5,7 @@ from pathlib import Path
 from secrets import token_hex, token_urlsafe
 
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 
 from app.mock import configured_account, create_fixture_app
 from app.schemas.accounts import Profile, Register
@@ -18,12 +19,12 @@ def encode(data) -> bytes:
 
 async def artifacts() -> dict[str, bytes]:
     account = configured_account() or Register(
-        username=token_hex(6), password=token_urlsafe(10), avatar_id=1,
+        username=token_hex(6), password=SecretStr(token_urlsafe(10)), avatar_id=1,
     )
     app = create_fixture_app(account)
     files = {"openapi.json": encode(app.openapi())}
     async with app.router.lifespan_context(app), AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+        transport=ASGITransport(app=app), base_url="https://localhost/api/v1/"
     ) as api:
         async def sample(name, path, method="GET", status=200):
             response = await api.request(method, path)

@@ -1,17 +1,20 @@
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import Table, select
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException
 
 from app.main import create_app
 from app.models import ArchiveItem, Avatar, MemeTag, Tag, User, UserLike, UserSession, Visitor, VisitorLike
@@ -30,7 +33,9 @@ class Accounts(IsolatedAsyncioTestCase):
         (self.root / "original").mkdir()
         (self.root / "original/1.jpg").write_bytes(raw)
         with Session(self.engine) as db, db.begin():
-            db.execute(ArchiveItem.__table__.insert().values(
+            items = ArchiveItem.__table__
+            assert isinstance(items, Table)
+            db.execute(items.insert().values(
                 sha256=sha256(raw).hexdigest(), extension="jpg", width=900, height=600,
                 file_size=len(raw), likes=11))
             db.add(Tag(name="保留"))
@@ -89,7 +94,10 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.a.get("me")).json() == {"data":one["data"]}
         assert (await self.a.get("avatars")).json() == {"data":[{"id":1,"name":"可用"}]}
         assert (await self.a.get("avatars/1/image")).headers["content-type"] == "image/png"
-        assert (await self.a.get("avatars/2/image")).status_code == 404
+        for avatar_id in (2, 999):
+            missing = await self.a.get(f"avatars/{avatar_id}/image")
+            assert missing.status_code == 404
+            assert missing.json()["error"] == {"code": "NOT_FOUND", "message": "找不到头像"}
         for body in [{"role":"admin"},{"id":2},{"display_name":"冒名#2"},{"avatar_id":2},{"avatar_id":50},{"username":None},{}]:
             assert (await self.a.patch("me",json=body)).status_code == 422
         r = await self.a.patch("me",json={"avatar_id":None,"username":"新的_用户"})
@@ -99,12 +107,47 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.b.get("me")).json()["data"] == two["data"]
         assert (await self.a.get("users/2")).status_code == 404
         with Session(self.engine) as db:
-            user = db.get(User,1)
+            user = db.get_one(User, 1)
             assert user.username == "新的_用户"
             assert user.password_hash.startswith("$argon2id$") and PASSWORD not in user.password_hash
             assert user.recovery_code_hash != one["recovery_code"]
             sessions = db.scalars(select(UserSession.token_hash)).all()
             assert len(sessions) == 2 and self.a.cookies["naiwa_session"] not in sessions
+
+    async def test_http_exception_keeps_status_and_header(self):
+        for status, code in ((413, "INVALID_ARGUMENT"), (503, "INTERNAL_ERROR")):
+            error = HTTPException(status, headers={"Retry-After": "12"})
+            with patch("app.api.accounts.auth.current", side_effect=error):
+                response = await self.a.get("me")
+            assert response.status_code == status
+            assert response.headers["retry-after"] == "12"
+            assert response.json()["error"]["code"] == code
+
+    async def test_username_characters_and_length(self):
+        await signup(self.a, username="二〇二六")
+        for name in ("𠮷野", "㐀㐀", "𠮷" * 20, "Ab_42", "蛙\U00033479"):
+            response = await self.a.patch("me", json={"username": name})
+            assert response.status_code == 200 and response.json()["data"]["username"] == name
+        for name in ("𠮷", "𠮷" * 21, "小🐸", "张 三", "小蛙#2"):
+            assert (await self.a.patch("me", json={"username": name})).status_code == 422
+
+    async def test_malformed_credentials_and_body(self):
+        headers = {"Content-Type": "application/json"}
+        bad = await self.a.post("auth/login", content=b'{"password":"\xff"}', headers=headers)
+        assert bad.status_code == 400 and bad.json()["error"]["code"] == "INVALID_ARGUMENT"
+        await signup(self.a)
+        broken = PASSWORD + "\ud83d"
+        for path, payload in (
+            ("auth/login", {"user_id": 1, "password": broken}),
+            ("auth/register", {"username": USERNAME, "password": broken}),
+            ("auth/reset-password", {"user_id": 1, "recovery_code": broken, "new_password": NEW}),
+            ("auth/reset-password", {"user_id": 1, "recovery_code": NEW, "new_password": broken}),
+            ("me/recovery-code", {"current_password": broken}),
+        ):
+            response = await self.a.post(path, content=json.dumps(payload).encode(), headers=headers)
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "INVALID_ARGUMENT"
+            assert PASSWORD not in response.text
 
     async def test_password_boundaries(self):
         short, long = token_urlsafe(12)[:6], token_urlsafe(12)[:15]
@@ -153,7 +196,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.b.post("auth/login",json=login)).status_code == 401
         assert (await self.b.post("auth/login",json={**login,"password":NEW})).status_code == 200
         with Session(self.engine) as db, db.begin():
-            db.scalar(select(UserSession)).expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+            db.scalars(select(UserSession)).one().expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
         assert (await self.b.get("me")).status_code == 401
 
     async def test_one_time_recovery(self):
@@ -184,7 +227,8 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.b.get("me/likes")).json()["liked_ids"] == [1]
         with Session(self.engine) as db:
             assert db.scalars(select(UserLike.user_id)).all() == [2]
-            assert db.get(User,1).deleted_at and not db.get(User,1).recovery_code_hash
+            user = db.get_one(User, 1)
+            assert user.deleted_at and not user.recovery_code_hash
 
     async def test_invalid_registration_rate_and_origin(self):
         for body in [{"username":"x","password":PASSWORD},{"username":"测试","password":token_urlsafe(3)},
@@ -197,5 +241,5 @@ class Accounts(IsolatedAsyncioTestCase):
         assert r.status_code == 403
         responses = [await self.a.post("auth/login",json={"user_id":i,"password":NEW}) for i in range(1,12)]
         assert responses[0].json() == responses[1].json()
-        assert responses[-1].status_code == 429 and "retry-after" in responses[-1].headers
+        assert responses[-1].status_code == 429 and responses[-1].headers["retry-after"] == "60"
         assert "no-store" in responses[-1].headers["cache-control"]

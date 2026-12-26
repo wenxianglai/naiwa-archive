@@ -1,0 +1,451 @@
+/* 图片详情页的评论，只在示例图库里有，见 samples.ts 的 isDemo。组件在 features/picture/ 里，名字都以 Comment 开头。
+   前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
+
+.page-picture {
+.comments {
+  padding: 32px 24px 48px;
+}
+
+/* ---------- 标题、数量和排序 ---------- */
+
+.comments-head {
+  display: flex;
+  align-items: baseline;
+}
+
+.comments-head h2 {
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -.25px;
+  font-weight: 600;
+}
+
+.comments-count {
+  margin-left: 8px;
+  color: var(--muted);
+}
+
+.comments-order {
+  display: flex;
+  gap: 25px;
+  margin-left: 36px;
+}
+
+.comments-order button {
+  position: relative;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 500;
+}
+
+.comments-order [aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 点的范围一直到中间的竖线 */
+.comments-order button::after {
+  position: absolute;
+  inset: -10px -12px;
+  content: '';
+}
+
+.comments-order button + button::before {
+  position: absolute;
+  top: 6px;
+  left: -13px;
+  width: 1px;
+  height: 12px;
+  background-color: var(--line);
+  content: '';
+}
+
+/* ---------- 写评论，或者请访客登录 ---------- */
+
+.comments-write {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  column-gap: 16px;
+  padding: 20px 0 12px 16px;
+}
+
+.comment-form,
+.comments-login {
+  position: relative;
+  display: flex;
+  min-height: 52px;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 4px 8px 4px 16px;
+  border-radius: 16px;
+  background-color: var(--panel);
+}
+
+.comments-login {
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 24px;
+  color: var(--muted);
+}
+
+.comments-login span {
+  color: var(--ink);
+}
+
+.comment-form:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+/* 字多了会往下长，长到六行以后在里面滚动。字号小于 16px 时，iPhone 点进输入框会放大页面 */
+.comment-form textarea {
+  max-height: 164px;
+  min-width: 0;
+  flex: 1;
+  padding: 10px 0;
+  font-size: 16px;
+  line-height: 24px;
+  field-sizing: content;
+  resize: none;
+}
+
+/* 有的浏览器不会让输入框自己长高，就在开始写以后给它三行 */
+@supports not (field-sizing: content) {
+  .comment-form textarea:not(:placeholder-shown) {
+    height: 92px;
+  }
+}
+
+.comment-form .comment-action {
+  margin: 0 4px 12px 0;
+}
+
+.comment-send {
+  position: relative;
+  height: 36px;
+  flex-shrink: 0;
+  margin: 4px 0;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+}
+
+.comment-send:disabled {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--muted);
+  cursor: default;
+}
+
+/* ---------- 一条评论。回复也是一条评论，放在它里面 ---------- */
+
+.comments-list {
+  padding-left: 16px;
+}
+
+.comments-empty {
+  padding-left: 64px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding-top: 20px;
+}
+
+.comment .comment {
+  gap: 10px;
+  padding-top: 16px;
+}
+
+.comment-avatar {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+.comment .comment .comment-avatar {
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+}
+
+.comment-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.comment-thread > .comment > .comment-body {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.comment-thread:last-child > .comment > .comment-body {
+  border-bottom: 0;
+}
+
+.comment-author {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+/* 访客自己换的行要留着，很长的网址也要能断开 */
+.comment-text {
+  max-width: 920px;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 26px;
+  white-space: pre-wrap;
+}
+
+.comment .comment .comment-text {
+  font-size: 15px;
+}
+
+.comment-text .comment-author {
+  margin-right: 10px;
+}
+
+.comment-reply-to {
+  margin-right: 8px;
+  color: var(--muted);
+}
+
+/* ---------- 评论下面的一排：时间、赞、踩、回复和菜单 ---------- */
+
+.comment-foot,
+.comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.comment-foot {
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.comment-actions {
+  flex: 1;
+}
+
+.comment-action {
+  position: relative;
+  display: flex;
+  min-height: 20px;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.comment-action[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+/* 看起来小，点的范围更大 */
+.comment-action::after {
+  position: absolute;
+  inset: -8px -9px;
+  content: '';
+}
+
+.comment-action .icon,
+.comment-dots .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* 上面紧挨着回复的按钮，所以点的范围多往下一些 */
+.comment-fold {
+  margin-top: 14px;
+}
+
+.comment-fold::after {
+  inset: -6px -9px -10px;
+}
+
+.comment-menu {
+  position: relative;
+  margin-left: auto;
+}
+
+.comment-dots {
+  position: relative;
+  display: flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  margin: -6px -7px -6px 0;
+  border-radius: 9999px;
+}
+
+.comment-dots::after {
+  position: absolute;
+  inset: -6px;
+  content: '';
+}
+
+.comment-choice {
+  position: absolute;
+  right: -7px;
+  bottom: 32px;
+  z-index: 3;
+  min-width: 88px;
+  height: 44px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background-color: #FFFFFF;
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .12);
+  color: var(--ink);
+}
+
+/* 回复框 */
+.comment .comment-form {
+  max-width: 640px;
+  min-height: 48px;
+  margin-top: 16px;
+  padding: 2px 6px 2px 16px;
+  border-radius: 24px;
+}
+
+/* ---------- 鼠标指着时 ---------- */
+
+@media (hover: hover) {
+  .comments-order button,
+  .comment-action,
+  .comment-dots {
+    transition: color 150ms ease-out;
+  }
+
+  .comments-order button:hover,
+  .comment-action:hover,
+  .comment-dots:hover {
+    color: var(--ink);
+  }
+
+  /* 回复里的“⋮”平时藏起来，指着这条回复或者用键盘走到它时才出现 */
+  .comment .comment:not(:hover) .comment-dots:not(:focus-visible, [aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+
+/* ---------- 手机布局 ---------- */
+
+@media (max-width: 767px) {
+  .comments {
+    padding: 0 16px 28px;
+  }
+
+  .comments-head h2 {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  .comments-order {
+    margin-left: auto;
+  }
+
+  .comments-write {
+    grid-template-columns: 40px minmax(0, 1fr);
+    column-gap: 12px;
+    padding: 14px 0 0;
+  }
+
+  .comments-write .comment-form,
+  .comments-login {
+    min-height: 48px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+
+  .comments-write .comment-form {
+    padding-right: 6px;
+  }
+
+  .comments-list {
+    padding-left: 0;
+  }
+
+  .comments-empty {
+    padding: 20px 0 0;
+  }
+
+  .comment {
+    gap: 12px;
+  }
+
+  .comment-avatar {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* 手指要点得准，每个按钮的范围至少 44px 见方。和时间放不进一行时，按钮自己一行 */
+  .comment-foot {
+    flex-wrap: wrap;
+    gap: 0 12px;
+    font-size: 12px;
+  }
+
+  .comment-actions {
+    gap: 0;
+  }
+
+  .comment-actions .comment-action {
+    min-width: 44px;
+  }
+
+  .comment-action::after {
+    inset: -12px 0;
+  }
+
+  /* 赞的范围一直到左边的时间 */
+  .comment-actions .comment-action:first-child {
+    min-width: 32px;
+  }
+
+  .comment-actions .comment-action:first-child::after {
+    left: -12px;
+  }
+
+  .comment-actions .comment-action:nth-child(2) {
+    justify-content: center;
+  }
+
+  .comment-send::after {
+    position: absolute;
+    inset: -5px 0;
+    content: '';
+  }
+
+  .comment-fold::after {
+    inset: -2px 0 -22px;
+  }
+}
+
+/* ---------- 系统设置了“减少动态效果” ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .comments-order button,
+  .comment-action,
+  .comment-dots {
+    transition: none;
+  }
+}
+}

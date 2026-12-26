@@ -11,13 +11,13 @@ from fastapi import APIRouter, Body, Header, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, Avatar, MemeTag, Series, Tag
+from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
 from app.schemas.archive import Label
-from app.services.ingest import Metadata, decode, lock_writes, prepare, publish
+from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish
 from app.services.labels import resolve, assign_labels
 
 
@@ -29,11 +29,12 @@ class Snapshot(Command):
     id: PositiveInt
     digest: str
     previous: Metadata
+    labels: Metadata | None = None  # What "label" gives to this picture. The name stays as it is.
 
 
 class Batch(Command):
     rows: list[Snapshot] = Field(min_length=1, max_length=5000)
-    action: Literal["edit", "trash", "restore"]
+    action: Literal["edit", "label", "trash", "restore"]
     add: list[Label] = []
     remove: list[Label] = []
     # Omitted means unchanged, explicit null means clear.
@@ -51,8 +52,17 @@ class AvatarChange(Command):
     active: bool
 
 
+def as_utc(value: datetime) -> datetime:
+    """SQLite gives naive datetimes that mean UTC; PostgreSQL gives aware ones. Normalize both."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def to_iso(value: datetime) -> str:
+    return as_utc(value).isoformat()
+
+
 def describe(row: Item) -> dict:
-    return {**row.as_meme().model_dump(),
+    return {**row.as_meme().model_dump(mode="json"),
             "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
             "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
 
@@ -72,7 +82,9 @@ def routes(root: Path, engine: Engine):
     @router.post("/batch")
     def batch(change: Batch):
         previous = {r.id: r for r in change.rows}
+        given = {r.id: r.labels for r in change.rows if r.labels is not None}
         if (len(previous) != len(change.rows) or set(change.add).intersection(change.remove)
+                or len(given) != (len(change.rows) if change.action == "label" else 0)
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
             raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
         with Session(engine) as db, db.begin():
@@ -86,11 +98,14 @@ def routes(root: Path, engine: Engine):
                 if ((row.deleted_at is not None) != (change.action == "restore")
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
-                    raise HTTPException(409, f"#{row.id} 已改变，整批未修改，请刷新后重试")
+                    raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
             now = datetime.now(timezone.utc)
             if change.action == "edit":
                 labels = resolve(db, Tag, list(set(change.add)))
                 series = resolve(db, Series, [change.series])[change.series] if change.series else None
+            elif change.action == "label":
+                labels = resolve(db, Tag, list({name for target in given.values() for name in target.tag}))
+                collections = resolve(db, Series, list({target.series for target in given.values() if target.series}))
             for row in items:
                 if change.action == "edit":
                     kept = [link.label for link in row.labels if link.label.name not in change.remove]
@@ -98,6 +113,9 @@ def routes(root: Path, engine: Engine):
                     mapping.update((name, labels[name]) for name in change.add)
                     assign_labels(row, list(mapping.values()),
                                   series if "series" in change.model_fields_set else row.collection)
+                elif change.action == "label":
+                    target = given[row.id]
+                    assign_labels(row, [labels[name] for name in target.tag], collections.get(target.series))
                 else:
                     row.deleted_at = now if change.action == "trash" else None
             return {"count": len(items)}
@@ -113,10 +131,11 @@ def routes(root: Path, engine: Engine):
 
     @router.post("/vocabulary")
     def update(change: Vocabulary):
-        model, ref = (Tag, MemeTag.tag_id) if change.kind == "tag" else (Series, Item.series_id)
+        model, ref, query = ((Tag, MemeTag.tag_id, select(Tag)) if change.kind == "tag"
+                             else (Series, Item.series_id, select(Series)))
         with Session(engine) as db, db.begin():
             lock_writes(db)
-            row = db.scalar(select(model).where(model.name == change.name).with_for_update())
+            row = db.scalar(query.where(model.name == change.name).with_for_update())
             if change.action == "create":
                 if row:
                     raise HTTPException(409, "名称已存在")
@@ -131,14 +150,20 @@ def routes(root: Path, engine: Engine):
                 row.name = change.new_name
             else:
                 if db.scalar(select(ref).where(ref == row.id).limit(1)):
-                    raise HTTPException(409, "仍有图片引用此项（包含回收站），无法删除")
+                    raise HTTPException(409, "还有图片在用这个名字，已下架的也算，所以删不掉")
                 db.delete(row)
             return {"ok": True}
 
     @router.put("/library/{item_id}/image")
-    def replace(item_id: int, x_previous_digest: str = Header(),
+    def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
                 raw: bytes = Body(media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
+        if restored is not None:
+            from admin.restore import read_preview
+
+            if restored != digest:
+                raise HTTPException(409, "修复图已改变，请重新预览")
+            read_preview(root, x_previous_digest, restored)
         with validated_image():
             new, files = prepare(raw, digest)
         with Session(engine) as db, db.begin():
@@ -148,12 +173,16 @@ def routes(root: Path, engine: Engine):
                 raise HTTPException(404, "找不到这张图片")
             if item.sha256 != x_previous_digest:
                 raise HTTPException(409, "图片已被替换，请刷新后重试")
-            if db.scalar(select(Item.id).where(Item.sha256 == digest)):
-                raise HTTPException(409, "文件已在图库或回收站中")
+            if digest == item.sha256 or db.scalar(select(Item.id).where(Item.id != item_id, matches_image(digest))):
+                raise HTTPException(409, "馆里已经有这张图片了，已下架的也算")
+            if restored and db.get(RestoreSource, item.sha256) is None:
+                db.add(RestoreSource(sha256=item.sha256, meme_id=item.id))
             for attr in ("sha256", "extension", "width", "height", "file_size"):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.
             item.media_version = uuid4().hex
+            # 换图后，无论作为原图还是推荐图，旧排名都失效。
+            db.execute(delete(SimilarMeme).where(or_(SimilarMeme.meme_id == item_id, SimilarMeme.similar_id == item_id)))
             publish(root, item, files)
             return describe(item)
 

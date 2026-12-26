@@ -138,9 +138,8 @@
   object-fit: cover;
 }
 
-.collection[aria-pressed="true"] .collection-pictures {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
+.collection:focus-visible {
+  outline: none;
 }
 
 .collection-text {

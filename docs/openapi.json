@@ -69,6 +69,26 @@
             "description": "编号精确查询，或图片名称、标签和系列名子串查询"
           },
           {
+            "name": "ask",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面",
+              "title": "Ask"
+            },
+            "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面"
+          },
+          {
             "name": "tag",
             "in": "query",
             "required": false,
@@ -414,6 +434,62 @@
           },
           "404": {
             "description": "档案不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/suggestions": {
+      "get": {
+        "tags": [
+          "档案"
+        ],
+        "summary": "边打字边猜搜索词",
+        "operationId": "suggestions_api_v1_suggestions_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "搜索框里现在的文字。可以是没打完的词、拼音或拼音首字母",
+              "title": "Q"
+            },
+            "description": "搜索框里现在的文字。可以是没打完的词、拼音或拼音首字母"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数错误或游标无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务异常",
             "content": {
               "application/json": {
                 "schema": {
@@ -839,6 +915,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -903,6 +989,16 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
             "content": {
               "application/json": {
                 "schema": {
@@ -1042,6 +1138,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1172,6 +1278,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       },
@@ -1234,6 +1350,16 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
             "content": {
               "application/json": {
                 "schema": {
@@ -1312,6 +1438,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1376,6 +1512,16 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
             "content": {
               "application/json": {
                 "schema": {
@@ -1628,7 +1774,7 @@
                 "type": "string",
                 "maxLength": 20,
                 "minLength": 2,
-                "pattern": "^[一-鿿a-zA-Z0-9_]+$"
+                "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$"
               },
               {
                 "type": "null"
@@ -2005,7 +2151,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 2,
-            "pattern": "^[一-鿿a-zA-Z0-9_]+$",
+            "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
             "title": "Username"
           },
           "password": {
@@ -2085,6 +2231,24 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Success"
+      },
+      "Suggestions": {
+        "properties": {
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Data",
+            "description": "访客可能要写的搜索，最可能的在前。每个都找得到图片"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Suggestions"
       },
       "WithRecovery": {
         "properties": {

@@ -24,8 +24,12 @@ export type Registration = { username: string; password: string; avatar_id?: num
 export type UpdateProfile = { username?: string; avatar_id?: number | null }
 export type Success = { ok: boolean }
 export type Pagination = { limit?: number; cursor?: string | null }
+/** 访客可能要写的搜索，最可能的在前 */
+export type Suggestions = { data: string[] }
 export type Search = Pagination & {
   q?: string
+  /** 访客写的原话，给搜索模型看 */
+  ask?: string
   tag?: string[]
   series?: string | null
   sort?: 'newest' | 'oldest' | 'likes'
@@ -34,12 +38,17 @@ export type Size = 320 | 640 | 'original'
 export class ApiError extends Error {
   status: number
   code: string
-  constructor(status: number, code: string, message: string) {
+  /** 接口要求等待的秒数 */
+  retryAfter?: number
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message)
     this.status = status
     this.code = code
+    this.retryAfter = retryAfter
   }
 }
+
+const REQUEST_TIMEOUT = 15_000
 
 export function createNaiwa(base = '/api/v1') {
   const root = base.replace(/\/+$/, '')
@@ -50,45 +59,78 @@ export function createNaiwa(base = '/api/v1') {
       for (const part of Array.isArray(value) ? value : [value]) qs.append(key, String(part))
     }
     const url = root + path + (qs.toString() ? '?' + qs : '')
-    const response = await fetch(url, {
-      method, credentials: 'include',
-      ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
-    })
-    const body = await response.json().catch(() => null)
-    if (!response.ok || !body) {
-      throw new ApiError(response.status, body?.error?.code ?? 'HTTP_ERROR',
-        body?.error?.message ?? '无法读取接口响应')
+    const controller = new AbortController()
+    async function send(): Promise<T> {
+      const response = await fetch(url, {
+        method, credentials: 'include', signal: controller.signal,
+        ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body) {
+        const delay = response.headers.get('Retry-After')
+        const seconds = delay && /^\d+$/.test(delay) ? Number(delay) : undefined
+        throw new ApiError(response.status, body?.error?.code ?? 'HTTP_ERROR',
+          body?.error?.message ?? '无法读取接口响应', Number.isSafeInteger(seconds) ? seconds : undefined)
+      }
+      return body as T
     }
-    return body as T
+
+    // 读完响应才算结束。即使中止后没有回音，也要让排队的下一次写入继续。
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new ApiError(0, 'TIMEOUT', '请求超时'))
+        controller.abort()
+      }, REQUEST_TIMEOUT)
+    })
+    try {
+      return await Promise.race([send(), timeout])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
-  // 同一实例串行写入，确保切换账号时不会把前一个账号的操作写给下一个账号。
+  // 同一实例串行写入。另一个标签页也能换账号，所以发出前再检查一次。
   let writes = Promise.resolve()
-  function write<T>(path: string, method: string, payload?: object) {
-    const result = writes.then(() => request<T>(path, method, {}, payload))
+  let session = 0
+  function write<T>(path: string, method: string, payload?: object, kind: 'member' | 'auth' | 'signout' = 'member') {
+    const owner = session
+    const result = writes.then(async () => {
+      if (kind !== 'auth' && owner !== session) throw new ApiError(0, 'ACCOUNT_CHANGED', '登录账号已更换')
+      try {
+        return await request<T>(path, method, {}, payload)
+      } finally {
+        // 下一项可能在页面更新账号之前发出。登录、退出等操作即使超时，Cookie 也可能已改变。
+        if (kind !== 'member') session++
+      }
+    })
     writes = result.then(() => undefined, () => undefined)
     return result
   }
 
   return {
-    register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields),
-    login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}),
-    logout: () => write<Success>('/auth/logout', 'POST'),
+    /** 已确认切换账号，跳过前一个账号还在排队的操作。登录、注册、找回密码仍按原顺序执行。 */
+    discardPendingMemberWrites() { session++ },
+    register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields, 'auth'),
+    login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}, 'auth'),
+    logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
     updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
     changePassword: (current_password: string, new_password: string) =>
-      write<Success>('/me/password', 'PUT', {current_password, new_password}),
+      write<Success>('/me/password', 'PUT', {current_password, new_password}, 'signout'),
     renewRecoveryCode: (current_password: string) =>
       write<WithRecovery>('/me/recovery-code', 'POST', {current_password}),
     resetPassword: (user_id: number, recovery_code: string, new_password: string) =>
-      write<WithRecovery>('/auth/reset-password', 'POST', {user_id, recovery_code, new_password}),
-    deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}),
+      write<WithRecovery>('/auth/reset-password', 'POST', {user_id, recovery_code, new_password}, 'auth'),
+    deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}, 'signout'),
     avatars: () => request<AvatarList>('/avatars'),
     avatarImage: (id: number) => root + '/avatars/' + id + '/image',
     list: (query: Search = {}) => request<Page>('/memes', 'GET', query),
     detail: (id: number) => request<Detail>('/memes/' + id),
     related: (id: number, query: Pagination = {}) =>
       request<Page>('/memes/' + id + '/related', 'GET', query),
+    /** 边打字边猜。q 可以是没打完的词或拼音 */
+    suggestions: (q: string) => request<Suggestions>('/suggestions', 'GET', { q }),
     tags: () => request<Facets>('/tags'),
     series: () => request<Facets>('/series'),
     liked: (query: Pagination = {}) => request<Page>('/me/likes', 'GET', query),
