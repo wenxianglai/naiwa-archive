@@ -25,17 +25,18 @@ function savedText(digest: string): string | null {
   }
 }
 
-function parse(text: string | null): Labels | null {
+function parse(text: string | null, manifestName: string | null = null): Labels | null {
   try {
-    const { name = null, tag, series } = JSON.parse(text ?? '') as Labels;
+    const { name = manifestName, tag, series } = JSON.parse(text ?? '') as Labels;
     return { name, tag, series };
   } catch {
     return null; // 没有存过，或者存的坏了
   }
 }
 
-/** 没有草稿时返回 null */
-export const readDraft = (digest: string): Labels | null => parse(savedText(digest));
+/** 没有草稿时返回 null。以前的草稿里没有名称这一项，这时用 manifest.json 里的名称 */
+export const readDraft = (digest: string, manifestName?: string | null): Labels | null =>
+  parse(savedText(digest), manifestName);
 
 function save(digest: string, { name, tag, series }: Labels, isElsewhere: boolean): void {
   try {

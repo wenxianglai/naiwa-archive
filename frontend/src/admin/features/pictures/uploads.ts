@@ -143,7 +143,7 @@ function createUpload() {
       }
       const row = find(key);
       if (!row) return; // 已经移除了
-      const draft = readDraft(digest); // 在这里或者审核页写过的，比 manifest.json 里的要紧
+      const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
       if (row.isEdited) replaceDraft(digest, labelsIn(row));
       else if (draft?.series) addSeries(draft.series);
       change(key, { digest, state: 'ready', ...(draft && !row.isEdited && withLabels(draft)) });
