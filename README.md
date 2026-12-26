@@ -14,7 +14,13 @@ bun run dev
 
 打开 [首页](http://127.0.0.1:5173/) 或 [Swagger UI](http://127.0.0.1:8000/docs)。按 Ctrl+C 同时结束两个服务。
 
-后端是独立的 Mock API，不需要 PostgreSQL。
+后端是独立的 Mock API，不需要 PostgreSQL。它的图片是写着编号的测试图。想看奶蛙，就改用示例图库：
+
+```sh
+bun run dev:demo
+```
+
+那里有 40 张奶蛙，图片详情里还有示例评论。正式网站和 `bun run dev` 都没有评论，因为 API 还没有。
 
 - **Python。** 有 `.venv` 就直接使用，创建方法见下一节。没有的话，请先安装 [uv](https://docs.astral.sh/uv/)，首次启动会自动下载 Python 3.11 和后端依赖，保存在项目目录之外。
 - **测试账号。** 在根目录 `.env` 里设置 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`，启动后可以在 Swagger UI 里用 ID 1 登录，详见[账号配置](docs/ACCOUNTS.md#mock-account)。
