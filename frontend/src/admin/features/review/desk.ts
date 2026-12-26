@@ -7,7 +7,7 @@ import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
-import { waiting } from '../../data/waiting';
+import { waiting } from '../../data/status';
 import { codeOf, count } from '../../format';
 import type { LabelForm } from '../../labels';
 import { formOf, labelsIn } from '../../labels';

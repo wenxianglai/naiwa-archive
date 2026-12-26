@@ -5,6 +5,7 @@ import { Avatar } from '../../components/Avatar';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import type { User } from '../../data/api';
 import { imageOf } from '../../data/api';
+import { activityName } from '../../data/status';
 import { codeOf, count, dateOf, timeOf } from '../../format';
 
 interface UserDialogProps {
@@ -51,7 +52,7 @@ export function UserDialog({ user, liked, onClosed }: UserDialogProps) {
         )}
         <div>
           <Link className="button button-quiet button-small" to={`/activity?user=${user.id}`}>
-            查看动态
+            查看{activityName.use()}
           </Link>
         </div>
       </div>

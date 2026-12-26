@@ -197,8 +197,8 @@ export interface LabelChange {
 }
 
 export const api = {
-  /** 用的是哪个图库，有几张图片等审核 */
-  status: () => request<{ readonly waiting: number }>('status'),
+  /** 有几张图片等审核，用的是不是示例图库 */
+  status: () => request<{ readonly waiting: number; readonly temporary: boolean }>('status'),
   overview: () => request<Overview>('overview'),
 
   /** 所有图片，下架的排在后面 */

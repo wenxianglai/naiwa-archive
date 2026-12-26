@@ -985,7 +985,7 @@ html[data-over] .page::after {
     padding: 8px 16px;
   }
 
-  /* 手机上从 360px 起，八个链接刚好放得下一排。更宽时不再拉开 */
+  /* 手机上八个链接自己一排，放不下时可以左右滚动。更宽时不再拉开 */
   .links {
     order: 1;
     justify-content: space-between;
