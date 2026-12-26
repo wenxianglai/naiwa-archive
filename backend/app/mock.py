@@ -32,7 +32,7 @@ def configured_account() -> Register | None:
     if not username and not password:
         return None
     try:
-        return Register(username=username, password=password, avatar_id=1)
+        return Register.model_validate({"username": username, "password": password, "avatar_id": 1})
     except ValidationError:
         # Pydantic validation errors can include the raw credential.
         raise ValueError("请同时设置有效的 NAIWA_MOCK_USERNAME 和 NAIWA_MOCK_PASSWORD，或同时留空") from None

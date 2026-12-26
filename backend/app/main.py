@@ -12,7 +12,7 @@ from app.api.accounts import router as account_routes
 from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
 from app.database import check_schema, database, setting, storage_root
-from app.schemas.archive import Error, Failure
+from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MissingMeme
 
 
@@ -75,7 +75,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
             response.headers["Retry-After"] = "60"
         return response
 
-    def failure(status: int, code: str, message: str) -> JSONResponse:
+    def failure(status: int, code: ErrorCode, message: str) -> JSONResponse:
         body = Failure(error=Error(code=code, message=message))
         return JSONResponse(body.model_dump(), status_code=status)
 

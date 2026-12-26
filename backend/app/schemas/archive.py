@@ -75,10 +75,13 @@ class LikeResult(Contract):
     data: LikeState
 
 
+ErrorCode = Literal["NOT_FOUND", "INVALID_ARGUMENT", "INVALID_CURSOR", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR",
+                    "AUTH_REQUIRED", "INVALID_CREDENTIALS", "INVALID_RECOVERY", "INVALID_AVATAR",
+                    "FORBIDDEN", "RATE_LIMITED"]
+
+
 class Error(Contract):
-    code: Literal["NOT_FOUND", "INVALID_ARGUMENT", "INVALID_CURSOR", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR",
-                  "AUTH_REQUIRED", "INVALID_CREDENTIALS", "INVALID_RECOVERY", "INVALID_AVATAR",
-                  "FORBIDDEN", "RATE_LIMITED"]
+    code: ErrorCode
     message: str
 
 

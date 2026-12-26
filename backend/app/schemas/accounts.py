@@ -54,10 +54,11 @@ class Profile(Contract):
     username: str
     avatar_id: int | None
 
-    @computed_field(description="展示用用户名，格式为 username#用户ID")
     @property
     def display_name(self) -> str:
         return f"{self.username}#{self.id}"
+
+    display_name = computed_field(description="展示用用户名，格式为 username#用户ID")(display_name)
 
 
 class Me(Contract):
