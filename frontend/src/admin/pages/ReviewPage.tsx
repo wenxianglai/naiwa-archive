@@ -1,0 +1,227 @@
+// 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
+import { memo, useEffect, useLayoutEffect } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Icon } from '../../components/Icon';
+import { PageData } from '../components/PageData';
+import { PressButton } from '../components/PressButton';
+import { ReadyImage } from '../components/ReadyImage';
+import type { Entry, EntryState } from '../data/api';
+import { imageOf, waitingImageOf } from '../data/api';
+import { useDraft } from '../data/drafts';
+import { chooseFiles } from '../data/files';
+import {
+  clearSearch,
+  desk,
+  entriesIn,
+  entryWith,
+  openDesk,
+  openEntry,
+  rejectTwin,
+  scrollToRow,
+  searchFor,
+  switchTab,
+  takeFiles,
+  walk,
+} from '../features/review/desk';
+import { Groups } from '../features/review/Groups';
+import { remarkOn, suggestionFor } from '../features/review/opinion';
+import { ReviewForm } from '../features/review/ReviewForm';
+import { codeOf, count, sizeOf, weightOf } from '../format';
+import { useArrowKeys, useDrop, useTitle } from '../hooks';
+import flag from '../images/flag.webp';
+
+const TABS: readonly (readonly [EntryState, string])[] = [
+  ['waiting', '待审核'],
+  ['accepted', '已通过'],
+  ['rejected', '已退回'],
+];
+
+const pickFiles = async () => takeFiles(await chooseFiles());
+const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
+
+export function ReviewPage() {
+  const { digest } = useParams();
+  useTitle('审核');
+  return <PageData read={() => openDesk(digest)}>{() => <ReviewDesk />}</PageData>;
+}
+
+function ReviewDesk() {
+  const { tab, query, list, shown, images } = desk.use();
+  const navigate = useNavigate();
+  useArrowKeys(walk);
+  useDrop(takeFiles);
+
+  useEffect(() => {
+    navigate(shown ? `/review/${shown.digest}` : '/review', { replace: true });
+  }, [shown]);
+  useLayoutEffect(scrollToRow, []); // 队列刚画出来
+
+  return (
+    <main className="page page-review" data-drop="松手，放进待审核">
+      <div className="tools">
+        <div className="tabs" role="tablist" aria-label="审核">
+          {TABS.map(([name, text]) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              data-tab={name}
+              aria-selected={name === tab}
+              onClick={() => switchTab(name)}
+            >
+              {text}
+              <span className="badge">{count(entriesIn(name).length)}</span>
+            </button>
+          ))}
+        </div>
+        <label className="search">
+          <Icon name="search" />
+          <input
+            id="search"
+            type="search"
+            placeholder="搜索名称、文件名、标签"
+            aria-label="搜索图片"
+            value={query}
+            onChange={(event) => searchFor(event.target.value)}
+          />
+        </label>
+        <div className="intake-buttons">
+          <PressButton className="button button-quiet button-small" onPress={pickFiles}>
+            选图片
+          </PressButton>
+          <PressButton className="button button-quiet button-small" onPress={pickFolder}>
+            选文件夹
+          </PressButton>
+        </div>
+      </div>
+
+      {tab === 'waiting' && <Groups />}
+
+      {list.length === 0 ? (
+        <Empty />
+      ) : (
+        <div className="desk" id="desk">
+          <div className="queue" id="queue" role="group" aria-label="审核队列">
+            {list.map((entry) => (
+              <QueueRow key={entry.digest} entry={entry} isOpen={entry.digest === shown?.digest} />
+            ))}
+          </div>
+          {shown && (
+            <>
+              <Stage entry={shown} images={images} />
+              <section aria-label="审核信息">
+                <ReviewForm entry={shown} />
+              </section>
+            </>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}
+
+// 队列里可能有几百张，只重新画变了的
+const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
+  const { name, series, tag } = useDraft(entry.digest) ?? suggestionFor(entry);
+  // 合集和标签连成一行，代替还没确定的大小
+  const labels = [series, tag.join('、')].filter(Boolean).join(' · ');
+  return (
+    <button
+      className="row-button q"
+      type="button"
+      data-id={entry.digest}
+      aria-pressed={isOpen}
+      onClick={() => openEntry(entry)}
+    >
+      <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
+      <span>
+        <b>{(entry.state === 'accepted' ? entry.title : name) ?? entry.name}</b>
+        <small>{remarkOn(entry) || labels || weightOf(entry.bytes)}</small>
+      </span>
+    </button>
+  );
+});
+
+/** 大图。有一张很像的时，两张并排。它在馆里，或者也在队列里 */
+function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: readonly HTMLImageElement[] }) {
+  const { accepting } = desk.use();
+  return (
+    <div className="stage">
+      <figure id="picture">
+        <ReadyImage image={image} href={waitingImageOf(entry.digest)} />
+        {otherImage && (
+          <figcaption>
+            <b>等审核的这张</b>
+            <span>
+              {entry.name}
+              {entry.twin && `，${sizeOf(image)}`}
+            </span>
+          </figcaption>
+        )}
+      </figure>
+      {entry.similar && (
+        <figure id="similar">
+          <ReadyImage image={otherImage} href={imageOf(entry.similar, 'original')} aria-label="看馆里那张的原图" />
+          <figcaption>
+            <b>{codeOf(entry.similar)}</b>
+          </figcaption>
+        </figure>
+      )}
+      {entry.twin && (
+        <figure id="twin">
+          <ReadyImage image={otherImage} href={waitingImageOf(entry.twin)} aria-label="看另一张的原图" />
+          <figcaption>
+            <b>队列里的另一张</b>
+            <span>
+              {entryWith(entry.twin)?.name}，{sizeOf(otherImage)}
+            </span>
+            {accepting.has(entry.twin) ? (
+              <span>正在通过</span>
+            ) : (
+              <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
+                退回这张
+              </PressButton>
+            )}
+          </figcaption>
+        </figure>
+      )}
+    </div>
+  );
+}
+
+function Empty() {
+  const { tab, folder } = desk.use();
+  const isSearching = entriesIn(tab).length > 0; // 有图片，只是没有找到
+  const [title, text] = isSearching
+    ? ['没有找到图片', '换一个词再试。']
+    : {
+        waiting: ['都审核完了', `选几张图片或一个文件夹，也可以直接拖进来。放进 ${folder} 的图片也会出现在这里。`],
+        accepted: ['还没有通过的图片', '通过的图片会马上在网站上展示。'],
+        rejected: ['还没有退回的图片', '退回的图片不会删除，可以重新审核。'],
+      }[tab];
+
+  return (
+    <section className="empty" id="empty">
+      <img src={flag} alt="" />
+      <h2 className="title-large" id="empty-title" tabIndex={-1}>
+        {title}
+      </h2>
+      <p id="empty-text">{text}</p>
+      {!isSearching && tab === 'waiting' && (
+        <div className="button-pair" id="empty-intake">
+          <PressButton className="button button-quiet" onPress={pickFiles}>
+            选图片
+          </PressButton>
+          <PressButton className="button" onPress={pickFolder}>
+            选文件夹
+          </PressButton>
+        </div>
+      )}
+      {isSearching && (
+        <button className="button" type="button" id="clear-search" onClick={clearSearch}>
+          清除搜索
+        </button>
+      )}
+    </section>
+  );
+}

@@ -2,31 +2,43 @@
 
 图片在 frontend/public/images/，标签、系列和点赞数在旁边的 library.json。
 重启以后，注册的账号和点的赞都会还原。命令见 frontend/README.md。
+后台用的是同一个图库，所以在后台改的，刷新页面就看得到。
+后台的动态页要有人，所以 activity.json 里有 12 个人近 12 周做的事。
 """
 import json
 import logging
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from secrets import token_urlsafe
+from shutil import copy
 from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 from PIL import Image, ImageOps
 from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 HERE = Path(__file__).parent
+PROJECT = HERE.parents[1]
 IMAGES = HERE.parent / "public" / "images"
-sys.path.insert(0, str(HERE.parents[1] / "backend"))  # 下面的 app 是后端的代码
+WAITING = (523, 525, 645, 696, 790, 804, 807, 825)  # 后台的审核页用 inbox/ 里的这几张，525 和 645 馆里有很像的
+ADMIN_PAGES = "http://127.0.0.1:5173/admin/"  # Vite 给的，改了 frontend/src/admin/ 马上就看得到
+KINDS = ("like", "comment", "save", "submit")
+sys.path.insert(0, str(PROJECT / "backend"))  # 下面的 admin 和 app 是后端的代码
 
+from admin.dashboard import read_activity
+from admin.manage import to_iso
+from admin.server import create_app as create_admin
 from app.database import fixture_database
 from app.main import create_app
 from app.mock import configured_account
-from app.models import Avatar, Base, User, UserLike
+from app.models import ArchiveItem, Avatar, Base, User, UserLike
 from app.services.accounts import hash_password
 from app.services.ingest import prepare
 from app.services.labels import set_labels
@@ -62,6 +74,69 @@ def demo_login(username: str) -> tuple[str, SecretStr]:
     return username, SecretStr(password)
 
 
+def add_people(db: Session, root: Path, account: User) -> list[dict]:
+    """加上 activity.json 里的人，和他们做的事。那里每天一行，今天在最后。
+    一件事是 [第几个人, 那天的第几分钟, KINDS 里的第几种, 图片的编号]，第 0 个人是示例账号。
+    点赞存进图库。评论、收藏和投稿，图库还没有地方存，所以返回它们。
+    """
+    activity = json.loads((HERE / "activity.json").read_text(encoding="utf-8"))
+    official = len(list((root / "avatars").iterdir()))
+    people = [account]
+    for number, (name, face) in enumerate(activity["people"].items(), official + 1):
+        with Image.open(HERE / "faces" / f"{face}.webp") as image:
+            image.save(root / "avatars" / f"{number}.png")
+        db.add(Avatar(id=number, name=name, filename=f"{number}.png", is_active=False))  # 停用的，注册时就选不到
+        people.append(User(username=name, avatar_id=number, password_hash="!"))
+    db.add_all(people)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+    first: dict[User, datetime] = {}
+    others = []
+    for ago, actions in enumerate(reversed(activity["days"])):
+        day = date.today() - timedelta(days=ago)
+        for who, minute, kind, picture in actions:
+            at = datetime.combine(day, time(minute // 60, minute % 60)).astimezone(timezone.utc)
+            if at > now:
+                continue
+            person = people[who]
+            person.last_login_at = max(at, person.last_login_at or at)
+            first[person] = min(at, first.get(person, at))
+            if KINDS[kind] == "like":
+                db.add(UserLike(user_id=person.id, meme_id=picture, created_at=at))
+            else:
+                others.append({"user": person.id, "picture": picture, "kind": KINDS[kind], "at": to_iso(at)})
+    for earlier, person in enumerate(reversed(people)):  # 编号小的先注册
+        person.created_at = first[person] - timedelta(days=37 * earlier)
+    return others
+
+
+def connect_admin(app: FastAPI, root: Path, others: list[dict]) -> None:
+    """后台和页面用同一个图库。退回时移动的是复制的图片，真正的 inbox/ 不会变。"""
+
+    @app.get("/admin/", include_in_schema=False)
+    def pages():
+        return RedirectResponse(ADMIN_PAGES)
+
+    @app.get("/admin/activity", include_in_schema=False)
+    def activity():
+        with Session(app.state.engine) as db:
+            likes = read_activity(db)
+            people = set(db.scalars(select(User.id).where(User.deleted_at.is_(None))))
+            pictures = set(db.scalars(select(ArchiveItem.id).where(ArchiveItem.deleted_at.is_(None))))
+        shown = [action for action in others if action["user"] in people and action["picture"] in pictures]
+        return sorted([*likes, *shown], key=lambda action: action["at"])
+
+    inbox = root / "inbox"
+    inbox.mkdir()
+    for name in (*(f"{number}.jpg" for number in WAITING), ".model.jsonl"):  # 图片，和模型怎么看它们
+        file = PROJECT / "inbox" / name
+        if file.exists():  # inbox/ 不在 Git 里，别人的电脑上可能没有
+            copy(file, inbox)
+    app.mount("/admin", create_admin(root, engine=app.state.engine, inbox=inbox))
+    logging.getLogger("uvicorn.error").info("后台：%s", ADMIN_PAGES)
+
+
 def create_demo_app() -> FastAPI:
     library = json.loads((HERE / "library.json").read_text(encoding="utf-8"))
     temp = TemporaryDirectory(prefix="naiwa-demo-")
@@ -95,9 +170,6 @@ def create_demo_app() -> FastAPI:
         account = library["account"]
         username, password = demo_login(account["username"])
         user = User(username=username, avatar_id=account["avatar"], password_hash=hash_password(password))
-        db.add(user)
-        db.flush()
-        now = datetime.now(timezone.utc)
-        for age, number in enumerate(account["liked"]):  # 新的在前
-            db.add(UserLike(user_id=user.id, meme_id=number, created_at=now - timedelta(minutes=age)))
+        others = add_people(db, root, user)
+    connect_admin(app, root, others)
     return app

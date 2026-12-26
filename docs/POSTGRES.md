@@ -27,7 +27,7 @@ VS Code Tasks
 | 首次配置 | Naiwa: Setup PostgreSQL | 已完成并显示「已连接」即可跳过 |
 | 建表或升级 | Naiwa: Migrate Database | 运行 Alembic。重复执行会跳过已应用的 revision |
 | 检查 | Naiwa: Database Status | 查看 host、port、database、schema、媒体目录、revision 和已收录数量 |
-| 日常使用 | Naiwa: Local Admin | 自动执行 migration，在 8765 启动并打开页面 |
+| 日常使用 | Naiwa: Local Admin | 自动执行 migration，打包后台的页面，在 8765 启动并打开。要先装好前端的包，见 [Admin 指南](ADMIN.md) |
 | 前端联调 | Naiwa: API (PostgreSQL) | 自动执行 migration，在 8000 启动 |
 | 验证代码 | Naiwa: Run Tests (PostgreSQL) | 在本机开发库使用随机临时 schema 和临时媒体目录，结束时清理。不要针对生产库运行 |
 
@@ -64,8 +64,8 @@ SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL;
 
 ## 4. 亲自导入一张真实图片
 
-1. 在启动的 [Local Admin](http://127.0.0.1:8765/) 中选择一张你打算正式收录的图片。旧图库可从项目内 `storage/original/` 选择。想保留第一张的编号顺序就先选 `1.jpg`。
-2. 例如添加「经典」「神圣」两个 tag，每项按 Enter 确认，series 填「神圣奶蛙」。点「批量入库」并确认只有预期的文件。正式导入将占用编号。
+1. 在启动的 [Local Admin](http://127.0.0.1:8765/) 里打开 **图片**，按 **上传图片**，选择一张你打算正式收录的图片。旧图库可从项目内 `storage/original/` 选择。想保留第一张的编号顺序就先选 `1.jpg`。
+2. 例如标签写「经典，神圣」，再按 **上架 1 张**。正式上架会占用编号。然后在列表里点这张图片，在 **新合集** 里写「神圣奶蛙」，按 **保存**。
 3. 在 pgAdmin 重新执行上面的 count。新空库导入一张后应从 0 变成 1。执行下面的查询检查文件信息。
 
 ```sql
@@ -75,7 +75,7 @@ ORDER BY id DESC LIMIT 10;
 ```
 
 4. 打开 [图片列表](http://127.0.0.1:8000/api/v1/memes)。若首张图 ID 为 1，可点 [详情](http://127.0.0.1:8000/api/v1/memes/1)、[320 预览](http://127.0.0.1:8000/api/v1/memes/1/image?size=320)、[原图](http://127.0.0.1:8000/api/v1/memes/1/image)。其他 ID 替换 URL 中的数字。
-5. 在 Local Admin 的「已入库」修改一个 tag，按 ⌘S，重新运行 [练习 4](queries.sql) 并刷新详情页。API 和 pgAdmin 应同时显示新标签。用 [Swagger UI](http://127.0.0.1:8000/docs) 登录，再用 PUT like 点赞两次，重新查询 likes 应仅增加一次。DELETE like 可取消本次点赞。
+5. 再点这张图片，修改一个标签，按 **保存**，重新运行 [练习 4](queries.sql) 并刷新详情页。API 和 pgAdmin 应同时显示新标签。用 [Swagger UI](http://127.0.0.1:8000/docs) 登录，再用 PUT like 点赞两次，重新查询 likes 应仅增加一次。DELETE like 可取消本次点赞。
 
 若只想检查旧图能否被读取，从 VS Code 项目根目录运行以下命令。它不写入图片或 database。正式导入方法见 [Batch Import](IMPORT.md)。
 
