@@ -20,7 +20,8 @@ const proxy = { '/api/v1': BACKEND, '^/admin(?!/(index\\.html)?(\\?|$))': admin 
 
 /**
  * 后台的安全规则写在 backend/admin/server.py 里，这里用差不多一样的，不然有的东西在这里好好的，打包以后就不见了，
- * 例如写在 CSS 里的 data: 图片。只多放行 Vite 自己写进页面的脚本和样式
+ * 例如写在 CSS 里的 data: 图片。只多放行 Vite 自己写进页面的脚本和样式，
+ * 还有它重新启动时，页面用来等它的 worker。没有这个 worker，后台的页面不会自己刷新
  */
 const adminRules: Plugin = {
   name: 'admin-rules',
@@ -30,7 +31,7 @@ const adminRules: Plugin = {
     server.middlewares.use('/admin/', (_request, response, next) => {
       response.setHeader(
         'Content-Security-Policy',
-        "default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:",
+        "default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:; worker-src blob:",
       );
       next();
     });
