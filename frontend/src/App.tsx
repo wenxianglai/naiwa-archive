@@ -77,9 +77,11 @@ function StartPlace() {
 
 /** 旧分享链接用页面锚点打开图片，替换当前历史记录以免返回时反复跳转。 */
 function PictureLinks({ children }: { children: React.ReactNode }) {
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
   const code = hash.slice(1);
-  return pictureIdFrom(code) === null ? children : <Navigate to={`/picture/${code}`} replace />;
+  if (pictureIdFrom(code) === null) return children;
+  // 替换地址会生成新的 key，记下这是不是直接打开的第一页，刷新后也能正确返回。
+  return <Navigate to={`/picture/${code}`} replace state={{ directPicture: key === 'default' }} />;
 }
 
 export function App() {

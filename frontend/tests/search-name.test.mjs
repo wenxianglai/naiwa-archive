@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { searchIn } from '../src/data/search.ts';
+import { planSearch, searchIn } from '../src/data/search.ts';
+
+test('截断长查询时保留完整的扩展汉字', () => {
+  const query = '图'.repeat(79) + '𠮷';
+  assert.equal(planSearch(query + '野', { tags: [], series: [] })[0].search.q, query);
+});
 
 const pictures = [
   { id: 1, name: '奶蛙', tags: ['经典'] },
