@@ -36,7 +36,7 @@ def _daily_counts(db: Session, column, days: list[date], *clauses) -> list[int]:
 
 
 def _count(db: Session, model, *clauses) -> int:
-    return db.scalar(select(func.count()).select_from(model).where(*clauses))
+    return db.execute(select(func.count()).select_from(model).where(*clauses)).scalar_one()
 
 
 def _sum(db: Session, column, *clauses) -> int:
@@ -96,7 +96,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             removed = db.scalars(select(Item).where(Item.deleted_at.is_not(None))
                                  .order_by(Item.deleted_at.desc()).limit(5)).all()
             merged = ([(r.created_at, r.id, r.name, "added") for r in added]
-                     + [(r.deleted_at, r.id, r.name, "removed") for r in removed])
+                     + [(r.deleted_at, r.id, r.name, "removed") for r in removed if r.deleted_at is not None])
             merged.sort(key=lambda row: row[0], reverse=True)
             changes = [{"id": item_id, "name": name, "action": action, "at": to_iso(at)}
                       for at, item_id, name, action in merged[:5]]

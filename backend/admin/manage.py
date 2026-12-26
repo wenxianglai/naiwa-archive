@@ -83,7 +83,7 @@ def routes(root: Path, engine: Engine):
     @router.post("/batch")
     def batch(change: Batch):
         previous = {r.id: r for r in change.rows}
-        given = [r.labels for r in change.rows if r.labels is not None]
+        given = {r.id: r.labels for r in change.rows if r.labels is not None}
         if (len(previous) != len(change.rows) or set(change.add).intersection(change.remove)
                 or len(given) != (len(change.rows) if change.action == "label" else 0)
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
@@ -105,8 +105,8 @@ def routes(root: Path, engine: Engine):
                 labels = resolve(db, Tag, list(set(change.add)))
                 series = resolve(db, Series, [change.series])[change.series] if change.series else None
             elif change.action == "label":
-                labels = resolve(db, Tag, list({name for target in given for name in target.tag}))
-                collections = resolve(db, Series, list({target.series for target in given if target.series}))
+                labels = resolve(db, Tag, list({name for target in given.values() for name in target.tag}))
+                collections = resolve(db, Series, list({target.series for target in given.values() if target.series}))
             for row in items:
                 if change.action == "edit":
                     kept = [link.label for link in row.labels if link.label.name not in change.remove]
@@ -115,7 +115,7 @@ def routes(root: Path, engine: Engine):
                     assign_labels(row, list(mapping.values()),
                                   series if "series" in change.model_fields_set else row.collection)
                 elif change.action == "label":
-                    target = previous[row.id].labels
+                    target = given[row.id]
                     assign_labels(row, [labels[name] for name in target.tag], collections.get(target.series))
                 else:
                     row.deleted_at = now if change.action == "trash" else None
@@ -132,10 +132,11 @@ def routes(root: Path, engine: Engine):
 
     @router.post("/vocabulary")
     def update(change: Vocabulary):
-        model, ref = (Tag, MemeTag.tag_id) if change.kind == "tag" else (Series, Item.series_id)
+        model, ref, query = ((Tag, MemeTag.tag_id, select(Tag)) if change.kind == "tag"
+                             else (Series, Item.series_id, select(Series)))
         with Session(engine) as db, db.begin():
             lock_writes(db)
-            row = db.scalar(select(model).where(model.name == change.name).with_for_update())
+            row = db.scalar(query.where(model.name == change.name).with_for_update())
             if change.action == "create":
                 if row:
                     raise HTTPException(409, "名称已存在")

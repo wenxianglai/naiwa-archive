@@ -65,7 +65,9 @@ class _AdminCase(IsolatedAsyncioTestCase):
             transport=ASGITransport(app=api_app), base_url="http://localhost/api/v1/"))
 
     def ingest_picture(self, tag: int) -> int:
-        return ingest(_picture(tag), Metadata(), self.root, self.engine).id
+        item_id = ingest(_picture(tag), Metadata(), self.root, self.engine).id
+        assert item_id is not None
+        return item_id
 
     async def trash(self, item_id: int) -> None:
         items = {row["id"]: row for row in (await self.admin.get("/library")).json()["items"]}
@@ -102,7 +104,7 @@ class TestOverview(_AdminCase):
         user = (await signup(self.api, username="user_" + str(item_id)))["data"]["id"]
         assert (await self.api.put(f"memes/{item_id}/like")).status_code == 200
         with Session(self.engine) as db, db.begin():
-            like = db.get(UserLike, (user, item_id))
+            like = db.get_one(UserLike, (user, item_id))
             like.created_at = _local_noon(2)
         data = (await self.admin.get("/overview")).json()
         likes = [day["likes"] for day in data["days"]]
@@ -128,7 +130,7 @@ class TestOverview(_AdminCase):
         # pg_0003-style data: a picture whose `likes` counter outruns its UserLike rows.
         item_id = self.ingest_picture(1)
         with Session(self.engine) as db, db.begin():
-            db.get(Item, item_id).likes = 50
+            db.get_one(Item, item_id).likes = 50
         data = (await self.admin.get("/overview")).json()
         assert data["totals"]["likes"] == 50
 
@@ -155,7 +157,7 @@ class TestUsers(_AdminCase):
         assert (await self.api.put(f"memes/{p1}/like")).status_code == 200
         carol = (await signup(self.api, username="carol"))["data"]["id"]
         with Session(self.engine) as db, db.begin():
-            db.get(User, carol).deleted_at = datetime.now(timezone.utc)
+            db.get_one(User, carol).deleted_at = datetime.now(timezone.utc)
 
         users = (await self.admin.get("/users")).json()
         ids = [u["id"] for u in users]
@@ -206,7 +208,7 @@ class TestActivity(_AdminCase):
         for picture, days_ago in zip(pictures, (0, 84, 83, 5)):
             assert (await self.api.put(f"memes/{picture}/like")).status_code == 200
             with Session(self.engine) as db, db.begin():
-                db.get(UserLike, (user, picture)).created_at = _local_noon(days_ago)
+                db.get_one(UserLike, (user, picture)).created_at = _local_noon(days_ago)
         today, too_old, oldest, taken_down = pictures
         await self.trash(taken_down)
 
@@ -407,11 +409,20 @@ class TestInbox(IsolatedAsyncioTestCase):
 
     async def test_added_name_stays_in_the_queue(self):
         names = {"photo.img": "photo.png", "../../outside.png": "_.._outside.png", ".hidden.png": "hidden.png",
-                 "C:\\x:y?.PNG": "C_x_y_.PNG", "": "图片.png", "长" * 200 + ".png": "长" * 100 + ".png"}
+                 "C:\\x:y?.PNG": "C_x_y_.PNG", "": "图片.png", "a" * 200 + ".png": "a" * 100 + ".png",
+                 "长" * 200 + ".png": "长" * 76 + ".png"}
         for number, (name, kept) in enumerate(names.items()):
             assert (await self.add(name, _picture(number))).status_code == 200
             assert (self.inbox / kept).read_bytes() == _picture(number)
         assert len((await self.admin.get("/inbox")).json()["pictures"]) == len(names)
+
+    async def test_long_names_leave_room_for_duplicate_suffixes(self):
+        raws = [_picture(1), _picture(2)]
+        for raw in raws:
+            assert (await self.add("图" * 100 + ".png", raw)).json()["added"]
+        files = list(self.inbox.iterdir())
+        assert {path.read_bytes() for path in files} == set(raws)
+        assert all(len(f".{path.name}.part".encode("utf-8")) <= 255 for path in files)
 
     async def test_only_whole_pictures_can_be_added(self):
         for raw in (b"", b"not a picture", _picture(1)[:-20]):

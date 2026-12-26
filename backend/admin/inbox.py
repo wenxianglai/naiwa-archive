@@ -72,7 +72,7 @@ def _listing(folder: Path) -> list[os.DirEntry]:
 
 
 def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
-    found = [(entry, None) for entry in _listing(folder)]
+    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder)]
     for reason in REASONS:
         found += [(entry, reason) for entry in _listing(folder / REJECTED / reason)]
     return found
@@ -174,6 +174,8 @@ def _file_name(name: str, extension: str) -> str:
     if suffix.lower() not in PICTURE_SUFFIXES:
         suffix = f".{extension}"
     stem = FORBIDDEN.sub("_", stem).strip(" .")[:100]
+    # 在 255 字节内为扩展名、重名后缀和临时文件名留出空间。
+    stem = stem.encode("utf-8")[:230].decode("utf-8", errors="ignore")
     return f"{stem or '图片'}{suffix}"
 
 

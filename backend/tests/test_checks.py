@@ -8,6 +8,7 @@ import re
 from socket import AF_INET, SOCK_STREAM, socket
 from tempfile import TemporaryDirectory
 from time import sleep
+from typing import TypedDict
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ from admin.checks import STEPS, Answer, empty_library, time_import, try_import, 
 from admin.server import create_app as create_admin
 from app.main import create_app as create_public
 from app.models import ArchiveItem as Item
+from app.schemas.archive import Size
 from app.services.images import placeholder
 from app.services.ingest import Metadata, Result, ingest
 from scripts.export_contract import DOCS
@@ -70,11 +72,17 @@ class TestCalls(TestCase):
         assert sorted((method, path) for _, method, path, _ in self.calls) == sorted(contract)
 
     def test_the_answers_of_the_account_round_carry_the_names_of_the_page(self):
-        class Website:
+        class Website(checks.Visitor):
             def send(self, method, path, body=None):
-                return Answer(code=200, ms=1, body={"data": {"id": 1}, "recovery_code": "", "sent": f"{method} {path}"})
+                return Answer(code=200, ms=1, body={
+                    "data": {"id": 1, "username": "测试", "avatar_id": None},
+                    "recovery_code": "", "sent": f"{method} {path}",
+                })
 
-        sent = {name: answer.body["sent"] for name, answer in visit(Website(), 7, None).items()}
+        sent = {}
+        for name, answer in visit(Website("test.invalid"), 7, None).items():
+            assert isinstance(answer.body, dict)
+            sent[name] = answer.body["sent"]
         assert sent == {name: f"{method} {path.replace('{id}', '7')}" for name, method, path, rest in self.calls
                         if method != "GET" or "needsLogin" in rest}
 
@@ -149,7 +157,7 @@ class TestImportCheck(IsolatedAsyncioTestCase):
         engine, client = await self.admin_client(root, tmp / "inbox")
         ids = [ingest(placeholder(n, "original")[0], Metadata(), root, engine).id for n in range(1, 7)]
         with Session(engine) as db:
-            files = [root / db.get(Item, item_id).media_key("original") for item_id in ids]
+            files = [root / db.get_one(Item, item_id).media_key("original") for item_id in ids]
         files[0].unlink()  # not one of the newest five
         files[1].unlink()
         files[4].write_bytes(files[4].read_bytes()[:900])
@@ -179,11 +187,12 @@ class TestImportPromises(TestCase):
         assert self.broken_promises(faulty) == ["duplicate"]
 
     def test_a_preview_is_missing(self):
-        for size in ("320", "640"):
+        previews: tuple[Size, ...] = ("320", "640")
+        for size in previews:
             def faulty(raw, metadata, root, engine):
                 result = ingest(raw, metadata, root, engine)
                 with Session(engine) as db:
-                    (root / db.get(Item, result.id).media_key(size)).unlink(missing_ok=True)
+                    (root / db.get_one(Item, result.id).media_key(size)).unlink(missing_ok=True)
                 return result
             assert self.broken_promises(faulty) == ["previews"]
 
@@ -219,10 +228,11 @@ class TestTimeImportMatchesIngest(TestCase):
         with empty_library() as (expected_root, expected_engine):
             expected = ingest(raw, Metadata(name="测试", tag=["测试"], series="测试"), expected_root, expected_engine)
             with Session(expected_engine) as db:
-                row = db.get(Item, expected.id)
+                row = db.get_one(Item, expected.id)
                 fields = (row.sha256, row.file_size, row.width, row.height, row.extension, row.name, row.tag, row.series)
+                sizes: tuple[Size, ...] = ("original", "320", "640")
                 files = {name: (expected_root / row.media_key(name)).read_bytes()
-                        for name in ("original", "320", "640") if (expected_root / row.media_key(name)).is_file()}
+                        for name in sizes if (expected_root / row.media_key(name)).is_file()}
         with empty_library() as (actual_root, actual_engine):
             time_import(raw, actual_root, actual_engine)
             with Session(actual_engine) as db:
@@ -249,7 +259,7 @@ class TestTimeImportMatchesIngest(TestCase):
                 return work(*args)
             with empty_library() as library, patch.object(checks, name, slow):
                 times = dict(zip(STEPS, time_import(placeholder(3, "original")[0], *library)))
-            assert max(times, key=times.get) == step
+            assert max(times, key=times.__getitem__) == step
 
 
 class TestMountedAccountRound(IsolatedAsyncioTestCase):
@@ -282,7 +292,7 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         assert all(answer["code"] == 200 for answer in answers.values())
         assert (await self.client.get("/admin/users")).json() == []
         with Session(self.engine) as db:
-            assert db.get(Item, self.picture).likes == 0
+            assert db.get_one(Item, self.picture).likes == 0
 
     async def test_call_proxies_get_requests_to_the_mounted_website(self):
         listing = (await self.client.get("/admin/checks/call", params={"path": "/memes"})).json()
@@ -332,7 +342,12 @@ class TestAdminAlone(IsolatedAsyncioTestCase):
     @asynccontextmanager
     async def program(self):
         """Another program on the website's port. It answers every address with what is in the dict."""
-        says = {}
+        class Reply(TypedDict, total=False):
+            status_code: int
+            content: str
+            media_type: str
+
+        says: Reply = {}
         app = FastAPI()
         app.add_api_route("/{path:path}", lambda: Response(**says))
         async with live_server(app) as base:
