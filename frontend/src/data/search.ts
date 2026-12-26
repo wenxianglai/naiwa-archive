@@ -28,7 +28,7 @@ export function planSearch(text: string, { tags, series }: KnownNames): readonly
   const allNames = [...tags, ...series].map(({ name }) => simplify(name));
   const isInName = (word: string) => allNames.some((name) => name.includes(word));
 
-  const typed = simplify(text).slice(0, 80); // 接口最多收 80 个字
+  const typed = [...simplify(text)].slice(0, 80).join(''); // 接口最多收 80 个字
   const words = typed
     .replace(/[\p{P}\p{Sm}\s]+/gu, ' ')
     .replace(COMMON_WORDS, ' ')
@@ -37,7 +37,7 @@ export function planSearch(text: string, { tags, series }: KnownNames): readonly
   if (!typed) return [step({})];
 
   // 整句话也许就是一张图片的名字，里面有逗号、数字或“奶蛙”。页面不知道，所以先找整句话
-  const whole = text.trim().slice(0, 80);
+  const whole = [...text.trim()].slice(0, 80).join('');
   if (words.length === 0) return [step({ q: whole })];
   const wholeFirst = (...steps: SearchStep[]) => {
     const { q, tag } = steps[0].search;
