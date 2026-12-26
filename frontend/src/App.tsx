@@ -75,6 +75,13 @@ function StartPlace() {
   return null;
 }
 
+/** 旧分享链接用页面锚点打开图片，替换当前历史记录以免返回时反复跳转。 */
+function PictureLinks({ children }: { children: React.ReactNode }) {
+  const { hash } = useLocation();
+  const code = hash.slice(1);
+  return pictureIdFrom(code) === null ? children : <Navigate to={`/picture/${code}`} replace />;
+}
+
 export function App() {
   return (
     // 网址一变，页面马上跟着变。不关掉 useTransitions 的话要等一会儿，搜索时打字快就会丢字
@@ -82,32 +89,34 @@ export function App() {
       <IconSprite />
       <StartPlace />
       <LoginPrompt />
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/index.html" element={<LandingPage />} />
+      <PictureLinks>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/index.html" element={<LandingPage />} />
 
-        <Route path="/explore" element={<ExplorePage />} />
-        <Route path="/explore.html" element={<ExplorePage />} />
+          <Route path="/explore" element={<ExplorePage />} />
+          <Route path="/explore.html" element={<ExplorePage />} />
 
-        <Route path="/categories" element={<CategoriesPage />} />
-        <Route path="/categories.html" element={<CategoriesPage />} />
+          <Route path="/categories" element={<CategoriesPage />} />
+          <Route path="/categories.html" element={<CategoriesPage />} />
 
-        <Route path="/ranking" element={<RankingPage />} />
-        <Route path="/ranking.html" element={<RankingPage />} />
+          <Route path="/ranking" element={<RankingPage />} />
+          <Route path="/ranking.html" element={<RankingPage />} />
 
-        <Route path="/picture/:code" element={<PicturePage />} />
+          <Route path="/picture/:code" element={<PicturePage />} />
 
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/profile.html" element={<ProfilePage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/profile.html" element={<ProfilePage />} />
 
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/login.html" element={<LoginPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login.html" element={<LoginPage />} />
 
-        <Route path="/signup" element={<SignupPage />} />
-        <Route path="/signup.html" element={<SignupPage />} />
+          <Route path="/signup" element={<SignupPage />} />
+          <Route path="/signup.html" element={<SignupPage />} />
 
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </PictureLinks>
     </BrowserRouter>
   );
 }
