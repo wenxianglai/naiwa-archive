@@ -109,7 +109,7 @@ class Archive:
                 # Treat '%' and '_' literally on both backends.
                 def matches(name):
                     return func.lower(name).contains(term, autoescape=True)
-                stmt = stmt.where(or_(Item.collection.has(matches(Series.name)),
+                stmt = stmt.where(or_(matches(Item.name), Item.collection.has(matches(Series.name)),
                                       Item.labels.any(MemeTag.label.has(matches(Tag.name)))))
         if query.sort == "likes":
             stmt = stmt.order_by(Item.likes.desc())

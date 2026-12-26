@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · Naiwa Archive
 
-面向简体中文手机用户的奶蛙图库。**Phase 3.2 · API v1.1.0** 的 20 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
+面向简体中文手机用户的奶蛙图库。**Phase 3.3.1 · API v1.2.0** 的 20 个操作默认读取 PostgreSQL 和本地图片。Local Admin Tool、Batch Import CLI 与 API 使用同一个 database 和 `storage/postgres/`。前端也可以运行独立的 Mock API。
 
 [PostgreSQL 与 pgAdmin 4 实操](docs/POSTGRES.md) · [User System 计划](docs/PHASE-3.2.md) · [账号 API 与测试](docs/ACCOUNTS.md) · [API 清单](docs/API-QUICKSTART.md) · [中文 API 接入指南](docs/API.md) · [OpenAPI 3.1](docs/openapi.json) · [TypeScript client](frontend/naiwa.ts) · [Local Admin](docs/ADMIN.md) · [Batch Import](docs/IMPORT.md) · [MVP](MVP.md) · [部署计划](docs/DEPLOYMENT.md)
 
@@ -58,7 +58,7 @@ py -3.11 -m venv .venv
 ### 验证真实图库
 
 1. 启动 `Naiwa: API (PostgreSQL)`，打开 [图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)。新图库返回空列表，绝不会自动填入样图。
-2. 同时启动 `Naiwa: Local Admin`。在 [本机管理页面](http://127.0.0.1:8765/) 导入图片或修改 tag 和 series。重新请求列表、分类或详情即可看到变化，无需重启。
+2. 同时启动 `Naiwa: Local Admin`。在 [本机管理页面](http://127.0.0.1:8765/) 导入图片或修改 name、tag 和 series。重新请求列表、分类或详情即可看到变化，无需重启。
 3. 用 [Swagger UI](http://127.0.0.1:8000/docs) 注册并保存数字 ID 和恢复码，点赞同一张图两次，检查 [已点赞列表](http://127.0.0.1:8000/api/v1/me/likes)。保持同一浏览器和 Cookie，重启真实 API 后应仍可看到记录。
 
 前端继续使用 `http://127.0.0.1:8000/api/v1` 或同源代理 `/api/v1`。使用 `credentials: 'include'`。本地联调不要混用 localhost 和 127.0.0.1。新增账号和头像接口，仍未开放公开上传和管理接口。请勿对外转发 Local Admin 端口。
@@ -66,6 +66,8 @@ py -3.11 -m venv .venv
 ### 数据与升级
 
 首次运行真实图库先按 [PostgreSQL 指南](docs/POSTGRES.md) 设置根目录 `.env`。项目账号为 `naiwa_app`，默认 database 为 `naiwa_archive`。图片目录默认 `storage/postgres/{original,320,640}/`。修改 `NAIWA_STORAGE` 只会更改媒体目录，请同时核对 database。
+
+从 Phase 3.2 升级前，停止 API 和 Local Admin，执行 **Naiwa: Backup Archive**。确认备份成功后执行 **Naiwa: Migrate Database**，在 **Naiwa: Database Status** 确认 `pg_0004`。原图无需重新导入。旧图的 `name` 初始为 `null`。新增 Response 字段见 [Frontend API 清单](docs/API-QUICKSTART.md)。
 
 从 Phase 2 切换时使用全新的空 PostgreSQL database。保留旧 SQLite 和原图，需要时可重新导入。备份需同时保存 PostgreSQL dump 和图片文件。pg_0003 保留历史点赞总数和旧记录，新账号的已点赞为空。旧访客 Cookie 不再用于认证。
 

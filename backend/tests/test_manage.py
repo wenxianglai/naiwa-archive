@@ -29,7 +29,7 @@ class TestManage(IsolatedAsyncioTestCase):
         self.root = Path(tmp)
         self.engine = self.enterContext(store(self.root))
         for name, labels in [("1.jpg", ["笑", "经典"]), ("2.png", ["笑"]), ("3.jpg", [])]:
-            ingest(raw(name), Metadata(tag=labels, series="旧"), self.root, self.engine)
+            ingest(raw(name), Metadata(name="同名", tag=labels, series="旧"), self.root, self.engine)
         app = create_app(self.root, engine=self.engine)
         self.admin = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=app), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}))
@@ -89,6 +89,7 @@ class TestManage(IsolatedAsyncioTestCase):
 
     async def test_replace(self):
         await self.api.put("memes/1/like")
+        original = (await self.items())[0]
         url = "/library/1/image"
         headers = {"X-Previous-Digest":self.rows[0]["digest"], "Content-Type":"application/octet-stream"}
         for data, status in [(b"invalid",422),(raw("2.png"),409),(raw("4.png"),200),(raw("5.jpg"),409)]:
@@ -98,6 +99,9 @@ class TestManage(IsolatedAsyncioTestCase):
         row = (await self.items())[0]
         assert row["tag"] == ["笑","经典"] and row["likes"] == 1 and row["series"] == "旧"
         assert row["filename"].endswith(".png")
+        assert row["name"] == "同名" and row["created_at"] == original["created_at"]
+        with Image.open(BytesIO(raw("4.png"))) as image:
+            assert (row["width"], row["height"]) == image.size
         assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
 
     async def test_avatars_and_admin_scope(self):

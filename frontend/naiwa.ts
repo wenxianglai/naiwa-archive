@@ -1,7 +1,19 @@
 // 浏览器端示例，无框架依赖。前端可以复制本文件并按需改造。
-export type Meme = { id: number; tag: string[]; series: string | null; likes: number }
-export type Page = { data: Meme[]; liked_ids: number[]; total: number; next_cursor: string | null }
-export type Detail = { data: Meme; liked_ids: number[] }
+// 保留旧的四字段类型，供本地缓存和点赞更新使用。
+export type Meme = {
+  id: number
+  tag: string[]
+  series: string | null
+  likes: number
+}
+export type MemeResponse = Meme & {
+  name: string | null
+  width: number
+  height: number
+  created_at: string // ISO 8601 UTC
+}
+export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
+export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = { id: number; username: string; readonly display_name: string; avatar_id: number | null }

@@ -35,12 +35,12 @@ let mode = 'new', pending = [], library = [], current = null, visible = [], draf
 let busy = false, storage = '', timer, draftFailed = false, folderName = ''
 const isNew = () => mode === 'new'
 const items = () => isNew() ? pending : library
-const meta = row => ({tag: [...row.tag], series: row.series})
+const meta = row => ({name: row.name ?? null, tag: [...row.tag], series: row.series})
 const dirty = () => !isNew() && current && JSON.stringify(meta(current)) !== JSON.stringify(draft)
 const editable = () => current && (!isNew() || current.state === 'ready')
 const selected = () => pending.filter(r => r.state === 'ready' && r.include)
-const marked = r => r.tag.length > 0 || !!r.series
-const display = r => r.name ?? ('#' + r.id)
+const marked = r => r.tag.length > 0 || !!r.series || !!r.name
+const display = r => r.file ? r.file.name : '#' + r.id + (r.name ? ' · ' + r.name : '')
 const imageUrl = (r, size = 'original') => r.file ? r.url : '/library/' + r.id + '/image?size=' + size
 const codeLength = s => [...s].length
 const draftKey = digest => 'naiwa:v1:' + digest
@@ -110,7 +110,7 @@ function setFilters() {
 }
 function matches(row) {
   const key = $('query').value.trim().toLowerCase()
-  if (key && ![display(row), ...row.tag, row.series || ''].some(s => s.toLowerCase().includes(key))) return false
+  if (key && ![display(row), row.name || '', ...row.tag, row.series || ''].some(s => s.toLowerCase().includes(key))) return false
   const filter = $('filter').value
   if (filter === 'all') return true
   if (filter === 'empty' || filter === 'marked')
@@ -122,7 +122,7 @@ function caption(row) {
   if (row.state === 'duplicate') return row.id ? '重复 · #' + row.id : '批次内重复'
   if (row.state === 'imported') return '已导入 · #' + row.id
   if (row.file && !row.include) return '已跳过'
-  return row.tag.join(' · ') || row.series || '未标注'
+  return (row.file && row.name) || row.tag.join(' · ') || row.series || '未标注'
 }
 function decorate(btn, row) {
   btn.classList.toggle('active', row === current)
@@ -173,6 +173,7 @@ function choose(row) {
   current = row
   draft = row ? meta(row) : null
   $('tag').value = ''
+  $('imageName').value = draft?.name || ''
   $('series').value = draft?.series || ''
   const index = visible.indexOf(row)
   $('position').textContent = (index + 1) + ' / ' + visible.length
@@ -192,7 +193,7 @@ function choose(row) {
   $('original').textContent = row?.deleted ? '前往批量整理，在回收站恢复' : '编辑已入库的原图'
   $('original').hidden = !isNew() || !row?.id
   $('save').hidden = $('revert').hidden = isNew() || !row
-  for (const id of ['tag','add','series','clearSeries']) $(id).disabled = !editable()
+  for (const id of ['imageName','tag','add','series','clearSeries']) $(id).disabled = !editable()
   $('fields').scrollTop = 0
   updateEditor()
 }
@@ -214,7 +215,7 @@ function render(target) {
   $('batch').hidden = !isNew() || !pending.length
   $('empty').hidden = !!items().length
   $('emptyTitle').textContent = isNew() ? '选择要标注的奶蛙' : '图库还是空的'
-  $('emptyText').textContent = isNew() ? '拖放图片到这里，或选择一个本地文件夹' : '选择本地图片并完成入库后，就可以在这里修改标签和系列。'
+  $('emptyText').textContent = isNew() ? '拖放图片到这里，或选择一个本地文件夹' : '选择本地图片并完成入库后，就可以在这里修改名称、标签和系列。'
   $('listTitle').textContent = isNew() ? folderName : '已入库 · ' + library.length
   $('change').title = isNew() ? '更换批次' : '刷新图库'
   $('change').setAttribute('aria-label', $('change').title)
@@ -301,7 +302,7 @@ function finish() {
 async function mayLeave() {
   if (!finish()) return false
   if (!dirty()) return true
-  return ask('放弃未保存的修改？','这张已入库图片的标签或系列有改动。返回后可以先点「保存修改」。','放弃修改','返回')
+  return ask('放弃未保存的修改？','这张已入库图片的名称、标签或系列有改动。返回后可以先点「保存修改」。','放弃修改','返回')
 }
 async function select(row) {
   if (!row || row === current || !(await mayLeave())) return
@@ -325,21 +326,23 @@ async function switchMode(next, id) {
 
 function parseMetadata(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !['tag','series'].includes(key))) throw Error('只能填写 tag 和 series')
+      Object.keys(value).some(key => !['name','tag','series'].includes(key))) throw Error('只能填写 name、tag 和 series')
   const labels = value.tag === undefined ? [] : value.tag
   if (!Array.isArray(labels)) throw Error('tag 必须是数组')
   function clean(s) {
-    if (typeof s !== 'string' || !s.trim() || codeLength(s.trim()) > 40) throw Error('标签或系列必须为 1–40 个字符')
+    if (typeof s !== 'string' || !s.trim() || codeLength(s.trim()) > 40) throw Error('名称、标签或系列必须为 1–40 个字符')
     return s.trim()
   }
-  return {tag:[...new Set(labels.map(clean))], series:value.series == null ? null : clean(value.series)}
+  return {name:value.name == null ? null : clean(value.name), tag:[...new Set(labels.map(clean))], series:value.series == null ? null : clean(value.series)}
 }
 function restore(row, defaults) {
   try {
     const saved = JSON.parse(localStorage.getItem(draftKey(row.digest)))
-    if (saved) return {...parseMetadata({tag:saved.tag, series:saved.series}), include:saved.include !== false}
-  } catch { warn('部分草稿无法读取，请核对标签。') }
-  return {...(defaults || {tag:[],series:null}), include:true}
+    if (saved) return {...parseMetadata({
+      name:Object.hasOwn(saved,'name') ? saved.name : defaults?.name, tag:saved.tag, series:saved.series
+    }), include:saved.include !== false}
+  } catch { warn('部分草稿无法读取，请核对图片信息。') }
+  return {...(defaults || {name:null,tag:[],series:null}), include:true}
 }
 async function loadFiles(files) {
   if (busy || !files.length || !(await mayLeave())) return
@@ -368,7 +371,7 @@ async function loadFiles(files) {
     const rows = [], byHash = new Map()
     for (const file of sorted) {
       toast('正在检查图片 ' + (rows.length + 1) + ' / ' + sorted.length)
-      const row = {file, name:file.name, tag:[], series:null, include:false}
+      const row = {file, name:null, tag:[], series:null, include:false}
       try {
         if (!file.size) throw Error('文件为空')
         const res = await api('/inspect','POST',file)
@@ -378,7 +381,7 @@ async function loadFiles(files) {
         } else {
           Object.assign(row, res)
           const first = byHash.get(row.digest)
-          if (first) Object.assign(row, {state:'duplicate',note:'与本批次的 ' + first.name + ' 相同，请标注第一张。'})
+          if (first) Object.assign(row, {state:'duplicate',note:'与本批次的 ' + first.file.name + ' 相同，请标注第一张。'})
           else {
             Object.assign(row, restore(row,defaults.get(file.name)), {state:'ready'})
             byHash.set(row.digest,row)
@@ -407,7 +410,7 @@ async function save() {
     Object.assign(current,result)
     for (const row of pending) if (row.id === current.id) Object.assign(row,meta(result))
     warn('')
-    toast('已保存 #' + result.id + ' 的标签和系列')
+    toast('已保存 #' + result.id + ' 的图片信息')
     render(current)
   } catch (e) { warn(e.message) }
   finally { lock(false) }
@@ -415,7 +418,7 @@ async function save() {
 function exportManifest() {
   if (!finish()) return
   const entries = pending.filter(r => r.include && ['ready','imported'].includes(r.state))
-  const data = Object.fromEntries(entries.map(r => [r.name,meta(r)]))
+  const data = Object.fromEntries(entries.map(r => [r.file.name,meta(r)]))
   const a = document.createElement('a')
   a.download = 'manifest.json'
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2) + '\n'],{type:'application/json'}))
@@ -456,7 +459,7 @@ async function submit() {
     setFilters()
     render(rows.find(r => r.error) || rows[0])
     await ask('导入完成','新增 ' + added + ' 张，重复 ' + skipped + ' 张，失败 ' + failed + ' 张。' +
-      (failed ? '\n失败的图片仍在列表中，可检查后重试。' : '\n在「已入库」中可以继续修改标签和系列。'),'知道了',null)
+      (failed ? '\n失败的图片仍在列表中，可检查后重试。' : '\n在「已入库」中可以继续修改名称、标签和系列。'),'知道了',null)
   } catch (e) { render(); warn(e.message) }
   finally { lock(false) }
 }
@@ -505,6 +508,16 @@ $('add').onclick = () => { addTag(); $('tag').focus() }
 $('tag').oninput = () => { if (!isNew()) updateEditor() }
 $('tag').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTag() }
+}
+$('imageName').oninput = () => {
+  const value = $('imageName').value.trim()
+  if (codeLength(value) > 40) {
+    $('imageName').value = draft.name || ''
+    toast('图片名称最多 40 个字符')
+    return
+  }
+  draft.name = value || null
+  changed()
 }
 $('series').oninput = () => setSeries($('series').value)
 $('clearSeries').onclick = () => setSeries('')

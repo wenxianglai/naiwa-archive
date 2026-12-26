@@ -60,6 +60,7 @@ label{display:flex;align-items:center;gap:8px;font-weight:600}#tokens,#suggestio
 .chip{padding:5px 10px;background:#f3f5f1;color:#46564e;border-radius:7px;font-size:13px;gap:6px;overflow-wrap:anywhere;font-weight:500}
 .chip.selected{background:var(--soft);color:var(--green)}.chip svg{width:14px;height:14px}
 hr{border:0;border-top:1px solid var(--line);margin:20px 0}#fields label+.inputRow{margin-top:10px}
+#fields .inputRow+label{display:block;margin-top:16px}
 #info,#error{font-size:13px;white-space:pre-line;overflow-wrap:anywhere;color:var(--sub);margin-top:16px}
 #error{color:#a34323}.editActions{padding:16px 18px;border-top:1px solid var(--line)}
 .editActions button{flex:1}.editActions label{padding:7px 0;cursor:pointer;font-weight:500}

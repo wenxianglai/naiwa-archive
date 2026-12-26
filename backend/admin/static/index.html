@@ -38,7 +38,7 @@
     <aside class="panel rail">
       <div class="railTop">
         <div class="row"><h2 id="listTitle"></h2><button class="icon" id="change" aria-label="更换图片" title="更换图片"><i data-icon="folder"></i></button></div>
-        <label class="search"><i data-icon="search"></i><input id="query" placeholder="搜索文件名、标签、系列" aria-label="搜索"></label>
+        <label class="search"><i data-icon="search"></i><input id="query" placeholder="搜索文件名、名称、标签、系列" aria-label="搜索"></label>
         <select id="filter" aria-label="筛选"></select>
       </div>
       <div id="list"></div>
@@ -55,6 +55,8 @@
     <aside class="panel editor">
       <div class="editorTitle"><h2>图片信息</h2><small id="status" role="status"></small></div>
       <div id="fields">
+        <label for="imageName">图片名称 <small>可留空，最多 40 字</small></label>
+        <div class="inputRow"><input id="imageName" placeholder="未命名时显示编号" autocomplete="off"></div>
         <label for="tag">标签 <small>可多选</small></label>
         <div id="tokens"></div>
         <div class="inputRow"><input id="tag" placeholder="输入标签，回车添加" autocomplete="off" list="tagNames"><button id="add" class="icon" title="添加标签" aria-label="添加标签"><i data-icon="plus"></i></button></div>
@@ -93,7 +95,7 @@
   <div class="orgGrid">
     <section class="panel gallery">
       <div class="filters">
-        <label class="search"><i data-icon="search"></i><input id="ofind" type="search" placeholder="搜索编号、标签、系列" aria-label="搜索图库"></label>
+        <label class="search"><i data-icon="search"></i><input id="ofind" type="search" placeholder="搜索编号、名称、标签、系列" aria-label="搜索图库"></label>
         <select id="ostate" aria-label="图库筛选">
           <option value="all">全部图片</option><option value="untagged">无标签</option>
           <option value="noseries">无系列</option><option value="trash">回收站</option>
