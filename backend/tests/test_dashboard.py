@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
@@ -19,6 +20,7 @@ from admin.server import create_app
 from app.main import create_app as public
 from app.models import ArchiveItem as Item, User, UserLike
 from app.services.ingest import Metadata, ingest
+from scripts.inbox_files import review_lock
 from tests.stores import store
 from tests.auth_helpers import PASSWORD, signup
 
@@ -303,6 +305,49 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert [p["state"] for p in (await self.admin.get("/inbox")).json()["pictures"]] == [
             "accepted", "rejected", "accepted"]
 
+    async def test_separate_admin_instances_cannot_accept_and_reject_together(self):
+        raw = _picture(1)
+        self.drop("a.png", raw)
+        path = f"/inbox/{sha256(raw).hexdigest()}"
+        app = create_app(self.root, engine=self.engine, inbox=self.inbox)
+        other = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url=ORIGIN, headers=WRITE_HEADERS))
+        started, competing, release = Event(), Event(), Event()
+
+        def pause_before_commit(*args):
+            started.set()
+            assert release.wait(10)
+            return ingest(*args)
+
+        def observe_lock(folder):
+            if started.is_set():
+                competing.set()
+            return review_lock(folder)
+
+        with patch("admin.inbox.ingest", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
+            accepted = asyncio.create_task(self.admin.post(path + "/accept", json={}))
+            assert await asyncio.to_thread(started.wait, 5)
+            rejected = asyncio.create_task(other.put(path, json={"reason": "不合适"}))
+            try:
+                attempted = await asyncio.to_thread(competing.wait, 3)
+            finally:
+                release.set()
+            assert (await accepted).status_code == 200
+            assert (await rejected).status_code == 409
+            assert attempted
+        assert (self.inbox / "a.png").read_bytes() == raw
+
+    async def test_stale_accept_refreshes_the_cached_digest(self):
+        before, after = _picture(1), _picture(2)
+        size = max(len(before), len(after))
+        path = self.drop("changed.png", before.ljust(size, b"\0"))
+        old = (await self.queue())["changed.png"]["digest"]
+        stat = path.stat()
+        path.write_bytes(after.ljust(size, b"\0"))
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert (await self.admin.post(f"/inbox/{old}/accept", json={})).status_code == 409
+        assert (await self.queue())["changed.png"]["digest"] == sha256(path.read_bytes()).hexdigest()
+
     async def test_status_counts_only_true_waiting(self):
         raw = _picture(1)
         self.drop("a.jpg", raw)
@@ -387,7 +432,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert first.json() == {"digest": digest, "state": "waiting", "added": True}
         again = await self.add("另一个名字.png", raw)
         assert again.json() == {"digest": digest, "state": "waiting", "added": False}
-        assert [path.name for path in self.inbox.iterdir()] == ["新的 1.png"]
+        assert [path.name for path in self.inbox.iterdir() if path.name != ".review.lock"] == ["新的 1.png"]
         assert (self.inbox / "新的 1.png").read_bytes() == raw
         [entry] = (await self.admin.get("/inbox")).json()["pictures"]
         assert (entry["digest"], entry["state"]) == (digest, "waiting")
@@ -399,7 +444,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         for raw, state in ((accepted, "accepted"), (rejected, "rejected")):
             answer = (await self.add("again.png", raw)).json()
             assert (answer["state"], answer["added"]) == (state, False)
-        assert [found for found in self.inbox.rglob("*") if found.is_file()] == [path]
+        assert [p for p in self.inbox.rglob("*") if p.is_file() and p.name != ".review.lock"] == [path]
 
     async def test_adding_an_accepted_picture_names_the_one_in_the_library(self):
         raw = _picture(1)
@@ -425,7 +470,8 @@ class TestInbox(IsolatedAsyncioTestCase):
         for name, other in files.items():
             self.drop(name, other)
         assert (await self.add("a.png", raw)).json()["added"]
-        assert {path.name: path.read_bytes() for path in self.inbox.iterdir()} == {**files, f"{longer}-3.png": raw}
+        actual = {path.name: path.read_bytes() for path in self.inbox.iterdir() if path.name != ".review.lock"}
+        assert actual == {**files, f"{longer}-3.png": raw}
 
     async def test_undo_deletes_only_unchanged_copies_that_still_wait(self):
         raws = {name: _picture(number) for number, name in enumerate(["copy", "edited", "accepted", "rejected"])}
@@ -439,7 +485,7 @@ class TestInbox(IsolatedAsyncioTestCase):
 
         body = {"digests": [*digests.values(), sha256(own.read_bytes()).hexdigest(), "0" * 64]}
         assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": [digests["copy"]]}
-        left = {path.name for path in self.inbox.rglob("*") if path.is_file()}
+        left = {p.name for p in self.inbox.rglob("*") if p.is_file() and p.name != ".review.lock"}
         assert left == {"edited.png", "accepted.png", "rejected.png", "own.png"}
         assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": []}
 
@@ -482,6 +528,25 @@ class TestInbox(IsolatedAsyncioTestCase):
             reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
         assert reply.json()["removed"] == [digest]
         assert path.read_bytes() == b"new file"
+
+    async def test_undo_keeps_a_new_copy_even_when_the_bytes_match(self):
+        raw = _picture(1)
+        digest = (await self.add("copy.png", raw)).json()["digest"]
+        path = self.inbox / "copy.png"
+        path.rename(self.inbox.parent / "moved.png")
+        path.write_bytes(raw)
+        reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        assert reply.json() == {"removed": []}
+        assert path.read_bytes() == raw
+
+    async def test_reopening_does_not_restore_an_old_undo(self):
+        raw = _picture(1)
+        digest = (await self.add("copy.png", raw)).json()["digest"]
+        for reason in ("太模糊", None):
+            assert (await self.admin.put(f"/inbox/{digest}", json={"reason": reason})).status_code == 200
+        reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        assert reply.json() == {"removed": []}
+        assert (self.inbox / "copy.png").read_bytes() == raw
 
     async def test_added_name_stays_in_the_queue(self):
         names = {"photo.img": "photo.png", "../../outside.png": "_.._outside.png", ".hidden.png": "hidden.png",

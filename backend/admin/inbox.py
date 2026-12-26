@@ -6,7 +6,7 @@ never builds a path from client input: it looks the digest up among the files on
 import hashlib
 import os
 import re
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
@@ -187,21 +187,29 @@ def _file_name(name: str, extension: str) -> str:
     return f"{stem or '图片'}{suffix}"
 
 
-def _write(raw: bytes, target: Path, digest: str) -> Path:
+def _write(raw: bytes, target: Path, digest: str) -> tuple[Path, os.stat_result]:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=target.parent, prefix=".upload-") as folder:
             part = Path(folder) / "image"
             part.write_bytes(raw)
-            return move_without_overwrite(part, target, digest)
+            identity = part.stat()
+            return move_without_overwrite(part, target, digest), identity
     except OSError as exc:
         raise HTTPException(409, "存不进 inbox 文件夹，请检查磁盘空间和写入权限") from exc
+
+
+def _forget(path: Path):
+    # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
+    stat = path.stat()
+    _CACHE.pop((str(path), stat.st_size, stat.st_mtime), None)
 
 
 def _relocate(entry: Entry, reason: str | None, inbox: Path) -> Entry:
     folder = inbox if reason is None else inbox / REJECTED / reason
     try:
         folder.mkdir(parents=True, exist_ok=True)
+        _forget(entry.path)
         with checked_file(entry.path, entry.digest) as staged:
             target = move_without_overwrite(staged, folder / entry.name, entry.digest)
     except OSError as exc:
@@ -218,8 +226,19 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
 
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
-    moving = Lock()  # Between the check for a free name and the write, another request could take the name.
-    added: dict[str, Path] = {}  # The files that `add` wrote since the server started, by digest.
+    moving = Lock()
+    added: dict[str, tuple[Path, os.stat_result]] = {}
+
+    @contextmanager
+    def changing():
+        # 同一实例内先排队，跨实例和模型脚本共用文件锁。取得锁后再读取审核状态。
+        try:
+            with moving:
+                inbox.mkdir(parents=True, exist_ok=True)
+                with review_lock(inbox):
+                    yield
+        except OSError as exc:
+            raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
 
     @router.get("/inbox")
     def listing():
@@ -240,7 +259,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             extension, picture = decode(raw)
             picture.close()
         digest = hashlib.sha256(raw).hexdigest()
-        with moving, Session(engine) as db:
+        with changing(), Session(engine) as db:
             entry = _scan(inbox).get(digest)
             item = _library(db, root).get(digest)
             if item is not None:
@@ -248,24 +267,24 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            path = _write(raw, inbox / _file_name(name, extension), digest)
-            added[digest] = path
+            added[digest] = _write(raw, inbox / _file_name(name, extension), digest)
             return {"digest": digest, "state": "waiting", "added": True}
 
     @router.post("/inbox/undo")
     def undo(change: Undo):
         """Deletes copies that `add` made. A file that came here another way stays, and so does a decided one."""
         removed = []
-        with moving, Session(engine) as db:
+        with changing(), Session(engine) as db:
             begin_request(db, write=False)
             accepted = _library(db, root).keys()
             for digest in (added.keys() & change.digests) - accepted:
-                path = added[digest]
+                path, uploaded = added[digest]
                 try:
-                    # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
-                    stat = path.stat()
-                    _CACHE.pop((str(path), stat.st_size, stat.st_mtime), None)
+                    _forget(path)
                     with checked_file(path, digest) as staged:
+                        if not os.path.samestat(uploaded, staged.stat()):
+                            del added[digest]
+                            continue
                         staged.unlink()
                     del added[digest]
                     removed.append(digest)
@@ -285,29 +304,27 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
         if not inbox.is_dir():
             raise HTTPException(409, conflict)
-        try:
-            with moving, review_lock(inbox):
-                entry = _scan(inbox).get(digest)
-                if entry is None or entry.reason is not None:
+        with changing():
+            entry = _scan(inbox).get(digest)
+            if entry is None or entry.reason is not None:
+                raise HTTPException(409, conflict)
+            with Session(engine) as db:
+                if digest in _library(db, root):
                     raise HTTPException(409, conflict)
-                with Session(engine) as db:
-                    if digest in _library(db, root):
-                        raise HTTPException(409, conflict)
-                raw = entry.path.read_bytes()
-                if hashlib.sha256(raw).hexdigest() != digest:
-                    raise HTTPException(409, conflict)
-                with validated_image():
-                    result = ingest(raw, metadata, root, engine)
-                if result.status != "imported":
-                    raise HTTPException(409, conflict)
-                added.pop(digest, None)
-                return result
-        except OSError as exc:
-            raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
+            raw = entry.path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                _forget(entry.path)
+                raise HTTPException(409, conflict)
+            with validated_image():
+                result = ingest(raw, metadata, root, engine)
+            if result.status != "imported":
+                raise HTTPException(409, conflict)
+            added.pop(digest, None)
+            return result
 
     @router.put("/inbox/{digest}")
     def triage(digest: str, change: Triage):
-        with moving, Session(engine) as db:
+        with changing(), Session(engine) as db:
             begin_request(db, write=False)
             entry = _scan(inbox).get(digest)
             if entry is None:
@@ -319,6 +336,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             if entry.reason is None and meme is not None:
                 raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
             moved = _relocate(entry, change.reason, inbox)
+            added.pop(digest, None)
             shown = _shown_hashes(db, root) if change.reason is None and meme is None else []
             return _view(moved, meme, shown)
 
