@@ -7,7 +7,11 @@
         "艺术"
       ],
       "series": "画廊",
-      "likes": 120
+      "likes": 120,
+      "name": null,
+      "width": 480,
+      "height": 360,
+      "created_at": "2026-01-01T00:03:00Z"
     },
     {
       "id": 3,
@@ -16,7 +20,11 @@
         "大笑"
       ],
       "series": "捧腹",
-      "likes": 128
+      "likes": 128,
+      "name": null,
+      "width": 240,
+      "height": 240,
+      "created_at": "2026-01-01T00:02:00Z"
     },
     {
       "id": 2,
@@ -25,7 +33,11 @@
         "站立"
       ],
       "series": null,
-      "likes": 72
+      "likes": 72,
+      "name": null,
+      "width": 540,
+      "height": 900,
+      "created_at": "2026-01-01T00:01:00Z"
     },
     {
       "id": 1,
@@ -34,7 +46,11 @@
         "大笑"
       ],
       "series": "黑板前",
-      "likes": 128
+      "likes": 128,
+      "name": "捧腹大笑的奶蛙",
+      "width": 900,
+      "height": 600,
+      "created_at": "2026-01-01T00:00:00Z"
     }
   ],
   "liked_ids": [],

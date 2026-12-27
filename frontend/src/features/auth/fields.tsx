@@ -1,0 +1,84 @@
+// 登录、注册和“编辑资料”共用的输入框，下面是填错时的提示。样式在 forms.css 里
+import type { InputHTMLAttributes } from 'react';
+
+interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange'> {
+  readonly id: string;
+  readonly label: string;
+  /** 填错时的提示。没有问题时是空的 */
+  readonly problem?: string;
+  readonly onText: (text: string) => void;
+}
+
+function Input({ id, problem, onText, ...others }: Omit<FieldProps, 'label'>) {
+  return (
+    <input
+      className="field"
+      id={id}
+      autoCapitalize="off"
+      spellCheck={false}
+      aria-describedby={`${id}-problem`}
+      aria-invalid={!!problem}
+      onChange={(event) => onText(event.target.value)}
+      {...others}
+    />
+  );
+}
+
+function Problem({ id, problem }: Pick<FieldProps, 'id' | 'problem'>) {
+  return (
+    <p className="problem" id={`${id}-problem`} role="alert">
+      {problem}
+    </p>
+  );
+}
+
+export function TextField({ label, ...input }: FieldProps) {
+  return (
+    <div>
+      <label className="field-label label-lg" htmlFor={input.id}>
+        {label}
+      </label>
+      <Input type="text" {...input} />
+      <Problem {...input} />
+    </div>
+  );
+}
+
+interface PasswordFieldProps extends FieldProps {
+  readonly isShown: boolean;
+  readonly onShow: (isShown: boolean) => void;
+}
+
+/** 密码框，右边的按钮可以把密码显示出来 */
+export function PasswordField({ label, isShown, onShow, children, ...input }: PasswordFieldProps) {
+  return (
+    <div>
+      <label className="field-label label-lg" htmlFor={input.id}>
+        {label}
+      </label>
+      <div className="password">
+        <Input type={isShown ? 'text' : 'password'} {...input} />
+        <button
+          type="button"
+          aria-label={isShown ? '隐藏密码' : '显示密码'}
+          aria-pressed={isShown}
+          // 点按钮时，光标留在密码框里
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onShow(!isShown)}
+        >
+          {isShown ? (
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 10c2 3 5.2 5 9 5s7-2 9-5M5.5 13.2L3.8 15.6M9.5 14.8L8.7 17.7M14.5 14.8l.8 2.9M18.5 13.2l1.7 2.4" />
+            </svg>
+          )}
+        </button>
+      </div>
+      <Problem {...input} />
+      {children}
+    </div>
+  );
+}

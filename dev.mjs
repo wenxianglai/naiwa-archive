@@ -1,0 +1,166 @@
+// Run from the repository root via package.json. Keep the three services on loopback.
+import { existsSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { resolve } from 'node:path'
+
+const mode = process.argv[2] ?? 'dev'
+const host = '127.0.0.1'
+const vite = resolve('frontend/node_modules/vite/bin/vite.js')
+const venv = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+const children = new Set()
+const modelPython = process.env.NAIWA_SEARCH_PYTHON || Bun.which('python') || 'python'
+let stopping = false
+
+function pythonCommand() {
+  if (existsSync(venv)) return [venv]
+  if (!Bun.which('uv')) throw Error('缺少 .venv 和 uv，请按 README 安装 Python 环境。')
+  const requirements = mode === 'test' ? 'requirements-dev.txt' : 'requirements.txt'
+  const uv = ['uv', 'run', '--python', '3.11', '--with-requirements', resolve('backend', requirements)]
+  if (Bun.spawnSync([...uv, '--offline', 'python', '-V']).success) uv.push('--offline')
+  return [...uv, 'python']
+}
+
+function start(command, cwd, extra = {}) {
+  if (stopping) throw Error('已取消启动')
+  const child = Bun.spawn(command, {
+    cwd, stdio: ['inherit', 'inherit', 'inherit'],
+    env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: '0', ...extra },
+  })
+  children.add(child)
+  child.exited.then(() => children.delete(child))
+  return child
+}
+
+const python = (...args) => start([...pythonCommand(), '-m', ...args], 'backend',
+  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : { NAIWA_DEV_PYTHON: modelPython })
+
+async function stop() {
+  if (stopping) return
+  stopping = true
+  const running = [...children]
+  for (const child of running) child.kill('SIGTERM')
+  const timer = setTimeout(() => {
+    for (const child of children) child.kill('SIGKILL')
+  }, 5000)
+  await Promise.all(running.map(child => child.exited))
+  clearTimeout(timer)
+}
+
+function checkPort(port) {
+  return new Promise((ok, fail) => {
+    const probe = createServer()
+    probe.once('error', error => fail(Error(
+      host + ':' + port + ' 无法使用 (' + error.code + ')。请先关闭占用端口的服务。')))
+    probe.listen(port, host, () => probe.close(ok))
+  })
+}
+
+async function ready(services) {
+  const pending = new Map(services)
+  const deadline = Date.now() + 60000
+  while (!stopping && pending.size) {
+    if (Date.now() > deadline) throw Error('等待服务超时，请检查 ' + [...pending.keys()].join(', '))
+    for (const [port, path] of pending) {
+      try {
+        const res = await fetch('http://' + host + ':' + port + path, {
+          signal: AbortSignal.timeout(1000), redirect: 'error',
+        })
+        await res.body?.cancel()
+        if (res.ok) pending.delete(port)
+      } catch { /* Still starting. Child exit is handled separately. */ }
+    }
+    if (pending.size) await Bun.sleep(120)
+  }
+}
+
+async function serve() {
+  const demo = mode === 'dev' || mode === 'dev:demo'
+  const mock = mode === 'dev:mock'
+  const data = demo ? 'demo' : mock ? 'mock' : 'real'
+  const label = demo ? '示例图库' : mock ? 'Mock' : 'PostgreSQL'
+  const withAdmin = mode === 'admin' || mode === 'dev:all'
+  const withWeb = mode !== 'admin'
+  if (withWeb && !existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
+  const urls = new Map()
+  if (withWeb) {
+    urls.set(8000, '/openapi.json')
+    urls.set(5173, '/')
+  }
+  if (withAdmin) urls.set(8765, '/')
+  await Promise.all([...urls.keys()].map(checkPort))
+  const models = resolve(process.env.NAIWA_SEARCH_MODELS || '.naiwa-search')
+  if (demo && !process.env.NAIWA_SEARCH_URL && existsSync(resolve(models, 'review/demo.json'))) {
+    try {
+      const build = start([modelPython, '-X', 'utf8', 'backend/scripts/search_index.py', '--models', models,
+        '--compile', '--if-changed'], '.')
+      if (await build.exited !== 0) console.warn('搜索索引更新失败，继续启动示例图库。')
+    } catch (error) {
+      console.warn('无法更新搜索索引', error.message)
+    }
+    if (stopping) return
+  }
+  if (!demo && !mock) {
+    console.log('【真实图库】PostgreSQL · 修改会永久保存')
+    if (await python('scripts.db_status').exited !== 0) {
+      throw Error('请检查 PostgreSQL 和 .env。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
+    }
+      if (withAdmin && await start(['bun', 'run', 'build:admin'], 'frontend').exited !== 0) {
+      throw Error('管理后台构建失败')
+    }
+  } else console.log('【' + label + '】临时图库 · 重启后还原')
+
+  const services = []
+  if (withWeb) {
+    const app = demo ? ['library:create_demo_app', '--factory', '--app-dir', resolve('frontend/demo')]
+      : mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
+    services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000')])
+    services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
+      'frontend', { VITE_NAIWA_DATA: data })])
+  }
+  if (withAdmin) services.push(['Local Admin', python('admin')])
+  const exited = Promise.race(services.map(async ([name, child]) => {
+    const code = await child.exited
+    if (!stopping) throw Error(name + ' 意外退出 (' + code + ')，正在关闭本次启动的其他服务。')
+  }))
+  await Promise.race([ready(urls), exited])
+  if (stopping) return
+  console.log('\n' + label + ' 已就绪 · Ctrl+C 一起关闭')
+  if (withWeb) console.log('Frontend    http://127.0.0.1:5173/\nSwagger UI  http://127.0.0.1:8000/docs')
+  if (withAdmin) console.log('Local Admin http://127.0.0.1:8765/')
+  await exited
+}
+
+async function main() {
+  switch (mode) {
+    case 'db:status': return python('scripts.db_status').exited
+    case 'db:backup': return python('scripts.backup', 'create').exited
+    case 'db:migrate': return python('alembic', 'upgrade', 'head').exited
+    case 'test': {
+      const code = await python('pytest', '-q').exited
+      if (code || stopping) return code
+      if (!existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
+      return start(['node', 'node_modules/typescript/bin/tsc', '--noEmit'], 'frontend').exited
+    }
+    case 'dev': case 'dev:demo': case 'dev:mock': case 'dev:real': case 'dev:all': case 'admin':
+      await serve()
+      return 0
+    default: throw Error('未知命令 ' + mode)
+  }
+}
+
+let shutdown
+function shutdownAll() {
+  return shutdown ??= stop()
+}
+process.on('SIGINT', shutdownAll)
+process.on('SIGTERM', shutdownAll)
+try {
+  process.exitCode = await main()
+} catch (error) {
+  if (!stopping) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+} finally {
+  await shutdownAll()
+}

@@ -12,6 +12,15 @@
       "problemMatcher": []
     },
     {
+      "label": "Naiwa: Dev All (PostgreSQL)",
+      "type": "process",
+      "command": "bun",
+      "args": ["run", "dev:all"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
       "label": "Naiwa: API (PostgreSQL)",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",
@@ -69,9 +78,16 @@
       "command": "${workspaceFolder}/.venv/bin/python",
       "windows": { "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe" },
       "args": ["-m", "admin", "--open"],
-      "dependsOn": "Naiwa: Migrate Database",
+      "dependsOn": ["Naiwa: Migrate Database", "Naiwa: Build Admin"],
       "options": { "cwd": "${workspaceFolder}/backend" },
       "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Naiwa: Build Admin",
+      "type": "shell",
+      "command": "npm run build:admin",
+      "options": { "cwd": "${workspaceFolder}/frontend" },
       "problemMatcher": []
     },
     {

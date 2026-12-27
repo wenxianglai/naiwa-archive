@@ -1,10 +1,13 @@
-PASSWORD = "mock-pass-123"
-NEW = "next-pass-456"
+from secrets import token_hex, token_urlsafe
+
+USERNAME = token_hex(6)
+PASSWORD = token_urlsafe(10)
+NEW = token_urlsafe(10)
 
 
 async def signup(client, **extra):
     response = await client.post("auth/register", json={
-        "username": "测试用户", "password": PASSWORD, **extra,
+        "username": USERNAME, "password": PASSWORD, **extra,
     })
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200
     return response.json()

@@ -1,13 +1,21 @@
 # 奶蛙档案馆 · Frontend API 清单
 
-**Phase 3.2 · v1.1.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+**Phase 3.3.1 · v1.2.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+
+## 本地联调选哪个后端？
+
+[![网站使用同一套接口。Mock 读取临时样例，真实图库从 PostgreSQL 查询记录并从本机目录读取图片。](diagrams/quickstart.svg)](diagrams/quickstart.svg)
+
+要复现下文的请求结果，选择 Mock。要验证自己导入的图片或重启后保留的点赞，选择真实图库。切换时，客户端仍然请求 `/api/v1`。
+
+## 调用前的准备
 
 账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–15 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
 
 从项目根目录按 [README](../README.md) 安装依赖。只做前端联调时，用 VS Code → Tasks: Run Task → **Naiwa: API (Mock)**，无需安装 PostgreSQL。24 条样例重启还原。真实数据使用 **Naiwa: API (PostgreSQL)**，两个 task 共用 8000，同时只开一个。8765 仅供本机管理，不供前端调用。
 
 - 本地 Base URL 为 `http://127.0.0.1:8000/api/v1`，同源代理用 `/api/v1`。本机 [Swagger UI](http://127.0.0.1:8000/docs) 可试请求。线上地址待部署。
-- 共 20 个操作。下列 9 个图库操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
+- 共 21 个操作。下列 10 个图库操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
 - 页面统一写「已点赞」。使用账号 Session。点赞、取消及已点赞列表未登录返回 401 AUTH_REQUIRED。投稿尚未开放。
 
 | Method | Path | 参数 | 用途与返回 |
@@ -16,9 +24,10 @@
 | GET | `/memes/{id}` | — | 详情 · Detail |
 | GET | `/memes/{id}/image` | size, download | 预览、复制、保存 · JPEG 或 PNG |
 | GET | `/memes/{id}/related` | limit, cursor | 相关奶蛙 · Page |
+| GET | `/suggestions` | `q` | 边打字边猜的搜索词，最多 8 个 · Suggestions |
 | GET | `/tags` | — | 全部标签，按图片数降序 · Facets |
 | GET | `/series` | — | 全部系列，按图片数降序 · Facets |
-| GET | `/me/likes` | limit, cursor | 已点赞，按收录 ID 降序 · Page |
+| GET | `/me/likes` | limit, cursor | 已点赞，按点赞时间降序，同时间按图片 ID 降序 · Page |
 | PUT | `/memes/{id}/like` | — | 点赞 · LikeResult |
 | DELETE | `/memes/{id}/like` | — | 取消点赞 · LikeResult |
 
@@ -40,14 +49,17 @@
 
 ```ts
 type Meme = { id: number; tag: string[]; series: string | null; likes: number }
-type Page = { data: Meme[]; liked_ids: number[]; total: number; next_cursor: string | null }
-type Detail = { data: Meme; liked_ids: number[] }
+type MemeResponse = Meme & { name: string | null; width: number; height: number; created_at: string }
+type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
+type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```
 
+列表、排行、详情、相关图片和已点赞中的每张图都返回全部八个字段。未命名时 `name` 固定为 null，显示编号。用 `width / height` 预留空间。`created_at` 为 UTC 收录时间，显示时可转为本地时间。TypeScript client 的 `Meme` 保留旧缓存结构。请在前端整理图片、刷新缓存及切换点赞状态时保留新字段。
+
 1. 首页默认 `sort=newest`，另有 `oldest` 和 `likes`。总榜用 `/memes?sort=likes&limit=10`，同票按 ID 降序。热门标签取 /tags 前 N 项。
-2. q 纯数字精确查 ID，其余查标签和系列子串。标签与系列精确匹配，重复 tag 取交集，例如 `/memes?tag=经典&tag=艺术&series=画廊`。空条件省略。
+2. q 纯数字精确查 ID，其余查名称、标签和系列子串。标签与系列精确匹配，重复 tag 取交集，例如 `/memes?tag=经典&tag=艺术&series=画廊`。空条件省略。
 3. limit 为 1–50，默认 20。下一页原样传回 next_cursor 作为 cursor，null 代表结束。切换条件时从第一页开始。
 4. size 可选 320（搜索）、640（首页）、original（默认，详情及复制）。不放大小图。保存用 `?size=original&download=true`。复制由前端处理。
 5. 用 liked_ids 判断当前页的点赞状态，用写请求返回的 likes、liked 更新对应 ID。写请求串行发送，重复操作不累加。请勿共享缓存个性化响应。

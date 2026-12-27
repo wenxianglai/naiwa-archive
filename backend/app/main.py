@@ -11,12 +11,14 @@ from starlette.exceptions import HTTPException
 from app.api.accounts import router as account_routes
 from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
-from app.database import check_schema, database, setting, storage_root
-from app.schemas.archive import Error, Failure
+from app.database import PROJECT, check_schema, database, setting, storage_root
+from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MissingMeme
+from app.services.finder import Finder
+from app.services.hybrid_search import HybridFinder, local_finder
 
 
-def create_app(root: Path | None = None, *, engine: Engine | None = None) -> FastAPI:
+def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         app.state.root = (root or storage_root()).resolve()
@@ -25,13 +27,15 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
             check_schema(app.state.engine)
             yield
         finally:
+            if isinstance(app.state.finder, HybridFinder):
+                app.state.finder.model.close()
             app.state.engine.dispose()
             if hasattr(app.state, "temp_storage"):
                 app.state.temp_storage.cleanup()
 
     app = FastAPI(
         title="奶蛙档案馆 API",
-        version="1.1.0",
+        version="1.2.0",
         description="PostgreSQL 图库。登录后可点赞或管理自己的账号。",
         lifespan=lifespan,
         redoc_url=None,
@@ -39,6 +43,16 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
     app.state.throttle = Throttle()
+    app.state.finder = Finder(setting("NAIWA_SEARCH_URL"))
+    app.state.session_cookie = "naiwa_session"
+    # 注入的测试库和 Mock 不加载开发机的本地索引。
+    if not app.state.finder.url and (demo or engine is None):
+        models = setting("NAIWA_SEARCH_MODELS") or (".naiwa-search" if demo else "")
+        if models:
+            index = PROJECT / Path(models).expanduser() / "review" / ("demo.pt" if demo else "search_index.pt")
+            if index.with_suffix(".json").is_file():
+                python = setting("NAIWA_SEARCH_PYTHON") or setting("NAIWA_DEV_PYTHON") or "python"
+                app.state.finder = local_finder(index, python)
     app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
     default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
                                for port in (3000, 5173, 8000))
@@ -75,7 +89,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
             response.headers["Retry-After"] = "60"
         return response
 
-    def failure(status: int, code: str, message: str) -> JSONResponse:
+    def failure(status: int, code: ErrorCode, message: str) -> JSONResponse:
         body = Failure(error=Error(code=code, message=message))
         return JSONResponse(body.model_dump(), status_code=status)
 
@@ -94,11 +108,18 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None) -> Fas
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
-        if exc.status_code == 405:
-            result = failure(405, "METHOD_NOT_ALLOWED", "不支持该请求方法")
-            result.headers.update(exc.headers or {})
-            return result
-        return failure(404, "NOT_FOUND", "找不到该接口")
+        errors: dict[int, tuple[ErrorCode, str]] = {
+            400: ("INVALID_ARGUMENT", "无法解析请求体，请使用 UTF-8 编码"),
+            401: ("AUTH_REQUIRED", "请先登录"),
+            403: ("FORBIDDEN", "请求不允许"),
+            404: ("NOT_FOUND", "找不到该接口"),
+            405: ("METHOD_NOT_ALLOWED", "不支持该请求方法"),
+            429: ("RATE_LIMITED", "请求过于频繁"),
+        }
+        default: tuple[ErrorCode, str] = ("INTERNAL_ERROR", "服务暂时不可用") if exc.status_code >= 500 else ("INVALID_ARGUMENT", "请求参数不合法")
+        result = failure(exc.status_code, *errors.get(exc.status_code, default))
+        result.headers.update(exc.headers or {})
+        return result
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):

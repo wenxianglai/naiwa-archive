@@ -7,17 +7,22 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
-from app.services.accounts import current
-from app.schemas.archive import Detail, Facets, Failure, LikeResult, MemePage, PageQuery, SearchQuery, Size
+from app.services.accounts import current, transaction
+from app.schemas.archive import (
+    Detail, Facets, Failure, LikeResult, MemePage, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
+)
 from app.services.archive import Archive
 
 router = APIRouter(prefix="/api/v1", responses={
     422: {"model": Failure, "description": "参数错误或游标无效"},
     500: {"model": Failure, "description": "服务异常"},
 })
-MISSING = {404: {"model": Failure, "description": "档案不存在"}}
-PRIVATE = {401: {"model": Failure, "description": "请先登录"},
-           403: {"model": Failure, "description": "来源不允许"}}
+Responses = dict[int | str, dict[str, object]]
+MISSING: Responses = {404: {"model": Failure, "description": "档案不存在"}}
+PRIVATE: Responses = {
+    401: {"model": Failure, "description": "请先登录"},
+    403: {"model": Failure, "description": "来源不允许"},
+}
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
 
 
@@ -35,8 +40,10 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
 
 @router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"])
 def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> MemePage:
+    # Ask before opening the transaction, so that a slow model never holds a connection.
+    found = request.app.state.finder(query.ask)
     with archive(request) as store:
-        return store.search(query)
+        return store.search(query, found)
 
 
 @router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=MISSING)
@@ -55,8 +62,8 @@ binary = {"schema": {"type": "string", "format": "binary"}}
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
 def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
-    with archive(request) as store:
-        path, ext = store.image(id, size)
+    with transaction(request, write=False) as db:
+        path, ext = Archive(db, request.app.state.root, user_id=None).image(id, size)
     mime = "image/jpeg" if ext == "jpg" else "image/png"
     disposition = "attachment" if download else "inline"
     return FileResponse(path, media_type=mime, headers={
@@ -68,6 +75,13 @@ def get_image(id: ItemId, request: Request, size: Size = "original", download: b
 def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) -> MemePage:
     with archive(request) as store:
         return store.related(id, query)
+
+
+@router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"])
+def suggestions(query: Annotated[SuggestQuery, Query()], request: Request) -> Suggestions:
+    likely = request.app.state.finder.suggest(query.q)
+    with archive(request) as store:
+        return store.suggestions(query.q, likely)
 
 
 @router.get("/tags", summary="标签及馆藏数", tags=["分类"])

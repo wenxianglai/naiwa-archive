@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --no-orphans dev.mjs dev",
+    "dev:demo": "bun --no-orphans dev.mjs dev:demo",
+    "dev:mock": "bun --no-orphans dev.mjs dev:mock",
+    "dev:real": "bun --no-orphans dev.mjs dev:real",
+    "dev:all": "bun --no-orphans dev.mjs dev:all",
+    "admin": "bun --no-orphans dev.mjs admin",
+    "test": "bun --no-orphans dev.mjs test",
+    "db:status": "bun --no-orphans dev.mjs db:status",
+    "db:backup": "bun --no-orphans dev.mjs db:backup",
+    "db:migrate": "bun --no-orphans dev.mjs db:migrate"
+  }
+}

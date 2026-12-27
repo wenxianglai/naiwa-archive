@@ -43,6 +43,9 @@ def fixture_database(root: Path) -> Engine:
     @event.listens_for(engine, "connect")
     def configure(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
+        # SQLite 内置的 lower 只转换 ASCII。和提示词一样折叠大小写，词末的 Σ 也能匹配。
+        connection.create_function("lower", 1, lambda text: text.casefold() if text is not None else None,
+                                   deterministic=True)
 
     return engine
 
@@ -51,7 +54,7 @@ def check_schema(engine: Engine) -> None:
     from app.models import Base
     inspector = inspect(engine)
     if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
-            "media_version" not in {c["name"] for c in inspector.get_columns("memes")}):
+            not {"media_version", "name"} <= {c["name"] for c in inspector.get_columns("memes")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 

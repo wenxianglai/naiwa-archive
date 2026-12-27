@@ -4,13 +4,9 @@
 
 ## 1. 先分清各个程序的职责
 
-```text
-VS Code Tasks
-  ├─ Local Admin  127.0.0.1:8765 ─┐
-  ├─ Backend API  127.0.0.1:8000 ─┼── PostgreSQL  127.0.0.1:5432  ← pgAdmin 4 / psql
-  └─ Batch Import CLI ────────────┘       └─ naiwa_archive → public → tables
-     这三个项目入口还共享磁盘上的 storage/postgres/ 图片文件
-```
+[![本机后台和批量导入工具把图片信息写到 PostgreSQL，把文件写到图片目录。pgAdmin 查看记录，图库 API 同时读取记录和文件。](diagrams/postgres.svg)](diagrams/postgres.svg)
+
+本机后台（`8765`）、批量导入工具和图库 API（`8000`）共用同一套数据。用 pgAdmin 或 psql 连接 PostgreSQL（`5432`），可以在 `naiwa_archive` 的 `public` 下查到图片编号和标签。原图和缩略图默认保存在 `storage/postgres/`。备份时两处都要保存。
 
 - **PostgreSQL Server** 是存取数据的后台进程。它可以同时管理多个 database。项目使用 `naiwa_archive`，其中的 `public` 是 schema，像存放 tables 的目录。schema 名叫 public 并不代表网站可以公开访问它。
 - **pgAdmin 4** 是可视化 client。**psql** 是命令行 client。它们连接同一个 Server。退出 client 后，Server 和数据仍在。浏览器里不要把 5432 当网站打开。
@@ -27,7 +23,7 @@ VS Code Tasks
 | 首次配置 | Naiwa: Setup PostgreSQL | 已完成并显示「已连接」即可跳过 |
 | 建表或升级 | Naiwa: Migrate Database | 运行 Alembic。重复执行会跳过已应用的 revision |
 | 检查 | Naiwa: Database Status | 查看 host、port、database、schema、媒体目录、revision 和已收录数量 |
-| 日常使用 | Naiwa: Local Admin | 自动执行 migration，在 8765 启动并打开页面 |
+| 日常使用 | Naiwa: Local Admin | 自动执行 migration，打包后台的页面，在 8765 启动并打开。要先装好前端的包，见 [Admin 指南](ADMIN.md) |
 | 前端联调 | Naiwa: API (PostgreSQL) | 自动执行 migration，在 8000 启动 |
 | 验证代码 | Naiwa: Run Tests (PostgreSQL) | 在本机开发库使用随机临时 schema 和临时媒体目录，结束时清理。不要针对生产库运行 |
 
@@ -60,12 +56,12 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0003` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0006` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 
-1. 在启动的 [Local Admin](http://127.0.0.1:8765/) 中选择一张你打算正式收录的图片。旧图库可从项目内 `storage/original/` 选择。想保留第一张的编号顺序就先选 `1.jpg`。
-2. 例如添加「经典」「神圣」两个 tag，每项按 Enter 确认，series 填「神圣奶蛙」。点「批量入库」并确认只有预期的文件。正式导入将占用编号。
+1. 在启动的 [Local Admin](http://127.0.0.1:8765/) 里打开 **图片**，按 **上传图片**，选择一张你打算正式收录的图片。旧图库可从项目内 `storage/original/` 选择。想保留第一张的编号顺序就先选 `1.jpg`。
+2. 例如标签写「经典，神圣」，再按 **上架 1 张**。正式上架会占用编号。然后在列表里点这张图片，在 **新合集** 里写「神圣奶蛙」，按 **保存**。
 3. 在 pgAdmin 重新执行上面的 count。新空库导入一张后应从 0 变成 1。执行下面的查询检查文件信息。
 
 ```sql
@@ -75,7 +71,7 @@ ORDER BY id DESC LIMIT 10;
 ```
 
 4. 打开 [图片列表](http://127.0.0.1:8000/api/v1/memes)。若首张图 ID 为 1，可点 [详情](http://127.0.0.1:8000/api/v1/memes/1)、[320 预览](http://127.0.0.1:8000/api/v1/memes/1/image?size=320)、[原图](http://127.0.0.1:8000/api/v1/memes/1/image)。其他 ID 替换 URL 中的数字。
-5. 在 Local Admin 的「已入库」修改一个 tag，按 ⌘S，重新运行 [练习 4](queries.sql) 并刷新详情页。API 和 pgAdmin 应同时显示新标签。用 [Swagger UI](http://127.0.0.1:8000/docs) 登录，再用 PUT like 点赞两次，重新查询 likes 应仅增加一次。DELETE like 可取消本次点赞。
+5. 再点这张图片，修改一个标签，按 **保存**，重新运行 [练习 4](queries.sql) 并刷新详情页。API 和 pgAdmin 应同时显示新标签。用 [Swagger UI](http://127.0.0.1:8000/docs) 登录，再用 PUT like 点赞两次，重新查询 likes 应仅增加一次。DELETE like 可取消本次点赞。
 
 若只想检查旧图能否被读取，从 VS Code 项目根目录运行以下命令。它不写入图片或 database。正式导入方法见 [Batch Import](IMPORT.md)。
 
@@ -92,6 +88,8 @@ cd backend
 | series | 每个系列一行。memes.series_id 引用这里的 id，可为空 |
 | tags | 每个标签一行，相同名称复用 |
 | meme_tags | 每一行关联一张图和一个 tag。position 保留标签顺序 |
+| restore_sources | 保存修复图对应的原图摘要，供 Restore 使用。 |
+| similar_memes | 每一行是一张图和一张像它的图。position 为 0 的最像，见 [更新相关奶蛙](IMPORT.md#similar) |
 | visitors、visitor_likes | 保留旧访客关系，账号 API 不再使用 |
 | users、avatars | 用户和官方头像，允许同名和共享头像 |
 | sessions、user_likes | Session 摘要和账号点赞，见 [账号指南](ACCOUNTS.md) |
@@ -136,6 +134,8 @@ SELECT count(*) FROM public.memes;
 ## 7. 备份和排错
 
 Phase 3.1 推荐使用 [Backup Archive 和隔离恢复](ADMIN.md#backup)。下方是手动操作方法。
+
+备份和恢复前，请确认终端能找到 `pg_dump` 和 `pg_restore`。Windows 上可将 PostgreSQL 安装目录下的 `bin` 加入 `PATH`，然后重启 VS Code。自动备份的 `checksums.json` 统一使用正斜线，校验时也能读取旧版 Windows 使用反斜线的清单。
 
 **备份要同时保存 database 和图片。** 停止所有写入，保留 PostgreSQL 运行。pgAdmin 中右键 naiwa_archive → Backup…，选择 Custom 格式和新的文件名，再执行 Backup。复制完整的 `storage/postgres/` 到同一备份批次。也可用 [pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html)。从项目根目录的新 Terminal 执行以下命令，适用于默认媒体目录。
 

@@ -1,4 +1,4 @@
-"""Relational storage. The public v1 Meme keeps the same four fields."""
+"""Relational storage for the archive and accounts."""
 from datetime import datetime
 from typing import Literal
 
@@ -48,6 +48,7 @@ class ArchiveItem(Created, Base):
     )
 
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(40))
     series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id"), index=True)
     collection: Mapped[Series | None] = relationship(lazy="selectin")
     labels: Mapped[list[MemeTag]] = relationship(
@@ -79,6 +80,20 @@ class ArchiveItem(Created, Base):
         folder = "original" if size == "original" or max(self.width, self.height) <= int(size) else size
         suffix = f"-{self.media_version}" if self.media_version else ""
         return f"{folder}/{self.id}{suffix}.{self.extension}"
+
+
+class SimilarMeme(Base):
+    """离线计算的相似图片，位置从 0 开始，最相似的排在前面。"""
+    __tablename__ = "similar_memes"
+    meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True)
+    similar_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True)
+    position: Mapped[int]
+
+
+class RestoreSource(Base):
+    __tablename__ = "restore_sources"
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), index=True)
 
 
 class Avatar(Base):

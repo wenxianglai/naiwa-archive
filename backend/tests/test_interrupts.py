@@ -62,7 +62,7 @@ def test_interrupted_cli_recovers_on_retry(tmp_path, point):
                 env["PGOPTIONS"] = "-csearch_path=" + schema
         child = subprocess.run([sys.executable, "-c", CHILD, str(root), point, str(source)],
                                cwd=Path(__file__).resolve().parents[1], env=env, timeout=30)
-        assert child.returncode == (130 if point == "after_commit" else -signal.SIGKILL)
+        assert child.returncode == (130 if point == "after_commit" else -signal.Signals["SIGKILL"])
         with Session(engine) as db:
             assert bool(db.scalar(select(ArchiveItem.id))) == (point == "after_commit")
         assert run(source, root, Metadata(), None, False, engine=engine) == 0

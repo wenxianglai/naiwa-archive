@@ -1,8 +1,8 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.1.0 · Phase 3.2**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.2.0 · Phase 3.3.1**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 20 个操作。本文详述 9 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 ## 1. 选择接入方式
 
@@ -37,7 +37,7 @@ const firstImage = latest.data.length ? api.image(latest.data[0].id, 640) : null
 const hotTags = tags.data.slice(0, 5)
 ```
 
-真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。切换模式时建议使用独立浏览器 profile，防止Session Cookie 互相覆盖。
+真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。Mock 使用独立的 naiwa_mock_session Cookie。切换模式时关闭旧页面，重新打开首页。
 
 ## 2. 页面与接口速查
 
@@ -49,6 +49,7 @@ const hotTags = tags.data.slice(0, 5)
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
 | 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
+| 边打字边猜搜索词 | `GET /suggestions` | `api.suggestions(q)` | `Suggestions` |
 | 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
 | 系列 | `GET /series` | `api.series()` | `Facets` |
 | 已点赞列表 | `GET /me/likes` | `api.liked(page)` | `Page` |
@@ -64,39 +65,51 @@ type Meme = {
   series: string | null   // 最多一个系列，无系列时固定返回 null
   likes: number           // 含历史点赞的总数，整数且 >= 0
 }
+type MemeResponse = Meme & {
+  name: string | null     // 可重名，去首尾空白后 1–40 字符，未命名时为 null
+  width: number           // 原图像素，按 EXIF 显示方向计算
+  height: number
+  created_at: string      // ISO 8601 UTC 收录时间
+}
 type Page = {
-  data: Meme[]
+  data: MemeResponse[]
   liked_ids: number[]     // 仅本页中当前用户已点赞的 ID
   total: number           // 当前条件下的总数，不是本页长度
   next_cursor: string | null
 }
-type Detail = { data: Meme; liked_ids: number[] }
+type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```
 
-响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。业务对象只有四个字段，图片 URL 从 ID 推导。样图的宽高可以通过图片加载事件读取。
+响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。图片 URL 从 ID 推导。TypeScript client 保留四字段的 Meme 供旧缓存使用。所有图片 Response 对象统一为 MemeResponse，未命名时显示编号。可用原图宽高预留空间。替换原图会更新尺寸，保留名称和收录时间。请勿用收录时间推断首次出现时间。
 
 ## 3. 列表、搜索、筛选与排行
+
+[![搜索向日葵后，Mock 接口返回编号 9。页面再按编号请求原图，接口查找记录并读取图片文件。](diagrams/api.svg)](diagrams/api.svg)
+
+以 Mock 里的“向日葵奶蛙”为例，先请求 `GET /api/v1/memes?q=向日葵`，从结果中取出 `id` 为 `9` 的记录。要显示原图，再请求 `GET /api/v1/memes/9/image`。列表只返回图片信息，图片接口才返回文件。
 
 ### GET /memes
 
 | 查询参数 | 类型与默认值 | 规则 |
 | --- | --- | --- |
-| `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在任一标签或系列名中做子串匹配，忽略英文大小写 |
+| `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
+| `ask` | 可选字符串 | 访客写的原话，去首尾空白后 1–80 字符。[搜索模型](SEARCH.md)找到的图片排在最前面，最像的在前，不受其他条件和 `sort` 影响。纯数字是编号，不问模型。后面是符合其他条件的图片，不重复。没有 `q`、`tag` 和 `series` 时，后面是名称、标签或系列名包含 `ask` 的图片。没有启动模型时，和不传 `ask` 一样，只看其他条件 |
 | `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，所有标签必须同时存在，重复值不改变结果 |
 | `series` | 可选字符串 | 单个系列精确匹配，去首尾空白后 1–40 字符。省略表示所有系列，也包含无系列图片 |
 | `sort` | 默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，同票按 ID 降序 |
 | `limit` | 整数，默认 20 | 每页 1–50 条 |
 | `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
 
-`q`、`tag`、`series` 同时出现时取交集。无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
+`q`、`tag`、`series` 同时出现时取交集，`ask` 不参与。无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
 
 | 用途 | 请求示例 | 初始样例结果 |
 | --- | --- | --- |
 | 首页 | `GET /memes?limit=2` | #24、#23 |
 | 总榜 | `GET /memes?sort=likes&limit=2` | #3、#1，同为 128 赞 |
 | 精确编号 | `GET /memes?q=001` | #1 |
+| 图片名称 | `GET /memes?q=向日葵` | #9 |
 | 模糊搜索 | `GET /memes?q=黑板` | #22、#17、#5、#1 |
 | 组合筛选 | `GET /memes?tag=经典&series=画廊&sort=likes` | #4、#9 |
 | 双标签 | `GET /memes?tag=经典&tag=艺术` | #9、#4 |
@@ -106,8 +119,8 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```json
 {
   "data": [
-    {"id": 9, "tag": ["经典", "艺术", "大笑"], "series": "画廊", "likes": 82},
-    {"id": 4, "tag": ["经典", "艺术"], "series": "画廊", "likes": 120}
+    {"id": 9, "tag": ["经典", "艺术", "大笑"], "series": "画廊", "likes": 82, "name": "向日葵奶蛙", "width": 900, "height": 600, "created_at": "2026-01-01T00:08:00Z"},
+    {"id": 4, "tag": ["经典", "艺术"], "series": "画廊", "likes": 120, "name": null, "width": 480, "height": 360, "created_at": "2026-01-01T00:03:00Z"}
   ],
   "liked_ids": [],
   "total": 2,
@@ -132,6 +145,7 @@ if (first.next_cursor !== null) {
 
 - 不解析或自行构造游标。翻页时保留原查询。切换页面、关键词、标签、系列、排序后从第一页重取，丢弃旧请求的延迟结果。
 - 翻页期间可按 ID 去重。总榜和已点赞列表会随点赞变化，修改后建议刷新第一页。游标失效时收到 `422 INVALID_CURSOR`，清空旧游标后从第一页重试一次。
+- 搜索模型返回的在库图片或顺序变化时（包括模型超时），上一次搜索的游标也会失效。
 - `liked_ids` 只覆盖对应批次。加载更多时合并每页状态，不能用最后一页的结果覆盖已加载卡片。
 
 ## 4. 详情、相关推荐和分类
@@ -142,14 +156,31 @@ if (first.next_cursor !== null) {
 
 ```json
 {
-  "data": {"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 128},
+  "data": {"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 128, "name": "捧腹大笑的奶蛙", "width": 900, "height": 600, "created_at": "2026-01-01T00:00:00Z"},
   "liked_ids": []
 }
 ```
 
 ### GET /memes/{id}/related
 
-示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。排除自身，仅保留同一非空系列或至少有一个共同标签的图片。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+优先返回[离线计算](IMPORT.md#similar)的画面相似图片，最像的在前，最多 24 张。排除自身和已下架的图片。`total` 为仍可展示的推荐数量。排名变化导致游标失效时，请从第一页重新请求。
+
+没有可展示的相似图片时，按同一非空系列或至少一个共同标签筛选。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。
+
+Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [related.json](./mock/related.json)。`#24` 没有相关结果，返回空页。源 ID 不存在返回 `404`。
+
+### GET /suggestions
+
+访客还在打字时，猜他要搜什么。`q` 必填，是搜索框里现在的文字，1–80 字符。`GET /suggestions?q=haol` 返回：
+
+```json
+{"data": ["好累", "好冷"]}
+```
+
+- 最多 8 个，最可能的在前。没有时是空数组。
+- [搜索模型](SEARCH.md)看得懂没打完的词、拼音和拼音首字母，所以“好”“hao”“haol”和“hl”都能猜到“好累”。输入法还没选好字时，也可以直接把里面的拼音发来。
+- 只返回找得到图片的词。后面补上名字里有 `q` 的标签和系列。没有模型时只有它们。
+- 纯数字是编号，不猜。
 
 ### GET /tags 和 GET /series
 
@@ -246,7 +277,7 @@ async function copyOnClick(id: number) {
 
 ```json
 {
-  "data": [{"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 129}],
+  "data": [{"id": 1, "tag": ["经典", "大笑"], "series": "黑板前", "likes": 129, "name": "捧腹大笑的奶蛙", "width": 900, "height": 600, "created_at": "2026-01-01T00:00:00Z"}],
   "liked_ids": [1],
   "total": 1,
   "next_cursor": null
@@ -271,6 +302,7 @@ await api.setLiked(1, false)
 
 | HTTP | code | 触发示例 | 建议 |
 | --- | --- | --- | --- |
+| 400 | `INVALID_ARGUMENT` | 账号请求体包含无法解码的字节 | 使用 UTF-8 编码发送 JSON |
 | 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
 | 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
 | 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |

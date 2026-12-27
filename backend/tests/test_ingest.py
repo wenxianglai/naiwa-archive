@@ -37,7 +37,10 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     (source / ".hidden").write_bytes(original)
     (source / "nested").mkdir()
     manifest = source / "manifest.json"
-    manifest.write_text('{"2.png":{"tag":[" 艺术 ","艺术"],"series":null}}')
+    manifest.write_text(
+        '{"2.png":{"name":" 画作 ","tag":[" 艺术 ","艺术"],"series":null}}',
+        encoding="utf-8",
+    )
     defaults = Metadata(tag=["经典"], series="画廊")
 
     assert run(source, root, defaults, manifest, True, engine=engine) == 0
@@ -47,14 +50,19 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     assert run(source, root, defaults, manifest, False, engine=engine) == 0
     with Session(engine) as session:
         first, second = session.scalars(select(ArchiveItem).order_by(ArchiveItem.id)).all()
-        assert first.as_meme().model_dump() == {"id": 1, "tag": ["艺术"], "series": None, "likes": 0}
+        assert first.as_meme().model_dump(exclude={"created_at"}) == {
+            "id": 1, "tag": ["艺术"], "series": None, "likes": 0,
+            "name": "画作", "width": 800, "height": 400}
+        assert second.name is None
         assert second.tag == ["经典"] and second.series == "画廊"
         assert second.extension == "jpg" and second.id == 2
         assert (root / first.media_key("original")).read_bytes() == original
         for limit in ("320", "640"):
             with Image.open(root / first.media_key(limit)) as picture:
                 assert picture.size == (int(limit), int(limit) // 2)
-                assert picture.mode == "RGBA" and picture.getpixel((0, 0))[3] == 0
+                assert picture.mode == "RGBA"
+                pixel = picture.getpixel((0, 0))
+                assert isinstance(pixel, tuple) and pixel[3] == 0
         assert second.media_key("640") == second.media_key("original")
         assert not (root / "640/2.jpg").exists()
     assert (source / "2.png").read_bytes() == original
@@ -67,7 +75,7 @@ def test_orientation_and_exact_boundary(archive):
     jpeg = sample((640, 480), "RGB", "JPEG", exif=exif)
     assert ingest(jpeg, Metadata(), root, engine).id == 1
     with Session(engine) as session:
-        row = session.get(ArchiveItem, 1)
+        row = session.get_one(ArchiveItem, 1)
         assert (row.width, row.height) == (480, 640)
         assert (root / row.media_key("640")).read_bytes() == jpeg
         with Image.open(root / row.media_key("320")) as thumb:
@@ -102,7 +110,7 @@ def test_orphan_does_not_block_or_overwrite(archive):
     assert not (root / "original/1.png").exists()
     assert not (root / "320/1.png").exists()
     with Session(engine) as session:
-        row = session.get(ArchiveItem, result.id)
+        row = session.get_one(ArchiveItem, result.id)
         assert row.media_version
         assert (root / row.media_key("original")).read_bytes() == raw
         assert (root / row.media_key("640")).read_bytes() != b"existing"
