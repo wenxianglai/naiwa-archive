@@ -120,9 +120,13 @@ function Choices({ pair, initial, names, done }: ChoiceProps) {
     <>
       <fieldset className="merge-settings" disabled={busy}>
         <Group label="保留编号">
-          <div className="picks">{[pair.a, pair.b].map((pic) => (
-            <Pick key={pic.id} isChosen={target === pic.id} onClick={() => setTarget(pic.id)}>{codeOf(pic.id)}</Pick>
-          ))}</div>
+          {initial.target_locked ? (
+            <p>{codeOf(target)} 已合并过其他图片，需保留此编号。</p>
+          ) : (
+            <div className="picks">{[pair.a, pair.b].map((pic) => (
+              <Pick key={pic.id} isChosen={target === pic.id} onClick={() => setTarget(pic.id)}>{codeOf(pic.id)}</Pick>
+            ))}</div>
+          )}
         </Group>
         <Group label="使用原图">
           <div className="picks">{[pair.a, pair.b].map((pic) => (

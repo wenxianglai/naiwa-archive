@@ -131,9 +131,13 @@ def merge(root: Path, engine: Engine, change: Options, candidate_id: int | None 
             raise HTTPException(409, "请选择在架主图，不能合并旧编号")
         if any(i is not None and i not in rows for i in (change.target_id, change.media_id)):
             raise HTTPException(422, "保留编号和图片必须来自所选图片对")
-        target = rows[change.target_id or min(ids)]
+        history = {i: latest(db, i) for i in ids}
+        required = [i for i in ids if history[i] is not None]
+        if len(required) == 2:
+            raise HTTPException(409, "两张主图都有合并记录，请先撤销其中一张的合并")
+        target = rows[change.target_id or (required[0] if required else min(ids))]
         source = next(row for row in rows.values() if row != target)
-        if latest(db, source.id):
+        if history[source.id] is not None:
             raise HTTPException(409, "来源已有合并记录，请保留它的编号或先撤销合并")
         a, b = changes.state(target), changes.state(source)
         changes.verify_media(db, root, ids, a, b)
@@ -150,12 +154,12 @@ def merge(root: Path, engine: Engine, change: Options, candidate_id: int | None 
                  "media": (a if media_id == target.id else b)["media"],
                  "likes": legacy + len(combined), "legacy_likes": legacy}
         hidden = {**b, "likes": 0, "legacy_likes": 0, "media": (b if media_id == target.id else a)["media"]}
-        preview = {"target": a, "source": b, "after": after, "media_id": media_id,
+        preview = {"target": a, "target_locked": bool(required), "source": b, "after": after, "media_id": media_id,
                    "overlap": len(va) + len(vb) - len(combined), "registered": len(combined),
                    "conflicts": conflicts, "can_merge": not conflicts,
                    "warnings": ["将使用来源图片，保留两份原文件"] if media_id == source.id else []}
         preview["revision"] = fingerprint(candidate_id, candidate.revision if candidate else None,
-                                          inputs, preview, va, vb, latest(db, target.id))
+                                          inputs, preview, va, vb, history[target.id])
         if not isinstance(change, Write):
             return preview
         require_revision(change, preview)

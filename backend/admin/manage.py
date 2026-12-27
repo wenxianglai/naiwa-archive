@@ -179,7 +179,7 @@ def routes(root: Path, engine: Engine):
                     or db.scalar(select(Item.id).where(Item.id != item_id, matches_image(digest)))):
                 raise HTTPException(409, "馆里已经有这张图片了，已下架的也算")
             if restored and db.get(RestoreSource, item.sha256) is None:
-                db.add(RestoreSource(sha256=item.sha256, meme_id=item.id))
+                db.add(RestoreSource(sha256=item.sha256, meme_id=item.media_owner_id or item.id))
             for attr in ("sha256", "extension", "width", "height", "file_size"):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.

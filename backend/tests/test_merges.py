@@ -1,6 +1,7 @@
 """Round trips through the local and public APIs on the same isolated schema."""
 import asyncio
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
@@ -35,7 +36,8 @@ class TestMerges(IsolatedAsyncioTestCase):
         app = create_app(self.root, engine=self.engine)
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.api = await self.enterAsyncContext(client(app))
-        admin = create_admin(self.root, engine=self.engine)
+        self.inbox = self.root / "inbox"
+        admin = create_admin(self.root, engine=self.engine, inbox=self.inbox)
         self.local = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=admin), base_url="http://127.0.0.1:8765",
             headers={"X-Naiwa-Admin": "1"}))
@@ -114,6 +116,26 @@ class TestMerges(IsolatedAsyncioTestCase):
         await self.run_action("/merges/1/undo")
         assert self.vote_times() == expected
 
+    async def test_existing_target_takes_priority_over_lower_id(self):
+        await self.run_action(ids=[2, 3])
+        path = "/merges/preview"
+        for ids in ([1, 2], [2, 1]):
+            preview = (await self.local.post(path, json={"ids": ids})).json()
+            assert preview["target"]["id"] == 2 and preview["target_locked"]
+        assert (await self.local.post(path, json={"ids": [1, 2], "target_id": 1})).status_code == 409
+        result = await self.run_action(ids=[1, 2], media_id=1)
+        assert result["target_id"] == 2 and result["source_id"] == 1
+        await self.run_action("/merges/2/undo")
+        await self.run_action("/merges/1/undo")
+        preview = (await self.local.post(path, json={"ids": [2, 1]})).json()
+        assert preview["target"]["id"] == 1 and not preview["target_locked"]
+
+    async def test_two_active_targets_cannot_be_merged(self):
+        ingest(sample((440, 350)), Metadata(), self.root, self.engine)
+        await self.run_action(ids=[1, 2])
+        await self.run_action(ids=[3, 4])
+        assert (await self.local.post("/merges/preview", json={"ids": [1, 3]})).status_code == 409
+
     async def test_account_deletion_and_unlike(self):
         await signup(self.api)
         for item in [1, 2]:
@@ -184,6 +206,51 @@ class TestMerges(IsolatedAsyncioTestCase):
         assert (await self.api.get("memes/1/image")).content == replacement
         assert (await self.api.get("memes/2/image")).content == self.images[1]
         assert ingest(self.images[1], Metadata(), self.root, self.engine).id == 2
+
+    async def test_restoring_borrowed_media_preserves_its_owner_after_undo(self):
+        await self.run_action(media_id=2)
+        original = self.images[1]
+        restored = sample((1100, 420))
+        headers = {"Content-Type": "application/octet-stream", "X-Previous-Digest": sha256(original).hexdigest()}
+        with patch("admin.restore.read_preview", return_value=restored):
+            result = await self.local.put("/library/1/image", params={"restored": sha256(restored).hexdigest()},
+                                          content=restored, headers=headers)
+        assert result.status_code == 200
+        assert ingest(original, Metadata(), self.root, self.engine).id == 1
+        await self.run_action("/merges/1/undo", resolve={"media": "current"})
+        assert (await self.api.get("memes/1/image")).content == restored
+        assert (await self.api.get("memes/2/image")).content == original
+        assert (await self.local.post("/inspect", content=original, headers=headers)).json()["existing"]["id"] == 2
+        assert ingest(original, Metadata(), self.root, self.engine).id == 2
+        other = sample((540, 240))
+        assert (await self.local.put("/library/2/image", content=other, headers=headers)).status_code == 200
+        headers["X-Previous-Digest"] = sha256(other).hexdigest()
+        assert (await self.local.put("/library/2/image", content=original, headers=headers)).status_code == 200
+
+    async def test_inbox_tracks_restored_and_replaced_originals_across_merge(self):
+        original, restored = sample((420, 260)), sample((900, 300))
+        item = ingest(restored, Metadata(), self.root, self.engine, previous=original)
+        headers = {"Content-Type": "application/octet-stream", "X-Previous-Digest": sha256(restored).hexdigest()}
+        result = await self.local.put(f"/library/{item.id}/image", content=sample((990, 320)), headers=headers)
+        assert result.status_code == 200
+        self.inbox.mkdir()
+        (self.inbox / "original.png").write_bytes(original)
+        (self.inbox / "restored.png").write_bytes(restored)
+
+        async def check(owner):
+            pictures = (await self.local.get("/inbox")).json()["pictures"]
+            assert len(pictures) == 2
+            assert all(p["state"] == "accepted" and p["meme"] == owner for p in pictures)
+
+        await check(item.id)
+        merged = await self.run_action(ids=[1, item.id], media_id=item.id)
+        await check(1)
+        headers["X-Previous-Digest"] = merged["after"]["media"]["sha256"]
+        result = await self.local.put("/library/1/image", content=sample((600, 400)), headers=headers)
+        assert result.status_code == 200
+        await check(1)
+        await self.run_action("/merges/1/undo", resolve={"media": "before"})
+        await check(item.id)
 
     async def test_new_vote_revokes_old_undo_preview_and_survives(self):
         await signup(self.api)

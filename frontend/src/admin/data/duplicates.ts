@@ -43,6 +43,7 @@ interface Preview {
 }
 
 export interface MergePreview extends Preview {
+  target_locked: boolean;
   after: Snapshot;
   media_id: number;
   overlap: number;
