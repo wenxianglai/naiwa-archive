@@ -3,7 +3,7 @@ import hashlib
 import json
 from contextlib import closing
 from io import BytesIO
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import httpx
 import pytest
@@ -403,6 +403,109 @@ def test_removed_reference_reopens_link_and_bad_reference_is_skipped(tmp_path):
         crawl.collect(db, web, tmp_path, inbox, 1, 1, 100)
         assert db.execute("SELECT status FROM links").fetchone()[0] == "候选"
         assert db.execute("SELECT count(*) FROM unreadable").fetchone()[0] == 1
+
+
+def test_vision_only_scores_new_qualified_images(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "one.png").write_bytes(_picture(1))
+    original = tmp_path / "original"
+    original.mkdir()
+    (original / "archive.png").write_bytes(_picture(2))
+    folder = tmp_path / "crawl"
+    web = Mock(blocked=set())
+    web.get.return_value = ("", _picture(3))
+    with closing(store.open_store(folder)) as db, db:
+        add(db, 0)
+        crawl.collect(db, web, tmp_path, inbox, 1, 10, 100)
+        db.execute("DROP TABLE vision_scores")  # 模拟启用识别前的旧缓存。
+    classifier = Mock(threshold=0.75, side_effect=[0.3, 0.75])
+    small = _picture(4, (6, 6))
+    mirrored = BytesIO()
+    with Image.open(BytesIO(_gradient(False))) as image:
+        ImageOps.mirror(image).save(mirrored, "PNG")
+    web.get.side_effect = [("", raw) for raw in [
+        _picture(1), _picture(2), _picture(3), small, b"GIF89a", _picture(5), _gradient(False), mirrored.getvalue()]]
+    with closing(store.open_store(folder)) as db:
+        for i in range(1, 9):
+            add(db, i)
+        crawl.collect(db, web, tmp_path, inbox, 8, 10, 100, classifier=classifier)
+        assert classifier.call_args_list == [call(_picture(5)), call(_gradient(False))]
+        assert [r[0] for r in db.execute("SELECT status FROM links ORDER BY rowid")] == [
+            "候选", "重复", "重复", "重复", "尺寸不足", "不支持", "视觉隔离", "候选", "重复"]
+        assert [tuple(r) for r in db.execute("SELECT score,threshold FROM vision_scores ORDER BY score")] == [
+            (0.3, 0.75), (0.75, 0.75)]
+        assert {r[0] for r in db.execute("SELECT image FROM pictures")} == {_picture(3), _gradient(False)}
+        assert not store.queued(db, 10, 10, vision=True)
+    assert [p.read_bytes() for p in inbox.iterdir()] == [_picture(1)]
+    assert [p.read_bytes() for p in original.iterdir()] == [_picture(2)]
+
+
+def test_vision_failures_stay_out_of_candidates_and_retry_only_with_model(tmp_path):
+    web = Mock(blocked=set())
+    web.get.return_value = ("", _picture(1))
+    classifier = Mock(threshold=0.65, side_effect=[RuntimeError(), float("nan"), 1.01, 0.9])
+    with closing(store.open_store(tmp_path / "crawl")) as db:
+        for i in range(3):
+            add(db, i)
+        args = (db, web, tmp_path, tmp_path / "inbox", 3, 10, 100)
+        crawl.collect(*args, classifier=classifier)
+        assert db.execute("SELECT count(*) FROM links WHERE status='识别失败'").fetchone()[0] == 3
+        assert not db.execute("SELECT 1 FROM pictures").fetchone()
+        assert not store.queued(db, 3, 10, vision=True)
+        db.execute("UPDATE links SET checked=checked-3601")
+        assert not store.queued(db, 3, 10)
+        assert len(store.queued(db, 3, 10, vision=True)) == 3
+        crawl.collect(*args, classifier=classifier)
+        assert db.execute("SELECT count(*) FROM pictures").fetchone()[0] == 1
+        assert classifier.call_count == 4
+
+
+def test_vision_model_selection_and_load_failure(tmp_path):
+    options = ["--storage", str(tmp_path), "--resume"]
+    model = tmp_path / "custom.json"
+    with patch.dict("sys.modules", {"scripts.naiwa_vision": None}):
+        assert crawl.load_vision(crawl.parse_args(options)) is None
+        with pytest.raises(ValueError, match="找不到视觉模型"):
+            crawl.run(crawl.parse_args([*options, "--retry-vision"]))
+        with pytest.raises(ValueError, match="找不到视觉模型"):
+            crawl.run(crawl.parse_args([*options, "--vision-model", str(model)]))
+    model.touch()
+    loader = Mock(side_effect=ValueError("文件损坏"))
+    with patch.dict("sys.modules", {"scripts.naiwa_vision": Mock(load_filter=loader)}), patch.object(crawl, "Web") as web:
+        with pytest.raises(ValueError, match="文件损坏"):
+            crawl.run(crawl.parse_args([*options, "--vision-model", str(model)]))
+        loader.assert_called_once_with(model)
+        web.assert_not_called()
+    with pytest.raises(SystemExit):
+        crawl.parse_args([*options, "--retry-vision", "--no-vision"])
+
+
+def test_vision_default_model_report_and_manual_retry(tmp_path, capsys):
+    folder = tmp_path / "crawl"
+    with closing(store.open_store(folder)) as db:
+        link = add(db, 0)
+    model = folder / "naiwa-vision.json"
+    model.touch()
+    options = ["--storage", str(tmp_path), "--inbox", str(tmp_path / "inbox"), "--min-edge", "10"]
+    loader = Mock(return_value=Mock(threshold=0.7, side_effect=[0.2, 0.8]))
+    web = Mock(blocked=set())
+    web.get.side_effect = [("", _picture(1)), ValueError("下载失败"), ("", _picture(1))]
+    with patch.dict("sys.modules", {"scripts.naiwa_vision": Mock(load_filter=loader)}), patch.object(crawl, "Web", return_value=web):
+        crawl.run(crawl.parse_args([*options, "--resume"]))
+        crawl.run(crawl.parse_args([*options, "--report"]))
+        assert f"视觉隔离 奶蛙分数 0.2 阈值 0.7 {link.url}" in capsys.readouterr().out
+        crawl.run(crawl.parse_args([*options, "--resume", "--no-vision"]))
+        loader.assert_called_once_with(model)
+        assert web.get.call_count == 1
+        with closing(store.open_store(folder)) as db:
+            add(db, 1)
+        for _ in range(2):
+            crawl.run(crawl.parse_args([*options, "--retry-vision"]))
+    with closing(store.open_store(folder)) as db:
+        assert [r[0] for r in db.execute("SELECT status FROM links ORDER BY rowid")] == ["候选", "待抓取"]
+        assert db.execute("SELECT score FROM vision_scores").fetchone()[0] == 0.8
+    assert [c.args[0] for c in web.get.call_args_list] == [link.url] * 3
 
 
 class TestWebAdmin(_AdminCase):

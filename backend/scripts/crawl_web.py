@@ -239,7 +239,27 @@ def validated(raw):
             return fmt, image.size, store.signature(image), hashlib.sha256(data).hexdigest()
 
 
-def collect_one(db, web, row, known, similar, min_edge):
+def load_vision(args):
+    if args.no_vision:
+        return None
+    model = args.vision_model or args.storage / "crawl" / "naiwa-vision.json"
+    try:
+        model.lstat()  # 损坏的符号链接也要报错，不能视作未配置。
+    except FileNotFoundError:
+        if args.vision_model is None and not args.retry_vision:
+            return None
+        raise ValueError(f"找不到视觉模型 {model}") from None
+    try:
+        from scripts.naiwa_vision import load_filter
+        classifier = load_filter(model)
+        if not callable(classifier) or not 0 <= classifier.threshold <= 1:
+            raise ValueError("模型或阈值无效")
+        return classifier
+    except Exception as exc:
+        raise ValueError(f"无法加载视觉模型 {model.name}，{reason(exc)}") from exc
+
+
+def collect_one(db, web, row, known, similar, min_edge, classifier=None):
     url = row["url"]
     referer = row["page"] if (url.startswith("https://i.pximg.net/img-original/")
                               and row["page"].startswith("https://www.pixiv.net/artworks/")) else None
@@ -265,13 +285,27 @@ def collect_one(db, web, row, known, similar, min_edge):
     if match:
         store.finish(db, url, "重复", match)
         return
+    if classifier is not None:
+        try:
+            score = float(classifier(raw))
+            if not 0 <= score <= 1:
+                raise ValueError("分数超出 0 到 1 的范围")
+        except Exception as exc:
+            store.finish(db, url, "识别失败", reason(exc), digest, size, fmt)
+            return
+        threshold = float(classifier.threshold)
+        db.execute("INSERT OR REPLACE INTO vision_scores VALUES(?,?,?,?)", (url, digest, score, threshold))
+        if score < threshold:
+            store.finish(db, url, "视觉隔离", "奶蛙分数低于阈值", digest, size, fmt)
+            return
     db.execute("INSERT OR IGNORE INTO pictures VALUES(?,?)", (digest, raw))
     db.execute("INSERT OR REPLACE INTO signatures VALUES(?,?,?,?)", (digest, *size, pixels))
     store.finish(db, url, "候选", digest=digest, size=size, fmt=fmt)
     similar.add(digest, *size, pixels)
 
 
-def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset()):
+def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset(),
+            *, classifier=None, retry_vision=False):
     web.progress("正在比对图库和待审核图片")
     files, known, urls = library(root, inbox)
     # 用户撤销待审图片后，曾与它重复的链接应重新参与采集。
@@ -282,7 +316,7 @@ def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset(
         db.executemany("UPDATE links SET status='待抓取', checked=0, reason='' WHERE url=?", missing)
         db.executemany("""UPDATE links SET status='重复',reason=?
                           WHERE url=? AND status IN ('待抓取','失败')""", [(d, u) for u, d in urls.items()])
-    rows = store.queued(db, limit, min_edge, excluded)
+    rows = store.queued(db, limit, min_edge, excluded, vision=classifier is not None, retry_vision=retry_vision)
     if not rows:
         return
     similar = store.Similar()
@@ -298,12 +332,17 @@ def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset(
             continue
         try:
             with db:
-                collect_one(db, web, row, known, similar, min_edge)
+                collect_one(db, web, row, known, similar, min_edge, classifier)
                 used += db.execute("""SELECT coalesce(length(image),0) FROM links
                                    LEFT JOIN pictures USING(digest) WHERE url=?""", (row["url"],)).fetchone()[0]
         except ERRORS as exc:
             with db:
-                store.finish(db, row["url"], "失败", reason(exc))
+                # 隔离链接重试时遇到网络错误，保留原状态，避免未加载模型时自动放行。
+                if row["status"] in ("视觉隔离", "识别失败"):
+                    store.finish(db, row["url"], row["status"], reason(exc), row["digest"],
+                                 (row["width"], row["height"]), row["format"])
+                else:
+                    store.finish(db, row["url"], "失败", reason(exc))
 
 
 def run(args, progress=lambda message="": None):
@@ -317,12 +356,18 @@ def run(args, progress=lambda message="": None):
             for row in db.execute("SELECT source,reason FROM failures ORDER BY rowid DESC LIMIT 10"):
                 print(*row)
             for row in db.execute("""SELECT source,reason,count(*) FROM links
-                                     WHERE status IN ('失败','不支持') GROUP BY source,reason"""):
+                                     WHERE status IN ('失败','不支持','识别失败','视觉隔离') GROUP BY source,reason"""):
                 print(*row)
+            for row in db.execute("""SELECT status,score,threshold,url FROM links JOIN vision_scores USING(url,digest)
+                                     WHERE status IN ('视觉隔离','候选') ORDER BY checked DESC,links.rowid DESC LIMIT 10"""):
+                print(row["status"], "奶蛙分数", row["score"], "阈值", row["threshold"], row["url"])
             for row in db.execute("SELECT url,reason FROM pages WHERE reason!='' ORDER BY checked DESC LIMIT 10"):
                 print(*row)
             return
         failures = []
+        classifier = load_vision(args) if args.limit else None
+        if classifier is not None:
+            progress(f"已启用奶蛙识别，阈值 {classifier.threshold:.4f}")
         excluded = previous_sites(db, args.inbox) if args.new_sites else set()
         if excluded:
             print(f"本轮排除 {len(excluded)} 个历史来源和图片主机", flush=True)
@@ -331,7 +376,8 @@ def run(args, progress=lambda message="": None):
             if not args.resume:
                 failures = discover(db, feeds(args, web, db, excluded), args.discover, progress, excluded)
             if args.limit:
-                collect(db, web, args.storage, args.inbox, args.limit, args.min_edge, args.cache_mb, excluded)
+                collect(db, web, args.storage, args.inbox, args.limit, args.min_edge, args.cache_mb, excluded,
+                        classifier=classifier, retry_vision=args.retry_vision)
         print(store.report(db), flush=True)
         return failures
 
@@ -351,10 +397,18 @@ def parse_args(argv=None):
     parser.add_argument("--interval", type=int, default=0, help="每轮结束后等待多少分钟，默认只执行一轮")
     parser.add_argument("--storage", type=Path, default=storage_root(), help="后台媒体根目录")
     parser.add_argument("--inbox", type=Path, default=PROJECT / "inbox", help="只读比对的待审目录")
+    vision = parser.add_mutually_exclusive_group()
+    vision.add_argument("--vision-model", type=Path, help="指定视觉模型，默认自动读取媒体根目录的 crawl/naiwa-vision.json")
+    vision.add_argument("--no-vision", action="store_true", help="本轮停用奶蛙识别，保留隔离记录")
+    parser.add_argument("--retry-vision", action="store_true", help="仅重新下载并识别隔离或识别失败的链接，需要模型")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--report", action="store_true", help="仅输出累计统计和错误原因")
     modes.add_argument("--resume", action="store_true", help="仅处理已发现的链接")
     args = parser.parse_args(argv)
+    if args.retry_vision:
+        if args.no_vision or args.report or args.new_sites or not args.limit:
+            parser.error("重新识别需要启用视觉模型、允许历史来源和下载原图")
+        args.resume = True
     if not (1 <= args.pages <= 100 and 1 <= args.discover <= 50000 and 0 <= args.limit <= 5000
             and 1 <= args.min_edge <= 5000 and args.cache_mb >= 25
             and (args.interval == 0 or args.interval >= 15)):

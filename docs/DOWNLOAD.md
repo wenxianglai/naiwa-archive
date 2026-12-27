@@ -30,6 +30,29 @@ Steam 和 Pixiv 每轮刷新第一页，再从上次停下的页码继续查找�
 
 按 **预览下载列表** 查看缓存。可以留空或按标题、作者和来源域名筛选。跨站图片默认不勾选，手动选中并确认后才进入待审核。停止采集会保留已保存的候选，当前网络请求可能需要等到超时。缓存数量包含已加入待审的图片，预览会排除已知重复项。来源标注不代表已获授权，发布前请核对原页、作者和使用条件。
 
+### 可选的奶蛙视觉识别
+
+跨站采集会在检查格式、尺寸和重复图片后读取图片内容，区分奶蛙及其二创与普通奶龙。启用时，后台和命令行共用当前媒体根目录下的 `crawl/naiwa-vision.json` 和同名 `.onnx`。请在后台环境另装 `backend/requirements-vision.txt`，只使用可信的本机模型。模型文件、原图、标注和训练报告不随代码分发。
+
+- 默认找不到 JSON 时沿用原采集流程。模型已配置但损坏、缺少依赖或摘要不符时停止采集。可用 `--vision-model 路径.json` 指定模型，或用 `--no-vision` 临时关闭。
+- 低于阈值的原图标为“视觉隔离”，仅保存链接、摘要、分数等记录。推理出错标为“识别失败”。两者都不会进入候选。用 `python -m scripts.crawl_web --report` 看统计及最近分数。更换模型后可用 `python -m scripts.crawl_web --retry-vision --limit 30` 重新下载并检查这些链接。
+- 此步骤只影响新采集的跨站原图。已有候选、待审核和已发布图片保持原样。直接下载 Hub 和壁纸库图片不经过此步骤。二分类分数不能证明无关内容一定会被过滤，仍需人工核对。
+
+#### 在本机训练
+
+在 `backend/` 下使用独立 Python 环境，安装 `requirements-vision-train.txt`。首次从本机 SigLIP 2 Base Patch16 224 快照导出视觉编码器时还要安装 PyTorch、Transformers 和 ONNX。导出用过的版本为 2.12.1、5.13.0 和 1.20.1。已有编码器时可跳过第一条命令。先在单独目录训练，确认结果后再把同名 ONNX 和 JSON 依次放到媒体目录的 `crawl/` 下。
+
+```sh
+python -m scripts.export_naiwa_encoder ../snapshot ../encoder.onnx
+python -m scripts.train_naiwa_vision --manifest ../samples.json --encoder ../encoder.onnx --output ../local-model/naiwa-vision.json --report ../local-model/report.json --cache ../local-model/features --min-recall 0.97
+```
+
+标注文件为 JSON 数组，每条包含相对于标注文件的图片路径 `path`、`label`（奶蛙 `naiwa`、普通奶龙 `nailong`、存疑 `exclude`）和同模板组名 `group`。可附原件 `sha256`。每类都需要多组图片。请看图标注，不能把待审状态当成正类。文件摘要相同的样本只计一次，同模板和特征余弦相似度至少 0.96 的样本归在一起。
+
+默认按组分五折，一折测试、一折验证，其余训练。可将额外来源标为 `"external": true`，与内部重合的外部组不计分。复现实验时也可对全部样本指定 `split`，取值为 `train`、`validation`、`test`、`external`、`blind` 或不计分的 `overlap`。不要混用两种划分方式。同组跨集合时固定划分会报错。
+
+训练时冻结编码器。只用训练集内的分组交叉预测找容易错放的普通奶龙，再用验证集选择加权系数、正则化强度和阈值。在满足最低验证召回率的参数中优先选择普通奶龙拦截率高的组合。报告按集合列出准确率、奶蛙精确率和召回率、普通奶龙拦截率及误判数量。验证目标不保证新站点也能达到。报告含本地文件路径，请妥善保管。
+
 ### 新增网站和定期抓取
 
 在 `backend/` 使用项目 Python 环境运行。命令行和后台共用当前图库的 `crawl/crawl.sqlite3`，其中包含链接、原图、来源、尺寸、指纹和失败记录。不要把缓存对外提供下载。使用临时图库时同时指定对应的 `--storage` 和 `--inbox`。

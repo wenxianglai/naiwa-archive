@@ -32,6 +32,8 @@ def open_store(folder: Path):
             digest TEXT, width INTEGER, height INTEGER, format TEXT);
         CREATE TABLE IF NOT EXISTS pictures (
             digest TEXT PRIMARY KEY, image BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS vision_scores (
+            url TEXT PRIMARY KEY, digest TEXT NOT NULL, score REAL NOT NULL, threshold REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS signatures (
             digest TEXT PRIMARY KEY, width INTEGER, height INTEGER, pixels BLOB);
         CREATE TABLE IF NOT EXISTS unreadable (
@@ -82,15 +84,19 @@ def site(url):
         return ""
 
 
-def queued(db, limit, min_edge, excluded=frozenset()):
+def queued(db, limit, min_edge, excluded=frozenset(), *, vision=False, retry_vision=False):
     # 新发现优先，每个来源轮流取一张。降低尺寸门槛后重试之前跳过的图片。
     db.create_function("new_site", 2, lambda url, page: site(page) not in excluded and site(url) not in excluded)
     return db.execute("""
         SELECT *, row_number() OVER (PARTITION BY source ORDER BY checked, rowid) AS turn
-        FROM links WHERE (status='待抓取' OR (status='失败' AND checked < ?)
-          OR (status='尺寸不足' AND min(width,height)>=?)) AND (? OR new_site(url,page))
-        ORDER BY turn,checked,rowid LIMIT ?
-    """, (int(time.time()) - 3600, min_edge, not excluded, limit)).fetchall()
+        FROM links WHERE CASE
+          WHEN :retry THEN :vision AND status IN ('视觉隔离','识别失败') AND min(width,height)>=:edge
+          ELSE status='待抓取' OR (status='尺寸不足' AND min(width,height)>=:edge)
+            OR (checked < :cutoff AND (status='失败' OR (:vision AND status='识别失败')))
+        END AND (:all_sites OR new_site(url,page))
+        ORDER BY turn,checked,rowid LIMIT :budget
+    """, dict(vision=vision, retry=retry_vision, edge=min_edge, cutoff=int(time.time()) - 3600,
+              all_sites=not excluded, budget=limit)).fetchall()
 
 
 def signature(image):
