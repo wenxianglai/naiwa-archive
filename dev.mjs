@@ -135,6 +135,11 @@ async function main() {
     case 'db:status': return python('scripts.db_status').exited
     case 'db:backup': return python('scripts.backup', 'create').exited
     case 'db:migrate': return python('alembic', 'upgrade', 'head').exited
+    case 'duplicates:check': case 'duplicates:scan': case 'duplicates:report': {
+      const options = process.argv.slice(3)
+      if (options[0] === '--') options.shift()
+      return python('scripts.duplicates', mode.split(':')[1], ...options).exited
+    }
     case 'test': {
       const code = await python('pytest', '-q').exited
       if (code || stopping) return code

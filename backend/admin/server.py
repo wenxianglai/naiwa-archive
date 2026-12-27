@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import checks, dashboard, restore
+from admin import checks, dashboard, duplicates, merges, restore
 from admin import inbox as inbox_routes
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
@@ -41,9 +41,12 @@ class Edit(BaseModel):
     metadata: Metadata
 
 
-def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None) -> FastAPI:
+def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
+               duplicate_review: bool = True) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
+
+    duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -51,6 +54,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             check_schema(engine)
             yield
         finally:
+            duplicate_jobs.close()
             engine.dispose()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -75,6 +79,9 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
+    if duplicate_review:
+        app.include_router(merges.routes(root, engine))
+        app.include_router(duplicates.routes(duplicate_jobs))
     app.include_router(manage_routes(root, engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine))
@@ -85,7 +92,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         data: Library
         with Session(engine) as db:
             begin_request(db, write=False)
-            rows = db.scalars(select(ArchiveItem).order_by(ArchiveItem.id.desc()))
+            rows = db.scalars(select(ArchiveItem).where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc()))
             data = {"items": [], "trash": []}
             for row in rows:
                 data["trash" if row.deleted_at else "items"].append(describe(row))
@@ -95,7 +102,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     def image(item_id: int, size: Size = "original"):
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
-            if row is None:
+            if row is None or row.merged_into_id is not None:
                 raise HTTPException(404, "找不到这条档案")
             path = root / row.media_key(size)
             if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
@@ -106,7 +113,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     def restore_picture(item_id: int, digest: str):
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
-            if row is None or row.deleted_at is not None:
+            if row is None or row.merged_into_id is not None or row.deleted_at is not None:
                 raise HTTPException(404, "找不到这条档案")
             if not (root / row.media_key("original")).resolve().is_relative_to(root.resolve()):
                 raise HTTPException(404, "图片文件缺失")
@@ -124,7 +131,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         with Session(engine) as db, db.begin():
             lock_writes(db)
             row = db.get(ArchiveItem, item_id, with_for_update=True)
-            if row is None or row.deleted_at is not None:
+            if row is None or row.merged_into_id is not None or row.deleted_at is not None:
                 raise HTTPException(404, "这条档案已不存在")
             # A legacy editor can still save tags without overwriting a newer name.
             fields = change.metadata.model_fields_set
@@ -143,6 +150,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         digest = sha256(raw).hexdigest()
         with Session(engine) as db:
             row = db.scalar(select(ArchiveItem).where(matches_image(digest)))
+            if row and row.merged_into_id:
+                row = db.get(ArchiveItem, row.merged_into_id)
             if row:
                 return {"digest": digest, "existing": describe(row)}
         try:

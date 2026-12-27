@@ -1034,7 +1034,7 @@ html[data-over] .page::after {
     padding: 8px 16px;
   }
 
-  /* 手机上八个链接自己一排，放不下时可以左右滚动。更宽时不再拉开 */
+  /* 手机上导航链接自己一排，放不下时可以左右滚动。更宽时不再拉开 */
   .links {
     order: 1;
     justify-content: space-between;

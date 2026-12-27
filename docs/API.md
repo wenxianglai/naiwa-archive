@@ -323,3 +323,10 @@ await api.setLiked(1, false)
 | 异常状态 | [详情不存在](./mock/not-found.json)、[参数不合法](./mock/invalid.json)、[游标失效](./mock/bad-cursor.json) |
 
 静态错误样例仅含响应体，静态服务器读取成功通常仍返回 200。测试真实 HTTP 状态和账号隔离时请使用本地 Mock 服务。
+
+## 合并后的旧编号
+
+- 对旧编号访问 `GET /memes/{id}`、`/image`、`/related` 返回临时 `307`，保留 query。跟随跳转后以返回的 `data.id` 为准。避免永久缓存编号映射，管理员可撤销合并。
+- 数字搜索可通过旧编号找到主图。列表、已点赞、标签和系列统计只展示在架主图。若分页锚点已合并，按现有 `INVALID_CURSOR` 规则从第一页重载。
+- 登录后向旧编号发送 `PUT` 或 `DELETE /memes/{id}/like` 返回 `409`，例如 `{"error":{"code":"MEME_MERGED","target_id":12,"message":"这张奶蛙已合并，请刷新后重新确认"}}`。撤回乐观更新，刷新后让用户再次选择。不要自动重试到新 ID。TypeScript 的 `ApiError.targetId` 提供主图编号。
+- 合并历史和 Undo 只在 [Local Admin](MERGES.md) 提供。

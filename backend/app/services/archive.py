@@ -7,10 +7,10 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import SQLColumnExpression, Select, and_, case, false, func, or_, select, tuple_
+from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, or_, select, tuple_
 from sqlalchemy.orm import Session, load_only, raiseload
 
-from app.models import ArchiveItem as Item, MemeTag, Series, SimilarMeme, Tag, UserLike
+from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -18,6 +18,11 @@ from app.schemas.archive import (
 
 class InvalidCursor(Exception):
     pass
+
+
+class MergedMeme(Exception):
+    def __init__(self, target_id: int):
+        self.target_id = target_id
 
 
 class MissingMeme(Exception):
@@ -67,6 +72,8 @@ class Archive:
         item = self.db.get(Item, item_id, with_for_update=lock) if item_id <= MAX_ID else None
         if item is None or item.deleted_at is not None:
             raise MissingMeme
+        if item.merged_into_id is not None:
+            raise MergedMeme(item.merged_into_id)
         return item
 
     def liked_ids(self, ids: Sequence[int]) -> list[int]:
@@ -111,14 +118,14 @@ class Archive:
         if not hashes:
             return []
         rows = self.db.execute(select(Item.sha256, Item.id).where(
-            Item.sha256.in_(hashes), Item.deleted_at.is_(None)
+            Item.sha256.in_(hashes), Item.visible()
         ))
         ids = {sha256: item_id for sha256, item_id in rows}
         return [ids[value] for value in hashes if value in ids]
 
     def search(self, query: SearchQuery, found: list[str] | None = None) -> MemePage:
         """found: file hashes from the search model for query.ask, best first. They come before the rest."""
-        stmt = select(Item).where(Item.deleted_at.is_(None))
+        stmt = select(Item).where(Item.visible())
         # Without any other condition, everything would follow. Look for the words themselves instead.
         words = query.q or (None if query.tag or query.series else query.ask)
         if query.series:
@@ -128,6 +135,8 @@ class Archive:
         if words:
             if words.isascii() and words.isdecimal():
                 number = int(words)
+                if number <= MAX_ID:
+                    number = self.db.scalar(select(Item.merged_into_id).where(Item.id == number)) or number
                 stmt = stmt.where(Item.id == number if number <= MAX_ID else false())
             else:
                 # 交给同一数据库处理两边的大小写，避免 Python 和数据库按不同规则转换。
@@ -155,13 +164,13 @@ class Archive:
         item = self.get(item_id)
         ranked = self.db.scalars(
             select(SimilarMeme.similar_id).join(Item, Item.id == SimilarMeme.similar_id)
-            .where(SimilarMeme.meme_id == item_id, Item.deleted_at.is_(None), Item.id != item_id)
+            .where(SimilarMeme.meme_id == item_id, Item.visible(), Item.id != item_id)
             .order_by(SimilarMeme.position)
         ).all()
         if ranked:
             # 离线排名最多 24 张。重算或下架改变顺序后，旧游标不能再用。
             priority = case({i: -pos for pos, i in enumerate(ranked)}, value=Item.id)
-            matches = select(Item).where(Item.id.in_(ranked), Item.deleted_at.is_(None))
+            matches = select(Item).where(Item.id.in_(ranked), Item.visible())
             return self.page(matches, query, f"related/{item_id}/{json.dumps(ranked)}", priority)
 
         same = and_(Item.series_id.is_not(None), Item.series_id == item.series_id)
@@ -169,13 +178,13 @@ class Archive:
             MemeTag.meme_id == Item.id, MemeTag.tag_id.in_([link.tag_id for link in item.labels])
         ).scalar_subquery()
         stmt = select(Item).where(
-            Item.deleted_at.is_(None), Item.id != item_id, or_(same, common > 0)
+            Item.visible(), Item.id != item_id, or_(same, common > 0)
         )
         return self.page(stmt, query, f"related/{item_id}", same, common, Item.likes)
 
     def facets(self, *, series: bool) -> Facets:
         name = Series.name if series else Tag.name
-        stmt = select(name, func.count()).select_from(Item).where(Item.deleted_at.is_(None))
+        stmt = select(name, func.count()).select_from(Item).where(Item.visible())
         stmt = stmt.join(Item.collection) if series else stmt.join(Item.labels).join(MemeTag.label)
         # Python codepoint order is independent of the PostgreSQL database locale.
         counts = sorted(self.db.execute(stmt.group_by(name)), key=lambda pair: (-pair[1], pair[0]))
@@ -187,7 +196,7 @@ class Archive:
         if typed.isascii() and typed.isdecimal():  # An ID.
             return Suggestions(data=[])
         here = set(self.db.scalars(select(Item.sha256).where(
-            Item.sha256.in_({value for _, values in likely for value in values}), Item.deleted_at.is_(None)
+            Item.sha256.in_({value for _, values in likely for value in values}), Item.visible()
         ))) if likely else set()
         words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
         names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
@@ -201,7 +210,7 @@ class Archive:
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(Item).join(UserLike).where(
-            UserLike.user_id == self.user_id, Item.deleted_at.is_(None)
+            UserLike.user_id == self.user_id, Item.visible()
         )
         return self.page(stmt, query, f"me/likes/{self.user_id}", UserLike.created_at)
 
@@ -212,6 +221,9 @@ class Archive:
             self.db.add(UserLike(user_id=self.user_id, meme_id=item_id, created_at=datetime.now(timezone.utc)))
             item.likes += 1
         elif not liked and link is not None:
+            # A real unlike cancels the original vote(s) across all active Undo layers.
+            layers = select(MemeMerge.id).where(MemeMerge.target_id == item_id, MemeMerge.undone_at.is_(None))
+            self.db.execute(delete(MergeLike).where(MergeLike.user_id == self.user_id, MergeLike.merge_id.in_(layers)))
             self.db.delete(link)
             item.likes -= 1
         return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked))
@@ -220,11 +232,14 @@ class Archive:
         if item_id > MAX_ID:
             raise MissingMeme
         row = self.db.scalar(select(Item).where(Item.id == item_id, Item.deleted_at.is_(None)).options(
-            load_only(Item.id, Item.width, Item.height, Item.media_version, Item.extension),
+            load_only(Item.id, Item.width, Item.height, Item.media_version, Item.extension,
+                      Item.media_owner_id, Item.merged_into_id),
             raiseload("*"),
         ))
         if row is None:
             raise MissingMeme
+        if row.merged_into_id is not None:
+            raise MergedMeme(row.merged_into_id)
         path = self.root / row.media_key(size)
         if not path.is_file() or not path.resolve().is_relative_to(self.root):
             raise MissingMeme

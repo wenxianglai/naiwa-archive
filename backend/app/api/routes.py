@@ -6,10 +6,10 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.database import begin_request
+from app.database import begin_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
-    Detail, Facets, Failure, LikeResult, MemePage, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
+    Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
 )
 from app.services.archive import Archive
 
@@ -19,9 +19,17 @@ router = APIRouter(prefix="/api/v1", responses={
 })
 Responses = dict[int | str, dict[str, object]]
 MISSING: Responses = {404: {"model": Failure, "description": "档案不存在"}}
+READ: Responses = {
+    **MISSING,
+    307: {"description": "已合并，临时跳转到保留编号", "headers": {"Location": {"schema": {"type": "string"}}}},
+}
 PRIVATE: Responses = {
     401: {"model": Failure, "description": "请先登录"},
     403: {"model": Failure, "description": "来源不允许"},
+}
+VOTE: Responses = {
+    **MISSING, **PRIVATE,
+    409: {"description": "已合并，请刷新并重新确认", "model": MergeFailure},
 }
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
 
@@ -34,6 +42,8 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
     with Session(state.engine) as db, db.begin():
         write = request.method in {"PUT", "DELETE"}
         begin_request(db, write=write)
+        if write:
+            coordinate_votes(db)
         user = current(db, request, write=write, required=required)
         yield Archive(db, state.root, user.id if user else None)
 
@@ -46,7 +56,7 @@ def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> Meme
         return store.search(query, found)
 
 
-@router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=MISSING)
+@router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=READ)
 def get_meme(id: ItemId, request: Request) -> Detail:
     with archive(request) as store:
         return store.detail(id)
@@ -56,7 +66,7 @@ binary = {"schema": {"type": "string", "format": "binary"}}
 
 
 @router.get("/memes/{id}/image", summary="图片文件", tags=["档案"], response_class=Response, responses={
-    **MISSING,
+    **READ,
     200: {"description": "原图或等比预览，超小原图直接返回",
           "content": {"image/png": binary, "image/jpeg": binary},
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
@@ -71,7 +81,7 @@ def get_image(id: ItemId, request: Request, size: Size = "original", download: b
     })
 
 
-@router.get("/memes/{id}/related", summary="相关奶蛙", tags=["档案"], responses=MISSING)
+@router.get("/memes/{id}/related", summary="相关奶蛙", tags=["档案"], responses=READ)
 def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) -> MemePage:
     with archive(request) as store:
         return store.related(id, query)
@@ -102,13 +112,13 @@ def favorites(query: Annotated[PageQuery, Query()], request: Request) -> MemePag
         return store.favorites(query)
 
 
-@router.put("/memes/{id}/like", summary="点赞，重复请求不累加", tags=["点赞"], responses={**MISSING, **PRIVATE})
+@router.put("/memes/{id}/like", summary="点赞，重复请求不累加", tags=["点赞"], responses=VOTE)
 def like(id: ItemId, request: Request) -> LikeResult:
     with archive(request, required=True) as store:
         return store.set_like(id, True)
 
 
-@router.delete("/memes/{id}/like", summary="取消点赞，重复请求不扣减", tags=["点赞"], responses={**MISSING, **PRIVATE})
+@router.delete("/memes/{id}/like", summary="取消点赞，重复请求不扣减", tags=["点赞"], responses=VOTE)
 def unlike(id: ItemId, request: Request) -> LikeResult:
     with archive(request, required=True) as store:
         return store.set_like(id, False)

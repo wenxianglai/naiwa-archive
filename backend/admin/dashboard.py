@@ -50,7 +50,7 @@ def read_activity(db: Session) -> list[dict]:
     rows = db.execute(
         select(UserLike.user_id, UserLike.meme_id, UserLike.created_at)
         .join(Item, Item.id == UserLike.meme_id)
-        .where(UserLike.created_at >= start, Item.deleted_at.is_(None))
+        .where(UserLike.created_at >= start, Item.visible())
         .order_by(UserLike.created_at, UserLike.meme_id)
     )
     return [{"user": user, "picture": picture, "kind": "like", "at": to_iso(at)} for user, picture, at in rows]
@@ -72,7 +72,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             begin_request(db, write=False)
             days = _window()
             # The days and the totals leave out the same rows, so 今天 +N is always part of the total.
-            shown, active = Item.deleted_at.is_(None), User.deleted_at.is_(None)
+            shown, active = Item.visible(), User.deleted_at.is_(None)
             likes_by_day = _daily_counts(db, UserLike.created_at, days, UserLike.meme_id == Item.id, shown)
             pictures_by_day = _daily_counts(db, Item.created_at, days, shown)
             users_by_day = _daily_counts(db, User.created_at, days, active)
@@ -92,7 +92,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             popular = db.scalars(select(Item).where(shown)
                                  .order_by(Item.likes.desc(), Item.id.desc()).limit(5)).all()
 
-            added = db.scalars(select(Item).order_by(Item.created_at.desc()).limit(5)).all()
+            added = db.scalars(select(Item).where(Item.merged_into_id.is_(None)).order_by(Item.created_at.desc()).limit(5)).all()
             removed = db.scalars(select(Item).where(Item.deleted_at.is_not(None))
                                  .order_by(Item.deleted_at.desc()).limit(5)).all()
             merged = ([(r.created_at, r.id, r.name, "added") for r in added]
@@ -111,7 +111,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             shown_likes = (
                 select(UserLike.user_id, func.count().label("likes"))
                 .join(Item, Item.id == UserLike.meme_id)
-                .where(Item.deleted_at.is_(None))
+                .where(Item.visible())
                 .group_by(UserLike.user_id)
                 .subquery()
             )
@@ -135,7 +135,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                 raise HTTPException(404, "找不到这个用户")
             return db.scalars(
                 select(UserLike.meme_id).join(Item, Item.id == UserLike.meme_id)
-                .where(UserLike.user_id == user_id, Item.deleted_at.is_(None))
+                .where(UserLike.user_id == user_id, Item.visible())
                 .order_by(UserLike.created_at.desc(), UserLike.meme_id.desc())
                 .limit(3)
             ).all()

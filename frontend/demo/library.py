@@ -134,7 +134,7 @@ def connect_admin(app: FastAPI, root: Path, others: list[dict]) -> None:
         file = PROJECT / "inbox" / name
         if file.exists():  # inbox/ 不在 Git 里，别人的电脑上可能没有
             copy(file, inbox)
-    app.mount("/admin", create_admin(root, engine=app.state.engine, inbox=inbox))
+    app.mount("/admin", create_admin(root, engine=app.state.engine, inbox=inbox, duplicate_review=False))
     logging.getLogger("uvicorn.error").info("后台：%s", ADMIN_PAGES)
 
 
