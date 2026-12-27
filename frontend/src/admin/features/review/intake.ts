@@ -25,15 +25,14 @@ export interface Batch {
 }
 
 export async function prepareBatch({ files, folders }: FileSelection): Promise<Batch> {
-  const sorted = await sortFiles(files);
+  const sorted = await sortFiles(files, reviewName);
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
 /** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
 function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
-  const manifest = batch.labels.get(name);
-  if (!manifest || state === 'accepted') return undefined;
-  const labels = { ...manifest, name: manifest.name ?? reviewName(name) };
+  const labels = batch.labels.get(name);
+  if (!labels || state === 'accepted') return undefined;
   const draft = readDraft(digest, labels.name);
   if (!draft) {
     replaceDraft(digest, labels);

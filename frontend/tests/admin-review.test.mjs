@@ -6,7 +6,6 @@ async function review(t, pictures = [waiting, suggested]) {
   const page = await openPage(t)
   globalThis.document = { createElement: () => ({}), querySelectorAll: () => [] }
   t.after(() => { delete globalThis.document })
-  window.setTimeout = setTimeout
   window.clearTimeout = clearTimeout
   const { api } = await page.load('admin/data/api.ts')
   t.mock.method(api, 'inbox', async () => ({ pictures, folder: 'test' }))
@@ -50,8 +49,8 @@ test('清单明确留空时不公开文件名，省略名称才用文件名，�
   t.mock.method(api, 'addToInbox', async file => ({ digest: file.name, state: 'waiting', added: true }))
   t.mock.method(api, 'undoAdd', async removed => ({ removed }))
   await addToInbox(batch)
-  assert.deepEqual(files.map(({ name }) => labelsFor({ ...waiting, name, digest: name }).name),
-    [null, '0002 春天', '大笑'])
+  const titles = files.map(({ name }) => labelsFor({ ...waiting, name, digest: name }).name)
+  assert.deepEqual(titles, [null, '0002 春天', '大笑'])
   await takeBack(batch)
   for (const { name } of files) assert.equal(readDraft(name), null)
 })

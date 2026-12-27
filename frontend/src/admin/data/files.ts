@@ -155,11 +155,11 @@ function checkName(name: unknown): string {
   return trimmed;
 }
 
-function checkLabels(value: unknown): Labels {
+function checkLabels(value: unknown, defaultName: string | null): Labels {
   if (!isTable(value) || Object.keys(value).some((key) => key !== 'name' && key !== 'tag' && key !== 'series')) {
     throw new Error('每张图片只能写 name、tag 和 series');
   }
-  const { name = null, tag = [], series = null } = value;
+  const { name = defaultName, tag = [], series = null } = value;
   if (!Array.isArray(tag)) throw new Error('tag 要写成数组，例如 ["大笑"]');
   return {
     name: name === null ? null : checkName(name),
@@ -169,7 +169,11 @@ function checkLabels(value: unknown): Labels {
 }
 
 /** 有一处不对就整个不收，不然有的图片会悄悄少了名称或标签 */
-async function readManifest(manifest: File, files: readonly File[]): Promise<ReadonlyMap<string, Labels>> {
+async function readManifest(
+  manifest: File,
+  files: readonly File[],
+  defaultName?: (filename: string) => string | null,
+): Promise<ReadonlyMap<string, Labels>> {
   const names = new Set(files.map(({ name }) => name));
   if (names.size < files.length) throw new Error(`有文件同名，分不清 ${MANIFEST} 说的是哪一个，请分开选`);
   let table: unknown;
@@ -183,7 +187,7 @@ async function readManifest(manifest: File, files: readonly File[]): Promise<Rea
     Object.entries(table).map(([name, value]) => {
       if (!names.has(name)) throw new Error(`${MANIFEST} 里的 ${name} 不在选来的文件里`);
       try {
-        return [name, checkLabels(value)];
+        return [name, checkLabels(value, defaultName?.(name) ?? null)];
       } catch (error) {
         throw new Error(`${MANIFEST} 里的 ${name}：${(error as Error).message}`);
       }
@@ -198,11 +202,14 @@ export interface SortedFiles {
   readonly labels: ReadonlyMap<string, Labels>;
 }
 
-export async function sortFiles(selected: readonly File[]): Promise<SortedFiles> {
+export async function sortFiles(
+  selected: readonly File[],
+  defaultName?: (filename: string) => string | null,
+): Promise<SortedFiles> {
   const wanted = selected.filter(({ name }) => !HIDDEN.test(name)).sort((a, b) => inOrder.compare(a.name, b.name));
   const files = wanted.filter(({ name }) => name !== MANIFEST);
   const manifests = wanted.filter(({ name }) => name === MANIFEST);
   if (files.length === 0) throw new Error('没有找到图片，请选直接放着图片的文件夹');
   if (manifests.length > 1) throw new Error(`一次只能有一个 ${MANIFEST}，请分开选`);
-  return { files, labels: manifests[0] ? await readManifest(manifests[0], files) : new Map() };
+  return { files, labels: manifests[0] ? await readManifest(manifests[0], files, defaultName) : new Map() };
 }

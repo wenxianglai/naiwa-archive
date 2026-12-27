@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { SeriesPicker, TagPicker } from '../components/LabelEditor';
 import { PageData } from '../components/PageData';
+import { PressButton } from '../components/PressButton';
 import type { Entry } from '../data/api';
 import { waitingImageOf } from '../data/api';
 import { names } from '../data/library';
@@ -35,10 +36,12 @@ function BatchReview() {
   const [tags, setTags] = useState(NO_TAGS);
   const [series, setSeries] = useState(KEEP_SERIES);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [saving, setSaving] = useState(false);
   const anchor = useRef<string | null>(null);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
   const additions = tagsIn(tags);
   const collection = seriesIn(series);
+  const action = collection ? (additions.length ? '添加标签并设置合集' : '设置合集') : '添加标签';
 
   const toggle = useCallback((digest: string, checked: boolean, shift: boolean) => {
     const start = shift ? waiting.findIndex((entry) => entry.digest === anchor.current) : -1;
@@ -62,7 +65,7 @@ function BatchReview() {
     setSelected(new Set(all ? waiting.map((entry) => entry.digest) : []));
   }
 
-  function apply() {
+  async function apply() {
     if (collection) {
       const conflicts = chosen.filter((entry) => {
         const current = labelsFor(entry).series;
@@ -73,17 +76,26 @@ function BatchReview() {
         if (!window.confirm(question)) return;
       }
     }
-    const { changed, failed } = applyLabels(chosen, additions, collection);
+    setSaving(true);
+    const { changed, failed, current, skipped } = await applyLabels(chosen, additions, collection)
+      .finally(() => setSaving(false));
+    const note = skipped ? `已跳过 ${count(skipped)} 张已离开待审队列的图片` : '';
     if (failed.size) {
       setSelected(failed);
       anchor.current = null;
       const problem = `有 ${count(failed.size)} 张草稿保存失败，已选中。请检查浏览器存储空间后重试`;
-      tell(problem, { isProblem: true });
+      tell([note, problem].filter(Boolean).join('。'), { isProblem: true });
       return;
+    }
+    if (skipped) {
+      setSelected(new Set(current.map(({ digest }) => digest)));
+      anchor.current = null;
+      if (!current.length) return say(note);
     }
     setTags(NO_TAGS);
     setSeries(KEEP_SERIES);
-    say(changed ? `已更新 ${count(changed)} 张草稿，仍在待审核` : '选中的图片已有这些标签和合集');
+    const result = changed ? `已更新 ${count(changed)} 张待审草稿` : '选中的图片已有这些标签和合集';
+    say([result, note].filter(Boolean).join('，'));
   }
 
   return (
@@ -100,7 +112,7 @@ function BatchReview() {
       ) : (
         <>
           <div className="batch-controls">
-            <div className="label-editor">
+            <fieldset className="label-editor" disabled={saving}>
               <TagPicker names={allNames} choice={tags} onChange={setTags} />
               <SeriesPicker
                 names={allNames}
@@ -108,33 +120,37 @@ function BatchReview() {
                 onChange={setSeries}
                 extra={[['不改合集', undefined]]}
               />
-            </div>
+            </fieldset>
             <div className="batch-actions">
               <span className="title-small">待审核 <span className="badge">{count(waiting.length)}</span></span>
               <button
                 className="text-button"
                 type="button"
-                disabled={chosen.length === waiting.length}
+                disabled={saving || chosen.length === waiting.length}
                 onClick={() => selectAll(true)}
               >
                 全选
               </button>
-              <button className="text-button" type="button" disabled={!chosen.length} onClick={() => selectAll(false)}>
+              <button
+                className="text-button"
+                type="button"
+                disabled={saving || !chosen.length}
+                onClick={() => selectAll(false)}
+              >
                 清空选择
               </button>
               <span className="muted range-tip">按住 Shift 点击可连选</span>
               <span className="selection-count" aria-live="polite">已选 {count(chosen.length)} 张</span>
-              <button
+              <PressButton
                 className="button button-small"
-                type="button"
-                onClick={apply}
-                disabled={!chosen.length || (!additions.length && !collection)}
+                onPress={apply}
+                disabled={saving || !chosen.length || (!additions.length && !collection)}
               >
-                {collection ? (additions.length ? '添加标签并设置合集' : '设置合集') : '添加标签'}
-              </button>
+                {saving ? '正在核对待审状态…' : action}
+              </PressButton>
             </div>
           </div>
-          <div className="batch-grid" role="group" aria-label="待审核图片">
+          <div className="batch-grid" role="group" aria-label="待审核图片" inert={saving}>
             {waiting.map((entry) => (
               <Tile key={entry.digest} entry={entry} checked={selected.has(entry.digest)} onToggle={toggle} />
             ))}

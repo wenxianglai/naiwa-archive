@@ -47,13 +47,11 @@ function parse(text: string | null, defaultName: string | null = null): Labels |
 export const readDraft = (digest: string, defaultName?: string | null): Labels | null =>
   parse(savedText(digest), defaultName);
 
-const NOTHING: Labels = { name: null, tag: [], series: null };
 const textOf = ({ name, tag, series }: Labels) => JSON.stringify({ name, tag, series });
 
-/** 和 original 一样时，就不留草稿 */
-function save(digest: string, labels: Labels, isElsewhere: boolean, original = NOTHING): boolean {
+function save(digest: string, labels: Labels | null, isElsewhere: boolean): boolean {
   try {
-    if (textOf(labels) === textOf(original)) localStorage.removeItem(PREFIX + digest);
+    if (labels === null) localStorage.removeItem(PREFIX + digest);
     else localStorage.setItem(PREFIX + digest, textOf(labels));
   } catch {
     return false; // 批量页要能指出哪些没有存下来
@@ -64,14 +62,14 @@ function save(digest: string, labels: Labels, isElsewhere: boolean, original = N
 
 /** 用户在编辑控件里写的。original 是控件里本来有的 */
 export const keepDraft = (digest: string, labels: Labels, original?: Labels) =>
-  save(digest, labels, false, original);
+  save(digest, original && textOf(labels) === textOf(original) ? null : labels, false);
 
 /** 不是在编辑控件里写的，例如 manifest.json 里的。正打开着这张图片的控件会换上它 */
 export const replaceDraft = (digest: string, labels: Labels) => save(digest, labels, true);
 
-export const dropDraft = (digest: string) => keepDraft(digest, NOTHING);
+export const dropDraft = (digest: string) => save(digest, null, false);
 /** 撤销了加入。正打开着这张图片的控件也要清空 */
-export const takeAwayDraft = (digest: string) => replaceDraft(digest, NOTHING);
+export const takeAwayDraft = (digest: string) => save(digest, null, true);
 
 // 别的窗口改了草稿
 window.addEventListener('storage', ({ key }) => {

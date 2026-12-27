@@ -65,24 +65,14 @@ export const suggestionFor = ({ model, name, state }: Entry): Labels => ({
 export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>
   model?.series != null && series === model.series && tag.join() === model.tag.join();
 
-// 旧草稿可能随标签一起存下了带序号的默认标题。只修正完全匹配旧默认值的名称。
-function withDraft(entry: Entry, defaults: Labels, draft: Labels | null): Labels {
-  if (!draft) return defaults;
-  if (entry.state === 'waiting' && draft.name && draft.name !== defaults.name &&
-      draft.name === limited(stemOf(entry.name))) {
-    return { ...draft, name: defaults.name };
-  }
-  return draft;
-}
-
 export function labelsFor(entry: Entry): Labels {
   const defaults = suggestionFor(entry);
-  return withDraft(entry, defaults, readDraft(entry.digest, defaults.name));
+  return readDraft(entry.digest, defaults.name) ?? defaults;
 }
 
 export function useEntryLabels(entry: Entry): Labels {
   const defaults = suggestionFor(entry);
-  return withDraft(entry, defaults, useDraft(entry.digest, defaults.name));
+  return useDraft(entry.digest, defaults.name) ?? defaults;
 }
 
 /** 退回的原因就是模型觉得的。多半是 ask_model.py 自己退回的，还没有人看过 */
