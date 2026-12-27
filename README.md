@@ -44,6 +44,8 @@ bun run db:migrate
 bun run db:status
 ```
 
+专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。
+
 ## 找到并保存第一张奶蛙
 
 1. 在首页点 **进入档案馆**。到了登录页，点 **先逛逛** 就能浏览全部图片。
