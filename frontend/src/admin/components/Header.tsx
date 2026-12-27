@@ -11,6 +11,7 @@ const LINKS = [
   { to: '/review', text: '审核' },
   { to: '/pictures', text: '图片' },
   { to: '/categories', text: '合集' },
+  { to: '/duplicates', text: '查重' },
   { to: '/trends', text: '趋势' },
   { to: '/users', text: '用户' },
   { to: '/activity', text: null }, // 叫什么要看是哪个图库，见 data/status.ts

@@ -203,11 +203,11 @@ async function send(path: string, { headers, ...options }: RequestInit = {}): Pr
   throw new Error('没有成功，请刷新页面再试');
 }
 
-async function request<Answer>(path: string, options?: RequestInit): Promise<Answer> {
+export async function request<Answer>(path: string, options?: RequestInit): Promise<Answer> {
   return (await send(path, options)).json() as Promise<Answer>;
 }
 
-const json = (method: string, data: unknown): RequestInit => ({
+export const json = (method: string, data: unknown): RequestInit => ({
   method,
   body: JSON.stringify(data),
   headers: { 'Content-Type': 'application/json' },

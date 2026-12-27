@@ -1,6 +1,6 @@
 # Meme Merge 与 Undo · Phase 3.3.2 D
 
-仅供真实 Local Admin 的 API 使用，地址为 `http://127.0.0.1:8765`。Demo 和公开 API 不提供这些操作。所有 POST 都需要 `X-Naiwa-Admin: 1` 和 JSON body。当前没有管理页面按钮。查重模型只提供候选，人工确认或模型打分都不会自动合并。
+仅供真实 Local Admin 的 API 使用，地址为 `http://127.0.0.1:8765`。Demo 和公开 API 不提供这些操作。所有 POST 都需要 `X-Naiwa-Admin: 1` 和 JSON body。可直接在 [查重页面](http://127.0.0.1:8765/#/duplicates) 操作，步骤见 [Local Admin 指南](ADMIN.md#查重与合并)。查重模型只提供候选，人工确认或模型打分都不会自动合并。
 
 ## 升级与测试
 
