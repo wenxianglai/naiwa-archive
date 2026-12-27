@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.2.0 · Phase 3.3.1**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.2.0 · Phase 3.3.2 E1–E3**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
 共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
@@ -94,15 +94,22 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 | 查询参数 | 类型与默认值 | 规则 |
 | --- | --- | --- |
-| `q` | 可选字符串 | 去首尾空白后 1–80 字符。纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
-| `ask` | 可选字符串 | 访客写的原话，去首尾空白后 1–80 字符。[搜索模型](SEARCH.md)找到的图片排在最前面，最像的在前，不受其他条件和 `sort` 影响。纯数字是编号，不问模型。后面是符合其他条件的图片，不重复。没有 `q`、`tag` 和 `series` 时，后面是名称、标签或系列名包含 `ask` 的图片。没有启动模型时，和不传 `ask` 一样，只看其他条件 |
-| `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，所有标签必须同时存在，重复值不改变结果 |
+| `q` | 可选字符串 | 去首尾空白后 1–80 字符。旧版纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
+| `ask` | 可选字符串 | 访客写的原话，去首尾空白后 1–80 字符。以下描述适用于旧请求。[搜索模型](SEARCH.md)找到的图片排在最前面，最像的在前，不受其他条件和 `sort` 影响。纯数字是编号，不问模型。后面是符合其他条件的图片，不重复。没有 `q`、`tag` 和 `series` 时，后面是名称、标签或系列名包含 `ask` 的图片。没有启动模型时，和不传 `ask` 一样，只看其他条件 |
+| `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，默认全部满足，重复值不改变结果 |
+| `mode` | 默认 `legacy` | [Search Core](SEARCH.md#search-core) 另提供 `text` 和 `hybrid` |
+| `tag_mode` | 默认 `all` | `any` 满足任意一个 tag 即可 |
+| `exclude_tag` | 可重复，最多 10 项 | 名称长度同 tag，出现任一项就排除 |
+| `min_likes` / `max_likes` | 可选整数 | 总赞数闭区间，可单独使用，范围 0–2147483647 |
+| `added_after` / `added_before` | 可选日期 | 收录日闭区间，可单独使用，北京时间 UTC+8，格式 YYYY-MM-DD |
 | `series` | 可选字符串 | 单个系列精确匹配，去首尾空白后 1–40 字符。省略表示所有系列，也包含无系列图片 |
-| `sort` | 默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，同票按 ID 降序 |
+| `sort` | 旧版默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，`relevance` 按相关性降序。后两种同分按 ID 降序。新版有词时省略排序默认 `relevance` |
 | `limit` | 整数，默认 20 | 每页 1–50 条 |
 | `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
 
-`q`、`tag`、`series` 同时出现时取交集，`ask` 不参与。无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
+**旧请求**中 `q`、`tag`、`series` 取交集，`ask` 的模型结果优先且可跨越筛选条件。**新版请求**使用 `mode=text` 或 `mode=hybrid`，所有结果必须满足显式 Filter，手动选择的排序作用于整个结果集。只新增 `sort=relevance` 也会启用新版匹配规则。有任一非默认扩展 Filter 时，即使沿用 legacy，模型命中也需要符合所有 Filter。详见 [调用示例与排序规则](SEARCH.md#search-core)。
+
+无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
 
 | 用途 | 请求示例 | 初始样例结果 |
 | --- | --- | --- |

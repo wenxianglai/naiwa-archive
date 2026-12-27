@@ -1,6 +1,7 @@
 """All real entry points use the same PostgreSQL connection and media directory."""
 import os
 from pathlib import Path
+from unicodedata import normalize
 
 from dotenv import dotenv_values
 from sqlalchemy import URL, create_engine, event, inspect
@@ -43,6 +44,10 @@ def fixture_database(root: Path) -> Engine:
     @event.listens_for(engine, "connect")
     def configure(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
+        connection.create_function("nfkc", 1, lambda value: normalize("NFKC", value) if value else value,
+                                   deterministic=True)
+        connection.create_function("strpos", 2, lambda value, term: value.find(term) + 1 if value else 0,
+                                   deterministic=True)
         # SQLite 内置的 lower 只转换 ASCII。和提示词一样折叠大小写，词末的 Σ 也能匹配。
         connection.create_function("lower", 1, lambda text: text.casefold() if text is not None else None,
                                    deterministic=True)

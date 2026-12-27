@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 Id = Annotated[int, Field(ge=1)]
 Count = Annotated[int, Field(ge=0)]
@@ -35,16 +35,49 @@ class PageQuery(Contract):
     cursor: str | None = Field(None, min_length=1, max_length=256, description="上一页的 next_cursor，首页省略")
 
 
+Sort = Literal["newest", "oldest", "likes", "relevance"]
+LikeBound = Annotated[int, Field(ge=0, le=2**31 - 1)]
+
+
 class SearchQuery(PageQuery):
     q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
-        None, description="编号精确查询，或图片名称、标签和系列名子串查询"
+        None, description="编号或名称、标签、系列。text 和 hybrid 支持多词 AND、全角及 NW 编号"
     )
     ask: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
-        None, description="访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面"
+        None, description="模型查询原文。legacy 模型优先，hybrid 默认使用 q，text 不调用模型"
     )
-    tag: list[Label] = Field(default_factory=list, max_length=10, description="多次传 tag，全部匹配")
+    tag: list[Label] = Field(default_factory=list, max_length=10, description="多次传 tag，默认全部匹配")
     series: Label | None = Field(None, description="系列名精确匹配")
-    sort: Literal["newest", "oldest", "likes"] = Field("newest", description="最新、最早或点赞降序")
+    sort: Sort = Field("newest", description="旧版和无词浏览默认 newest。新版有词且省略 sort 时按 relevance 排序")
+    mode: Literal["legacy", "text", "hybrid"] = Field("legacy", description="兼容旧版、只查文字、文字与模型合并")
+    tag_mode: Literal["all", "any"] = Field("all", description="满足全部或任意一个指定标签")
+    exclude_tag: list[Label] = Field(default_factory=list, max_length=10, description="排除包含任意指定标签的图片")
+    min_likes: LikeBound | None = Field(None, description="最少点赞数，含边界")
+    max_likes: LikeBound | None = Field(None, description="最多点赞数，含边界")
+    added_after: date | None = Field(None, description="收录起始日，含当日，北京时间 YYYY-MM-DD")
+    added_before: date | None = Field(None, description="收录截止日，含当日，北京时间 YYYY-MM-DD")
+
+    @field_validator("added_after", "added_before", mode="before")
+    @classmethod
+    def calendar_day(cls, value):
+        if isinstance(value, str) and not (len(value) == 10 and value[4] == value[7] == "-"):
+            raise ValueError("请使用 YYYY-MM-DD")
+        return value
+
+    @model_validator(mode="after")
+    def validate_filters(self):
+        if self.min_likes is not None and self.max_likes is not None and self.min_likes > self.max_likes:
+            raise ValueError("点赞数范围无效")
+        if self.added_after and self.added_before and self.added_after > self.added_before:
+            raise ValueError("日期范围无效")
+        if any("\x00" in text for text in (self.q or "", self.ask or "", self.series or "", *self.tag, *self.exclude_tag)):
+            raise ValueError("无效字符")
+        return self
+
+    @property
+    def advanced(self) -> bool:
+        return self.mode != "legacy" or self.sort == "relevance"
+
 
 
 class MemePage(Contract):

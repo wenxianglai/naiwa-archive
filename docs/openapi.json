@@ -63,10 +63,10 @@
                   "type": "null"
                 }
               ],
-              "description": "编号精确查询，或图片名称、标签和系列名子串查询",
+              "description": "编号或名称、标签、系列。text 和 hybrid 支持多词 AND、全角及 NW 编号",
               "title": "Q"
             },
-            "description": "编号精确查询，或图片名称、标签和系列名子串查询"
+            "description": "编号或名称、标签、系列。text 和 hybrid 支持多词 AND、全角及 NW 编号"
           },
           {
             "name": "ask",
@@ -83,10 +83,10 @@
                   "type": "null"
                 }
               ],
-              "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面",
+              "description": "模型查询原文。legacy 模型优先，hybrid 默认使用 q，text 不调用模型",
               "title": "Ask"
             },
-            "description": "访客写的原话。搜索模型找到的图片排在最前面，符合其他条件的跟在后面"
+            "description": "模型查询原文。legacy 模型优先，hybrid 默认使用 q，text 不调用模型"
           },
           {
             "name": "tag",
@@ -100,10 +100,10 @@
                 "maxLength": 40
               },
               "maxItems": 10,
-              "description": "多次传 tag，全部匹配",
+              "description": "多次传 tag，默认全部匹配",
               "title": "Tag"
             },
-            "description": "多次传 tag，全部匹配"
+            "description": "多次传 tag，默认全部匹配"
           },
           {
             "name": "series",
@@ -133,14 +133,143 @@
               "enum": [
                 "newest",
                 "oldest",
-                "likes"
+                "likes",
+                "relevance"
               ],
               "type": "string",
-              "description": "最新、最早或点赞降序",
+              "description": "旧版和无词浏览默认 newest。新版有词且省略 sort 时按 relevance 排序",
               "default": "newest",
               "title": "Sort"
             },
-            "description": "最新、最早或点赞降序"
+            "description": "旧版和无词浏览默认 newest。新版有词且省略 sort 时按 relevance 排序"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "legacy",
+                "text",
+                "hybrid"
+              ],
+              "type": "string",
+              "description": "兼容旧版、只查文字、文字与模型合并",
+              "default": "legacy",
+              "title": "Mode"
+            },
+            "description": "兼容旧版、只查文字、文字与模型合并"
+          },
+          {
+            "name": "tag_mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "any"
+              ],
+              "type": "string",
+              "description": "满足全部或任意一个指定标签",
+              "default": "all",
+              "title": "Tag Mode"
+            },
+            "description": "满足全部或任意一个指定标签"
+          },
+          {
+            "name": "exclude_tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "maxItems": 10,
+              "description": "排除包含任意指定标签的图片",
+              "title": "Exclude Tag"
+            },
+            "description": "排除包含任意指定标签的图片"
+          },
+          {
+            "name": "min_likes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最少点赞数，含边界",
+              "title": "Min Likes"
+            },
+            "description": "最少点赞数，含边界"
+          },
+          {
+            "name": "max_likes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最多点赞数，含边界",
+              "title": "Max Likes"
+            },
+            "description": "最多点赞数，含边界"
+          },
+          {
+            "name": "added_after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "收录起始日，含当日，北京时间 YYYY-MM-DD",
+              "title": "Added After"
+            },
+            "description": "收录起始日，含当日，北京时间 YYYY-MM-DD"
+          },
+          {
+            "name": "added_before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "收录截止日，含当日，北京时间 YYYY-MM-DD",
+              "title": "Added Before"
+            },
+            "description": "收录截止日，含当日，北京时间 YYYY-MM-DD"
           }
         ],
         "responses": {

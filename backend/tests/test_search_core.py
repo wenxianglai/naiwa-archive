@@ -1,0 +1,175 @@
+"""v1 opt-in search through the public endpoint, on fixture SQLite and PostgreSQL."""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import Mock
+
+from sqlalchemy import insert
+from sqlalchemy.orm import Session
+
+from app.main import create_app
+from app.models import ArchiveItem as Item, MemeTag, Tag
+from app.services.labels import set_labels
+from tests.auth_helpers import signup
+from tests.stores import store
+from tests.test_live_api import client
+
+
+def image(i, *, name=None, likes=0):
+    # IDs 1 and 2 straddle midnight on Jan 2 in China.
+    added = datetime(2026, 1, 1, 15, 59, tzinfo=timezone.utc) + timedelta(minutes=i-1)
+    return dict(sha256=f"{i:064x}", extension="jpg", width=100, height=150,
+                file_size=200, name=name, likes=likes, legacy_likes=likes, created_at=added)
+
+
+class SearchCore(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.engine = self.enterContext(store(root))
+        app = create_app(root, engine=self.engine)
+        await self.enterAsyncContext(app.router.lifespan_context(app))
+        self.api = await self.enterAsyncContext(client(app))
+        self.model = Mock(return_value=[])
+        app.state.finder = self.model
+        with Session(self.engine) as db, db.begin():
+            for i, (name, tags, series, likes) in enumerate([
+                ("大笑", ["经典"], "黑板前", 0),
+                (None, ["经典", "大笑"], "课堂", 3),
+                ("捧腹大笑", ["艺术"], "世界名画", 10000),
+                ("大笑的奶蛙", ["经典", "艺术"], None, 4),
+                ("ＥＭＯ", ["神圣"], "神圣奶蛙", 7),
+                ("思考", ["神圣"], None, 0),
+                ("100%_OK", ["经典"], None, 0),
+                ("大笑", ["经典"], "课堂", 10),
+                (None, [], "大笑", 0),
+            ], 1):
+                item = Item(**image(i, name=name, likes=likes))
+                if i == 8:
+                    item.deleted_at = item.created_at
+                set_labels(db, item, tags, series)
+                db.add(item)
+                db.flush()
+
+    async def page(self, **params):
+        res = await self.api.get("memes", params=params)
+        assert res.status_code == 200, res.text
+        page = res.json()
+        assert set(page) == {"data", "liked_ids", "total", "next_cursor"}
+        return page
+
+    async def ids(self, q="", **params):
+        params.setdefault("mode", "text")
+        if q:
+            params["q"] = q
+        return [row["id"] for row in (await self.page(**params))["data"]]
+
+    async def test_number_variants_and_cross_field_and(self):
+        for q in ["１", "#001", "ＮＷ－０００００１", "nw1", "第 1 号", "奶蛙 1", "编号 1"]:
+            assert await self.ids(q, mode="hybrid") == [1]
+        for q in ["0", "9" * 80, "艺术 1", "NW-8"]:
+            assert await self.ids(q) == []
+        for q in ("经典 1", "经典 第 1 号", "NW 1，经典"):
+            assert await self.ids(q, mode="hybrid") == [1]
+        assert await self.ids("经典、大笑  黑板") == [1]
+        assert await self.ids("经典，经典   课堂 大笑") == [2]
+        assert await self.ids("捧腹 艺术 世界") == [3]
+        assert await self.ids("经典 大笑", mode="legacy") == []
+        self.model.assert_not_called()
+
+    async def test_normalization_fallback_and_literals(self):
+        assert await self.ids("EmO") == [5]
+        assert await self.ids("神圣奶蛙") == [5]
+        assert await self.ids("神圣图片") == [5, 6]
+        assert await self.ids("奶蛙大笑表情包") == await self.ids("大笑")
+        assert await self.ids("奶蛙") == [4, 5]
+        for q in ["%", "_", "100％＿ok"]:
+            assert await self.ids(q) == [7]
+        for q in ["，，", "表情包", "奶龙", "经典 未知词"]:
+            assert await self.ids(q) == []
+
+    async def test_ranking_sort_and_no_duplicate_tag_boost(self):
+        assert await self.ids("大笑") == [1, 2, 9, 4, 3]
+        assert await self.ids("大笑", mode="legacy", sort="relevance") == [1, 2, 9, 4, 3]
+        assert await self.ids("大笑", sort="likes") == [3, 4, 2, 9, 1]
+        assert await self.ids("大笑", sort="newest") == [9, 4, 3, 2, 1]
+        assert await self.ids("大笑", sort="oldest") == [1, 2, 3, 4, 9]
+        assert await self.ids() == [9, 7, 6, 5, 4, 3, 2, 1]
+
+    async def test_ranges_and_tags(self):
+        assert await self.ids(tag=["艺术", "经典"]) == [4]
+        assert await self.ids(tag=["艺术", "经典"], tag_mode="any", exclude_tag="大笑") == [7, 4, 3, 1]
+        assert await self.ids(exclude_tag=["艺术", "神圣"], min_likes=3, max_likes=3) == [2]
+        assert await self.ids(mode="legacy", max_likes=0, tag="经典") == [7, 1]
+        assert await self.ids(added_after="2026-01-01", added_before="2026-01-01") == [1]
+        assert (await self.ids(added_after="2026-01-02", sort="oldest"))[0] == 2
+        assert await self.ids(added_before="2025-12-31") == []
+
+    async def test_hybrid_filters_and_legacy_prefix(self):
+        self.model.return_value = [f"{i:064x}" for i in (8, 3, 2, 2, 1, 99)]
+        assert await self.ids("无", mode="legacy", ask="笑", tag="神圣") == [3, 2, 1]
+        assert await self.ids("无", mode="hybrid", tag="经典", series="课堂") == [2]
+        self.model.assert_called_with("无")
+        assert await self.ids("无", mode="hybrid", exclude_tag="艺术", min_likes=1) == [2]
+        assert await self.ids("无", mode="hybrid", added_before="2026-01-01") == [1]
+        assert await self.ids("无", mode="legacy", ask="笑", max_likes=0) == [1]
+        assert await self.ids("无", mode="hybrid", tag=["大笑", "艺术"], tag_mode="any") == [3, 2]
+        assert await self.ids("无", mode="hybrid", tag=["大笑", "艺术"]) == []
+        assert await self.ids("思考", mode="hybrid", sort="relevance") == [6, 3, 2, 1]
+        assert await self.ids("大笑", mode="hybrid", ask="笑", sort="oldest") == [1, 2, 3, 4, 9]
+        self.model.assert_called_with("笑")
+        assert await self.ids(mode="hybrid", ask="没有文字匹配") == [3, 2, 1]
+        self.model.reset_mock()
+        assert await self.ids("无", ask="笑") == []
+        self.model.assert_not_called()
+        self.model.return_value = []
+        assert await self.ids("大笑", mode="hybrid") == await self.ids("大笑")
+
+    async def test_cursor_isolation_and_liked_ids(self):
+        await signup(self.api)
+        assert (await self.api.put("memes/2/like")).status_code == 200
+        self.model.return_value = [f"{6:064x}", f"{5:064x}"]
+        query = dict(mode="hybrid", q="大笑", exclude_tag=["神圣", "艺术"], added_after="2026-01-01")
+        first = await self.page(**query, limit=1)
+        assert first["total"] == 3
+        cursor = first["next_cursor"]
+        second = await self.page(**{**query, "exclude_tag": ["艺术", "神圣", "神圣"]}, cursor=cursor)
+        assert second["liked_ids"] == [2] and second["total"] == 3
+        changes: list[dict] = [
+            dict(mode="text"), dict(sort="likes"), dict(exclude_tag="艺术"),
+            dict(added_before="2026-01-03"), dict(min_likes=0), dict(tag_mode="any"),
+        ]
+        for changed in changes:
+            response = await self.api.get("memes", params={**query, **changed, "cursor": cursor})
+            assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_CURSOR"
+        self.model.return_value = []
+        response = await self.api.get("memes", params={**query, "cursor": cursor})
+        assert response.json()["error"]["code"] == "INVALID_CURSOR"
+
+    async def test_invalid_queries(self):
+        for params in [dict(mode="bad"), dict(tag_mode="or"), dict(min_likes=-1), dict(max_likes=2**40),
+                       dict(min_likes=5, max_likes=4), dict(added_before="2026-02-30"), dict(added_after="1710000000"),
+                       dict(added_after="2025-02-10", added_before="2025-02-09"),
+                       dict(exclude_tag=["t"] * 11), dict(exclude_tag=" "), dict(q="\0")]:
+            res = await self.api.get("memes", params=params)
+            assert res.status_code == 422, params
+            assert res.json()["error"]["code"] == "INVALID_ARGUMENT"
+
+    async def test_thousand_tied_results(self):
+        with Session(self.engine) as db, db.begin():
+            db.execute(insert(Item), [image(i, name="千张测试") for i in range(10, 1010)])
+            tag = Tag(name="批量")
+            db.add(tag)
+            db.flush()
+            db.execute(insert(MemeTag), [dict(meme_id=i, tag_id=tag.id, position=0) for i in range(10, 1010)])
+        cursor = None
+        seen: list[int] = []
+        while True:
+            page = await self.page(mode="text", q="千张 批量", limit=50, **({"cursor": cursor} if cursor else {}))
+            assert page["total"] == 1000
+            seen.extend(row["id"] for row in page["data"])
+            cursor = page["next_cursor"]
+            if not cursor:
+                break
+            assert len(seen) < 1000
+        assert seen == list(range(1009, 9, -1))

@@ -157,6 +157,18 @@ class TestContract(IsolatedAsyncioTestCase):
             rows = (await self.api.get("memes" + path)).json()["data"]
             assert [row["id"] for row in rows] == expected
 
+    async def test_search_core_compatibility(self):
+        # A real page-1 cursor from v1.2, issued before the new query parameters existed.
+        token = "MGJkOGJkNDBjNTg2Y2U1MTo1"
+        for suffix in ("", "&mode=legacy&sort=newest&tag_mode=all"):
+            result = await self.api.get("memes?cursor=" + token + suffix)
+            assert [item["id"] for item in result.json()["data"]] == [4, 3, 2, 1]
+        spec = self.app.openapi()["paths"]["/api/v1/memes"]["get"]
+        fields = {p["name"]: p for p in spec["parameters"]}
+        assert fields["sort"]["schema"]["default"] == "newest"
+        assert fields["mode"]["schema"]["default"] == "legacy"
+        assert all(not p["required"] for p in fields.values())
+
     async def test_cursor_scope(self):
         await signup(self.api)
         first = (await self.api.get("memes?limit=1&tag=艺术&tag=经典")).json()

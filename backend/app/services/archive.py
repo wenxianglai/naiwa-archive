@@ -11,6 +11,7 @@ from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, f
 from sqlalchemy.orm import Session, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
+from app.services import search
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -39,9 +40,14 @@ def digest(value: str) -> str:
 
 
 def cursor_key(query: PageQuery, scope: str) -> str:
-    filters = query.model_dump(exclude={"limit", "cursor"})
-    if "tag" in filters:
-        filters["tag"] = sorted(set(filters["tag"]))
+    filters = query.model_dump(mode="json", exclude={"limit", "cursor"})
+    if isinstance(query, SearchQuery):
+        # Preserve the exact pre-Search-Core fingerprint when all extensions are off.
+        for field in ("tag", "exclude_tag"):
+            filters[field] = sorted(set(filters[field]))
+        for field in ("mode", "tag_mode", "exclude_tag", "min_likes", "max_likes", "added_after", "added_before"):
+            if filters[field] == SearchQuery.model_fields[field].get_default(call_default_factory=True):
+                del filters[field]
     if filters.get("ask") is None:
         filters.pop("ask", None)  # Cursors of requests without it stay as they were.
     return digest(json.dumps([scope, filters], sort_keys=True))[:16]
@@ -124,20 +130,16 @@ class Archive:
         return [ids[value] for value in hashes if value in ids]
 
     def search(self, query: SearchQuery, found: list[str] | None = None) -> MemePage:
-        """found: file hashes from the search model for query.ask, best first. They come before the rest."""
-        stmt = select(Item).where(Item.visible())
+        """Only legacy requests give all model hits unconditional priority."""
+        stmt = search.filtered(query)
+        if query.advanced:
+            return self.search_core(query, stmt, found or [])
         # Without any other condition, everything would follow. Look for the words themselves instead.
         words = query.q or (None if query.tag or query.series else query.ask)
-        if query.series:
-            stmt = stmt.where(Item.collection.has(Series.name == query.series))
-        for label in sorted(set(query.tag)):
-            stmt = stmt.where(Item.labels.any(MemeTag.label.has(Tag.name == label)))
         if words:
             if words.isascii() and words.isdecimal():
                 number = int(words)
-                if number <= MAX_ID:
-                    number = self.db.scalar(select(Item.merged_into_id).where(Item.id == number)) or number
-                stmt = stmt.where(Item.id == number if number <= MAX_ID else false())
+                stmt = stmt.where(self.number_matches(number))
             else:
                 # 交给同一数据库处理两边的大小写，避免 Python 和数据库按不同规则转换。
                 def matches(name):
@@ -148,7 +150,14 @@ class Archive:
         if first:
             # 同一张图片只返回一次。模型命中排在前面，其余结果沿用原排序。
             priority = case({item_id: len(first) - i for i, item_id in enumerate(first)}, value=Item.id, else_=0)
-            stmt = select(Item).where(or_(Item.id.in_(first), Item.id.in_(stmt.with_only_columns(Item.id))))
+            # The original ask prefix ignores tag/series. Opting into an extended filter
+            # makes all filters strict even for a client that has not set mode yet.
+            if (query.exclude_tag or query.tag_mode == "any" or query.min_likes is not None
+                    or query.max_likes is not None or query.added_after or query.added_before):
+                base = search.filtered(query)
+            else:
+                base = select(Item)
+            stmt = base.where(or_(Item.id.in_(first), Item.id.in_(stmt.with_only_columns(Item.id))))
             # 模型结果变化或超时时，旧游标不再有效。
             scope = f"memes/{json.dumps(first)}"
             if query.sort == "oldest":
@@ -159,6 +168,26 @@ class Archive:
         if query.sort == "likes":
             return self.page(stmt, query, "memes", Item.likes)
         return self.page(stmt, query, "memes", oldest=query.sort == "oldest")
+
+    def number_matches(self, number: int):
+        if not 0 < number <= MAX_ID:
+            return false()
+        target = self.db.scalar(select(Item.merged_into_id).where(Item.id == number))
+        return Item.id == (target or number)
+
+    def search_core(self, query: SearchQuery, stmt: Select[tuple[Item]], found: list[str]) -> MemePage:
+        words = search.parse(query.q or query.ask)
+        if words.number is not None:
+            stmt = stmt.where(self.number_matches(words.number))
+        model_ids = self.with_hashes(found) if words.number is None and query.mode != "text" else []
+        scope = "search/v1/" + json.dumps(model_ids)
+        if words.terms:
+            stmt, relevance = search.ranked(self.db, stmt, words, model_ids)
+            if query.sort == "relevance":
+                return self.page(stmt, query, scope, relevance)
+        if query.sort == "likes":
+            return self.page(stmt, query, scope, Item.likes)
+        return self.page(stmt, query, scope, oldest=query.sort == "oldest")
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
