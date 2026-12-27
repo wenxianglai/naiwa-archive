@@ -51,6 +51,27 @@
   width: 96px;
 }
 
+.download-limit select.input {
+  width: auto;
+}
+
+.download-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.download-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  appearance: auto;
+}
+
+.dialog-download fieldset > label + label {
+  margin-top: 10px;
+}
+
 .dialog-download ul {
   max-height: 32vh;
   overflow-y: auto;
@@ -63,6 +84,8 @@
 }
 
 .dialog-download li .number {
+  font-size: 13px;
+  text-align: right;
   white-space: nowrap;
 }
 

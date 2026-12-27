@@ -26,7 +26,7 @@ from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session
 
 from admin import restore
-from admin.downloads import Download, Downloads, Preview, source_folder, source_titles
+from admin.downloads import Download, Downloads, Preview, dimensions, source_folder, source_titles
 from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
@@ -329,7 +329,11 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None):
         with validated_image():
             extension, picture = decode(raw)
+            actual = picture.size
             picture.close()
+        expected = dimensions(source) if source else (0, 0)
+        if expected != (0, 0) and sorted(actual) != sorted(expected):
+            raise HTTPException(422, "图片尺寸与原件索引不符")
         with changing(), Session(engine) as db:
             entry = _scan(inbox).get(digest)
             item = _library(db, root).get(digest)

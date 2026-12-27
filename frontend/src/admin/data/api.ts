@@ -92,6 +92,10 @@ export interface AddedEntry {
 }
 
 export interface DownloadItem {
+  readonly width: number;
+  readonly height: number;
+  readonly related: boolean;
+  readonly page: string;
   readonly token: string;
   readonly title: string;
   readonly bytes: number;
@@ -301,8 +305,9 @@ export const api = {
   stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
   addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
-  previewDownloads: (source: string, limit: number) =>
-    request<{ items: readonly DownloadItem[] }>('inbox/download/preview', json('POST', { source, limit })),
+  previewDownloads: (source: string, limit: number, min_short_edge: number, include_collections: boolean) =>
+    request<{ items: readonly DownloadItem[] }>('inbox/download/preview',
+      json('POST', { source, limit, min_short_edge, include_collections })),
   downloadToInbox: (token: string) => request<AddedEntry>('inbox/download', json('POST', { token })),
   /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
   undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),

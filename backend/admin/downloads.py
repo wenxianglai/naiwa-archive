@@ -9,7 +9,7 @@ from threading import Lock
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from scripts import naiwahub
 from scripts.download_images import Fetcher
@@ -20,6 +20,8 @@ class Preview(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     source: str
     limit: int
+    min_short_edge: int = Field(default=0, ge=0, le=10000)
+    include_collections: bool = False
 
 
 class Download(BaseModel):
@@ -54,6 +56,14 @@ def _search(source: str) -> Search:
     return Search(query=value)
 
 
+def dimensions(item: Candidate) -> tuple[int, int]:
+    asset = item.asset or {}
+    width, height = asset.get("width"), asset.get("height")
+    if type(width) is int and type(height) is int and 0 < width <= 100000 and 0 < height <= 100000:
+        return width, height
+    return 0, 0
+
+
 class Downloads:
     def __init__(self):
         self.pending: OrderedDict[str, Candidate] = OrderedDict()
@@ -82,6 +92,12 @@ class Downloads:
         if not 1 <= request.limit <= 100:
             raise HTTPException(422, "预览数量应为 1 到 100")
         search = _search(request.source)
+        terms = search.query.split()
+        expand = request.include_collections and "奶龙" in terms
+        if expand:
+            search.query = " ".join(term for term in terms if term != "奶龙")
+        direct = Search(query="奶龙")
+        candidates = []
         items = []
         with self._network() as fetch:
             for item in naiwahub.select(fetch, search):
@@ -89,17 +105,30 @@ class Downloads:
                 digest = asset["sha256"]
                 if asset["frames"] != 1 or digest in known:
                     continue
+                related = expand and not naiwahub.matches(asset, direct)
+                if related and not asset["stableID"].startswith(("gh-nailong-memes-", "ghn-nailongnaiwa-")):
+                    continue
+                width, height = dimensions(item)
+                if min(width, height) < request.min_short_edge:
+                    continue
                 size = asset["bytes"]
                 if (type(size) is not int or not 0 < size <= 25 * 1024**2
                         or not re.fullmatch("[a-f0-9]{64}", digest)
                         or not isinstance(item.title, str) or len(json.dumps(asset)) > 65536):
                     raise HTTPException(502, "原件索引中的大小、校验值或标题异常")
-                token = token_urlsafe()
+                candidates.append((related, -min(width, height), -width * height, item))
+            for related, _, _, item in sorted(candidates, key=lambda row: row[:3]):
+                digest = item.asset["sha256"]
+                if digest in known:
+                    continue
                 known.add(digest)
+                token = token_urlsafe()
                 self.pending[token] = item
                 if len(self.pending) > 500:
                     self.pending.popitem(last=False)
-                items.append({"token": token, "title": item.title, "bytes": size})
+                width, height = dimensions(item)
+                items.append({"token": token, "title": item.title, "bytes": item.asset["bytes"],
+                              "width": width, "height": height, "related": related, "page": item.page})
                 if len(items) == request.limit:
                     break
         return {"items": items}

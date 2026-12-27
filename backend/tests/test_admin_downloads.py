@@ -50,7 +50,8 @@ class TestDownloads(_AdminCase):
         page = "https://naiwahub.com/zh/topics/laugh"
         self.routes[page] = httpx.Response(200, text='<article data-meme-id="first"></article>')
         item, = await self.preview(page)
-        assert item == {"title": "奶蛙大笑", "bytes": len(self.raw), "token": item["token"]}
+        assert item == {"title": "奶蛙大笑", "bytes": len(self.raw), "token": item["token"],
+                        "width": 0, "height": 0, "related": False, "page": "https://naiwahub.com/zh/memes/meme-first"}
         assert not self.inbox.exists()
         assert self.requests == [(page, 0), (INDEX, 1)]
         result = await self.admin.post(DOWNLOAD, json={"token": item["token"]})
@@ -91,6 +92,31 @@ class TestDownloads(_AdminCase):
         for source in ("心情=难过", "系列=其它", "标签=聊天", "https://naiwahub.com/zh/memes/meme-moving",
                        "https://naiwahub.com/zh/memes/meme-gif"):
             assert await self.preview(source) == []
+
+    async def test_resolution_and_related_collections(self):
+        self.assets = [
+            asset("gh-nailong-memes-a", _picture(1), width=2048, height=2048),
+            asset("ghn-nailongnaiwa-b", _picture(2), width=2000, height=1800, description={"zh": "其它"}),
+            asset("other", _picture(3), width=4096, height=4096),
+            asset("small", _picture(4), width=719, height=3000, title={"zh": "奶龙"}),
+            asset("unknown", _picture(5), title={"zh": "奶龙"}),
+            asset("wide", _picture(6), width=1920, height=720, title={"zh": "奶龙"}),
+            asset("best", _picture(7), width=1000, height=1000, title={"zh": "奶龙"}),
+        ]
+        query = {"source": "奶龙 捧腹", "limit": 3, "min_short_edge": 720}
+        result = await self.admin.post(PREVIEW, json=query)
+        assert [row["width"] for row in result.json()["items"]] == [1000, 1920]
+        result = await self.admin.post(PREVIEW, json={**query, "include_collections": True})
+        assert [(row["width"], row["related"]) for row in result.json()["items"]] == [
+            (1000, False), (1920, False), (2048, True)]
+        assert (await self.preview("奶龙", limit=1))[0]["width"] == 1000
+
+    async def test_incorrect_index_dimensions_never_saved(self):
+        self.item.update(width=1080, height=1080)
+        item, = await self.preview()
+        response = await self.admin.post(DOWNLOAD, json={"token": item["token"]})
+        assert response.status_code == 422 and not self.inbox.exists()
+        assert "尺寸" in response.text
 
     async def test_invalid_input_never_fetches(self):
         for source in ("", "标签=", "https://example.org/a.html", "local.html", "C:\\local.html",
