@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, SimilarMeme
-from app.services.duplicates import Adapter, Result, pictures_in, scan
+from app.services.duplicates import Adapter, Picture, Result, fingerprint, pictures_in, scan
 from app.services.ingest import Metadata, ingest
 from scripts import duplicates
 from tests.stores import store
@@ -115,6 +115,40 @@ def test_snapshot_change_during_scan(library):
         with pytest.raises(ValueError, match="扫描期间"):
             scan(*library)
     assert not (output / "report.json").exists()
+
+
+@pytest.mark.parametrize("options", [{"full": True}, {}, {"report_only": True}])
+def test_offline_during_final_hash_rejects_report(library, options):
+    engine, root, output, adapter = library
+    scan(*library)
+    previous = (output / "report.json").read_bytes()
+    if options.get("full"):
+        ingest(sample((90, 40)), Metadata(), root, engine)
+    passes = 0
+
+    def offline_while_hashing(path):
+        nonlocal passes
+        if path == root / "original/1.png":
+            passes += 1
+            if passes == (2 if options.get("full") else 1):
+                with Session(engine) as db, db.begin():
+                    db.get_one(ArchiveItem, 2).deleted_at = datetime.now(timezone.utc)
+        return fingerprint(path)
+
+    with patch("app.services.duplicates.fingerprint", offline_while_hashing):
+        with pytest.raises(ValueError, match="扫描期间"):
+            scan(*library, **options)
+    assert (output / "report.json").read_bytes() == previous
+
+
+def test_timeout_with_large_unread_input(tmp_path):
+    script = tmp_path / "unresponsive.py"
+    script.write_text("import time, pathlib\ntime.sleep(4)\npathlib.Path('finished').touch()\n", encoding="utf-8")
+    adapter = Adapter(Path(sys.executable), script, "test-1", timeout=1)
+    pictures = [Picture(id=i, sha256="a" * 64, path=f"{i}.png") for i in range(2000)]
+    with pytest.raises(ValueError, match="超时"):
+        adapter.run(pictures, tmp_path, full=True)
+    assert not (tmp_path / "finished").exists()
 
 
 def test_empty_or_singleton_skips_model(library):
