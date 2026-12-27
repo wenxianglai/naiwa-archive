@@ -1,16 +1,14 @@
-// 把本地文件或下载的图片放进 inbox/，也能再拿走。这里不管画面怎么显示。
 import type { AddedEntry, DownloadItem, EntryState } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
-import { readDraft, saveManifest, takeAwayDraft } from '../../data/drafts';
+import { readDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
 import { doEach } from '../../messages';
 
 interface AddedPicture extends AddedEntry {
-  /** manifest.json 里来的草稿 */
-  readonly draft?: Draft;
+  readonly draft?: { before: Draft | null; after: Draft };
 }
 
 export interface Batch {
@@ -31,17 +29,15 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<F
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
-/** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
-function saveDraft(batch: FileBatch, { name }: File, { digest, state }: AddedEntry): Draft | undefined {
+function saveDraft(batch: FileBatch, { name }: File, { digest, state }: AddedEntry): AddedPicture['draft'] {
   const labels = batch.labels.get(name);
   if (!labels || state === 'accepted') return undefined;
-  const draft = readDraft(digest);
-  if (!draft) {
-    saveManifest(digest, labels);
-    return labels;
-  }
-  if (draft.name === undefined && labels.name !== undefined) saveManifest(digest, { ...draft, name: labels.name });
-  return undefined;
+  const before = readDraft(digest);
+  if (before && (before.name !== undefined || labels.name === undefined)) return undefined;
+  if (labels.name === undefined && !labels.tag.length && !labels.series) return undefined;
+  const after = before ? { name: labels.name, ...before } : labels;
+  replaceDraft(digest, after);
+  return { before, after };
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
@@ -78,9 +74,9 @@ export async function downloadPictures(items: readonly DownloadItem[]): Promise<
 export async function takeBack(batch: Batch): Promise<number> {
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
   const removed = new Set((await api.undoAdd(added)).removed);
-  for (const { digest, draft, added: isNew } of batch.pictures) {
-    const isUnchanged = draft && JSON.stringify(draft) === JSON.stringify(readDraft(digest));
-    if (isUnchanged && (!isNew || removed.has(digest))) takeAwayDraft(digest);
+  for (const { digest, draft, added: isNew } of [...batch.pictures].reverse()) {
+    if (!draft || (isNew && !removed.has(digest))) continue;
+    if (JSON.stringify(draft.after) === JSON.stringify(readDraft(digest))) replaceDraft(digest, draft.before);
   }
   return removed.size;
 }

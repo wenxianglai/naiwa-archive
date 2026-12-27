@@ -16,7 +16,6 @@
   margin-left: auto;
 }
 
-/* 三个标签页都能收新图片 */
 .intake-buttons {
   display: flex;
   gap: 8px;

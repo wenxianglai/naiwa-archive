@@ -1,4 +1,3 @@
-"""管理端只从奶蛙 Hub 的公开索引选取原件。"""
 import json
 import re
 from collections import OrderedDict
@@ -63,7 +62,6 @@ class Downloads:
 
     @contextmanager
     def _network(self):
-        # 多个窗口共享请求间隔。这里只锁下载器，审核和上传不必等待网络。
         with self.lock, httpx.Client(timeout=40, headers={"User-Agent": "NaiwaArchiveDownloader/1.0"}) as client:
             fetch = Fetcher(client, {naiwahub.HUB, httpx.URL(naiwahub.INDEX).host}, 1.0)
             fetch.next_request = self.next_request

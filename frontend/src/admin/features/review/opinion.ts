@@ -46,7 +46,6 @@ function suggestedName({ source_title, name }: Entry): string | null {
   return [...title].slice(0, LONGEST_NAME).join('').trimEnd() || null;
 }
 
-/** 来源名称或文件名，以及模型选的合集和标签 */
 export const suggestionFor = (entry: Entry): Labels => ({
   name: suggestedName(entry),
   tag: entry.model?.tag ?? [],

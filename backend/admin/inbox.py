@@ -33,7 +33,7 @@ from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
-from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, review_lock
+from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, review_lock
 from scripts.naiwahub import Candidate
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
@@ -234,8 +234,10 @@ def _write(raw: bytes, target: Path, digest: str, source: Candidate | None = Non
                           "url": source.url, "sha256": digest}
                 info = Path(folder) / "source.json"
                 info.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-                metadata = info.stat()
-                info.replace(sources / f"{digest}.json")
+                identity_before_move = info.stat()
+                with suppress(FileExistsError):
+                    move_exclusive(info, sources / f"{digest}.json")
+                    metadata = identity_before_move
             upload = Added(target, identity, metadata)
             try:
                 return replace(upload, path=move_without_overwrite(part, target, digest))

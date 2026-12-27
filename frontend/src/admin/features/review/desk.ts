@@ -459,7 +459,6 @@ async function addBatch(batch: FileBatch): Promise<void> {
   await showBatch(batch, before);
 }
 
-/** 只重试读取队列，不重复下载或上传。 */
 async function showBatch(batch: Batch, before?: string): Promise<void> {
   try {
     await read();
