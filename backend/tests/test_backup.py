@@ -37,3 +37,66 @@ def test_missing_postgres_utility():
     with patch("scripts.backup.shutil.which", return_value=None):
         with pytest.raises(ValueError, match="pg_dump.*PATH"):
             utility("pg_dump", None)
+
+
+def make_backup(folder):
+    (folder / "media").mkdir(parents=True)
+    (folder / "media/1.jpg").write_bytes(b"example")
+    (folder / "archive.dump").write_bytes(b"dump")
+    (folder / "checksums.json").write_text(json.dumps(inventory(folder)), encoding="utf-8")
+    return folder
+
+
+def test_backup_diagnostics(tmp_path):
+    folder = make_backup(tmp_path)
+    (folder / "media/1.jpg").unlink()
+    (folder / "media/2.jpg").write_bytes(b"extra")
+    (folder / "archive.dump").write_bytes(b"damaged")
+    with pytest.raises(ValueError) as err:
+        verify(folder)
+    assert all(msg in str(err.value) for msg in ("缺失 media/1.jpg", "多出 media/2.jpg", "内容变化 archive.dump"))
+
+
+def test_invalid_manifest_and_links(tmp_path):
+    folder = make_backup(tmp_path)
+    manifest = folder / "checksums.json"
+    text = manifest.read_text(encoding="utf-8")
+    for invalid in ("[]", "{}", '{"archive.dump": 123}', text[:-1] + ", " + text[1:]):
+        manifest.write_text(invalid, encoding="utf-8")
+        with pytest.raises(ValueError):
+            verify(folder)
+    manifest.write_text(text, encoding="utf-8")
+    (folder / "media").rename(folder / "outside")
+    try:
+        (folder / "media").symlink_to(folder / "outside", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="符号链接"):
+        verify(folder)
+
+
+def test_latest_all_and_custom_folder(tmp_path, monkeypatch, capsys):
+    from scripts import backup
+    monkeypatch.setattr(backup, "BACKUPS", tmp_path)
+    with pytest.raises(ValueError, match="找不到"):
+        backup.verify_backups(None, every=False, check_dump=False)
+    old = make_backup(tmp_path / "pg-20261002")
+    new = tmp_path / "pg-20261201"
+    new.mkdir()
+    (tmp_path / "other").mkdir()
+    assert backup.backups() == [new, old]
+    assert backup.verify_backups(None, every=False, check_dump=False) == 1
+    assert old.name not in capsys.readouterr().out
+    assert backup.verify_backups(None, every=True, check_dump=False) == 1
+    assert old.name in capsys.readouterr().out
+    assert backup.verify_backups(old, every=False, check_dump=False) == 0
+
+
+def test_optional_decode_has_no_database_target(tmp_path):
+    import os
+    folder = make_backup(tmp_path)
+    with patch("scripts.backup.postgres_tool", return_value="pg_restore"), patch("scripts.backup.subprocess.run") as run:
+        verify(folder)
+        run.assert_not_called()
+        verify(folder, check_dump=True)
+        run.assert_called_once_with(["pg_restore", "--file", os.devnull, str(folder / "archive.dump")], check=True)

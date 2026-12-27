@@ -9,6 +9,9 @@
     "dev:all": "bun --no-orphans dev.mjs dev:all",
     "admin": "bun --no-orphans dev.mjs admin",
     "test": "bun --no-orphans dev.mjs test",
+    "storage:check": "bun --no-orphans dev.mjs storage:check",
+    "backup:list": "bun --no-orphans dev.mjs backup:list",
+    "backup:verify": "bun --no-orphans dev.mjs backup:verify",
     "db:status": "bun --no-orphans dev.mjs db:status",
     "db:backup": "bun --no-orphans dev.mjs db:backup",
     "db:migrate": "bun --no-orphans dev.mjs db:migrate"

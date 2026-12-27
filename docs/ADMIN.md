@@ -237,8 +237,44 @@ uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.
 
 从旧版本升级时，先停止 Admin 和 API，备份，运行 **Naiwa: Migrate Database**，再启动两个 task 并刷新浏览器。后台只使用本机 8765，不要在 Railway 或外部网站公开它。
 
+<a id="integrity"></a>
+## 4. 检查图库和备份
+
+在 VS Code 的 **Terminal → New Terminal** 中从项目根目录运行。检查期间可浏览图片，建议暂停导入、换图和头像上传，避免文件变动影响检查结果。下面的命令均只读，不会修复、下架或删除图片。
+
+### Storage Integrity Check
+
+```sh
+bun run storage:check
+bun run storage:check -- --json
+```
+
+用当前 `.env` 的 PostgreSQL 和 `NAIWA_STORAGE`。先核对报告中的图库路径。第二条输出 JSON，包含 `storage`、`originals`、`previews`、`avatars`、`history`、`errors`、`warnings`。其中四项计数分别表示数据库预期的原图数、独立预览数、头像数和磁盘上可能的历史文件数。报告可包含本机路径和图片摘要。
+
+- `original/` 包括已下架图片。按真实文件内容解码，核对 SHA-256、文件字节数、格式和 EXIF 转正后的宽高。
+- `320/`、`640/` 仅在原图长边超过对应上限时才需要独立预览。检查可读性、格式、长边和比例。`avatars/` 包括停用的头像，要求 256 × 256 PNG。预览和头像没有数据库摘要，无法发现所有内容替换。
+- 对换图记录，按 ID 和版本命名规则单独统计历史文件。常规换图没有完整历史清单，因此只能推断归属。另按 `restore_sources` 核对修复前原图摘要。检查范围限上述四个目录，不扫描 inbox、模型缓存或 `.restore/`。
+- `missing_*`、`corrupt_*`、`*_mismatch` 表示缺失、解码或数据不一致。先核对 database 和媒体目录是否匹配，再从匹配的备份中检查对应文件。`unsafe_path` 表示路径异常，脚本跳过该项。`unexpected_file` 仅提醒人工确认，不能据此删除文件。
+- Exit code 0 表示无错误（可能有提醒），1 表示检查出错误，2 表示检查未完成。JSON 模式下未能完成检查时请查看 stderr。
+
+### Backup Verification
+
+```sh
+bun run backup:list
+bun run backup:verify
+bun run backup:verify -- --all --check-dump
+```
+
+`backup:list` 按目录名从新到旧列出 `storage/backups/pg-*`。默认只校验最新一个，即使它不完整也会报错，不会自动跳过。`--all` 逐一校验全部，单份失败后继续检查其他备份。也可指定从项目根目录算起的相对路径或绝对路径，例如将下方目录替换为实际备份目录。
+
+```sh
+bun run backup:verify -- "storage/backups/pg-20260101-120000-000000" --check-dump
+```
+
+脚本离线核对 `checksums.json`、`archive.dump` 和 `media/`，逐项报告缺失、多出或内容变化。默认只需项目的 Python 环境。`--check-dump` 还需本机有兼容的 `pg_restore`，它将备份解码到空设备，不连接数据库、不执行 SQL。没有备份、清单损坏、文件不符或解码失败均返回非零状态。需要验证恢复结果时，仍要按下节做隔离恢复。另存人工复核文件 `.restore/scenes.json`，现有备份范围没有变化。
+
 <a id="backup"></a>
-## 4. 备份与隔离恢复
+## 5. 备份与隔离恢复
 
 使用项目专用本地 PostgreSQL。先暂停写入，在 VS Code 运行 **Naiwa: Backup Archive**。成功后复制整个输出目录到另一块磁盘。包括 public schema 的 archive.dump、media 目录和 checksums.json。备份含非公开数据，不要提交到 Git。媒体包括被替换的旧版本。校验用于检测文件变化，不证明来源可信。
 
