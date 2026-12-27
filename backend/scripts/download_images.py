@@ -28,9 +28,9 @@ class Gallery(HTMLParser):
     def __init__(self, url: str):
         super().__init__()
         self.base = url
-        self.downloads = []
-        self.images = []
-        self.next_page = None
+        self.downloads: list[str] = []
+        self.images: list[str] = []
+        self.next_page: str | None = None
 
     def handle_starttag(self, tag, attrs):
         a = {key: value or "" for key, value in attrs}
@@ -61,9 +61,14 @@ class Fetcher:
         parsed = httpx.URL(url)
         if (parsed.scheme not in {"http", "https"} or not parsed.host or parsed.userinfo
                 or parsed.host not in self.hosts or parsed.port is not None):
+            if naiwahub.HUB in self.hosts:
+                raise ValueError("只允许奶蛙 Hub 的公开页面和原件仓库")
             raise ValueError(f"未允许的网址或端口 {parsed.host}，如需使用图片域名请指定 --allow-host")
-        if parsed.host == naiwahub.HUB and parsed.path.startswith(("/api/", "/dev/", "/review", "/_admin")):
-            raise ValueError("跳过站点限制抓取的路径")
+        if naiwahub.HUB in self.hosts:
+            if parsed.scheme != "https" or (parsed.host != naiwahub.HUB and not str(parsed).startswith(naiwahub.BASE)):
+                raise ValueError("只允许奶蛙 Hub 的公开页面和原件仓库")
+            if parsed.host == naiwahub.HUB and parsed.path.startswith(("/api/", "/dev/", "/review", "/_admin")):
+                raise ValueError("跳过站点限制抓取的路径")
         return parsed
 
     def get(self, url, *, page=False, limit_mb=25):
@@ -117,9 +122,9 @@ def inspect_image(raw, asset):
                 if image.format != "PNG" or getattr(image, "is_animated", False):
                     image.load()
                     return "extras", asset["format"], image.size
-    ext, image = decode(raw)
-    with image:
-        return "images", ext, image.size
+    ext, decoded = decode(raw)
+    with decoded:
+        return "images", ext, decoded.size
 
 
 class Inbox:
@@ -142,10 +147,8 @@ class Inbox:
                 and hashlib.sha256(path.read_bytes()).hexdigest() == record["sha256"])
 
     def save(self, item, raw):
-        digest = hashlib.sha256(raw).hexdigest()
+        digest = item.verified_digest(raw)
         asset = item.asset
-        if asset and (len(raw) != asset["bytes"] or digest != asset["sha256"]):
-            raise ValueError("文件与原件索引的大小或 SHA-256 不符")
         folder, ext, (width, height) = inspect_image(raw, asset)
         path = self.root / folder / f"{digest}.{ext}"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,7 +186,7 @@ def run(args, client):
         stream = discover(fetch, args.gallery, args.pages, args.inline)
     else:
         fetch = Fetcher(client, {naiwahub.HUB, httpx.URL(naiwahub.INDEX).host}, 1.0)
-        stream = naiwahub.select(fetch, args)
+        stream = naiwahub.select(fetch, args, allow_local=True)
     items = list(islice(stream, args.limit))
     if not items:
         print("没有符合条件的图片。可检查格式、关键词、分类和索引覆盖范围。")
@@ -204,7 +207,7 @@ def run(args, client):
            for path in (root, root / "images", root / "extras", root / "sources.jsonl")):
         raise ValueError("请使用独立于正式图库的普通目录")
     inbox = Inbox(root)
-    stats = Counter()
+    stats: Counter[str] = Counter()
     for i, item in enumerate(items, 1):
         try:
             status = "已有" if inbox.contains(item) else inbox.save(item, fetch.get(item.url))

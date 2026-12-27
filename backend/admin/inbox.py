@@ -4,6 +4,7 @@ An entry is identified by the SHA-256 of its bytes, not by its path, so the PUT 
 never builds a path from client input: it looks the digest up among the files on disk.
 """
 import hashlib
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -25,6 +26,7 @@ from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session
 
 from admin import restore
+from admin.downloads import Download, Downloads, Preview, source_folder, source_titles
 from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
@@ -32,6 +34,7 @@ from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
 from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, review_lock
+from scripts.naiwahub import Candidate
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REJECTED = "退回"
@@ -62,6 +65,7 @@ class Entry:
     reason: str | None
     dhash: int | None
     other_reasons: tuple[str, ...] = ()
+    source_title: str | None = None
 
 
 def _is_picture(entry: os.DirEntry) -> bool:
@@ -182,6 +186,7 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
         "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not meme else None,
         "meme": meme.id if meme else None, "title": meme.name if meme else None,
         "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
+        **({"source_title": entry.source_title} if entry.source_title else {}),
     }
 
 
@@ -200,14 +205,43 @@ def _file_name(name: str, extension: str) -> str:
     return f"{stem or '图片'}{suffix}"
 
 
-def _write(raw: bytes, target: Path, digest: str) -> tuple[Path, os.stat_result]:
+@dataclass(frozen=True)
+class Added:
+    path: Path
+    image: os.stat_result
+    source: os.stat_result | None
+
+    def remove_source(self, digest: str):
+        if self.source:
+            with suppress(OSError):
+                info = source_folder(self.path.parent) / f"{digest}.json"
+                if os.path.samestat(self.source, info.lstat()):
+                    info.unlink()
+
+
+def _write(raw: bytes, target: Path, digest: str, source: Candidate | None = None) -> Added:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=target.parent, prefix=".upload-") as folder:
             part = Path(folder) / "image"
             part.write_bytes(raw)
             identity = part.stat()
-            return move_without_overwrite(part, target, digest), identity
+            metadata = None
+            if source is not None:
+                sources = source_folder(target.parent)
+                sources.mkdir(exist_ok=True)
+                record = {**(source.asset or {}), "title": source.title, "page": source.page,
+                          "url": source.url, "sha256": digest}
+                info = Path(folder) / "source.json"
+                info.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+                metadata = info.stat()
+                info.replace(sources / f"{digest}.json")
+            upload = Added(target, identity, metadata)
+            try:
+                return replace(upload, path=move_without_overwrite(part, target, digest))
+            except OSError:
+                upload.remove_source(digest)
+                raise
     except OSError as exc:
         raise HTTPException(409, "存不进 inbox 文件夹，请检查磁盘空间和写入权限") from exc
 
@@ -250,13 +284,17 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
+    downloads = Downloads()
     moving = Lock()
-    added: dict[str, tuple[Path, os.stat_result]] = {}
+    added: dict[str, Added] = {}
     previews: dict[str, Entry] = {}
 
     def refresh() -> dict[str, Entry]:
         nonlocal previews
         entries = _scan(inbox)
+        for digest, title in source_titles(inbox).items():
+            if digest in entries:
+                entries[digest] = replace(entries[digest], source_title=title)
         previews = entries
         return entries
 
@@ -286,12 +324,10 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             restore.add_reports(root, pictures)
             return {"folder": str(inbox), "pictures": pictures}
 
-    @router.post("/inbox")
-    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
+    def save(name: str, raw: bytes, digest: str, source: Candidate | None = None):
         with validated_image():
             extension, picture = decode(raw)
             picture.close()
-        digest = hashlib.sha256(raw).hexdigest()
         with changing(), Session(engine) as db:
             entry = _scan(inbox).get(digest)
             item = _library(db, root).get(digest)
@@ -300,8 +336,23 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = _write(raw, inbox / _file_name(name, extension), digest)
+            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
             return {"digest": digest, "state": "waiting", "added": True}
+
+    @router.post("/inbox")
+    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
+        return save(name, raw, hashlib.sha256(raw).hexdigest())
+
+    @router.post("/inbox/download/preview")
+    def preview_download(request: Preview):
+        with Session(engine) as db:
+            known = _scan(inbox).keys() | _library(db, root).keys()
+        return downloads.preview(request, known)
+
+    @router.post("/inbox/download")
+    def download(request: Download):
+        item, raw, digest = downloads.download(request.token)
+        return save(digest, raw, digest, item)
 
     @router.post("/inbox/undo")
     def undo(change: Selection):
@@ -311,14 +362,15 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             begin_request(db, write=False)
             accepted = _library(db, root).keys()
             for digest in (added.keys() & change.digests) - accepted:
-                path, uploaded = added[digest]
+                uploaded = added[digest]
                 try:
-                    _forget(path)
-                    with checked_file(path, digest) as staged:
-                        if not os.path.samestat(uploaded, staged.stat()):
+                    _forget(uploaded.path)
+                    with checked_file(uploaded.path, digest) as staged:
+                        if not os.path.samestat(uploaded.image, staged.stat()):
                             del added[digest]
                             continue
                         staged.unlink()
+                    uploaded.remove_source(digest)
                     del added[digest]
                     removed.append(digest)
                 except OSError:

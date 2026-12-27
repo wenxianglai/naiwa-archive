@@ -1,4 +1,5 @@
 """Match public Naiwa Hub gallery cards to the community's original-file index."""
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ BASE = "https://raw.githubusercontent.com/fisher-byte/NaiwaHub/main/"
 INDEX = BASE + "metadata.json"
 HUB = "naiwahub.com"
 FORMATS = ("jpg", "png", "webp", "gif")
-DETAIL = re.compile(r"/(?:zh|en|ja)/memes/([a-zA-Z0-9_-]+)/?")
+DETAIL = re.compile(r"/(?:(?:zh|en|ja)/)?memes/([a-zA-Z0-9_-]+)/?")
 
 
 @dataclass
@@ -19,6 +20,12 @@ class Candidate:
     page: str
     title: str
     asset: dict | None = None
+
+    def verified_digest(self, raw: bytes) -> str:
+        digest = hashlib.sha256(raw).hexdigest()
+        if self.asset and (len(raw) != self.asset["bytes"] or digest != self.asset["sha256"]):
+            raise ValueError("文件与原件索引的大小或 SHA-256 不符")
+        return digest
 
 
 class Cards(HTMLParser):
@@ -46,11 +53,11 @@ def card_ids(html):
     return keys
 
 
-def site_selection(fetch, source):
-    if source.lower().endswith((".htm", ".html")) and not source.startswith("https://"):
+def site_selection(fetch, source, allow_local):
+    if allow_local and source.lower().endswith((".htm", ".html")) and not source.startswith("https://"):
         return card_ids(Path(source).expanduser().read_text(encoding="utf-8")), False
     parts = urlsplit(source)
-    if parts.scheme != "https" or parts.hostname != HUB or parts.username or parts.port:
+    if parts.scheme != "https" or parts.netloc.lower() != HUB:
         raise ValueError("请输入 https://naiwahub.com/ 下的公开页面链接")
     if detail := DETAIL.fullmatch(parts.path):
         return [detail[1]], True
@@ -73,8 +80,8 @@ def matches(asset, args):
     return all(word in text for word in args.query.casefold().split())
 
 
-def select(fetch, args):
-    keys, single = site_selection(fetch, args.source) if args.source else (None, False)
+def select(fetch, args, *, allow_local=False):
+    keys, single = site_selection(fetch, args.source, allow_local) if args.source else (None, False)
     data = json.loads(fetch.get(INDEX, limit_mb=32))
     if data.get("schemaVersion") != 1 or not isinstance(data.get("assets"), list):
         raise ValueError("公开素材索引结构已改变")
