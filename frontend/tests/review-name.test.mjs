@@ -95,7 +95,7 @@ test('撤销清单补名后恢复先前的标签草稿', async (t) => {
   const { api } = await page.load('admin/data/api.ts');
   const { labelsFor } = await page.load('admin/features/review/opinion.ts');
   api.addToInbox = async () => ({ digest: entry.digest, state: 'waiting', added: false });
-  api.undoAdd = async () => ({ removed: [] });
+  api.undoAdd = async () => assert.fail('没有新文件时无需删除图片');
   async function add(labels) {
     const files = [
       new File([Uint8Array.of(255, 216, 255)], entry.name),
@@ -108,6 +108,6 @@ test('撤销清单补名后恢复先前的标签草稿', async (t) => {
   await add({ tag: ['招手'] });
   const batch = await add({ name: '早上好' });
   assert.equal(labelsFor(entry).name, '早上好');
-  await takeBack(batch);
+  assert.deepEqual(await takeBack(batch), { removed: 0, restored: 1 });
   assert.deepEqual(labelsFor(entry), { name: '奶蛙娘伸手打招呼', tag: ['招手'], series: null });
 });

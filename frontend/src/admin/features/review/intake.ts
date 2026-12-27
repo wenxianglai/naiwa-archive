@@ -70,21 +70,24 @@ export async function downloadPictures(items: readonly DownloadItem[]): Promise<
   return { pictures, refused: [], left: [] };
 }
 
-/** 从 inbox/ 里拿走这批新加的图片，已经通过或退回的不动。manifest.json 里来的草稿也不留。返回拿走了几张 */
-export async function takeBack(batch: Batch): Promise<number> {
+export async function takeBack(batch: Batch) {
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const removed = new Set((await api.undoAdd(added)).removed);
+  const removed = new Set(added.length ? (await api.undoAdd(added)).removed : []);
+  let restored = 0;
   for (const { digest, draft, added: isNew } of [...batch.pictures].reverse()) {
     if (!draft || (isNew && !removed.has(digest))) continue;
-    if (JSON.stringify(draft.after) === JSON.stringify(readDraft(digest))) replaceDraft(digest, draft.before);
+    if (JSON.stringify(draft.after) !== JSON.stringify(readDraft(digest))) continue;
+    replaceDraft(digest, draft.before);
+    restored += 1;
   }
-  return removed.size;
+  return { removed: removed.size, restored };
 }
 
 /** 把一批文件的结果说成一句话，没有的就不说 */
 export function describeBatch({ left, folders = 0, pictures, refused }: Batch): string {
   const known = (state: EntryState) => pictures.filter((picture) => !picture.added && picture.state === state);
   const added = pictures.filter((picture) => picture.added);
+  const annotated = pictures.filter((picture) => !picture.added && picture.draft);
   const waiting = known('waiting');
   const accepted = known('accepted');
   const rejected = known('rejected');
@@ -92,6 +95,7 @@ export function describeBatch({ left, folders = 0, pictures, refused }: Batch): 
   const reasons = refused.map(({ name, reason }) => `${name}（${reason}）`);
   return [
     added.length > 0 && `加进来 ${count(added.length)} 张`,
+    annotated.length > 0 && `已为 ${count(annotated.length)} 张旧图补充标注`,
     waiting.length > 0 && `${count(waiting.length)} 张本来就在等审核`,
     accepted.length > 0 && `${count(accepted.length)} 张馆里已经有了（${someOf(codes)}）`,
     rejected.length > 0 && `${count(rejected.length)} 张以前退回过`,

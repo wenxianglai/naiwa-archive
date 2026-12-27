@@ -478,20 +478,23 @@ async function showBatch(batch: Batch, before?: string): Promise<void> {
   keepFocus(OPEN_ROW);
 
   const undo = { label: '撤销', action: () => undoBatch(batch, before) };
-  const buttons = batch.pictures.some(({ added }) => added) ? [undo] : [];
+  const buttons = batch.pictures.some(({ added, draft }) => added || draft) ? [undo] : [];
   afterMessage(() => tell(describeBatch(batch), { buttons, isProblem: batch.refused.length > 0 }));
 }
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
-  const number = await takeBack(batch);
+  const { removed, restored } = await takeBack(batch);
   await read();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
   const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest)).length;
-  const text = `从队列里拿走了 ${count(number)} 张`;
+  const text = [
+    added.length && `从队列里拿走了 ${count(removed)} 张`,
+    restored && `已撤销 ${count(restored)} 条清单标注`,
+  ].filter(Boolean).join('，') || '标注已更改，保留了当前内容';
   if (left === 0) say(text);
   else {
     tell(`${text}，还有 ${count(left)} 张没有拿走。可以再试一次，或者从 inbox 文件夹里删除`, {

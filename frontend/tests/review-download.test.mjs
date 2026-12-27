@@ -23,5 +23,5 @@ test('下载中断后显示已加入的图片，撤销时只拿走本批新文�
     assert.deepEqual(digests, ['新图']);
     return { removed: digests };
   };
-  assert.equal(await takeBack(batch), 1);
+  assert.deepEqual(await takeBack(batch), { removed: 1, restored: 0 });
 });
