@@ -77,6 +77,20 @@ class SearchCore(IsolatedAsyncioTestCase):
         assert await self.ids("经典 大笑", mode="legacy") == []
         self.model.assert_not_called()
 
+    async def test_number_with_separators_and_other_terms(self):
+        for q in ("奶蛙 2！", "奶蛙 ２。", "编号 2，经典", "经典 编号 2", "经典，奶蛙 NW-2 号"):
+            assert await self.ids(q, mode="hybrid") == [2], q
+        assert await self.ids("编号 2，艺术") == []
+        self.model.assert_not_called()
+
+    async def test_unicode_names_match_themselves(self):
+        names = ("Straße", "ΟΣ", "ÉCOLE")
+        with Session(self.engine) as db, db.begin():
+            db.add_all([Item(**image(i, name=name)) for i, name in enumerate(names, 10)])
+        for i, name in enumerate(names, 10):
+            assert await self.ids(name) == [i], name
+        assert await self.ids("EmO ＥＭＯ 神圣") == [5]
+
     async def test_normalization_fallback_and_literals(self):
         assert await self.ids("EmO") == [5]
         assert await self.ids("神圣奶蛙") == [5]
@@ -95,6 +109,22 @@ class SearchCore(IsolatedAsyncioTestCase):
         assert await self.ids("大笑", sort="newest") == [9, 4, 3, 2, 1]
         assert await self.ids("大笑", sort="oldest") == [1, 2, 3, 4, 9]
         assert await self.ids() == [9, 7, 6, 5, 4, 3, 2, 1]
+
+    async def test_model_breaks_only_ties_across_pages(self):
+        with Session(self.engine) as db, db.begin():
+            second = db.get(Item, 2)
+            assert second is not None
+            second.likes = 5
+            other = Item(**image(10, likes=5))
+            set_labels(db, other, ["经典", "大笑"], None)
+            db.add(other)
+        # 1 号得 97.5 分，2 号和 10 号同为 97 分。模型只能改变后两张的顺序。
+        assert await self.ids("经典 大笑") == [1, 10, 2, 4]
+        self.model.return_value = [f"{2:064x}"]
+        query = dict(mode="hybrid", q="经典 大笑", limit=2)
+        first = await self.page(**query)
+        assert [row["id"] for row in first["data"]] == [1, 2]
+        assert await self.ids(**query, cursor=first["next_cursor"]) == [10, 4]
 
     async def test_ranges_and_tags(self):
         assert await self.ids(tag=["艺术", "经典"]) == [4]
