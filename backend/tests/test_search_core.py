@@ -31,6 +31,7 @@ class SearchCore(IsolatedAsyncioTestCase):
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.api = await self.enterAsyncContext(client(app))
         self.model = Mock(return_value=[])
+        self.model.suggest.return_value = []
         app.state.finder = self.model
         with Session(self.engine) as db, db.begin():
             for i, (name, tags, series, likes) in enumerate([
@@ -101,6 +102,96 @@ class SearchCore(IsolatedAsyncioTestCase):
             assert await self.ids(q) == [7]
         for q in ["，，", "表情包", "奶龙", "经典 未知词"]:
             assert await self.ids(q) == []
+
+    async def suggestions(self, q: str) -> list[str]:
+        res = await self.api.get("suggestions", params={"q": q})
+        assert res.status_code == 200, res.text
+        assert set(res.json()) == {"data"}
+        return res.json()["data"]
+
+    async def test_compact_titles_and_legacy_contract(self):
+        title = "不发奶龙，从我做起"
+        with Session(self.engine) as db, db.begin():
+            item = Item(**image(10, name=title))
+            set_labels(db, item, ["奶 蛙—娘"], "切换：愤怒模式！")
+            db.add(item)
+            db.add(Item(**image(11, name="IN the Aeroplane")))
+        for text in (title, "不发奶龙从我做起", "奶龙，从我", "奶 龙！从 我", "不发奶龙-从我做起",
+                     "奶蛙娘", "切换愤怒模式", "奶蛙娘 愤怒模式"):
+            assert await self.ids(text) == [10], text
+        for text in ("intheaero", "ＩＮ　ＴＨＥ", "in_the", "in _ the", "in-the", "in.the", "in\tthe"):
+            assert await self.ids(text) == [11], text
+        assert await self.ids("奶龙从我", mode="legacy") == []
+        assert await self.ids("奶龙从我", mode="legacy", sort="relevance") == [10]
+        assert await self.ids("奶龙从我", tag=["奶蛙娘"]) == []  # Explicit filters remain exact.
+        assert await self.ids("奶龙从我", tag=["奶 蛙—娘"]) == [10]
+        assert (await self.page(mode="text", q="奶龙从我"))["data"][0]["name"] == title
+
+    async def test_compact_is_per_field_and_preserves_literals(self):
+        with Session(self.engine) as db, db.begin():
+            db.add(Item(**image(10, name="C++ × 🐸")))
+            db.add(Item(**image(11, name="C 🐸")))
+        assert await self.ids("典大") == []  # Cannot bridge the tags 经典 and 大笑.
+        assert await self.ids("经典 大笑") == [1, 2, 4]
+        assert await self.ids("C++") == [10]
+        assert await self.ids("×🐸") == [10]
+        assert await self.ids("🐸", sort="oldest") == [10, 11]
+        assert await self.ids("100OK") == []  # % remains significant.
+        assert await self.ids("100%OK") == [7]
+        assert await self.ids("＃２，经典") == [2]
+        self.model.return_value = [f"{1:064x}"]
+        for text in ("，，", "——", "【】", "...", "！？，"):
+            assert await self.ids(text, mode="hybrid") == []
+        self.model.assert_not_called()
+
+    async def test_compact_ranking_pagination_and_hybrid(self):
+        with Session(self.engine) as db, db.begin():
+            for i, title in enumerate(["你好，世界", "你好世界", "你好呀世界", "说你好世界"], 10):
+                db.add(Item(**image(i, name=title, likes=i)))
+        assert await self.ids("你好，世界") == [10, 11, 13, 12]
+        assert await self.ids("你好世界") == [11, 10, 13]
+        assert await self.ids("你好 世界", sort="likes") == [13, 12, 11, 10]
+        self.model.return_value = [f"{i:064x}" for i in (13, 10, 1)]
+        query = dict(q="你好，世界", mode="hybrid", limit=2)
+        first = await self.page(**query)
+        self.model.assert_called_with("你好，世界")
+        assert first["total"] == 5 and [m["id"] for m in first["data"]] == [10, 11]
+        assert await self.ids(**query, cursor=first["next_cursor"]) == [13, 12]
+        assert await self.ids("你好，世界", mode="hybrid", tag="经典") == [1]
+
+    async def test_title_suggestions_preserve_display_and_deduplicate(self):
+        with Session(self.engine) as db, db.begin():
+            for i, title in enumerate(["你好，世界", "你 好世界", "你好故事", "小你好故事", "intheaeroplane"], 10):
+                item = Item(**image(i, name=title, likes=20 if i == 10 else 0))
+                if i == 12:
+                    set_labels(db, item, ["你好故事"], "你好故事")
+                db.add(item)
+        assert await self.suggestions("捧腹") == ["捧腹大笑"]
+        assert await self.suggestions("in the") == ["intheaeroplane"]
+        assert await self.suggestions("ＩＮ－ＴＨＥ") == ["intheaeroplane"]
+        expected = ["你好，世界", "你好故事", "小你好故事"]
+        for typed in ("你好，", "你 好", "你－好"):
+            assert await self.suggestions(typed) == expected
+        for word in expected:
+            assert await self.ids(word)
+        self.model.suggest.return_value = [("你好世界", [f"{10:064x}"]), ("你好坏", [f"{8:064x}"])]
+        assert await self.suggestions("你好，") == expected
+        self.model.suggest.assert_called_with("你好，")
+
+    async def test_suggestions_visibility_order_and_limit(self):
+        with Session(self.engine) as db, db.begin():
+            for i in range(10, 24):
+                item = Item(**image(i, name=f"测试图{i}", likes=i))
+                if i == 23:
+                    item.deleted_at = item.created_at
+                if i == 22:
+                    item.merged_into_id = 1
+                db.add(item)
+            db.add(Item(**image(24, name="测试图10")))
+        for text in ("＃１２", "第 12 号", "NW-000001", "１２", "，！", "—", "_"):
+            assert await self.suggestions(text) == []
+        self.model.suggest.assert_not_called()
+        assert await self.suggestions("测 试") == ["测试图10", *[f"测试图{i}" for i in range(21, 14, -1)]]
 
     async def test_ranking_sort_and_no_duplicate_tag_boost(self):
         assert await self.ids("大笑") == [1, 2, 9, 4, 3]

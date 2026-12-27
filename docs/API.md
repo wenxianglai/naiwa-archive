@@ -107,7 +107,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 | `limit` | 整数，默认 20 | 每页 1–50 条 |
 | `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
 
-**旧请求**中 `q`、`tag`、`series` 取交集，`ask` 的模型结果优先且可跨越筛选条件。**新版请求**使用 `mode=text` 或 `mode=hybrid`，所有结果必须满足显式 Filter，手动选择的排序作用于整个结果集。只新增 `sort=relevance` 也会启用新版匹配规则。有任一非默认扩展 Filter 时，即使沿用 legacy，模型命中也需要符合所有 Filter。详见 [调用示例与排序规则](SEARCH.md#search-core)。
+**旧请求**中 `q`、`tag`、`series` 取交集，`ask` 的模型结果优先且可跨越筛选条件。**新版请求**使用 `mode=text` 或 `mode=hybrid`，所有结果必须满足显式 Filter，手动选择的排序作用于整个结果集。文字匹配可忽略空格和常用标点，同时保留跨字段多词 AND。精确筛选仍按原值比较。只新增 `sort=relevance` 也会启用新版匹配规则。有任一非默认扩展 Filter 时，即使沿用 legacy，模型命中也需要符合所有 Filter。详见 [调用示例与排序规则](SEARCH.md#search-core)。
 
 无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
 
@@ -186,8 +186,8 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
 
 - 最多 8 个，最可能的在前。没有时是空数组。
 - [搜索模型](SEARCH.md)看得懂没打完的词、拼音和拼音首字母，所以“好”“hao”“haol”和“hl”都能猜到“好累”。输入法还没选好字时，也可以直接把里面的拼音发来。
-- 只返回找得到图片的词。后面补上名字里有 `q` 的标签和系列。没有模型时只有它们。
-- 纯数字是编号，不猜。
+- 联想来源包括在架图片名称、标签、系列及关联在架图片的模型候选。输入可忽略空格和常用标点，前缀优先，去重后返回原文。无模型时仍有三种图库来源。
+- 识别为图片编号的输入、仅有分隔符的输入不联想。
 
 ### GET /tags 和 GET /series
 

@@ -12,7 +12,7 @@ from app.schemas.archive import (
     Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
 )
 from app.services.archive import Archive
-from app.services.search import model_input
+from app.services.search import can_suggest, model_input
 
 router = APIRouter(prefix="/api/v1", responses={
     422: {"model": Failure, "description": "参数错误或游标无效"},
@@ -94,6 +94,8 @@ def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) 
 
 @router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"])
 def suggestions(query: Annotated[SuggestQuery, Query()], request: Request) -> Suggestions:
+    if not can_suggest(query.q):
+        return Suggestions(data=[])
     likely = request.app.state.finder.suggest(query.q)
     with archive(request) as store:
         return store.suggestions(query.q, likely)

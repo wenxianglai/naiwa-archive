@@ -37,6 +37,8 @@ def database() -> Engine:
 
 def fixture_database(root: Path) -> Engine:
     """Only for isolated Mock and pytest fixtures. Never a fallback for real data."""
+    from app.services.search import compact
+
     root.mkdir(parents=True, exist_ok=True)
     engine = create_engine(URL.create("sqlite", database=str(root / "fixture.sqlite3")),
                            connect_args={"timeout": 15})
@@ -44,6 +46,7 @@ def fixture_database(root: Path) -> Engine:
     @event.listens_for(engine, "connect")
     def configure(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
+        connection.create_function("compact", 1, compact, deterministic=True)
         connection.create_function("nfkc", 1, lambda value: normalize("NFKC", value) if value else value,
                                    deterministic=True)
         connection.create_function("strpos", 2, lambda value, term: value.find(term) + 1 if value else 0,

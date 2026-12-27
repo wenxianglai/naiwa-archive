@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import json
-import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +31,6 @@ class MissingMeme(Exception):
 
 MAX_ID = 2**63 - 1
 SUGGESTED = 8
-INVALID_WORD = re.compile(r"[\x00\ud800-\udfff]")
 
 
 def digest(value: str) -> str:
@@ -179,6 +177,8 @@ class Archive:
         words = search.parse(query.q or query.ask)
         if words.number is not None:
             stmt = stmt.where(self.number_matches(words.number))
+        elif (query.q or query.ask) and not words.terms:
+            stmt = stmt.where(false())  # 标点不能变成无条件浏览
         model_ids = self.with_hashes(found) if words.number is None and query.mode != "text" else []
         scope = "search/v1/" + json.dumps(model_ids)
         if words.terms:
@@ -220,22 +220,12 @@ class Archive:
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
 
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
-        """likely: from the search model. Only what finds a picture on display is offered, then names of tags and series."""
-        typed = typed.casefold()
-        if typed.isascii() and typed.isdecimal():  # An ID.
-            return Suggestions(data=[])
+        """Model completions must point to a visible item in this archive."""
         here = set(self.db.scalars(select(Item.sha256).where(
             Item.sha256.in_({value for _, values in likely for value in values}), Item.visible()
         ))) if likely else set()
         words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
-        names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
-        names = [name for name in names if typed in name.casefold() and name.casefold() != typed]
-        names.sort(key=lambda name: not name.casefold().startswith(typed))
-        # 纯数字会按图片编号查询，不能作为模型词或同名标签返回。
-        valid = (word for word in [*words, *names]
-                 if 1 <= len(word) <= 80 and not INVALID_WORD.search(word)
-                 and not (word.isascii() and word.isdecimal()))
-        return Suggestions(data=list(dict.fromkeys(valid))[:SUGGESTED])
+        return Suggestions(data=search.suggestions(self.db, typed, words, SUGGESTED))
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(Item).join(UserLike).where(
