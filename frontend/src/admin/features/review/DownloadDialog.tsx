@@ -54,13 +54,13 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div className="dialog-head">
-        <h2 id="download-title">从奶蛙 Hub 下载</h2>
+        <h2 id="download-title">爬虫</h2>
         <CloseButton />
       </div>
       <form className="dialog-body" onSubmit={preview} onChange={clearPreview}>
         <fieldset disabled={reading}>
           <label>
-            <span className="label">页面链接或关键词</span>
+            <span className="label">奶蛙 Hub 页面链接或关键词</span>
             <input
               className="input"
               name="source"
