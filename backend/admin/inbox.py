@@ -29,7 +29,7 @@ from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
-from app.services.ingest import Metadata, decode, ingest
+from app.services.ingest import Metadata, decode, ingest, reserved_media
 from scripts.import_images import natural_key
 from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, review_lock
 
@@ -137,7 +137,7 @@ def _scan(folder: Path) -> dict[str, Entry]:
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     """(id, dhash) for every shown library picture whose original file can still be read."""
     pairs = []
-    for item in db.scalars(select(Item).where(Item.deleted_at.is_(None))):
+    for item in db.scalars(select(Item).where(Item.visible())):
         path = root / item.media_key("original")
         try:
             stat = path.stat()
@@ -151,7 +151,7 @@ def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
 
 def _library(db: Session, root: Path) -> dict[str, Row]:
     """当前原图和替换前保留的原图都算已通过。相同内容优先使用当前记录。"""
-    rows = db.execute(select(Item.sha256, Item.id, Item.name, Item.deleted_at, Item.media_version)).all()
+    rows = db.execute(select(Item.sha256, Item.id, Item.name, Item.deleted_at, Item.media_version, Item.merged_into_id)).all()
     library = {row.sha256: row for row in rows}
     replaced = {row.id: row for row in rows if row.media_version}
     if replaced:
@@ -164,7 +164,10 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
                 with suppress(OSError):
                     digest, _ = _fingerprint(Path(entry.path), entry.stat())
                     library.setdefault(digest, row)
-    return library
+    by_id = {row.id: row for row in rows}
+    for digest, target_id in db.execute(reserved_media()):
+        library[digest] = by_id[target_id]
+    return {digest: by_id[row.merged_into_id or row.id] for digest, row in library.items()}
 
 
 def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:

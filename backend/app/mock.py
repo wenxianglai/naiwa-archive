@@ -70,7 +70,7 @@ def create_fixture_app(account: Register | None = None) -> FastAPI:
             original, _, ext = placeholder(meme.id, "original")
             with Image.open(BytesIO(original)) as image:
                 width, height = image.size
-            row = ArchiveItem(id=meme.id, name=meme.name, likes=meme.likes,
+            row = ArchiveItem(id=meme.id, name=meme.name, likes=meme.likes, legacy_likes=meme.likes,
                               created_at=epoch + timedelta(minutes=meme.id - 1), file_size=len(original),
                               extension=ext, width=width, height=height,
                               sha256=sha256(original).hexdigest())

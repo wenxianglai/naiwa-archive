@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
 from app.schemas.archive import Label
-from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish
+from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
 
 
@@ -95,7 +95,7 @@ def routes(root: Path, engine: Engine):
                 raise HTTPException(409, "档案数量已改变，请刷新后重试")
             for row in items:
                 old = previous[row.id]
-                if ((row.deleted_at is not None) != (change.action == "restore")
+                if (row.merged_into_id is not None or (row.deleted_at is not None) != (change.action == "restore")
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
                     raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
@@ -169,17 +169,21 @@ def routes(root: Path, engine: Engine):
         with Session(engine) as db, db.begin():
             lock_writes(db)
             item = db.get(Item, item_id, with_for_update=True)
-            if item is None or item.deleted_at is not None:
+            if item is None or item.merged_into_id is not None or item.deleted_at is not None:
                 raise HTTPException(404, "找不到这张图片")
             if item.sha256 != x_previous_digest:
                 raise HTTPException(409, "图片已被替换，请刷新后重试")
-            if digest == item.sha256 or db.scalar(select(Item.id).where(Item.id != item_id, matches_image(digest))):
+            reserved = reserved_media().subquery()
+            if (digest == item.sha256
+                    or db.scalar(select(reserved.c.target_id).where(reserved.c.digest == digest))
+                    or db.scalar(select(Item.id).where(Item.id != item_id, matches_image(digest)))):
                 raise HTTPException(409, "馆里已经有这张图片了，已下架的也算")
             if restored and db.get(RestoreSource, item.sha256) is None:
                 db.add(RestoreSource(sha256=item.sha256, meme_id=item.id))
             for attr in ("sha256", "extension", "width", "height", "file_size"):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.
+            item.media_owner_id = None
             item.media_version = uuid4().hex
             # 换图后，无论作为原图还是推荐图，旧排名都失效。
             db.execute(delete(SimilarMeme).where(or_(SimilarMeme.meme_id == item_id, SimilarMeme.similar_id == item_id)))

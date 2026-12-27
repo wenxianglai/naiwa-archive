@@ -17,7 +17,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
-from app.models import ArchiveItem, Avatar, User, UserLike, UserSession
+from app.models import ArchiveItem, Avatar, MergeLike, User, UserLike, UserSession
 from app.schemas.accounts import Me, Profile, WithRecovery
 from app.schemas.archive import ErrorCode
 
@@ -165,6 +165,7 @@ def remove_account(db: Session, user: User):
     for item in db.scalars(select(ArchiveItem).where(ArchiveItem.id.in_(ids))
                            .order_by(ArchiveItem.id).with_for_update()):
         item.likes -= 1
+    db.execute(delete(MergeLike).where(MergeLike.user_id == user.id))
     db.execute(delete(UserLike).where(UserLike.user_id == user.id))
     revoke_all(db, user)
     user.username = "已注销"

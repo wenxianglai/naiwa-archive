@@ -335,6 +335,7 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
 export function usePicture(id: number | null) {
   const { pictures } = archive.use();
   const [problem, setProblem] = useState<'missing' | 'failed' | null>(null);
+  const [canonical, setCanonical] = useState<{ from: number; to: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -344,7 +345,9 @@ export function usePicture(id: number | null) {
     const since = clock;
     api.detail(id).then(
       ({ data, liked_ids }) => {
-        if (!isLate) keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
+        if (isLate) return;
+        keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
+        setCanonical(data.id === id ? null : { from: id, to: data.id });
       },
       (error: unknown) => {
         if (!isLate) setProblem(isError(error, 'NOT_FOUND') ? 'missing' : 'failed');
@@ -355,7 +358,7 @@ export function usePicture(id: number | null) {
     };
   }, [id, attempt, accountTurn]);
 
-  const known = id === null ? undefined : pictures.get(id);
+  const known = id === null ? undefined : pictures.get(canonical?.from === id ? canonical.to : id);
   const isMissing = id === null || problem === 'missing';
   return {
     picture: isMissing ? undefined : known,
@@ -399,18 +402,22 @@ async function setLiked(id: number, liked: boolean): Promise<void> {
   showLikes(id, { liked, likes: before.likes + Number(liked) - Number(before.liked) });
 
   let hasFailed = false;
+  let wasMerged = false;
   try {
     press.before = (await asMember(api.setLiked(id, liked))).data;
   } catch (error) {
     if (isError(error, 'AUTH_REQUIRED') && getAccount() === null) askToLogIn(id);
-    else hasFailed = true;
+    else {
+      hasFailed = true;
+      wasMerged = isError(error, 'MEME_MERGED');
+    }
   }
   if (turn !== accountTurn || count !== press.count) return; // 换了账号，或者后面又点了一下
 
   presses.delete(id);
   const version = ++clock;
   likesChangedAt.set(id, version);
-  showLikes(id, press.before, hasFailed ? '没有成功' : undefined);
+  showLikes(id, press.before, wasMerged ? '已合并，请刷新' : hasFailed ? '没有成功' : undefined);
   if (hasFailed) {
     window.setTimeout(() => {
       const current = archive.get().pictures.get(id);
@@ -436,7 +443,7 @@ export async function likeAfterLogin(id: number): Promise<void> {
     const { data, liked_ids } = await api.detail(id);
     if (turn !== accountTurn) return;
     keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
-    if (liked_ids.length === 0) await setLiked(id, true);
+    if (data.id === id && liked_ids.length === 0) await setLiked(id, true);
   } catch {
     // 图片已经移走，或者没有连上。回到页面以后，访客看得到有没有点上
   }

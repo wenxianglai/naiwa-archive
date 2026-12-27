@@ -66,6 +66,12 @@ function OpenPicture({ code }: { code: string }) {
   const navigate = useNavigate();
   const { key, state } = useLocation();
   const isFirstPage = key === 'default' || state?.directPicture === true;
+  useEffect(() => {
+    if (picture && picture.id !== id) {
+      navigate(picture.href, { replace: true, state: { ...state, directPicture: isFirstPage } });
+    }
+  }, [id, picture, navigate, state, isFirstPage]);
+
   function goBack() {
     if (isFirstPage) navigate('/explore');
     else navigate(-1);

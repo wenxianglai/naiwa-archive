@@ -100,7 +100,7 @@ uv run backend/scripts/ask_model.py
 
 ### 去水印高清
 
-旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0007`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
+旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0008`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
 
 按上面的步骤安装 uv，确认模型目录中有 `scripts/restore.py` 和 `model/restore.pt`。使用其他目录时，在后台的环境变量或项目根目录的 `.env` 中把 `NAIWA_YOLO_MODELS` 设为模型仓库的路径。后台会运行这里的 Python 代码，只使用可信的本地仓库。第一次运行时 uv 会安装推理依赖。已有独立环境时，可以把 `NAIWA_RESTORE_PYTHON` 设为装有 PyTorch、NumPy、OpenCV 和 Pillow 的 Python 可执行文件路径。
 
@@ -262,3 +262,7 @@ NAIWA_DB_NAME=naiwa_restore_check NAIWA_STORAGE=storage/naiwa_restore_check ../.
 ```
 
 若决定切换图库，停止服务后将根目录 .env 中 NAIWA_DB_NAME 和 NAIWA_STORAGE 同时指向验证过的恢复库和媒体目录，再运行 migration 并重启。请保留旧库直到验证完成。
+
+## 合并重复图片与 Undo
+
+请参考 [Meme Merge API](MERGES.md)。仅在本机 8765 提供，当前可从 VS Code Terminal 测试。确认重复只记录决定，实际合并需要再预览并单独确认。已合并的旧编号不进入回收站，请从合并历史撤销。

@@ -150,7 +150,7 @@ def visible():
     left, right = aliased(Item), aliased(Item)
     return (select(Pair, left, right)
             .join(left, left.id == Pair.a_id).join(right, right.id == Pair.b_id)
-            .where(Pair.active, left.deleted_at.is_(None), right.deleted_at.is_(None),
+            .where(Pair.active, left.visible(), right.visible(),
                    left.sha256 == Pair.a_digest, right.sha256 == Pair.b_digest))
 
 
