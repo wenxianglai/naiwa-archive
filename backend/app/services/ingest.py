@@ -9,12 +9,12 @@ from typing import Literal
 
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
-from app.models import ArchiveItem, RestoreSource
+from app.models import ArchiveItem, MemeMerge, RestoreSource
 from app.services.labels import set_labels
 from app.schemas.archive import Label, Size
 
@@ -114,9 +114,17 @@ def publish(root: Path, item: ArchiveItem, files: dict[Size, bytes],
     # be unknown. A later retry can reuse the row or publish to a fresh path.
 
 
+def reserved_media():
+    """An active layer can still need its displayed file after a later replacement."""
+    digest = MemeMerge.snapshot["after"]["media"]["sha256"].as_string()
+    return select(digest.label("digest"), MemeMerge.target_id).where(MemeMerge.undone_at.is_(None))
+
+
 def matches_image(*digests: str):
     sources = select(RestoreSource.meme_id).where(RestoreSource.sha256.in_(digests))
-    return ArchiveItem.sha256.in_(digests) | ArchiveItem.id.in_(sources)
+    reserved = reserved_media().subquery()
+    owners = select(reserved.c.target_id).where(reserved.c.digest.in_(digests))
+    return ArchiveItem.sha256.in_(digests) | ArchiveItem.id.in_(sources) | ArchiveItem.id.in_(owners)
 
 
 def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_run: bool = False,
@@ -130,7 +138,7 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
         history = (extension, previous)
         source_digest = hashlib.sha256(previous).hexdigest()
     digests = (digest, source_digest) if source_digest else (digest,)
-    duplicate = select(ArchiveItem.id).where(matches_image(*digests))
+    duplicate = select(func.coalesce(ArchiveItem.merged_into_id, ArchiveItem.id)).where(matches_image(*digests))
     with Session(engine) as db:
         existing = db.scalar(duplicate)
     if existing is not None:

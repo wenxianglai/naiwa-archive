@@ -81,7 +81,7 @@ bun run duplicates:scan -- --full
 
 仅挂载到本机 Local Admin `http://127.0.0.1:8765`。Public API 和 Demo Admin 均不提供这些操作。前端使用现有 Admin 请求封装，所有 POST 都需要 Header `X-Naiwa-Admin: 1` 和 JSON body。浏览器从同一 origin 发起请求。
 
-**首次使用**请先暂停服务并运行 `bun run db:backup`，确认成功后用 `bun run db:migrate` 升级到 `pg_0007`，用 `bun run db:status` 核对，再启动 `bun run dev:all`。新表 `duplicate_candidates` 保存候选和复核决定。已有记录时 migration 会阻止直接降级，避免丢失人工决定。
+**首次使用**请先暂停服务并运行 `bun run db:backup`，确认成功后用 `bun run db:migrate` 升级到 `pg_0008`，用 `bun run db:status` 核对，再启动 `bun run dev:all`。新表 `duplicate_candidates` 保存候选和复核决定。已有记录时 migration 会阻止直接降级，避免丢失人工决定。
 
 ### 扫描任务
 
@@ -124,4 +124,4 @@ bun run duplicates:scan -- --full
 
 复核 POST 一律提交从候选读取的 `{"revision":"当前版本令牌"}`，成功返回更新后的完整候选。其他窗口先提交、重新扫描、换图或下架后，过期操作返回 409。刷新列表后再决定，避免自动重放。错误参数返回 422，缺少管理 Header 或跨站写请求返回 403。
 
-两个图片 ID 及其各自的 SHA-256 共同标识一对内容。再次扫描保留相同内容的人工决定。最新扫描没有返回的候选不在列表中显示，历史决定仍保留。换图后相同 ID 的新内容需要重新判断。任一图片下架时隐藏该对。当前没有合并、下架或转移点赞的复核操作。
+两个图片 ID 及其各自的 SHA-256 共同标识一对内容。再次扫描保留相同内容的人工决定。最新扫描没有返回的候选不在列表中显示，历史决定仍保留。换图后相同 ID 的新内容需要重新判断。任一图片下架时隐藏该对。确认重复后还需单独调用 [Meme Merge API](MERGES.md)，先预览再执行。

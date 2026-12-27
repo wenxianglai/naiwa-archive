@@ -301,7 +301,7 @@ def routes(root: Path, engine: Engine) -> APIRouter:
     def import_pictures():
         """Tests the import in a temporary library, and times it there with the newest pictures of this one."""
         with Session(engine) as db:
-            newest = db.scalars(select(Item).where(Item.deleted_at.is_(None)).order_by(Item.id.desc()).limit(5))
+            newest = db.scalars(select(Item).where(Item.visible()).order_by(Item.id.desc()).limit(5))
             originals = {item.id: read_original(root, item) for item in newest}
         pictures = [raw for raw in originals.values() if raw] or [placeholder(1, "original")[0]]
         try:

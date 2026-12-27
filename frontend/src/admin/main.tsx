@@ -7,6 +7,7 @@ import './styles/review.css';
 import './styles/pictures.css';
 import './styles/upload.css';
 import './styles/categories.css';
+import './styles/duplicates.css';
 import './styles/users.css';
 import './styles/activity.css';
 import './styles/server.css';

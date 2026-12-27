@@ -6,6 +6,7 @@ import { Message } from './components/Message';
 import { UploadDialogs } from './features/pictures/UploadDialog';
 import { ActivityPage } from './pages/ActivityPage';
 import { CategoriesPage } from './pages/CategoriesPage';
+import { DuplicatesPage } from './pages/DuplicatesPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PicturesPage } from './pages/PicturesPage';
 import { ReviewPage } from './pages/ReviewPage';
@@ -33,6 +34,7 @@ function Pages() {
       <Route path="/review/:digest?" element={<ReviewPage />} />
       <Route path="/pictures/:code?" element={<PicturesPage />} />
       <Route path="/categories" element={<CategoriesPage kind="series" />} />
+      <Route path="/duplicates" element={<DuplicatesPage />} />
       <Route path="/trends" element={<CategoriesPage kind="tag" />} />
       <Route path="/users/:tab?" element={<UsersPage />} />
       <Route path="/activity" element={<ActivityPage />} />

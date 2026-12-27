@@ -15,7 +15,7 @@ def main():
             row = conn.execute(text("""
                 SELECT current_user, current_database(), current_schema(),
                        current_setting('server_version'), version_num,
-                       (SELECT count(*) FROM memes WHERE deleted_at IS NULL)
+                       (SELECT count(*) FROM memes WHERE deleted_at IS NULL AND merged_into_id IS NULL)
                 FROM alembic_version
             """)).one()
             print(f"Connected   {row[0]} @ {row[1]}.{row[2]} (PostgreSQL {row[3]})")

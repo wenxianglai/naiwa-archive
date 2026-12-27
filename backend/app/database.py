@@ -54,8 +54,14 @@ def check_schema(engine: Engine) -> None:
     from app.models import Base
     inspector = inspect(engine)
     if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
-            not {"media_version", "name"} <= {c["name"] for c in inspector.get_columns("memes")}):
+            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
+
+
+def coordinate_votes(db: Session) -> None:
+    """Take the shared side of lock_writes before any account or picture row lock."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock_shared(3018751)")
 
 
 def begin_request(db: Session, *, write: bool) -> None:
