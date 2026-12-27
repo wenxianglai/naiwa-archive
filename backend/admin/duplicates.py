@@ -16,7 +16,7 @@ from admin.manage import describe, to_iso
 from app.database import begin_request
 from app.models import ArchiveItem as Item, DuplicateCandidate as Pair
 from app.services.duplicates import (
-    Adapter, Report, check_cancel, configured_adapter, report_directory, scan_report, snapshot_ids,
+    Adapter, Report, active_images, check_cancel, configured_adapter, report_directory, scan_report, snapshot_ids,
 )
 from app.services.ingest import lock_writes
 
@@ -25,8 +25,7 @@ def publish(engine: Engine, report: Report) -> None:
     """Reconcile under the same lock as import/replace, after inference has finished."""
     with Session(engine) as db, db.begin():
         lock_writes(db)
-        images = [(i, digest) for i, digest in db.execute(
-            select(Item.id, Item.sha256).where(Item.deleted_at.is_(None)).order_by(Item.id))]
+        images = active_images(db)
         if snapshot_ids(images) != report.snapshot:
             raise ValueError("在架图片已经变化，未更新复核列表，请重新扫描")
         digests = dict(images)

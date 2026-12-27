@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, raiseload
 
 from app.database import PROJECT, setting
 from app.models import ArchiveItem
+from app.services.ingest import lock_writes
 
 PROTOCOL = "naiwa.duplicates.v1"
 
@@ -163,13 +164,28 @@ def snapshot_ids(keys: list[tuple[int, str]]) -> str:
     return hashlib.sha256(json.dumps(keys).encode()).hexdigest()
 
 
-def save(report: Report, path: Path) -> None:
+def active_images(db: Session) -> list[tuple[int, str]]:
+    query = select(ArchiveItem.id, ArchiveItem.sha256).where(ArchiveItem.deleted_at.is_(None))
+    return [(item_id, digest) for item_id, digest in db.execute(query.order_by(ArchiveItem.id))]
+
+
+def check_snapshot(db: Session, report: Report, stop: Event | None) -> None:
+    if snapshot_ids(active_images(db)) != report.snapshot:
+        raise ValueError("扫描期间图库发生变化，请重试")
+    check_cancel(stop)
+
+
+def save(engine: Engine, report: Report, path: Path, stop: Event | None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
         name = Path(temp.name)
     try:
         name.write_text(report.model_dump_json(), encoding="utf-8")
-        name.replace(path)
+        # 原图校验和报告写入临时文件都在锁外，锁内只核对在架图片并替换报告。
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            check_snapshot(db, report, stop)
+            name.replace(path)
     finally:
         name.unlink(missing_ok=True)
 
@@ -187,6 +203,8 @@ def scan_report(engine: Engine, root: Path, directory: Path, adapter: Adapter, *
             raise ValueError("缓存报告损坏，请用 --full 重扫") from exc
         if saved.adapter == identity and saved.snapshot == current:
             saved.result.check(adapter.version, pictures)
+            with Session(engine) as db:
+                check_snapshot(db, saved, stop)
             return saved, True
     if report_only:
         raise ValueError("尚无当前图库和模型版本的有效报告，请先运行 bun run duplicates:scan")
@@ -200,7 +218,7 @@ def scan_report(engine: Engine, root: Path, directory: Path, adapter: Adapter, *
         raise ValueError("扫描期间图库或模型脚本发生变化，请重试")
     check_cancel(stop)
     report = Report(adapter=identity, snapshot=current, result=result)
-    save(report, path)
+    save(engine, report, path, stop)
     return report, False
 
 
