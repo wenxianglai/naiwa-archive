@@ -68,6 +68,62 @@ def test_gengtu_detail_links_and_original():
     assert doc.links == [Link("https://gengtu.net/image/memes/x.jpg/l", doc.page, "奶蛙艺术")]
 
 
+def test_discussion_follows_its_own_replies_and_only_original_images():
+    page = "https://www.teapawt.net/user/status/123"
+    image = "https://pbs.twimg.com/media/abc-1.jpg?name=orig"
+    doc = Album(page + "?cursor=prev")
+    doc.feed(f"""<title>奶蛙表情</title><img src="https://other.org/thumb.jpg" alt="奶蛙">
+        <a class="still-image" href="{image}"></a><a class="still-image" href="{image}"></a>
+        <a class="still-image" href="{image.replace('orig', 'small')}"></a>
+        <a class="still-image" href="{image.replace('pbs.twimg.com', 'other.org')}"></a>
+        <a href="/user/status/123?cursor=next#r">更多</a>
+        <a href="/other/status/456?cursor=next#r">更多</a>""")
+    doc.close()
+    assert doc.links == [Link(image, page, "奶蛙讨论图 abc-1")]
+    assert list(web_sources.next_pages(doc, True)) == [page + "?cursor=next"]
+
+
+def test_taptap_post_prefers_originals_and_ignores_suggestions():
+    page = "https://www.taptap.cn/moment/123"
+    image = "https://img2-tc.tapimg.com/moment/etag/abc_1.png"
+    doc = Album(page)
+    doc.feed(f"""<title>奶蛙合影 - 社区</title>
+        <script type="application/ld+json">{{"@type":"DiscussionForumPosting",
+          "url":"{page}","author":{{"name":"画师"}}}}</script>
+        <meta property="og:image" content="{image}/_tap_ugc.jpg">
+        <div class="finder-gallery__stage"><img src="{image}/_tap_ugc.jpg"></div>
+        <div class="tap-rich-content__wrapper"><div><img data-src="{image}/_tap_ugc_s.jpg"></div>
+          <img src="https://other.example.org/post/1.jpg"></div>
+        <img alt="奶蛙" src="https://img2-tc.tapimg.com/moment/etag/other.jpg">
+        <a href="/moment/456">奶蛙大笑</a><a href="/app/78">奶蛙游戏</a>""")
+    doc.close()
+    assert doc.links == [Link(image, page, "奶蛙合影 1", "画师")]
+    assert list(web_sources.next_pages(doc, True)) == ["https://www.taptap.cn/moment/456"]
+
+
+def test_leyuan_album_requires_naiwa_and_numbers_photos():
+    page = "https://www.233leyuan.com/post-detail/123"
+    prefix = "https://community-hs.233leyuan.com/community/post/"
+    for title in ("奶龙", "奶蛙"):
+        doc = Album(page)
+        doc.feed(f"""<title>{title}</title><div class="media-node-view-inner">
+          <img src="{prefix}1.webp"><img src="{prefix}2.jpg"></div><img src="{prefix}3.png">""")
+        doc.close()
+        assert doc.links == ([] if title == "奶龙" else [
+            Link(prefix + "1.webp", page, "奶蛙 1"), Link(prefix + "2.jpg", page, "奶蛙 2")])
+
+
+def test_article_cover_and_unlabelled_image_metadata():
+    page = "https://www.gcores.com/articles/123"
+    src = "https://image.gcores.com/abc-2200-1100.png"
+    doc = Album(page)
+    doc.feed(f"""<title>奶蛙</title>
+        <meta property="og:image" content="{src}?x-oss-process=image/resize,w_200">
+        <img src="/logo.jpg"><img itemprop="image" data-lazy-src="/art.jpg" src="/blank.jpg">""")
+    doc.close()
+    assert doc.links == [Link("https://www.gcores.com/art.jpg", page, "奶蛙 1"), Link(src, page, "奶蛙")]
+
+
 def test_gallery_chooses_originals_and_scopes_pagination(tmp_path):
     web = Mock()
     first = "https://example.org/art"

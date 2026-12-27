@@ -31,6 +31,9 @@ def largest(value):
     return max(choices, default=(0, ""))[1]
 
 
+COMMUNITY_POST = re.compile(r"https://www\.(?:taptap\.cn/moment|233leyuan\.com/post-detail)/\d+/?")
+
+
 class Album(HTMLParser):
     def __init__(self, page):
         super().__init__()
@@ -45,9 +48,33 @@ class Album(HTMLParser):
         self.section = ""
         self.data = ""
         self.cover = ""
+        self.credit = ""
+        self.sections: list[bool] = []
+        self.photos: dict[str, None] = {}
+        self.community = COMMUNITY_POST.fullmatch(page)
+        self.thread = re.fullmatch(r"https://www\.teapawt\.net/\w+/status/\d+", page.split("?")[0])
+
+    def attachment(self, attrs):
+        # 只取当前讨论的静态原图。转发者未必是作者，保留帖子链接，署名留空。
+        href = attrs.get("href", "")
+        if "still-image" in attrs.get("class", "").split() and re.fullmatch(
+                r"https://pbs\.twimg\.com/media/[\w-]+\.(?:jpg|png|webp)\?name=orig", href):
+            self.photos[href] = None
+        elif href.startswith(urlsplit(self.page).path + "?cursor=") and href.endswith("#r"):
+            self.pages.append(urljoin(self.page, href[:-2]))
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
+        if self.thread and tag != "title":
+            if tag == "a" and relevant(self.title):
+                self.attachment(a)
+            return
+        if tag == "div" and self.community:
+            classes = a.get("class", "").split()
+            body = bool(self.sections and self.sections[-1])
+            body |= any(c in classes for c in ("tap-rich-content__wrapper", "finder-gallery__stage",
+                                                "media-node-view-inner"))
+            self.sections.append(body)
         if tag == "title" or (tag == "script" and a.get("type") == "application/ld+json"):
             self.section = tag
             self.data = ""
@@ -66,16 +93,30 @@ class Album(HTMLParser):
                     r"/wallpaper/w\d+/", urlsplit(self.anchor).path):
                 self.pages.append(self.anchor)
         if tag == "img":
+            if self.community:
+                if self.sections and self.sections[-1]:
+                    src = a.get("data-src") or a.get("src", "")
+                    if self.page.startswith("https://www.taptap.cn/"):
+                        original = re.fullmatch(
+                            r"(https://img\d?-tc\.tapimg\.com/moment/etag/[\w-]+\.(?:png|jpg|webp))"
+                            r"(?:/_tap_ugc(?:_[ms])?\.jpg)?", src)
+                        if original:
+                            self.photos[original[1]] = None
+                    elif re.fullmatch(r"https://community-hs\.233leyuan\.com/community/post/[\w-]+\.(?:webp|jpg|png)", src):
+                        self.photos[src] = None
+                return
             if urlsplit(self.page).hostname == "gengtu.net":
                 return
             name = a.get("alt") or a.get("title") or self.caption
             self.caption = name
-            if not relevant(name):
-                return
             src = (a.get("data-original") or largest(a.get("data-srcset") or a.get("srcset", ""))
-                   or a.get("data-src") or a.get("src"))
+                   or a.get("data-lazy-src") or a.get("data-src") or a.get("src"))
             if not src:
                 return
+            if not relevant(name):
+                if name or a.get("itemprop") != "image" or not relevant(self.title):
+                    return
+                name = f"{self.title[:34]} {len(self.links) + 1}"
             image = urljoin(self.page, src)
             if urlsplit(self.page).hostname == "naiwa.meme":
                 return
@@ -97,6 +138,8 @@ class Album(HTMLParser):
             self.caption += data.strip()
 
     def handle_endtag(self, tag):
+        if tag == "div" and self.sections:
+            self.sections.pop()
         if tag == "a":
             if self.anchor and relevant(self.caption):
                 if re.search(r"\.(?:png|jpe?g|webp)$", urlsplit(self.anchor).path, re.I):
@@ -121,6 +164,10 @@ class Album(HTMLParser):
             for child in obj:
                 self.structured(child)
         elif isinstance(obj, dict):
+            if obj.get("@type") == "DiscussionForumPosting" and obj.get("url") == self.page:
+                author = obj.get("author")
+                if isinstance(author, dict) and isinstance(author.get("name"), str):
+                    self.credit = author["name"]
             src = obj.get("contentUrl")
             title = obj.get("name") or obj.get("caption")
             page = obj.get("url")
@@ -133,6 +180,24 @@ class Album(HTMLParser):
 
     def close(self):
         super().close()
+        if self.thread:
+            for image in self.photos:
+                key = urlsplit(image).path.split("/")[-1].split(".")[0]
+                self.links.append(Link(image, self.page.split("?")[0], "奶蛙讨论图 " + key))
+            return
+        if self.community:
+            self.links.clear()
+            self.pages.clear()
+            self.related = [url for url in self.related if COMMUNITY_POST.fullmatch(url)]
+            if relevant(self.title):
+                for i, image in enumerate(self.photos, 1):
+                    name = self.title.split(" - ")[0][:34]
+                    self.links.append(Link(image, self.page, f"{name} {i}", self.credit))
+            return
+        if (re.fullmatch(r"https://www\.gcores\.com/articles/\d+/?", self.page)
+                and re.fullmatch(r"https://image\.gcores\.com/[\w-]+\.(?:png|jpg|webp)\?x-oss-process=image/resize,[^&]+",
+                                 self.cover)):
+            self.cover = self.cover.split("?")[0]
         if self.cover and relevant(self.title) and urlsplit(self.page).hostname == "gengtu.net":
             if self.cover.startswith("https://gengtu.net/image/memes/") and self.cover.endswith("/l"):
                 self.links.append(Link(self.cover, self.page, self.title.split(" - ")[0]))

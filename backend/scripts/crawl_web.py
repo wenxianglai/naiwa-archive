@@ -24,6 +24,10 @@ from scripts.inbox_files import review_lock
 from scripts.public_web import Web, MIB, public_url
 
 ALBUMS = {"memecub": "https://memecub.com/zh/tag/奶蛙",
+          "taptap": "https://www.taptap.cn/moment/864216112655502416",
+          "leyuan": "https://www.233leyuan.com/post-detail/2105955068442316800",
+          "gcores": "https://www.gcores.com/articles/217077",
+          "teapawt": "https://www.teapawt.net/Ty_Tuki0609/status/2123271663773221147",
           "bilibili": "https://www.bilibili.com/video/BV14oJC6QEWq/",
           "gengtu": "https://gengtu.net/memes/origin/nai-wa/",
           "memebako": "https://memebako.com/naiwa/wallpapers",
