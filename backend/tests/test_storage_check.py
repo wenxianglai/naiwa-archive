@@ -43,6 +43,24 @@ def test_boundaries_orientation_and_disabled_media(library):
     assert {e.code for e in scan(root, engine).errors} == {"missing_avatar", "missing_preview", "missing_original"}
 
 
+@pytest.mark.parametrize(("original", "wrong"), [
+    ((640, 2), (320, 2)),
+    ((800, 400), (320, 161)),
+    ((900, 4), (320, 1)),
+    ((4, 900), (2, 320)),
+    ((15, 640), (8, 320)),
+    ((1, 1500), (2, 320)),
+    ((1000, 999), (320, 319)),
+])
+def test_preview_must_match_ingest_dimensions(library, original, wrong):
+    root, engine = library
+    ingest(sample(original), Metadata(), root, engine)
+    assert not scan(root, engine).errors
+    (root / "320/1.png").write_bytes(sample(wrong))
+    issue, = scan(root, engine).errors
+    assert (issue.code, issue.path) == ("dimensions_mismatch", "320/1.png")
+
+
 def test_damaged_archive_continues_read_only(library, monkeypatch, capsys):
     root, engine = library
     ingest(sample((800, 400)), Metadata(), root, engine)
@@ -87,6 +105,22 @@ def test_restore_and_replaced_versions(library):
     source.write_bytes(b"wrong")
     issue, = scan(root, engine).errors
     assert issue.code == "missing_restore_source" and hashlib.sha256(raw).hexdigest() in issue.detail
+
+
+def test_scan_rejects_junctions(library, tmp_path):
+    winapi = pytest.importorskip("_winapi", reason="Windows 目录联接")
+    root, engine = library
+    ingest(sample(), Metadata(), root, engine)
+    link = root / "original"
+    outside = link.rename(tmp_path / "outside")
+    winapi.CreateJunction(str(outside), str(link))
+    issue, = scan(root, engine).errors
+    assert (issue.code, issue.path) == ("unsafe_path", "original")
+
+    alias = tmp_path / "alias"
+    winapi.CreateJunction(str(root), str(alias))
+    with pytest.raises(ValueError):
+        scan(alias, engine)
 
 
 def test_symlink_and_unsafe_filename(library, tmp_path):

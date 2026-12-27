@@ -75,6 +75,21 @@ def test_invalid_manifest_and_links(tmp_path):
         verify(folder)
 
 
+@pytest.mark.parametrize("location", [".", "media", "media/original"])
+@pytest.mark.parametrize("check", [inventory, verify])
+def test_backup_rejects_junctions(tmp_path, location, check):
+    winapi = pytest.importorskip("_winapi", reason="Windows 目录联接")
+    folder = make_backup(tmp_path / "backup")
+    (folder / "media/original").mkdir()
+    (folder / "media/1.jpg").rename(folder / "media/original/1.jpg")
+    (folder / "checksums.json").write_text(json.dumps(inventory(folder)), encoding="utf-8")
+    link = folder / location
+    outside = link.rename(tmp_path / "outside")
+    winapi.CreateJunction(str(outside), str(link))
+    with pytest.raises(ValueError):
+        check(folder)
+
+
 def test_latest_all_and_custom_folder(tmp_path, monkeypatch, capsys):
     from scripts import backup
     monkeypatch.setattr(backup, "BACKUPS", tmp_path)
