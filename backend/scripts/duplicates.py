@@ -1,35 +1,13 @@
 """Check a local duplicate adapter with fixtures, scan active originals or read the latest report."""
 import argparse
-import hashlib
-import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import PROJECT, check_schema, database, setting, storage_root
-from app.services.duplicates import Adapter, Picture, fingerprint, scan
-
-EXAMPLE = PROJECT / "docs/duplicates/example_adapter.py"
-
-
-def configured_adapter(example: bool) -> Adapter:
-    if example:
-        return Adapter(Path(sys.executable), EXAMPLE, "example-v1")
-    script = setting("NAIWA_DUPLICATE_SCRIPT").strip()
-    version = setting("NAIWA_DUPLICATE_VERSION").strip()
-    if not script or not version:
-        raise ValueError("请配置 NAIWA_DUPLICATE_SCRIPT 和 NAIWA_DUPLICATE_VERSION。"
-                         "无模型时可运行 bun run duplicates:check -- --example")
-    python = PROJECT / Path(setting("NAIWA_DUPLICATE_PYTHON") or sys.executable).expanduser()
-    path = (PROJECT / Path(script).expanduser()).resolve()
-    if path == EXAMPLE.resolve() or not path.is_file() or not python.is_file():
-        raise ValueError("请检查专用查重脚本和 Python 路径，示例仅供 --example 联调")
-    timeout = int(setting("NAIWA_DUPLICATE_TIMEOUT", "1800"))
-    if timeout < 1:
-        raise ValueError("NAIWA_DUPLICATE_TIMEOUT 必须为正整数秒")
-    return Adapter(python, path, version, timeout)
+from app.database import PROJECT, check_schema, database, storage_root
+from app.services.duplicates import Picture, configured_adapter, fingerprint, report_directory, scan
 
 
 def main() -> int:
@@ -57,9 +35,7 @@ def main() -> int:
     root, engine = storage_root(), database()
     try:
         check_schema(engine)
-        url = engine.url
-        key = json.dumps([str(root), url.host, url.port, url.database])
-        directory = PROJECT / ".naiwa-duplicates" / hashlib.sha256(key.encode()).hexdigest()[:24]
+        directory = report_directory(engine, root)
         result, cached = scan(engine, root, directory, adapter, full=getattr(args, "full", False),
                               report_only=args.action == "report")
     finally:

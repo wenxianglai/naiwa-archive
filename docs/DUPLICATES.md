@@ -75,4 +75,53 @@ bun run duplicates:scan -- --full
 - 扫描按数据库中的 ID 和原图 SHA-256 建立快照，逐一核对文件。完全相同的快照、脚本内容和版本可复用上次报告。增图、换图或下架会触发重新调用。模型运行结束后再次核对快照，变动时拒绝发布。
 - `report` 会读取当前配置、数据库和原图核对有效性，不启动模型。旧报告无效时命令失败并提示重扫。用 `--full` 绕过报告缓存，要求 adapter 重算。
 - 成功时 exit code 0，配置或调用失败时非零。缺少模型不会改用推荐模型或样例数据。JSON 模式下 stdout 为上述响应，可重定向保存。
-- 报告只在本机 `.naiwa-duplicates/` 下原子更新，Git 会忽略该目录。当前没有新增 PostgreSQL Table 或 Local Admin 审核操作。已有的 dHash 提醒和画面推荐仍然独立运行。
+- 报告只在本机 `.naiwa-duplicates/` 下原子更新，Git 会忽略该目录。CLI 不会自动导入复核列表。已有的 dHash 提醒和画面推荐仍然独立运行。
+
+## PR C · Local Admin 人工复核 API
+
+仅挂载到本机 Local Admin `http://127.0.0.1:8765`。Public API 和 Demo Admin 均不提供这些操作。前端使用现有 Admin 请求封装，所有 POST 都需要 Header `X-Naiwa-Admin: 1` 和 JSON body。浏览器从同一 origin 发起请求。
+
+**首次使用**请先暂停服务并运行 `bun run db:backup`，确认成功后用 `bun run db:migrate` 升级到 `pg_0007`，用 `bun run db:status` 核对，再启动 `bun run dev:all`。新表 `duplicate_candidates` 保存候选和复核决定。已有记录时 migration 会阻止直接降级，避免丢失人工决定。
+
+### 扫描任务
+
+| Method | Path | 请求和结果 |
+| --- | --- | --- |
+| POST | `/duplicates/scan` | `{}` 或 `{"mode":"auto"}`。默认复用有效缓存，否则启动模型。返回 202 和任务对象 |
+| GET | `/duplicates/scan` | 返回本进程最近的任务，建议每秒轮询一次 |
+| POST | `/duplicates/scan/stop` | `{"id":"启动时返回的任务 ID"}`。仅对当前 running 或 stopping 任务有效 |
+
+可将 mode 设为 `full` 强制重算，或设为 `report` 仅导入 CLI 已生成的有效报告。三种模式都需要本机模型配置以核对版本。浏览器不能指定 Python、脚本、图库路径或上传任意结果。只运行 CLI 不会写入复核表。
+
+```json
+{
+  "id": "dd57cf1099d54cbcac61f04b80caad44",
+  "state": "done",
+  "processed": 14,
+  "pairs": 3,
+  "cached": true,
+  "error": null
+}
+```
+
+- `idle → running → publishing → done` 表示读取或推理、写入候选、完成。模型整批返回，processed 和 pairs 是整批数量，运行时可能为 null。pairs 包括已复核的候选，待复核数以列表 total 为准。
+- `running → stopping → stopped` 表示取消。进入 publishing 后不能取消。模型未配置时启动返回 503，同一个 Admin 进程不能同时启动两个任务，重复启动或过期的停止请求返回 409。
+- 推理错误、超时、过期报告或扫描中换图时任务可进入 `failed`，检查 error。失败或取消时不会用半份结果覆盖复核表。后台关闭后任务状态清空，已提交的复核决定保留。
+- 模型与 CLI 共用本地报告目录。建议同一时间只从一个入口运行扫描。
+
+### 候选和决定
+
+| Method | Path | 功能 |
+| --- | --- | --- |
+| GET | `/duplicates?status=pending&limit=30&offset=0` | 返回 `{"total": 0, "items": []}` 结构，按 score 降序、候选 ID 升序。limit 为 1–100 |
+| GET | `/duplicates/{id}` | 返回单条候选，已过期或不存在返回 404 |
+| POST | `/duplicates/{id}/dismiss` | 标记为非重复，状态为 dismissed |
+| POST | `/duplicates/{id}/defer` | 稍后再看，状态为 deferred |
+| POST | `/duplicates/{id}/confirm` | 只记录确认为重复，状态为 confirmed。图片和点赞保持原状 |
+| POST | `/duplicates/{id}/reopen` | 重新放回 pending，清空 reviewed_at |
+
+列表 status 还可选 `all`、`dismissed`、`deferred`、`confirmed`。每项有 `id`、`revision`、`status`、`model_version`、`score`、`detected_at`、`reviewed_at`、`a`、`b`。id 是候选 ID，a 和 b 是与 `GET /library` 一致的图片对象。用各自的图片 ID 请求 `GET /library/{id}/image?size=320` 或 `size=original`。
+
+复核 POST 一律提交从候选读取的 `{"revision":"当前版本令牌"}`，成功返回更新后的完整候选。其他窗口先提交、重新扫描、换图或下架后，过期操作返回 409。刷新列表后再决定，避免自动重放。错误参数返回 422，缺少管理 Header 或跨站写请求返回 403。
+
+两个图片 ID 及其各自的 SHA-256 共同标识一对内容。再次扫描保留相同内容的人工决定。最新扫描没有返回的候选不在列表中显示，历史决定仍保留。换图后相同 ID 的新内容需要重新判断。任一图片下架时隐藏该对。当前没有合并、下架或转移点赞的复核操作。

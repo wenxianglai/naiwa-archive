@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import checks, dashboard, restore
+from admin import checks, dashboard, duplicates, restore
 from admin import inbox as inbox_routes
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
@@ -41,9 +41,12 @@ class Edit(BaseModel):
     metadata: Metadata
 
 
-def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None) -> FastAPI:
+def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
+               duplicate_review: bool = True) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
+
+    duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -51,6 +54,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             check_schema(engine)
             yield
         finally:
+            duplicate_jobs.close()
             engine.dispose()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -75,6 +79,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
+    if duplicate_review:
+        app.include_router(duplicates.routes(duplicate_jobs))
     app.include_router(manage_routes(root, engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine))

@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Integer, String, func
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.schemas.archive import Meme, Size
@@ -88,6 +88,30 @@ class SimilarMeme(Base):
     meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True)
     similar_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True)
     position: Mapped[int]
+
+
+class DuplicateCandidate(Base):
+    """A decision belongs to two specific versions of an ordered pair of archive IDs."""
+    __tablename__ = "duplicate_candidates"
+    __table_args__ = (
+        UniqueConstraint("a_id", "b_id", "a_digest", "b_digest", name="uq_duplicate_images"),
+        CheckConstraint("a_id < b_id", name="ck_duplicate_order"),
+        CheckConstraint("score >= 0 AND score <= 1", name="ck_duplicate_score"),
+        CheckConstraint("status IN ('pending','dismissed','deferred','confirmed')", name="ck_duplicate_status"),
+        Index("ix_duplicate_review", "active", "status", "score", "id"),
+    )
+    id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    a_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"))
+    b_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"))
+    a_digest: Mapped[str] = mapped_column(String(64))
+    b_digest: Mapped[str] = mapped_column(String(64))
+    model_version: Mapped[str]
+    score: Mapped[float] = mapped_column(Float)
+    active: Mapped[bool]
+    status: Mapped[str] = mapped_column(String(16))
+    revision: Mapped[str] = mapped_column(String(32))
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RestoreSource(Base):
