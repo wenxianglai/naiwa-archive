@@ -31,7 +31,9 @@ test('待审图去掉文件名前的导出序号，保留模型的合集和标�
   assert.deepEqual(labelsFor(entry), { name: '奶蛙娘伸手打招呼', tag: ['挥手'], series: '奶蛙娘' });
   const nameOf = (name) => labelsFor({ ...entry, name }).name;
   assert.equal(nameOf('3.14 快乐.png'), '3.14 快乐');
+  assert.equal(nameOf('0001号.jpg'), '0001号');
   assert.equal(nameOf('0001.jpg'), null);
+  assert.equal(nameOf('NW-000001.png'), null);
   assert.equal(nameOf('abcdef12'.repeat(8) + '.png'), null);
   assert.equal(nameOf('0002 ' + '𠮷'.repeat(41) + '.jpg'), '𠮷'.repeat(40));
 });
@@ -51,11 +53,14 @@ test('批量通过时，清单可以只写标签、指定名称或明确留空',
   const { prepareBatch, addToInbox } = await page.load('admin/features/review/intake.ts');
   const { acceptRound } = await page.load('admin/features/review/together.ts');
   const { api } = await page.load('admin/data/api.ts');
+  const { keepDraft } = await page.load('admin/data/drafts.ts');
   const manifest = {
     '挥手.jpg': { tag: ['招呼'] },
     '微笑.jpg': { name: '笑一笑' },
     '再见.jpg': { name: null },
+    '睡觉.jpg': { name: '晚安' },
   };
+  keepDraft('睡觉.jpg', { name: '做个好梦', tag: [], series: null });
   const files = Object.keys(manifest).map((name) => new File([Uint8Array.of(255, 216, 255)], name));
   files.push(new File([JSON.stringify(manifest)], 'manifest.json'));
   const batch = await prepareBatch({ files, folders: 0 });
@@ -72,4 +77,5 @@ test('批量通过时，清单可以只写标签、指定名称或明确留空',
   assert.deepEqual(accepted['挥手.jpg'], { name: '你好', tag: ['招呼'], series: null });
   assert.equal(accepted['微笑.jpg'].name, '笑一笑');
   assert.equal(accepted['再见.jpg'].name, null);
+  assert.equal(accepted['睡觉.jpg'].name, '做个好梦');
 });

@@ -4,6 +4,9 @@ import type { Labels } from './api';
 
 const PREFIX = 'naiwa:v1:'; // 后面是图片的 digest
 
+/** 旧草稿和只写标签的清单可以省略名称。null 表示明确留空 */
+export type Draft = Omit<Labels, 'name'> & { readonly name?: string | null };
+
 const listeners = new Set<() => void>();
 const changedElsewhere = new Map<string, number>(); // digest → 不是在编辑控件里改的，有几次
 
@@ -25,24 +28,23 @@ function savedText(digest: string): string | null {
   }
 }
 
-function parse(text: string | null, manifestName: string | null = null): Labels | null {
+function parse(text: string | null): Draft | null {
+  if (!text) return null;
   try {
-    const { name = manifestName, tag, series } = JSON.parse(text ?? '') as Labels;
-    return { name, tag, series };
+    const { name, tag, series } = JSON.parse(text) as Draft;
+    return name === undefined ? { tag, series } : { name, tag, series };
   } catch {
     return null; // 没有存过，或者存的坏了
   }
 }
 
-/** 没有草稿时返回 null。以前的草稿里没有名称这一项，这时用 manifest.json 里的名称 */
-export const readDraft = (digest: string, manifestName?: string | null): Labels | null =>
-  parse(savedText(digest), manifestName);
+export const readDraft = (digest: string): Draft | null => parse(savedText(digest));
 
 const NOTHING: Labels = { name: null, tag: [], series: null };
-const textOf = ({ name, tag, series }: Labels) => JSON.stringify({ name, tag, series });
+const textOf = ({ name, tag, series }: Draft) => JSON.stringify({ name, tag, series });
 
 /** 和 original 一样时，就不留草稿 */
-function save(digest: string, labels: Labels, isElsewhere: boolean, original = NOTHING): void {
+function save(digest: string, labels: Draft, isElsewhere: boolean, original: Draft = NOTHING): void {
   try {
     if (textOf(labels) === textOf(original)) localStorage.removeItem(PREFIX + digest);
     else localStorage.setItem(PREFIX + digest, textOf(labels));
@@ -56,8 +58,11 @@ function save(digest: string, labels: Labels, isElsewhere: boolean, original = N
 export const keepDraft = (digest: string, labels: Labels, original?: Labels) =>
   save(digest, labels, false, original);
 
-/** 不是在编辑控件里写的，例如 manifest.json 里的。正打开着这张图片的控件会换上它 */
+/** 上传弹窗的修改也要同步到审核页 */
 export const replaceDraft = (digest: string, labels: Labels) => save(digest, labels, true);
+
+/** 清单里明确写了 name: null，就算没有标签和合集也要保存 */
+export const saveManifest = (digest: string, draft: Draft) => save(digest, draft, true, { tag: [], series: null });
 
 export const dropDraft = (digest: string) => keepDraft(digest, NOTHING);
 /** 撤销了加入。正打开着这张图片的控件也要清空 */
@@ -69,7 +74,7 @@ window.addEventListener('storage', ({ key }) => {
 });
 
 /** 在组件里用，草稿变了就重新显示 */
-export const useDraft = (digest: string): Labels | null =>
+export const useDraft = (digest: string): Draft | null =>
   parse(useSyncExternalStore(subscribe, () => savedText(digest)));
 
 /** 草稿在别的地方改了时，action 会收到是哪张图片的。返回的函数用来停止 */

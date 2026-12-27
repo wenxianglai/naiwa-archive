@@ -2,6 +2,7 @@
 import type { Entry, Labels } from '../../data/api';
 import { readDraft } from '../../data/drafts';
 import { codeOf, restoreAction } from '../../format';
+import { LONGEST_NAME } from '../../labels';
 
 export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
@@ -38,19 +39,27 @@ export function isIn(group: Group, entry: Entry): boolean {
   return group === (clear ? 'clear' : 'rest');
 }
 
-/** 模型选的合集和标签 */
-export const suggestionFor = ({ model }: Entry): Labels => ({
-  name: null,
-  tag: model?.tag ?? [],
-  series: model?.series ?? null,
+function suggestedName({ source_title, name }: Entry): string | null {
+  const stem = name.replace(/\.[^.]+$/, '').trim().replace(/^\d{4}\s+/, '');
+  const identifier = /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem);
+  const title = source_title?.trim() || (identifier ? '' : stem);
+  return [...title].slice(0, LONGEST_NAME).join('').trimEnd() || null;
+}
+
+/** 来源名称或文件名，以及模型选的合集和标签 */
+export const suggestionFor = (entry: Entry): Labels => ({
+  name: suggestedName(entry),
+  tag: entry.model?.tag ?? [],
+  series: entry.model?.series ?? null,
 });
 
 /** 合集和标签都还是模型选的，没有改过 */
 export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>
   model?.series != null && series === model.series && tag.join() === model.tag.join();
 
-/** 自己写过的，没有写过就是模型选的 */
-export const labelsFor = (entry: Entry): Labels => readDraft(entry.digest) ?? suggestionFor(entry);
+/** 草稿没写名称时才补上，手动清空的 null 要保留 */
+export const labelsFor = (entry: Entry, draft = readDraft(entry.digest)): Labels =>
+  draft ? { name: suggestedName(entry), ...draft } : suggestionFor(entry);
 
 /** 退回的原因就是模型觉得的。多半是 ask_model.py 自己退回的，还没有人看过 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';

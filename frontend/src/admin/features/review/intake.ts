@@ -1,7 +1,8 @@
 // 把本地文件或下载的图片放进 inbox/，也能再拿走。这里不管画面怎么显示。
-import type { AddedEntry, DownloadItem, EntryState, Labels } from '../../data/api';
+import type { AddedEntry, DownloadItem, EntryState } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
+import type { Draft } from '../../data/drafts';
+import { readDraft, saveManifest, takeAwayDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
@@ -9,7 +10,7 @@ import { doEach } from '../../messages';
 
 interface AddedPicture extends AddedEntry {
   /** manifest.json 里来的草稿 */
-  readonly draft?: Labels;
+  readonly draft?: Draft;
 }
 
 export interface Batch {
@@ -22,7 +23,7 @@ export interface Batch {
 /** 一起选来的一批文件。加的时候会改它，所以连不上后台时可以接着加 */
 export interface FileBatch extends Batch {
   readonly left: File[];
-  readonly labels: ReadonlyMap<string, Labels>;
+  readonly labels: ReadonlyMap<string, Draft>;
 }
 
 export async function prepareBatch({ files, folders }: FileSelection): Promise<FileBatch> {
@@ -31,15 +32,15 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<F
 }
 
 /** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
-function saveDraft(batch: FileBatch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
+function saveDraft(batch: FileBatch, { name }: File, { digest, state }: AddedEntry): Draft | undefined {
   const labels = batch.labels.get(name);
   if (!labels || state === 'accepted') return undefined;
-  const draft = readDraft(digest, labels.name);
+  const draft = readDraft(digest);
   if (!draft) {
-    replaceDraft(digest, labels);
+    saveManifest(digest, labels);
     return labels;
   }
-  if (draft.name !== readDraft(digest)?.name) replaceDraft(digest, draft); // 以前的草稿，补上了名称
+  if (draft.name === undefined && labels.name !== undefined) saveManifest(digest, { ...draft, name: labels.name });
   return undefined;
 }
 

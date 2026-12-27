@@ -63,6 +63,7 @@ export interface Opinion extends Omit<Labels, 'name'> {
 export interface Entry {
   readonly digest: string;
   readonly name: string;
+  readonly source_title?: string;
   readonly bytes: number;
   readonly state: EntryState;
   /** 为什么退回 */

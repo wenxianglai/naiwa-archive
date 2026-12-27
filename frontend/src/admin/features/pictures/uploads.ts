@@ -3,6 +3,7 @@
 import { createStore } from '../../../data/store';
 import type { Labels, Picture } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
+import type { Draft } from '../../data/drafts';
 import { dropDraft, readDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
@@ -85,11 +86,11 @@ const withLabels = (labels: Labels) => ({
 
 let nextKey = 1;
 
-const newRow = (file: File, labels: Labels = { name: null, tag: [], series: null }): UploadRow => ({
+const newRow = (file: File, labels: Draft = { tag: [], series: null }): UploadRow => ({
   key: nextKey++,
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
-  ...withLabels(labels),
+  ...withLabels({ ...labels, name: labels.name ?? null }),
   newSeries: null,
   isEdited: false,
   digest: '',
@@ -143,10 +144,11 @@ function createUpload() {
       }
       const row = find(key);
       if (!row) return; // 已经移除了
-      const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
+      const draft = readDraft(digest); // 在这里或者审核页写过的，比 manifest.json 里的要紧
       if (row.isEdited) replaceDraft(digest, labelsIn(row));
       else if (draft?.series) addSeries(draft.series);
-      change(key, { digest, state: 'ready', ...(draft && !row.isEdited && withLabels(draft)) });
+      const saved = draft && !row.isEdited && withLabels({ name: row.labels.name, ...draft });
+      change(key, { digest, state: 'ready', ...saved });
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       change(key, { state: 'locked', problem: (error as Error).message });

@@ -25,7 +25,7 @@ import {
 } from '../features/review/desk';
 import { DownloadDialog } from '../features/review/DownloadDialog';
 import { Groups } from '../features/review/Groups';
-import { remarkOn, suggestionFor } from '../features/review/opinion';
+import { labelsFor, remarkOn } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
@@ -133,7 +133,7 @@ function ReviewDesk() {
 
 // 队列里可能有几百张，只重新画变了的
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
-  const { name, series, tag } = useDraft(entry.digest) ?? suggestionFor(entry);
+  const { name, series, tag } = labelsFor(entry, useDraft(entry.digest));
   // 合集和标签连成一行，代替还没确定的大小
   const labels = [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
