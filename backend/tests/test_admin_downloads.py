@@ -1,9 +1,14 @@
+import hashlib
 import json
+from io import BytesIO
 from unittest.mock import patch
 
 import httpx
 from httpx import Client
+from PIL import Image
 
+from admin.downloads import Search
+from scripts import wallpapers
 from scripts.naiwahub import BASE, INDEX
 from tests.test_dashboard import _AdminCase, _picture
 from tests.test_download_images import asset, image_bytes
@@ -117,6 +122,52 @@ class TestDownloads(_AdminCase):
         response = await self.admin.post(DOWNLOAD, json={"token": item["token"]})
         assert response.status_code == 422 and not self.inbox.exists()
         assert "尺寸" in response.text
+
+    async def test_wallpaper_catalog_paging_and_hub_isolation(self):
+        query = {"source": "奶蛙", "limit": 3, "catalog": "wallpapers", "min_short_edge": 720}
+        first = (await self.admin.post(PREVIEW, json=query)).json()
+        second = (await self.admin.post(PREVIEW, json={**query, "offset": 3})).json()
+        assert first["total"] == second["total"] > 100
+        pages = {row["page"] for row in first["items"] + second["items"]}
+        assert len(pages) == 6 and all(url.startswith("https://github.com/Nailong-Studio/") for url in pages)
+        assert not self.requests
+        query.update(catalog="all", min_short_edge=0)
+        all_items = (await self.admin.post(PREVIEW, json=query)).json()
+        assert all_items["total"] == len({x.asset["sha256"] for x in wallpapers.select(Search())}) + 1
+        query.update(source="https://naiwahub.com/memes/meme-first")
+        assert (await self.admin.post(PREVIEW, json=query)).json()["total"] == 1
+
+    async def test_webp_conversion_and_original_dedup(self):
+        raw = image_bytes("WEBP")
+        original = asset("still", raw, "webp", width=15, height=20)
+        self.assets = [original, asset("duplicate", raw, "webp"), self.item]
+        self.routes[BASE + original["file"]] = httpx.Response(200, content=raw)
+        first = (await self.admin.post(PREVIEW, json={"source": "奶蛙", "limit": 1})).json()
+        assert first["total"] == 2
+        second = (await self.admin.post(PREVIEW, json={"source": "奶蛙", "limit": 1, "offset": 1})).json()
+        assert second["items"][0]["page"].endswith("meme-first")
+        saved = await self.admin.post(DOWNLOAD, json={"token": first["items"][0]["token"]})
+        digest = saved.json()["digest"]
+        png = (self.inbox / f"{digest}.png").read_bytes()
+        assert digest == hashlib.sha256(png).hexdigest()
+        with Image.open(BytesIO(png)) as result, Image.open(BytesIO(raw)) as source:
+            assert result.format == "PNG" and result.tobytes() == source.tobytes()
+        record = json.loads((self.inbox / ".sources" / f"{digest}.json").read_text(encoding="utf-8"))
+        assert record["original_sha256"] == original["sha256"] and record["sha256"] == digest
+        assert len(await self.preview()) == 1
+        await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        assert len(await self.preview()) == 2
+
+    async def test_disguised_animation_is_not_imported(self):
+        buf = BytesIO()
+        with Image.new("RGB", (10, 10), "red") as a, Image.new("RGB", (10, 10), "blue") as b:
+            a.save(buf, "WEBP", save_all=True, append_images=[b], duration=100)
+        raw = buf.getvalue()
+        self.assets = [asset("fake", raw, "webp")]
+        self.routes[BASE + self.assets[0]["file"]] = httpx.Response(200, content=raw)
+        item, = await self.preview()
+        result = await self.admin.post(DOWNLOAD, json={"token": item["token"]})
+        assert result.status_code == 422 and not self.inbox.exists()
 
     async def test_invalid_input_never_fetches(self):
         for source in ("", "标签=", "https://example.org/a.html", "local.html", "C:\\local.html",

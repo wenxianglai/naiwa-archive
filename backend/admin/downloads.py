@@ -1,17 +1,21 @@
 import json
 import re
+import warnings
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from secrets import token_urlsafe
 from threading import Lock
+from typing import Literal
 
 import httpx
 from fastapi import HTTPException
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
-from scripts import naiwahub
+from scripts import naiwahub, wallpapers
 from scripts.download_images import Fetcher
 from scripts.naiwahub import Candidate
 
@@ -22,6 +26,8 @@ class Preview(BaseModel):
     limit: int
     min_short_edge: int = Field(default=0, ge=0, le=10000)
     include_collections: bool = False
+    catalog: Literal["all", "hub", "wallpapers"] = "hub"
+    offset: int = Field(default=0, ge=0)
 
 
 class Download(BaseModel):
@@ -36,7 +42,7 @@ class Search:
     series: str = ""
     mood: str = ""
     tag: str = ""
-    formats = ("jpg", "png")
+    formats = ("jpg", "png", "webp")
 
 
 def _search(source: str) -> Search:
@@ -62,6 +68,28 @@ def dimensions(item: Candidate) -> tuple[int, int]:
     if type(width) is int and type(height) is int and 0 < width <= 100000 and 0 < height <= 100000:
         return width, height
     return 0, 0
+
+
+def static_png(raw: bytes) -> bytes:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(BytesIO(raw), formats=["WEBP"]) as image:
+            if getattr(image, "is_animated", False) or image.width * image.height > 25_000_000:
+                raise ValueError("只支持不超过 2500 万像素的静态 WebP")
+            with ImageOps.exif_transpose(image) as still:
+                still.info.clear()
+                output = BytesIO()
+                still.save(output, "PNG")
+                if output.tell() > 25 * 1024**2:
+                    raise ValueError("转为 PNG 后超过 25 MiB")
+                return output.getvalue()
+
+
+def _candidates(fetch, search, catalog):
+    if search.source or catalog != "wallpapers":
+        yield from naiwahub.select(fetch, search)
+    if not search.source and catalog != "hub":
+        yield from wallpapers.select(search)
 
 
 class Downloads:
@@ -98,9 +126,9 @@ class Downloads:
             search.query = " ".join(term for term in terms if term != "奶龙")
         direct = Search(query="奶龙")
         candidates = []
-        items = []
+        items: list[dict[str, object]] = []
         with self._network() as fetch:
-            for item in naiwahub.select(fetch, search):
+            for item in _candidates(fetch, search, request.catalog):
                 asset = item.asset
                 digest = asset["sha256"]
                 if asset["frames"] != 1 or digest in known:
@@ -117,11 +145,15 @@ class Downloads:
                         or not isinstance(item.title, str) or len(json.dumps(asset)) > 65536):
                     raise HTTPException(502, "原件索引中的大小、校验值或标题异常")
                 candidates.append((related, -min(width, height), -width * height, item))
+            total = 0
             for related, _, _, item in sorted(candidates, key=lambda row: row[:3]):
                 digest = item.asset["sha256"]
                 if digest in known:
                     continue
                 known.add(digest)
+                total += 1
+                if total <= request.offset or len(items) >= request.limit:
+                    continue
                 token = token_urlsafe()
                 self.pending[token] = item
                 if len(self.pending) > 500:
@@ -129,15 +161,15 @@ class Downloads:
                 width, height = dimensions(item)
                 items.append({"token": token, "title": item.title, "bytes": item.asset["bytes"],
                               "width": width, "height": height, "related": related, "page": item.page})
-                if len(items) == request.limit:
-                    break
-        return {"items": items}
+        return {"items": items, "total": total}
 
     def download(self, token: str) -> tuple[Candidate, bytes, str]:
         with self._network() as fetch:
             item = self.pending.get(token)
             if item is None:
                 raise HTTPException(409, "预览已失效，请重新预览")
+            if item.url.startswith(wallpapers.BASE):
+                fetch.extra_url = item.url
             raw = fetch.get(item.url)
             return item, raw, item.verified_digest(raw)
 
@@ -153,13 +185,12 @@ def source_folder(inbox: Path) -> Path:
     return folder
 
 
-def source_titles(inbox: Path) -> dict[str, str]:
-    titles: dict[str, str] = {}
+def source_records(inbox: Path):
     try:
         folder = source_folder(inbox)
         files = list(folder.glob("*.json"))
     except OSError:
-        return titles
+        return
     for path in files:
         try:
             if path.is_symlink() or not path.is_file() or not re.fullmatch("[a-f0-9]{64}", path.stem):
@@ -167,7 +198,10 @@ def source_titles(inbox: Path) -> dict[str, str]:
             record = json.loads(path.read_text(encoding="utf-8"))
             title = record["title"]
             if record["sha256"] == path.stem and isinstance(title, str) and title.strip():
-                titles[path.stem] = title
+                yield path.stem, record
         except (OSError, KeyError, TypeError, ValueError):
             continue
-    return titles
+
+
+def source_titles(inbox: Path) -> dict[str, str]:
+    return {digest: record["title"] for digest, record in source_records(inbox)}

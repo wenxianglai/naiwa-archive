@@ -56,6 +56,7 @@ class Fetcher:
         self.hosts = hosts
         self.delay = delay
         self.next_request = 0.0
+        self.extra_url: str | None = None
 
     def check(self, url):
         parsed = httpx.URL(url)
@@ -65,6 +66,8 @@ class Fetcher:
                 raise ValueError("只允许奶蛙 Hub 的公开页面和原件仓库")
             raise ValueError(f"未允许的网址或端口 {parsed.host}，如需使用图片域名请指定 --allow-host")
         if naiwahub.HUB in self.hosts:
+            if url == self.extra_url and parsed.scheme == "https":
+                return parsed
             if parsed.scheme != "https" or (parsed.host != naiwahub.HUB and not str(parsed).startswith(naiwahub.BASE)):
                 raise ValueError("只允许奶蛙 Hub 的公开页面和原件仓库")
             if parsed.host == naiwahub.HUB and parsed.path.startswith(("/api/", "/dev/", "/review", "/_admin")):

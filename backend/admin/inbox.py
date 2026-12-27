@@ -26,7 +26,9 @@ from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session
 
 from admin import restore
-from admin.downloads import Download, Downloads, Preview, dimensions, source_folder, source_titles
+from admin.downloads import (
+    Download, Downloads, Preview, dimensions, source_folder, source_records, source_titles, static_png,
+)
 from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
@@ -232,6 +234,9 @@ def _write(raw: bytes, target: Path, digest: str, source: Candidate | None = Non
                 sources.mkdir(exist_ok=True)
                 record = {**(source.asset or {}), "title": source.title, "page": source.page,
                           "url": source.url, "sha256": digest}
+                if source.asset and source.asset["format"] == "webp":
+                    record["original_sha256"] = source.asset["sha256"]
+                    record["stored_format"] = "png"
                 info = Path(folder) / "source.json"
                 info.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
                 identity_before_move = info.stat()
@@ -353,11 +358,18 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     def preview_download(request: Preview):
         with Session(engine) as db:
             known = _scan(inbox).keys() | _library(db, root).keys()
+        originals = {record["original_sha256"] for digest, record in source_records(inbox)
+                     if digest in known and isinstance(record.get("original_sha256"), str)}
+        known.update(originals)
         return downloads.preview(request, known)
 
     @router.post("/inbox/download")
     def download(request: Download):
         item, raw, digest = downloads.download(request.token)
+        if item.asset and item.asset["format"] == "webp":
+            with validated_image():
+                raw = static_png(raw)
+            digest = hashlib.sha256(raw).hexdigest()
         return save(digest, raw, digest, item)
 
     @router.post("/inbox/undo")

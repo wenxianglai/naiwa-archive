@@ -1,4 +1,3 @@
-import type { FormEvent } from 'react';
 import { useRef, useState } from 'react';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
@@ -13,6 +12,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
   const [problem, setProblem] = useState('');
   const [items, setItems] = useState<readonly DownloadItem[]>([]);
   const [expandable, setExpandable] = useState(false);
+  const [range, setRange] = useState({ offset: 0, total: 0, limit: 0 });
   const [selected, setSelected] = useState<string[]>([]);
   const chosen = items.filter(item => selected.includes(item.token));
 
@@ -21,10 +21,9 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
     setProblem('');
   }
 
-  async function preview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (reading || items.length) return;
-    const data = new FormData(event.currentTarget);
+  async function preview(form: HTMLFormElement, offset = 0) {
+    if (reading) return;
+    const data = new FormData(form);
     const source = String(data.get('source')).trim();
     if (!source) {
       setProblem('请输入奶蛙 Hub 链接或关键词');
@@ -33,10 +32,14 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
     setProblem('');
     setReading(true);
     try {
-      const result = await api.previewDownloads(
-        source, Number(data.get('limit')), Number(data.get('edge')), data.has('collections'),
-      );
+      const limit = Number(data.get('limit'));
+      const result = await api.previewDownloads({
+        source, limit, offset, catalog: String(data.get('catalog')),
+        min_short_edge: Number(data.get('edge')), include_collections: data.has('collections'),
+      });
+      setRange({ total: result.total, offset, limit });
       setItems(result.items);
+      dialogRef.current?.querySelector('ul')?.scrollTo(0, 0);
       setSelected(result.items.filter(item => !item.related).map(item => item.token));
       if (!result.items.length) setProblem('没有符合条件的新图片。试试降低短边要求或更换关键词。');
     } catch (error) {
@@ -63,25 +66,36 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
         <h2 id="download-title">爬虫</h2>
         <CloseButton />
       </div>
-      <form className="dialog-body" onSubmit={preview}>
+      <form className="dialog-body" onSubmit={event => {
+        event.preventDefault();
+        if (!items.length) void preview(event.currentTarget);
+      }}>
         <fieldset disabled={reading} onChange={clearPreview}>
           <label>
-            <span className="label">奶蛙 Hub 页面链接或关键词</span>
+            <span className="label">关键词或奶蛙 Hub 页面链接</span>
             <input
               className="input"
               name="source"
-              placeholder="奶龙、奶蛙或页面链接"
+              placeholder="奶蛙、奶蛙 壁纸、奶蛙 大笑"
               onChange={event => setExpandable(event.target.value.split(/\s+/).includes('奶龙'))}
               aria-describedby="download-hint"
               required
               autoFocus
             />
           </label>
-          <p className="muted" id="download-hint">也可以输入“系列=奶蛙”“心情=开心”或“标签=经典表情”。</p>
+          <p className="muted" id="download-hint">支持“系列=奶蛙”“标签=经典表情”。链接只查对应页面，静态 WebP 转为 PNG。</p>
+          <label className="download-limit">
+            关键词来源
+            <select className="input" name="catalog" defaultValue="all">
+              <option value="all">全部图源</option>
+              <option value="hub">奶蛙 Hub</option>
+              <option value="wallpapers">奶蛙壁纸库</option>
+            </select>
+          </label>
           {expandable && (
             <label className="download-choice">
               <input type="checkbox" name="collections" />
-              同时查找 Nailong 合集（含奶蛙，排在最后，建议将上限调至 100 张）
+              同时查找 Nailong 合集（含奶蛙，排在最后）
             </label>
           )}
           <label className="download-limit">
@@ -92,24 +106,36 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
             </select>
           </label>
           <label className="download-limit">
-            下载上限（1 至 100 张）
+            每页张数（1 至 100）
             <input className="input number" name="limit" type="number" min="1" max="100" defaultValue="10" required />
           </label>
         </fieldset>
         {problem && <p className="problem" role="alert">{problem}</p>}
         {items.length > 0 && (
           <>
-            <p role="status">找到 {count(items.length)} 张，审核通过后才会发布。
+            <div className="download-limit">
+              <button className="button button-small button-quiet" type="button" disabled={reading || !range.offset}
+                onClick={event => preview(event.currentTarget.form!, Math.max(0, range.offset - range.limit))}>
+                上一页
+              </button>
+              <span role="status">{reading ? '正在查找…' :
+                `${range.offset + 1}–${range.offset + items.length} / ${count(range.total)} 张`}</span>
+              <button className="button button-small button-quiet" type="button" disabled={reading || range.offset + items.length >= range.total}
+                onClick={event => preview(event.currentTarget.form!, range.offset + range.limit)}>
+                下一页
+              </button>
+            </div>
+            <p className="muted">仅下载本页所选图片，翻页后重置勾选。
               {items.some(item => item.related) && '合集图片需手动勾选。'}
             </p>
             <ul aria-label="下载预览">
               {items.map(({ token, title, bytes, width, height, related, page }) => (
                 <li key={token}>
                   <label className="download-choice">
-                    <input type="checkbox" checked={selected.includes(token)} onChange={event =>
+                    <input type="checkbox" disabled={reading} checked={selected.includes(token)} onChange={event =>
                       setSelected(event.target.checked ? [...selected, token] : selected.filter(id => id !== token))
                     } />
-                    <span>{related && '合集 · '}{title}</span>
+                    <span>{page.startsWith('https://github.com/') && '壁纸库 · '}{related && '合集 · '}{title}</span>
                   </label>
                   <span className="muted number">
                     {width ? `${width}×${height}` : '尺寸未知'}<br />
@@ -122,7 +148,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
         )}
         <div className="dialog-foot">
           {items.length ? (
-            <PressButton className="button" disabled={!chosen.length} onPress={download}>
+            <PressButton className="button" disabled={reading || !chosen.length} onPress={download}>
               下载 {count(chosen.length)} 张到待审核
             </PressButton>
           ) : (
