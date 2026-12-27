@@ -1,7 +1,9 @@
 import json
+from io import BytesIO
 from unittest.mock import patch
 
 import pytest
+from PIL import Image
 
 from scripts import naiwa_vision as vision
 from scripts import train_naiwa_vision as training
@@ -29,7 +31,8 @@ def test_manifest_rejects_conflicts_and_changed_files(tmp_path):
     path = tmp_path / "samples.json"
     (tmp_path / "one.jpg").write_bytes(b"test")
     one = dict(path="one.jpg", label="naiwa", split="train")
-    for change in (dict(label="nailong"), dict(split="test"), dict(sha256="bad")):
+    for change in (dict(label="nailong"), dict(split="test"), dict(sha256="bad"),
+                   dict(detail="false"), dict(detail=True)):
         path.write_text(json.dumps([one, {**one, **change}]), "utf8")
         with pytest.raises(ValueError):
             training.load_rows(path)
@@ -74,3 +77,39 @@ def test_fit_uses_training_and_validation_only():
     metrics = training.metrics(y[:4], np.array([False, True, True, True]))
     assert metrics["specificity"] == 0.5 and metrics["recall"] == 1
     assert metrics["precision"] == 2 / 3 and metrics["accuracy"] == 0.75
+
+
+@pytest.mark.parametrize("size,count", [((200, 100), 3), ((100, 200), 1)])
+def test_detail_views(tmp_path, size, count):
+    path = tmp_path / "image.png"
+    Image.new("RGB", size, "white").save(path)
+    tiles = list(training.detail_views(path))
+    assert len(tiles) == count
+    for data in tiles:
+        with Image.open(BytesIO(data)) as tile:
+            assert tile.format == "PNG" and tile.size == (224, 224)
+
+
+def test_details_only_crop_training_images_and_check_recall(tmp_path):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("sklearn")
+    path = tmp_path / "train.png"
+    Image.new("RGB", (200, 100), "white").save(path)
+    y = np.arange(30) % 2
+    x = np.stack((1 - y, y), axis=1).astype(float)
+    rows = [dict(path=path if i == 0 else tmp_path / "unavailable.png", detail=i == 0 or i >= 20)
+            for i in range(len(y))]
+    train, validation = np.arange(20), np.arange(20, 26)
+    with patch.object(training, "Encoder") as encoder:
+        encode = encoder.return_value.encode
+        encode.return_value = np.repeat(x[:1], 3, axis=0)
+        args = rows, path, x, y, train, validation, 0.97
+        _, threshold, count = training.fit_details(*args)
+        encode.assert_called_once()
+        assert threshold == 0.5 and count == 3
+        x[validation] = x[0]
+        with pytest.raises(ValueError, match="召回率"):
+            training.fit_details(*args)
+        rows[0]["detail"] = False
+        with pytest.raises(ValueError, match="缺少标记"):
+            training.fit_details(*args)

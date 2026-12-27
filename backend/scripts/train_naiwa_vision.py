@@ -4,8 +4,11 @@ import json
 import shutil
 from collections import Counter
 from importlib import import_module
+from io import BytesIO
 from itertools import product
 from pathlib import Path
+
+from PIL import Image, ImageOps
 
 from scripts.naiwa_vision import Encoder, FORMAT, file_hash
 
@@ -17,6 +20,8 @@ def load_rows(manifest: Path):
             continue
         if row["label"] not in ("naiwa", "nailong"):
             raise ValueError("仅接受 naiwa、nailong 或 exclude")
+        if type(row.get("detail", False)) is not bool:
+            raise ValueError("detail 必须是布尔值")
         path = (manifest.parent / row["path"]).resolve()
         digest = file_hash(path)
         if row.get("sha256", digest) != digest:
@@ -24,6 +29,8 @@ def load_rows(manifest: Path):
         if digest in seen:
             if seen[digest]["label"] != row["label"]:
                 raise ValueError(f"同图标签冲突：{path.name}")
+            if seen[digest].get("detail", False) != row.get("detail", False):
+                raise ValueError(f"同图局部标注冲突：{path.name}")
             if seen[digest].get("split") != row.get("split") or seen[digest].get("external") != row.get("external"):
                 raise ValueError(f"同图划分冲突：{path.name}")
             continue
@@ -76,7 +83,7 @@ def split(rows, y, groups):
     if any("split" in r for r in rows):
         if any(r.get("external") and r.get("split") not in ("external", "overlap") for r in rows):
             raise ValueError("外部样本不能参与内部训练或评估")
-        names = ("train", "validation", "test", "external", "blind", "overlap")
+        names = ("train", "validation", "test", "external", "blind", "challenge", "overlap")
         assigned: dict[int, str] = {}
         for r, group in zip(rows, groups, strict=True):
             name = r.get("split")
@@ -120,6 +127,48 @@ def metrics(y, predicted):
                 specificity=ratio(tn, tn + fp), f1=ratio(2 * tp, 2 * tp + fp + fn))
 
 
+def detail_views(path: Path):
+    with Image.open(path, formats=["PNG", "JPEG", "WEBP"]) as image:
+        if image.width * image.height > 25_000_000 or getattr(image, "is_animated", False):
+            raise ValueError("局部训练需要不超过 2500 万像素的静态图片")
+        with ImageOps.exif_transpose(image) as still:
+            width, height = still.size
+            edge = max(1, int(min(width, height) * 0.76))
+            top = int((height - edge) * 0.28)
+            centers = (0.32, 0.5, 0.68) if width / height >= 1.25 else (0.5,)
+            for center in centers:
+                left = int(center * width - edge / 2)
+                tile = still.crop((left, top, left + edge, top + edge)).convert("RGBA")
+                data = BytesIO()
+                tile.resize((224, 224), Image.Resampling.BILINEAR).save(data, "PNG")
+                yield data.getvalue()
+
+
+def fit_details(rows, encoder_path, x, y, train, validation, min_recall):
+    # 先分组，再提取训练局部。每张原图产生的全部视图合计权重为 1。
+    np = import_module("numpy")
+    logistic = import_module("sklearn.linear_model").LogisticRegression
+    encoder = Encoder(encoder_path)
+    features, labels, weights = [], [], []
+    for i in train:
+        if not rows[i].get("detail"):
+            continue
+        tiles = list(detail_views(Path(rows[i]["path"])))
+        features.extend(encoder.encode(tiles))
+        labels.extend([y[i]] * len(tiles))
+        weights.extend([1 / len(tiles)] * len(tiles))
+    if not features:
+        raise ValueError("训练集中缺少标记 detail 的样本")
+    model = logistic(C=3.0, class_weight="balanced", max_iter=1000, tol=1e-8)
+    model.fit(np.concatenate((x[train], features)), np.concatenate((y[train], labels)),
+              sample_weight=np.concatenate((np.ones(len(train)), weights)))
+    threshold = 0.5
+    result = metrics(y[validation], model.predict_proba(x[validation])[:, 1] >= threshold)
+    if result["recall"] < min_recall:
+        raise ValueError("局部增强模型未达到验证集最低奶蛙召回率")
+    return model, threshold, len(features)
+
+
 def fit(x, y, train, validation, groups, min_recall):
     np = import_module("numpy")
     logistic = import_module("sklearn.linear_model").LogisticRegression
@@ -151,7 +200,8 @@ def fit(x, y, train, validation, groups, min_recall):
     return best[1:]
 
 
-def train_model(manifest: Path, encoder: Path, output: Path, report: Path, cache: Path, min_recall=0.97):
+def train_model(manifest: Path, encoder: Path, output: Path, report: Path, cache: Path,
+                min_recall=0.97, details=False):
     if not 0 < min_recall <= 1:
         raise ValueError("最低召回率须大于 0 且不超过 1")
     if (output.suffix != ".json" or encoder.suffix != ".onnx" or
@@ -167,7 +217,14 @@ def train_model(manifest: Path, encoder: Path, output: Path, report: Path, cache
     y = np.array([int(r["label"] == "naiwa") for r in rows])
     groups = groups_for(rows, x)
     parts = split(rows, y, groups)
-    model, threshold, weight, hard = fit(x, y, parts["train"], parts["validation"], groups, min_recall)
+    detail_count = 0
+    if details:
+        model, threshold, detail_count = fit_details(
+            rows, encoder, x, y, parts["train"], parts["validation"], min_recall)
+        weight = 1
+        hard: list[int] = []
+    else:
+        model, threshold, weight, hard = fit(x, y, parts["train"], parts["validation"], groups, min_recall)
     for i in hard:
         rows[i]["hard_negative"] = True
     scores = model.predict_proba(x)[:, 1]
@@ -186,7 +243,7 @@ def train_model(manifest: Path, encoder: Path, output: Path, report: Path, cache
     output.write_text(json.dumps(spec, allow_nan=False), "utf8")
     report.parent.mkdir(parents=True, exist_ok=True)
     summary = dict(threshold=threshold, C=model.C, metrics=results, min_recall=min_recall,
-                   hard_negatives=len(hard), hard_weight=weight,
+                   hard_negatives=len(hard), hard_weight=weight, training_views=detail_count,
                    counts=dict(Counter(r["split"] for r in rows)), manifest_sha256=file_hash(manifest))
     report.write_text(json.dumps(dict(summary, samples=rows), ensure_ascii=False, indent=2), "utf8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -197,4 +254,5 @@ if __name__ == "__main__":
     for field in ("manifest", "encoder", "output", "report", "cache"):
         parser.add_argument("--" + field, type=Path, required=True)
     parser.add_argument("--min-recall", type=float, default=0.97, help="验证集最低奶蛙召回率")
+    parser.add_argument("--details", action="store_true", help="用标注 detail 的训练图做局部增强，固定阈值 0.5")
     train_model(**vars(parser.parse_args()))
