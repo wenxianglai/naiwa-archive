@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
-import type { DownloadItem } from '../../data/api';
-import { api } from '../../data/api';
+import type { CrawlStatus, DownloadItem } from '../../data/api';
+import { api, crawlThumbnail } from '../../data/api';
 import { count, weightOf } from '../../format';
 import { takeDownloads } from './desk';
 
@@ -12,6 +12,42 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
   const [problem, setProblem] = useState('');
   const [items, setItems] = useState<readonly DownloadItem[]>([]);
   const [expandable, setExpandable] = useState(false);
+  const [web, setWeb] = useState(false);
+  const [job, setJob] = useState<CrawlStatus>();
+  const [jobError, setJobError] = useState('');
+  const [changing, setChanging] = useState(false);
+  useEffect(() => {
+    if (!web || changing) return;
+    let active = true;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const next = await api.crawlStatus();
+        if (!active) return;
+        setJobError('');
+        setJob(next);
+        if (next.running) timer = window.setTimeout(refresh, 2500);
+      } catch (error) {
+        if (!active) return;
+        setJobError((error as Error).message);
+        timer = window.setTimeout(refresh, 5000);
+      }
+    }
+    void refresh();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [web, changing]);
+
+  async function toggleJob() {
+    setChanging(true);
+    setProblem('');
+    try {
+      setJob(await api.setCrawling(!job?.running));
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setChanging(false);
+    }
+  }
   const [range, setRange] = useState({ offset: 0, total: 0, limit: 0 });
   const [selected, setSelected] = useState<string[]>([]);
   const chosen = items.filter(item => selected.includes(item.token));
@@ -24,7 +60,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
   async function preview(form: HTMLFormElement, offset = 0) {
     if (reading) return;
     const data = new FormData(form);
-    const source = String(data.get('source')).trim();
+    const source = String(data.get('source')).trim() || (web ? '奶蛙' : '');
     if (!source) {
       setProblem('请输入奶蛙 Hub 链接或关键词');
       return;
@@ -40,7 +76,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       setRange({ total: result.total, offset, limit });
       setItems(result.items);
       dialogRef.current?.querySelector('ul')?.scrollTo(0, 0);
-      setSelected(result.items.filter(item => !item.related).map(item => item.token));
+      setSelected(result.items.filter(item => !item.related && !item.web).map(item => item.token));
       if (!result.items.length) setProblem('没有符合条件的新图片。试试降低短边要求或更换关键词。');
     } catch (error) {
       setProblem((error as Error).message);
@@ -72,27 +108,47 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       }}>
         <fieldset disabled={reading} onChange={clearPreview}>
           <label>
-            <span className="label">关键词或奶蛙 Hub 页面链接</span>
+            <span className="label">{web ? '筛选跨站候选（留空查看全部）' : '关键词或奶蛙 Hub 页面链接'}</span>
             <input
               className="input"
               name="source"
               placeholder="奶蛙、奶蛙 壁纸、奶蛙 大笑"
               onChange={event => setExpandable(event.target.value.split(/\s+/).includes('奶龙'))}
               aria-describedby="download-hint"
-              required
+              required={!web}
               autoFocus
             />
           </label>
-          <p className="muted" id="download-hint">支持“系列=奶蛙”“标签=经典表情”。链接只查对应页面，静态 WebP 转为 PNG。</p>
+          <p className="muted" id="download-hint">{web
+            ? '按标题、作者或域名筛选。采集每轮最多检查 30 张原图，保留短边至少 1024 像素的候选。'
+            : '支持“系列=奶蛙”“标签=经典表情”。链接只查对应页面，静态 WebP 转为 PNG。'}</p>
           <label className="download-limit">
             关键词来源
-            <select className="input" name="catalog" defaultValue="all">
+            <select className="input" name="catalog" defaultValue="all"
+              onChange={event => setWeb(event.target.value === 'web')}>
               <option value="all">全部图源</option>
               <option value="hub">奶蛙 Hub</option>
               <option value="wallpapers">奶蛙壁纸库</option>
+              <option value="web">跨站采集</option>
             </select>
           </label>
-          {expandable && (
+          {web && (
+            <div className="crawl-status">
+              <div className="download-limit">
+                <span>GitHub 搜索、Steam、Pixiv 等 8 个图源</span>
+                <PressButton className="button button-small button-quiet" disabled={changing || !job || !!jobError}
+                  onPress={toggleJob}>{job?.running ? '停止采集' : '采集一轮'}</PressButton>
+              </div>
+              {jobError && <p className="problem" role="alert">{jobError}，5 秒后重试。</p>}
+              {job && !jobError && <p className="muted" role="status">
+                缓存 {count(job.ready)} 张 · 待抓取 {count(job.pending)} · 失败 {count(job.failed)}
+                <br />重复 {count(job.duplicate)} · 尺寸不足 {count(job.small)} · 不支持 {count(job.unsupported)}
+                {job.issue && <><br />最近失败 · {job.issue}</>}
+                {job.message && <><br />{job.message}</>}
+              </p>}
+            </div>
+          )}
+          {expandable && !web && (
             <label className="download-choice">
               <input type="checkbox" name="collections" />
               同时查找 Nailong 合集（含奶蛙，排在最后）
@@ -127,15 +183,19 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
             </div>
             <p className="muted">仅下载本页所选图片，翻页后重置勾选。
               {items.some(item => item.related) && '合集图片需手动勾选。'}
+              {items.some(item => item.web) && '跨站图片需手动勾选，请核对原页和授权。'}
             </p>
             <ul aria-label="下载预览">
-              {items.map(({ token, title, bytes, width, height, related, page }) => (
+              {items.map(({ token, title, bytes, width, height, related, page, web: cached, credit }) => (
                 <li key={token}>
                   <label className="download-choice">
                     <input type="checkbox" disabled={reading} checked={selected.includes(token)} onChange={event =>
                       setSelected(event.target.checked ? [...selected, token] : selected.filter(id => id !== token))
                     } />
-                    <span>{page.startsWith('https://github.com/') && '壁纸库 · '}{related && '合集 · '}{title}</span>
+                    {cached && <img loading="lazy" src={crawlThumbnail(token)} alt="" />}
+                    <span>{!cached && page.startsWith('https://github.com/') && '壁纸库 · '}{related && '合集 · '}{title}
+                      {cached && <small>{[new URL(page).hostname, credit].filter(Boolean).join(' · ')}</small>}
+                    </span>
                   </label>
                   <span className="muted number">
                     {width ? `${width}×${height}` : '尺寸未知'}<br />

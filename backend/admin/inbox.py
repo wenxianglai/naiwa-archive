@@ -8,7 +8,7 @@ import json
 import os
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
@@ -19,13 +19,13 @@ from typing import Literal, get_args
 
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import Response
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session
 
-from admin import restore
+from admin import crawler, restore
 from admin.downloads import (
     Download, Downloads, Preview, dimensions, source_folder, source_records, source_titles, static_png,
 )
@@ -35,6 +35,7 @@ from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
 from scripts.import_images import natural_key
+from scripts import crawl_store
 from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, review_lock
 from scripts.naiwahub import Candidate
 
@@ -291,7 +292,11 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
 def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
-    downloads = Downloads()
+    downloads = Downloads(root)
+    collection = crawler.Jobs(root, inbox)
+    router.get("/inbox/crawl")(collection.status)
+    router.post("/inbox/crawl")(collection.start)
+    router.post("/inbox/crawl/stop")(collection.stop)
     moving = Lock()
     added: dict[str, Added] = {}
     previews: dict[str, Entry] = {}
@@ -340,8 +345,27 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         if expected != (0, 0) and sorted(actual) != sorted(expected):
             raise HTTPException(422, "图片尺寸与原件索引不符")
         with changing(), Session(engine) as db:
-            entry = _scan(inbox).get(digest)
-            item = _library(db, root).get(digest)
+            entries = _scan(inbox)
+            library = _library(db, root)
+            if source and source.asset and digest not in entries and digest not in library:
+                files = {d: e.path for d, e in entries.items()}
+                for original in _listing(root / "original"):
+                    path = Path(original.path)
+                    key, _ = _fingerprint(path, original.stat())
+                    if key in library:
+                        files.setdefault(key, path)
+                similar = crawl_store.Similar()
+                with closing(crawl_store.open_store(downloads.folder)) as cache, validated_image():
+                    similar.index(cache, files)
+                    match = similar.match(*crawl_store.sample(raw))
+                    if match:
+                        if isinstance(source, crawl_store.Cached):
+                            with cache:
+                                cache.execute("INSERT OR REPLACE INTO matches VALUES(?,?)",
+                                              (source.asset["sha256"], match))
+                        digest = match
+            entry = entries.get(digest)
+            item = library.get(digest)
             if item is not None:
                 return {"digest": digest, "state": "accepted", "added": False,
                         "meme": item.id, "deleted": item.deleted_at is not None}
@@ -370,7 +394,20 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             with validated_image():
                 raw = static_png(raw)
             digest = hashlib.sha256(raw).hexdigest()
-        return save(digest, raw, digest, item)
+        name = digest
+        if isinstance(item, crawl_store.Cached):
+            name = item.title + (".png" if raw.startswith(b"\x89PNG") else ".jpg")
+        return save(name, raw, digest, item)
+
+    @router.get("/inbox/download/{token}/thumbnail")
+    def thumbnail(token: str):
+        _, raw, _ = downloads.download(token, cached_only=True)
+        with validated_image(), Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
+            image.thumbnail((192, 192))
+            with ImageOps.exif_transpose(image).convert("RGBA") as small:
+                buf = BytesIO()
+                small.save(buf, "PNG")
+                return Response(buf.getvalue(), media_type="image/png")
 
     @router.post("/inbox/undo")
     def undo(change: Selection):

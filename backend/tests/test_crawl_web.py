@@ -1,0 +1,368 @@
+import hashlib
+import json
+from contextlib import closing
+from io import BytesIO
+from unittest.mock import Mock, patch
+
+import httpx
+import pytest
+from PIL import Image, ImageOps
+
+from admin.crawler import Jobs, Stopped
+from scripts import crawl_store as store
+from scripts import crawl_web as crawl
+from scripts import public_web, web_sources
+from scripts.web_sources import Album, Link
+from tests.test_dashboard import _AdminCase, _gradient, _picture
+from tests.test_download_images import image_bytes
+
+
+def test_gallery_chooses_originals_and_scopes_pagination(tmp_path):
+    web = Mock()
+    first = "https://example.org/art"
+    web.get.side_effect = [
+        (first, b"""<link rel="next" href="/two">
+        <a href="https://elsewhere.com/">naiwa</a>
+        <img alt="logo" src="/logo.png">
+        <a href="/full.webp"><img alt="Naiwa" src="/preview.jpg"></a>
+        <img alt="milky frog" srcset="a.jpg 20w, b.jpg 1200w">"""),
+        ("https://example.org/two", """<a rel="next" href="/art">上页</a>
+        <script type="application/ld+json">{"@graph":[{"@type":"ImageObject",
+        "name":"奶蛙","contentUrl":"https://cdn.example.org/p.png"}]}</script>""".encode()),
+    ]
+    with closing(store.open_store(tmp_path)) as db:
+        results = list(crawl.gallery(db, web, first, 8))
+    assert web.get.call_count == 2
+    assert {x.url for x in results} == {"https://example.org/full.webp", "https://example.org/b.jpg",
+                                     "https://cdn.example.org/p.png"}
+
+
+def test_gallery_resumes_other_sites_and_records_errors(tmp_path):
+    first = "https://example.org/"
+    web = Mock()
+    listing = b"""<a href="https://other.org/post">Naiwa</a>
+    <a href="https://other.org/art">milky frog</a>
+    <a rel="next" href="https://unrelated.org">next</a>"""
+    web.get.side_effect = [(first, listing), ValueError("访问失败"), (first, listing),
+                           ("https://other.org/art", b'<img alt="naiwa" src="/art.jpg">')]
+    with closing(store.open_store(tmp_path)) as db:
+        assert not list(crawl.gallery(db, web, first, 2, True))
+        item, = crawl.gallery(db, web, first, 2, True)
+        assert item.url == "https://other.org/art.jpg"
+        assert [tuple(r) for r in db.execute("SELECT url,reason FROM pages ORDER BY rowid")] == [
+            ("https://other.org/post", "访问失败"), ("https://other.org/art", "")]
+
+
+def test_large_album_keeps_tail_and_stop_saves_batch(tmp_path):
+    seed = "https://a.org/"
+    web = Mock()
+    web.get.return_value = seed, "".join(f'<a href="/{i}">奶蛙</a>' for i in range(550)).encode()
+    def interrupted():
+        yield Link("https://a.org/one.jpg", seed, "奶蛙")
+        raise Stopped
+    with closing(store.open_store(tmp_path)) as db:
+        list(crawl.gallery(db, web, seed, 1))
+        assert db.execute("SELECT count(*) FROM pages").fetchone()[0] == 550
+        with pytest.raises(Stopped):
+            crawl.discover(db, [("test", interrupted())], 10, lambda *_: None)
+        assert db.execute("SELECT count(*) FROM links").fetchone()[0] == 1
+
+
+def test_discovery_budget_only_counts_new_urls(tmp_path):
+    batch = [Link(f"https://a.org/{i}", "https://a.org/", "奶蛙") for i in range(3)]
+    with closing(store.open_store(tmp_path)) as db:
+        for _ in range(3):
+            assert not crawl.discover(db, [("a", iter(batch))], 1, lambda *_: None)
+        assert len(store.queued(db, 5, 1)) == 3
+
+
+def test_wallpaper_downloads_not_thumbnails():
+    doc = Album("https://naiwa.meme/wallpaper/w020/")
+    doc.feed('<img alt="奶蛙" src="/logo.png"><a href="https://cdn.naiwa.meme/wallpapers/w020.webp" '
+             'download="奶蛙委屈手机壁纸.webp">免费下载</a>')
+    assert doc.links == [Link("https://cdn.naiwa.meme/wallpapers/w020.webp", doc.page, "奶蛙委屈手机壁纸")]
+    web = Mock()
+    albums = {k: {"label": "立绘", "files": ["naiwa1.jpg", "../bad.png"]}
+              for k in ("wallpapers", "avatars", "emoji-packs")}
+    web.get.return_value = ("", ("window.ASSET_MANIFEST = " + json.dumps(albums) + ";").encode())
+    assert len(list(web_sources.milkyfrog(web))) == 3
+
+
+def test_provider_originals_and_safe_tags():
+    doc = Album("https://steamcommunity.com/workshop/browse/")
+    doc.feed('<a href="/sharedfiles/filedetails/?id=1"><img alt="奶蛙" '
+             'src="https://images.steamusercontent.com/ugc/1/?imw=322"></a>')
+    assert doc.links[0].url == "https://images.steamusercontent.com/ugc/1/"
+    web = Mock()
+    rows = [{"id": "5", "xRestrict": 1}, {"id": "4", "xRestrict": 0, "title": "雪", "userName": "作者"}]
+    data = [{"urls": {"original": f"https://i.pximg.net/img-original/{i}.jpg"}} for i in range(2)]
+    web.get.side_effect = [("", json.dumps({"body": {"illustManga": {"data": rows}}})),
+                           ("", json.dumps({"body": data}))]
+    assert [x.title for x in web_sources.pixiv(web, [1], {})] == ["雪 1", "雪 2"]
+    assert "mode=safe" in web.get.call_args_list[0].args[0]
+    rows[1]["pageCount"] = 2
+    web.get.side_effect = [("", json.dumps({"body": {"illustManga": {"data": rows}}}))]
+    assert not list(web_sources.pixiv(web, [1], {"https://www.pixiv.net/artworks/4": 2}))
+
+
+def test_refresh_first_and_continue_backfill(tmp_path):
+    web = Mock()
+    page = ("https://steamcommunity.com/workshop/browse/",
+            b'<a href="/sharedfiles/filedetails/?id=1"><img alt="naiwa" '
+            b'src="https://images.steamusercontent.com/ugc/1/"></a>')
+    web.get.side_effect = [page, page, page, page, page, (page[0], b""), page, page]
+    with closing(store.open_store(tmp_path)) as db:
+        for _ in range(4):
+            list(crawl.paginated(db, "steam", web, 2))
+    assert [call.args[0].split("&p=")[-1] for call in web.get.call_args_list] == [
+        "1", "2", "1", "3", "1", "4", "1", "2"]
+
+
+def test_discovery_survives_missing_detail_and_irrelevant_page(tmp_path):
+    web = Mock(blocked=set())
+    rows = [dict(id=str(i), xRestrict=0, title=str(i), userName="作者") for i in range(3)]
+    detail = ("", json.dumps({"body": [{"urls": {"original": "https://i.pximg.net/img-original/a.jpg"}}]}))
+    web.get.side_effect = [("", json.dumps({"body": {"illustManga": {"data": rows}}})),
+                           detail, ValueError("站点返回 404"), detail]
+    with closing(store.open_store(tmp_path)) as db:
+        assert [x.title for x in crawl.paginated(db, "pixiv", web, 1)] == ["0", "2"]
+        assert db.execute("SELECT reason FROM failures").fetchone()[0] == "站点返回 404"
+    web.get.side_effect = [
+        ("https://steamcommunity.com/", b'<a rel="next" href="/two">next</a>'),
+        ("https://steamcommunity.com/", b'<a href="/sharedfiles/filedetails/?id=1"><img alt="naiwa" '
+                                        b'src="https://images.steamusercontent.com/ugc/1/"></a>')]
+    assert len(list(web_sources.steam(web, [1, 2]))) == 1
+
+
+def test_repository_discovery_pins_version_and_skips_unchanged(tmp_path):
+    web = Mock(blocked=set())
+    repo = dict(full_name="example/naiwa", description="奶蛙表情包", default_branch="main",
+                fork=False, archived=False, size=500, pushed_at="2026-12-01")
+    search = ("", json.dumps({"items": [repo, dict(repo, full_name="skip/me", fork=True)]}))
+    blob = dict(path="images/奶蛙.jpg", size=1234, mode="100644", type="blob")
+    commit = "e" * 40
+    web.get.side_effect = [search, search, ("", json.dumps({"object": {"sha": commit}})),
+                           ("", json.dumps({"tree": [blob, dict(blob, path="secret.txt"),
+                                                     dict(blob, path="docs/alipay.png"),
+                                                     dict(blob, path="icons/naiwa.png")]})), search, search]
+    with closing(store.open_store(tmp_path)) as db:
+        item, = crawl.github(db, web, 1)
+        assert item.url.startswith(f"https://raw.githubusercontent.com/example/naiwa/{commit}/images/")
+        assert item.title == "奶蛙" and f"/blob/{commit}/" in item.page
+        assert not list(crawl.github(db, web, 1))
+        assert web.get.call_count == 6
+
+
+def test_brave_uses_original_not_proxy():
+    def reply(request):
+        assert request.headers["X-Subscription-Token"] == "test"
+        assert request.url.params["safesearch"] == "strict"
+        return httpx.Response(200, json={"results": [
+            {"title": "奶蛙", "url": "https://a.org/post", "thumbnail": {"src": "proxy"},
+             "properties": {"url": "https://cdn.org/original.png"}}]})
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        hit, = web_sources.brave(client, "奶蛙", "test")
+    assert hit.url == "https://cdn.org/original.png"
+
+
+@pytest.mark.parametrize("url", ["http://a.org/", "https://a.org:8000", "https://a:b@a.org", "file:///x"])
+def test_reject_unsafe_url(url):
+    with pytest.raises(ValueError):
+        public_web.public_url(url)
+
+
+@pytest.mark.parametrize("agent", ["*", public_web.AGENT])
+def test_multiple_robots_groups(agent):
+    paths, delay = public_web.robots(
+        f"User-agent: {agent}\nDisallow: /one\n\nUser-agent: {agent}\nDisallow: /two\nCrawl-delay: 2.5".encode())
+    assert delay == 2.5
+    for path in ("one", "two"):
+        assert not public_web.permitted(paths, httpx.URL(f"https://example.org/{path}"))
+
+
+def test_pinned_address_robots_cookies_and_redirect(monkeypatch, tmp_path):
+    monkeypatch.setattr(public_web.time, "sleep", lambda _: None)
+    def lookup(host, *args, **kwargs):
+        ip = "10.0.0.1" if host == "private.org" else "1.1.1.1"
+        return [(None, None, None, None, (ip, 443))]
+    monkeypatch.setattr(public_web.socket, "getaddrinfo", lookup)
+    paths = []
+
+    def handle(request):
+        assert request.url.host == "1.1.1.1"
+        assert request.headers["host"] == request.extensions["sni_hostname"] == "example.org"
+        assert "cookie" not in request.headers
+        paths.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\nDisallow: /deny\nDisallow: /*/private$",
+                                  headers={"Set-Cookie": "a=b"})
+        if request.url.path == "/go":
+            return httpx.Response(302, headers={"Location": "https://private.org/image"})
+        return httpx.Response(429, headers={"Retry-After": "7200"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client, closing(store.open_store(tmp_path)) as db:
+        web = public_web.Web(client, db=db)
+        with pytest.raises(ValueError, match="不允许"):
+            web.get("https://example.org/deny")
+        with pytest.raises(ValueError, match="不允许"):
+            web.get("https://example.org/foo/private")
+        with pytest.raises(ValueError, match="非公网"):
+            web.get("https://example.org/go")
+        with pytest.raises(httpx.HTTPStatusError):
+            web.get("https://example.org/limited")
+        with pytest.raises(ValueError, match="暂停"):
+            web.get("https://example.org/again")
+        assert db.execute("SELECT resume_at FROM pauses").fetchone()[0] > public_web.time.time() + 7000
+        with pytest.raises(ValueError, match="暂停"):
+            public_web.Web(client, db=db).get("https://example.org/another-round")
+    assert paths == ["/robots.txt", "/go", "/limited"]
+
+
+def add(db, i, source="test"):
+    link = Link(f"https://example.org/{i}.png", "https://example.org/gallery", f"奶蛙 {i}", "画师")
+    store.register_many(db, [store.registration(source, link)])
+    return link
+
+
+def test_visual_match_tolerates_sparse_resampling_artifacts_only():
+    refs = store.Similar()
+    original = bytes([80, 80, 80, 255]) * 1024
+    refs.add("old", 893, 1600, original)
+    changed = bytearray(original)
+    changed[:3] = bytes([108] * 3)
+    assert refs.match(1143, 2048, bytes(changed)) == "old"
+    changed[:3] = bytes([230] * 3)
+    assert refs.match(1143, 2048, bytes(changed)) is None
+
+
+def test_incremental_retries_and_dedup(tmp_path):
+    root = tmp_path / "media"
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "one.png").write_bytes(_picture(1))
+    (root / "original").mkdir(parents=True)
+    (root / "original/1-old.png").write_bytes(_picture(2))
+    src = _gradient(False)
+    buf = BytesIO()
+    with Image.open(BytesIO(src)) as im:
+        ImageOps.mirror(im).save(buf, "PNG")
+    web = Mock(blocked=set())
+    web.get.side_effect = [("", _picture(1)), ("", _picture(2)), ("", src),
+                           ("", buf.getvalue()), ("", b"bad"), ("", _picture(3, (6, 6)))]
+    with closing(store.open_store(root / "crawl")) as db:
+        for i in range(6):
+            add(db, i)
+        add(db, 0)
+        crawl.collect(db, web, root, inbox, 3, 10, 100)
+        crawl.collect(db, web, root, inbox, 3, 10, 100)
+        crawl.collect(db, web, root, inbox, 3, 10, 100)
+        assert web.get.call_count == 6
+        assert [r[0] for r in db.execute("SELECT status FROM links ORDER BY rowid")] == [
+            "重复", "重复", "候选", "重复", "失败", "尺寸不足"]
+        assert len(store.queued(db, 10, 5)) == 1
+        assert len(list(inbox.iterdir())) == 1
+
+
+def test_removed_reference_reopens_link_and_bad_reference_is_skipped(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "broken.jpg").write_bytes(b"not a jpeg")
+    (inbox / "one.png").write_bytes(_picture(1))
+    web = Mock(blocked=set())
+    web.get.return_value = ("", _picture(1))
+    with closing(store.open_store(tmp_path / "crawl")) as db:
+        add(db, 1)
+        crawl.collect(db, web, tmp_path, inbox, 1, 1, 100)
+        assert db.execute("SELECT status FROM links").fetchone()[0] == "重复"
+        (inbox / "one.png").unlink()
+        crawl.collect(db, web, tmp_path, inbox, 1, 1, 100)
+        assert db.execute("SELECT status FROM links").fetchone()[0] == "候选"
+        assert db.execute("SELECT count(*) FROM unreadable").fetchone()[0] == 1
+
+
+class TestWebAdmin(_AdminCase):
+    def stage(self, raw):
+        with closing(store.open_store(self.root / "crawl")) as db:
+            add(db, 1)
+            web = Mock(blocked=set())
+            web.get.return_value = ("", raw)
+            crawl.collect(db, web, self.root, self.inbox, 1, 1, 100)
+
+    async def preview(self):
+        response = await self.admin.post("/inbox/download/preview",
+                                         json={"source": "奶蛙", "limit": 1, "catalog": "web"})
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    async def test_offline_preview_confirm_and_undo(self):
+        self.stage(image_bytes("WEBP"))
+        with patch("scripts.download_images.Fetcher.get", side_effect=AssertionError):
+            item, = await self.preview()
+            assert item["web"] and item["credit"] == "画师" and not self.inbox.exists()
+            thumb = await self.admin.get(f"/inbox/download/{item['token']}/thumbnail")
+            assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/png"
+            result = (await self.admin.post("/inbox/download", json={"token": item["token"]})).json()
+            assert result["added"] and result["state"] == "waiting"
+            assert (self.inbox / "奶蛙 1.png").is_file()
+            assert not await self.preview()
+            assert not (await self.admin.get("/library")).json()["items"]
+            await self.admin.post("/inbox/undo", json={"digests": [result["digest"]]})
+            assert len(await self.preview()) == 1
+
+    async def test_cached_file_verified_and_race_rechecked(self):
+        self.stage(_picture(2))
+        item, = await self.preview()
+        self.ingest_picture(2)
+        response = await self.admin.post("/inbox/download", json={"token": item["token"]})
+        assert not response.json()["added"]
+        with closing(store.open_store(self.root / "crawl")) as db, db:
+            db.execute("UPDATE pictures SET image=?", (_picture(3),))
+        assert (await self.admin.post("/inbox/download", json={"token": item["token"]})).status_code == 422
+
+    async def test_new_visual_duplicate_after_preview(self):
+        src = _gradient(False)
+        self.stage(src)
+        item, = await self.preview()
+        self.inbox.mkdir()
+        with Image.open(BytesIO(src)) as im:
+            im.save(self.inbox / "new.png")
+        result = (await self.admin.post("/inbox/download", json={"token": item["token"]})).json()
+        assert not result["added"]
+        assert result["digest"] == hashlib.sha256((self.inbox / "new.png").read_bytes()).hexdigest()
+        assert not await self.preview()
+        (self.inbox / "new.png").unlink()
+        assert len(await self.preview()) == 1
+
+    async def test_hub_after_web_visual_duplicate(self):
+        src = _gradient(False)
+        self.stage(src)
+        item, = await self.preview()
+        self.inbox.mkdir()
+        (self.inbox / "bad.png").write_bytes(b"bad")
+        added = (await self.admin.post("/inbox/download", json={"token": item["token"]})).json()
+        assert added["added"]
+        buf = BytesIO()
+        with Image.open(BytesIO(src)) as im:
+            im.save(buf, "PNG")
+        raw = buf.getvalue()
+        hub = store.Candidate("https://a.org/a.png", "https://a.org/", "奶蛙", {"format": "png"})
+        with patch("admin.downloads.Downloads.download", return_value=(hub, raw, hashlib.sha256(raw).hexdigest())):
+            result = (await self.admin.post("/inbox/download", json={"token": "hub"})).json()
+        assert not result["added"] and result["digest"] == added["digest"]
+
+    async def test_job_controls(self):
+        with closing(store.open_store(self.root / "crawl")) as db, db:
+            link = add(db, 1)
+            store.finish(db, link.url, "失败", "HTTP 429")
+            store.finish(db, add(db, 2).url, "尺寸不足")
+        status = (await self.admin.get("/inbox/crawl")).json()
+        assert status["issue"] == "test HTTP 429" and status["small"] == status["failed"] == 1
+        with patch("admin.crawler.Thread"):
+            assert (await self.admin.post("/inbox/crawl")).json()["running"]
+            assert (await self.admin.post("/inbox/crawl")).status_code == 409
+            assert "停止" in (await self.admin.post("/inbox/crawl/stop")).json()["message"]
+        job = Jobs(self.root, self.inbox)
+        job.cancel.set()
+        with patch("scripts.public_web.address", side_effect=AssertionError):
+            job._run()
+        assert "已停止" in job.message

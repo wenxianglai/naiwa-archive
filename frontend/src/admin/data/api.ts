@@ -91,7 +91,21 @@ export interface AddedEntry {
   readonly deleted?: boolean;
 }
 
+export interface CrawlStatus {
+  readonly running: boolean;
+  readonly message: string;
+  readonly ready: number;
+  readonly pending: number;
+  readonly failed: number;
+  readonly duplicate: number;
+  readonly small: number;
+  readonly unsupported: number;
+  readonly issue: string;
+}
+
 export interface DownloadItem {
+  readonly web?: boolean;
+  readonly credit?: string;
   readonly width: number;
   readonly height: number;
   readonly related: boolean;
@@ -305,6 +319,10 @@ export const api = {
   stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
   addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
+  crawlStatus: () => request<CrawlStatus>('inbox/crawl'),
+  setCrawling: (start: boolean) => request<CrawlStatus>(
+    start ? 'inbox/crawl' : 'inbox/crawl/stop', json('POST', {}),
+  ),
   previewDownloads: (query: {
     source: string; limit: number; min_short_edge: number; include_collections: boolean;
     catalog: string; offset: number;
@@ -355,5 +373,6 @@ export const api = {
 export const imageOf = (id: number, size: 320 | 640 | 'original' = 320, digest = '') =>
   `library/${id}/image?size=${size}${digest && `&v=${digest}`}`;
 export const waitingImageOf = (digest: string) => `inbox/${digest}/image`;
+export const crawlThumbnail = (token: string) => `inbox/download/${token}/thumbnail`;
 export const restoredImageOf = (digest: string, restored: string) => `restored/${digest}/${restored}`;
 export const avatarOf = (id: number) => `avatars/${id}/image`;

@@ -99,6 +99,23 @@
   white-space: nowrap;
 }
 
+.dialog-download .crawl-status {
+  margin: 12px 0;
+  font-size: 13px;
+}
+
+.dialog-download .download-choice img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.dialog-download .download-choice small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
 /* 模型看过以后分成的组，和右边的“一起通过” */
 .groups {
   display: flex;

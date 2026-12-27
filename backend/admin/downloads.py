@@ -1,5 +1,6 @@
 import json
 import re
+import sqlite3
 import warnings
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
-from scripts import naiwahub, wallpapers
+from scripts import crawl_store, naiwahub, wallpapers
 from scripts.download_images import Fetcher
 from scripts.naiwahub import Candidate
 
@@ -26,7 +27,7 @@ class Preview(BaseModel):
     limit: int
     min_short_edge: int = Field(default=0, ge=0, le=10000)
     include_collections: bool = False
-    catalog: Literal["all", "hub", "wallpapers"] = "hub"
+    catalog: Literal["all", "hub", "wallpapers", "web"] = "hub"
     offset: int = Field(default=0, ge=0)
 
 
@@ -85,15 +86,18 @@ def static_png(raw: bytes) -> bytes:
                 return output.getvalue()
 
 
-def _candidates(fetch, search, catalog):
-    if search.source or catalog != "wallpapers":
+def _candidates(fetch, search, catalog, folder, known):
+    if search.source or catalog in ("hub", "all"):
         yield from naiwahub.select(fetch, search)
-    if not search.source and catalog != "hub":
+    if not search.source and catalog in ("wallpapers", "all"):
         yield from wallpapers.select(search)
+    if not search.source and catalog in ("web", "all"):
+        yield from crawl_store.candidates(folder, search, known)
 
 
 class Downloads:
-    def __init__(self):
+    def __init__(self, root: Path):
+        self.folder = root / "crawl"
         self.pending: OrderedDict[str, Candidate] = OrderedDict()
         self.lock = Lock()
         self.next_request = 0.0
@@ -107,6 +111,8 @@ class Downloads:
                 yield fetch
             except httpx.HTTPStatusError as exc:
                 raise HTTPException(502, f"来源站返回 {exc.response.status_code}，请稍后重试") from exc
+            except sqlite3.Error as exc:
+                raise HTTPException(503, "暂时无法读取跨站候选，请稍后重试") from exc
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise HTTPException(502, "无法访问奶蛙 Hub 或原件仓库，请检查网络") from exc
             except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
@@ -120,6 +126,8 @@ class Downloads:
         if not 1 <= request.limit <= 100:
             raise HTTPException(422, "预览数量应为 1 到 100")
         search = _search(request.source)
+        if request.catalog == "web" and search.source:
+            raise HTTPException(422, "跨站采集只筛选本地候选，查找页面链接请选择奶蛙 Hub")
         terms = search.query.split()
         expand = request.include_collections and "奶龙" in terms
         if expand:
@@ -128,8 +136,10 @@ class Downloads:
         candidates = []
         items: list[dict[str, object]] = []
         with self._network() as fetch:
-            for item in _candidates(fetch, search, request.catalog):
+            for item in _candidates(fetch, search, request.catalog, self.folder, known):
                 asset = item.asset
+                if isinstance(item, crawl_store.Cached) and expand:
+                    continue
                 digest = asset["sha256"]
                 if asset["frames"] != 1 or digest in known:
                     continue
@@ -161,16 +171,23 @@ class Downloads:
                 width, height = dimensions(item)
                 items.append({"token": token, "title": item.title, "bytes": item.asset["bytes"],
                               "width": width, "height": height, "related": related, "page": item.page})
+                if isinstance(item, crawl_store.Cached):
+                    items[-1].update(web=True, credit=(item.asset or {}).get("credit", ""))
         return {"items": items, "total": total}
 
-    def download(self, token: str) -> tuple[Candidate, bytes, str]:
+    def download(self, token: str, *, cached_only=False) -> tuple[Candidate, bytes, str]:
         with self._network() as fetch:
             item = self.pending.get(token)
             if item is None:
                 raise HTTPException(409, "预览已失效，请重新预览")
-            if item.url.startswith(wallpapers.BASE):
-                fetch.extra_url = item.url
-            raw = fetch.get(item.url)
+            if isinstance(item, crawl_store.Cached):
+                raw = crawl_store.read_picture(self.folder, item)
+            elif cached_only:
+                raise HTTPException(404, "未找到跨站候选")
+            else:
+                if item.url.startswith(wallpapers.BASE):
+                    fetch.extra_url = item.url
+                raw = fetch.get(item.url)
             return item, raw, item.verified_digest(raw)
 
 
