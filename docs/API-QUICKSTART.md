@@ -31,7 +31,7 @@
 | PUT | `/memes/{id}/like` | — | 点赞 · LikeResult |
 | DELETE | `/memes/{id}/like` | — | 取消点赞 · LikeResult |
 
-**搜索联调**　打字时可用 `GET /memes?mode=text&q=经典%20大笑&sort=relevance`，提交时可改用 `mode=hybrid`。未配置模型也能查文字。已有请求和 Page 返回结构保持兼容。新增参数需要 Frontend 自行扩展 TypeScript client 的 Search 类型。见 [Search Core](SEARCH.md#search-core)。
+**搜索联调**　打字时可用 `GET /memes?mode=text&q=经典%20大笑&sort=relevance`，提交时可改用 `mode=hybrid`。未配置模型也能查文字。已有请求和 Page 返回结构保持兼容。TypeScript 客户端的 `Search` 类型已支持新参数。见 [Search Core](SEARCH.md#search-core)。
 
 **账号和头像** · [完整字段、错误与验收步骤](ACCOUNTS.md)。所有路径沿用上面的 Base URL。
 

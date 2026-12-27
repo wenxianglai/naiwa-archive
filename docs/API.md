@@ -103,7 +103,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 | `min_likes` / `max_likes` | 可选整数 | 总赞数闭区间，可单独使用，范围 0–2147483647 |
 | `added_after` / `added_before` | 可选日期 | 收录日闭区间，可单独使用，北京时间 UTC+8，格式 YYYY-MM-DD |
 | `series` | 可选字符串 | 单个系列精确匹配，去首尾空白后 1–40 字符。省略表示所有系列，也包含无系列图片 |
-| `sort` | 旧版默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，`relevance` 按相关性降序。后两种同分按 ID 降序。新版有词时省略排序默认 `relevance` |
+| `sort` | 旧版默认 `newest` | `newest` 按 ID 降序，`oldest` 按 ID 升序，`likes` 按点赞数降序，同票按 ID 降序。`relevance` 按相关性降序，同分时先看模型次序，再按 ID 降序。新版有词时省略排序默认 `relevance` |
 | `limit` | 整数，默认 20 | 每页 1–50 条 |
 | `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
 

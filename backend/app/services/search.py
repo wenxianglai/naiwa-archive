@@ -12,9 +12,10 @@ from app.schemas.archive import SearchQuery
 
 # A fixed UTC+8 calendar makes today's collection independent of the server's timezone.
 BEIJING = timezone(timedelta(hours=8))
-NUMBER = re.compile(r"(?:(?:奶蛙|编号)\s*)?(?:nw[\s-]*|#\s*|第\s*)?([0-9]+)\s*号?")
+NUMBER = re.compile(
+    r"(?<!\S)(?:(?:奶蛙|编号)\s*)?(?:nw[\s-]*|#\s*|第\s*)?([0-9]+)(?:\s*号)?(?!\S)", re.IGNORECASE
+)
 SEPARATORS = re.compile(r"[\s,、。;:!?]+")
-SPACED_NUMBER = re.compile(r"(?<!\S)(?:nw[\s-]*|#\s*|第\s*)([0-9]+)\s*号?(?=\s|$)")
 GENERIC = re.compile("奶蛙|表情包|图片|梗图")
 
 
@@ -31,17 +32,14 @@ class Words:
 def parse(text: str | None) -> Words:
     if not text:
         return Words(None, ())
-    normalized = normalize("NFKC", text).strip().lower()
-    if match := NUMBER.fullmatch(normalized):
-        return Words(int(match[1]), ())
+    normalized = normalize("NFKC", text).strip()
     separated = SEPARATORS.sub(" ", normalized)
-    separated = SPACED_NUMBER.sub(r"\1", separated)
-    terms = tuple(dict.fromkeys(separated.split()))
+    terms = tuple(dict.fromkeys(NUMBER.sub(r"\1", separated).split()))
     # “经典 2” constrains both metadata and ID. Keep multiple numbers as literal text.
-    numbered = [(term, match[1]) for term in terms if (match := NUMBER.fullmatch(term))]
+    numbered = [term for term in terms if term.isascii() and term.isdecimal()]
     if len(numbered) == 1:
-        token, digits = numbered[0]
-        return Words(int(digits), tuple(term for term in terms if term != token))
+        token = numbered[0]
+        return Words(int(token), tuple(term for term in terms if term != token))
     return Words(None, terms or (normalized,))
 
 
@@ -97,7 +95,9 @@ def text_scores(db: Session, terms: tuple[str, ...]):
         select(MemeTag.meme_id, normalized(Tag.name), literal(95)).join(Tag, Tag.id == MemeTag.tag_id),
         select(Item.id, normalized(Series.name), literal(90)).join(Series, Series.id == Item.series_id),
     ).cte("fields").prefix_with("MATERIALIZED", dialect="postgresql")
-    words = values(column("term", String)).data([(term,) for term in terms]).cte("words")
+    raw = values(column("term", String)).data([(term,) for term in terms]).cte("raw_words")
+    words = select(func.lower(raw.c.term).label("term")).distinct().cte("words")
+    count = select(func.count()).select_from(words).scalar_subquery()
     position = func.strpos(fields.c.text, words.c.term)
     points = case(
         (fields.c.text == words.c.term, fields.c.exact),
@@ -106,34 +106,30 @@ def text_scores(db: Session, terms: tuple[str, ...]):
     )
     best = (select(fields.c.id, words.c.term, func.max(points).label("points"))
             .join(words, position > 0).group_by(fields.c.id, words.c.term).subquery())
-    return (select(best.c.id, func.sum(best.c.points).label("points"))
-            .group_by(best.c.id).having(func.count() == len(terms)).subquery())
+    scores = (select(best.c.id, func.sum(best.c.points).label("points"))
+              .group_by(best.c.id).having(func.count() == count).subquery())
+    return scores, count
 
 
 def ranked(db: Session, stmt, words: Words, model_ids: list[int]):
     """Merge by ID, never let model hits bypass the already filtered statement."""
     terms = words.terms
-    scores = text_scores(db, terms)
+    scores, count = text_scores(db, terms)
     shorter = words.fallback()
     if shorter and shorter != terms:
         exact = stmt.join(scores, scores.c.id == Item.id).with_only_columns(Item.id).limit(1)
         if db.scalar(exact) is None:
-            terms = shorter
-            scores = text_scores(db, terms)
+            scores, count = text_scores(db, shorter)
     if model_ids:
         stmt = stmt.outerjoin(scores, scores.c.id == Item.id).where(
             or_(scores.c.id.is_not(None), Item.id.in_(model_ids)))
     else:
         stmt = stmt.join(scores, scores.c.id == Item.id)
 
-    # Integer units: text scores 70..100, model-only 60. Popularity adds at most
-    # five points. Model rank breaks ties without overpowering an exact match.
-    count = len(terms)
     popularity = case((Item.likes >= 1000, 5), (Item.likes >= 100, 4), (Item.likes >= 25, 3),
                       (Item.likes >= 5, 2), (Item.likes > 0, 1), else_=0)
-    # Model-only matches stay in model order, including when their likes differ.
-    relevance = func.coalesce(scores.c.points + popularity * count, 60 * count) * 101
-    if model_ids:
-        priority = case({key: 100 - i for i, key in enumerate(model_ids)}, value=Item.id, else_=0)
-        relevance = relevance + priority * count
-    return stmt, relevance
+    relevance = func.coalesce(scores.c.points + popularity * count, 60 * count)
+    if not model_ids:
+        return stmt, (relevance,)
+    priority = case({key: len(model_ids) - i for i, key in enumerate(model_ids)}, value=Item.id, else_=0)
+    return stmt, (relevance, priority)

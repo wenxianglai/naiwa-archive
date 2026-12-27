@@ -182,9 +182,9 @@ class Archive:
         model_ids = self.with_hashes(found) if words.number is None and query.mode != "text" else []
         scope = "search/v1/" + json.dumps(model_ids)
         if words.terms:
-            stmt, relevance = search.ranked(self.db, stmt, words, model_ids)
+            stmt, ranking = search.ranked(self.db, stmt, words, model_ids)
             if query.sort == "relevance":
-                return self.page(stmt, query, scope, relevance)
+                return self.page(stmt, query, scope, *ranking)
         if query.sort == "likes":
             return self.page(stmt, query, scope, Item.likes)
         return self.page(stmt, query, scope, oldest=query.sort == "oldest")
