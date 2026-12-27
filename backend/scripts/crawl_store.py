@@ -7,6 +7,7 @@ import time
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageChops, ImageOps
 
@@ -72,14 +73,24 @@ def finish(db, url, status, reason="", digest=None, size=(0, 0), fmt=None):
                   WHERE url=?""", (status, int(time.time()), reason, digest, *size, fmt, url))
 
 
-def queued(db, limit, min_edge):
+def site(url):
+    if not isinstance(url, str):
+        return ""
+    try:
+        return (urlsplit(url).hostname or "").rstrip(".").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def queued(db, limit, min_edge, excluded=frozenset()):
     # 新发现优先，每个来源轮流取一张。降低尺寸门槛后重试之前跳过的图片。
+    db.create_function("new_site", 2, lambda url, page: site(page) not in excluded and site(url) not in excluded)
     return db.execute("""
         SELECT *, row_number() OVER (PARTITION BY source ORDER BY checked, rowid) AS turn
-        FROM links WHERE status='待抓取' OR (status='失败' AND checked < ?)
-          OR (status='尺寸不足' AND min(width,height)>=?)
+        FROM links WHERE (status='待抓取' OR (status='失败' AND checked < ?)
+          OR (status='尺寸不足' AND min(width,height)>=?)) AND (? OR new_site(url,page))
         ORDER BY turn,checked,rowid LIMIT ?
-    """, (int(time.time()) - 3600, min_edge, limit)).fetchall()
+    """, (int(time.time()) - 3600, min_edge, not excluded, limit)).fetchall()
 
 
 def signature(image):

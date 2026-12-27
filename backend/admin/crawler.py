@@ -41,14 +41,14 @@ class Jobs:
                 result["message"] = "暂时无法读取采集进度"
         return result
 
-    def start(self):
+    def start(self, new_sites: bool = False):
         with self.lock:
             if self.running:
                 raise HTTPException(409, "正在采集，请等本轮结束")
             self.running = True
             self.message = "正在发现公开图源"
             self.cancel.clear()
-            Thread(target=self._run, daemon=True).start()
+            Thread(target=self._run, args=(new_sites,), daemon=True).start()
         return self.status()
 
     def stop(self):
@@ -65,11 +65,15 @@ class Jobs:
             with self.lock:
                 self.message = message
 
-    def _run(self):
+    def _run(self, new_sites=False):
         from scripts import crawl_web
         message = "本轮结束，预览列表后可选择图片"
         try:
-            args = crawl_web.parse_args(["--storage", str(self.root), "--inbox", str(self.inbox)])
+            options = ["--storage", str(self.root), "--inbox", str(self.inbox)]
+            if new_sites:
+                options.append("--new-sites")
+                message = "新站采集结束，预览列表仍显示全部缓存"
+            args = crawl_web.parse_args(options)
             failures = crawl_web.run(args, self.update)
             if failures:
                 message = "部分图源不可用，已保留其他结果。 " + "，".join(failures)

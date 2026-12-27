@@ -24,9 +24,14 @@ from scripts.inbox_files import review_lock
 from scripts.public_web import Web, MIB, public_url
 
 ALBUMS = {"memecub": "https://memecub.com/zh/tag/奶蛙",
+          "bilibili": "https://www.bilibili.com/video/BV14oJC6QEWq/",
+          "gengtu": "https://gengtu.net/memes/origin/nai-wa/",
           "memebako": "https://memebako.com/naiwa/wallpapers",
           "naiwa": "https://naiwa.meme/wallpapers/"}
-PRESETS = ("steam", *ALBUMS, "milkyfrog", "verse", "github", "pixiv")
+PRESETS = ("steam", *ALBUMS, "directory", "milkyfrog", "verse", "github", "pixiv")
+HOMES = {**{k: store.site(v) for k, v in ALBUMS.items()}, "steam": "steamcommunity.com",
+         "pixiv": "pixiv.net", "milkyfrog": "milkyfrog.vip", "directory": "nailong.noshower.com",
+         "verse": "github.com", "github": "github.com"}
 ERRORS = (ValueError, OSError, httpx.HTTPError, httpx.InvalidURL, KeyError, IndexError, TypeError,
           AttributeError, RecursionError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning)
 
@@ -39,7 +44,16 @@ def reason(exc):
     return type(exc).__name__
 
 
-def gallery(db, web, seed, pages, follow_sites=False):
+def previous_sites(db, inbox):
+    # 固定本轮开始前的来源集合，避免同一批的第一张图片阻止后续下载。
+    hosts = {store.site(url) for pair in db.execute("SELECT page,url FROM links WHERE checked>0") for url in pair}
+    for _, record in source_records(inbox):
+        hosts.update(store.site(record.get(key)) for key in ("page", "url"))
+    hosts.discard("")
+    return hosts
+
+
+def gallery(db, web, seed, pages, follow_sites=False, excluded=frozenset()):
     seed = str(public_url(seed))
     scope = hashlib.sha256(f"{seed} {follow_sites}".encode()).hexdigest()
     url = seed
@@ -61,8 +75,10 @@ def gallery(db, web, seed, pages, follow_sites=False):
             with db:
                 db.execute("UPDATE pages SET checked=?,reason='' WHERE scope=? AND url=?",
                            (int(time.time()), scope, url))
-        row = db.execute("""SELECT url FROM pages WHERE scope=? AND checked<?
-                            ORDER BY checked,rowid LIMIT 1""", (scope, int(time.time()) - 86400)).fetchone()
+        rows = db.execute("""SELECT url FROM pages WHERE scope=? AND checked<?
+                             ORDER BY checked,rowid""", (scope, int(time.time()) - 86400))
+        row = next((r for r in rows if store.site(r[0]) not in excluded), None)
+        rows.close()
         if not row:
             break
         url = row[0]
@@ -119,13 +135,17 @@ def paginated(db, name, web, count):
             db.execute("DELETE FROM cursors WHERE source=?", (name,))
 
 
-def feeds(args, web, db) -> Iterable[tuple[str, Iterable[sources.Link]]]:
+def feeds(args, web, db, excluded=frozenset()) -> Iterable[tuple[str, Iterable[sources.Link]]]:
     defaults = () if args.seed or args.query else PRESETS
     for name in args.source or defaults:
+        if HOMES[name] in excluded:
+            continue
         if name in ("steam", "pixiv"):
             yield name, paginated(db, name, web, args.pages)
         elif name in ALBUMS:
-            yield name, gallery(db, web, ALBUMS[name], 1 if name == "memebako" else args.pages)
+            yield name, gallery(db, web, ALBUMS[name], 1 if name == "memebako" else args.pages, excluded=excluded)
+        elif name == "directory":
+            yield name, sources.directory(web)
         elif name == "milkyfrog":
             yield name, sources.milkyfrog(web)
         elif name == "verse":
@@ -133,13 +153,15 @@ def feeds(args, web, db) -> Iterable[tuple[str, Iterable[sources.Link]]]:
         elif name == "github":
             yield name, github(db, web, args.pages)
     for seed in args.seed:
+        if store.site(seed) in excluded:
+            continue
         name = "相册-" + hashlib.sha256(seed.encode()).hexdigest()[:10]
-        yield name, gallery(db, web, seed, args.pages, args.follow_sites)
+        yield name, gallery(db, web, seed, args.pages, args.follow_sites, excluded)
     for query in args.query:
         yield "搜索-" + query, sources.brave(web.client, query, os.environ["BRAVE_SEARCH_API_KEY"])
 
 
-def discover(db, feeds, budget, progress):
+def discover(db, feeds, budget, progress, excluded=frozenset()):
     failures = []
     seen = {r[0] for r in db.execute("SELECT url FROM links")}
     for name, links in feeds:
@@ -153,7 +175,7 @@ def discover(db, feeds, budget, progress):
                 except (ValueError, httpx.InvalidURL):
                     continue
                 current += 1
-                if row[0] in seen:
+                if row[0] in seen or store.site(row[0]) in excluded or store.site(row[1]) in excluded:
                     continue
                 seen.add(row[0])
                 batch.append(row)
@@ -217,6 +239,8 @@ def collect_one(db, web, row, known, similar, min_edge):
     url = row["url"]
     referer = row["page"] if (url.startswith("https://i.pximg.net/img-original/")
                               and row["page"].startswith("https://www.pixiv.net/artworks/")) else None
+    if httpx.URL(url).host.endswith(".hdslb.com") and row["page"].startswith("https://www.bilibili.com/video/"):
+        referer = row["page"]
     _, raw = web.get(url, image=True, referer=referer)
     digest = hashlib.sha256(raw).hexdigest()
     if raw.startswith((b"GIF87a", b"GIF89a")):
@@ -243,7 +267,7 @@ def collect_one(db, web, row, known, similar, min_edge):
     similar.add(digest, *size, pixels)
 
 
-def collect(db, web, root, inbox, limit, min_edge, cache_mb):
+def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset()):
     web.progress("正在比对图库和待审核图片")
     files, known, urls = library(root, inbox)
     # 用户撤销待审图片后，曾与它重复的链接应重新参与采集。
@@ -254,7 +278,7 @@ def collect(db, web, root, inbox, limit, min_edge, cache_mb):
         db.executemany("UPDATE links SET status='待抓取', checked=0, reason='' WHERE url=?", missing)
         db.executemany("""UPDATE links SET status='重复',reason=?
                           WHERE url=? AND status IN ('待抓取','失败')""", [(d, u) for u, d in urls.items()])
-    rows = store.queued(db, limit, min_edge)
+    rows = store.queued(db, limit, min_edge, excluded)
     if not rows:
         return
     similar = store.Similar()
@@ -295,12 +319,15 @@ def run(args, progress=lambda message="": None):
                 print(*row)
             return
         failures = []
+        excluded = previous_sites(db, args.inbox) if args.new_sites else set()
+        if excluded:
+            print(f"本轮排除 {len(excluded)} 个历史来源和图片主机", flush=True)
         with httpx.Client(timeout=25, trust_env=False, limits=httpx.Limits(max_keepalive_connections=0)) as client:
             web = Web(client, progress, db)
             if not args.resume:
-                failures = discover(db, feeds(args, web, db), args.discover, progress)
+                failures = discover(db, feeds(args, web, db, excluded), args.discover, progress, excluded)
             if args.limit:
-                collect(db, web, args.storage, args.inbox, args.limit, args.min_edge, args.cache_mb)
+                collect(db, web, args.storage, args.inbox, args.limit, args.min_edge, args.cache_mb, excluded)
         print(store.report(db), flush=True)
         return failures
 
@@ -310,6 +337,7 @@ def parse_args(argv=None):
     parser.add_argument("--source", choices=PRESETS, action="append", help="指定内置来源，可重复")
     parser.add_argument("--seed", action="append", default=[], help="公开 HTTPS 相册入口，可重复")
     parser.add_argument("--follow-sites", action="store_true", help="允许从相册跟随明确提到奶蛙的跨站链接")
+    parser.add_argument("--new-sites", action="store_true", help="仅采集过往未检查的来源及图片主机")
     parser.add_argument("--query", action="append", default=[], help="Brave 图片搜索词，需环境变量密钥")
     parser.add_argument("--pages", type=int, default=2, help="每个相册或搜索的页数上限")
     parser.add_argument("--discover", type=int, default=3000, help="每个来源每轮最多新增的链接数")

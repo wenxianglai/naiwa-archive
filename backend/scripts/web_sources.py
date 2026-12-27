@@ -58,11 +58,16 @@ class Album(HTMLParser):
         if tag == "a":
             self.anchor = urljoin(self.page, a.get("href", ""))
             self.download = a.get("download", "")
-            self.caption = self.download or a.get("title", "")
+            self.caption = self.download or a.get("title") or a.get("aria-label", "")
+            if urlsplit(self.page).hostname == "gengtu.net" and re.fullmatch(
+                    r"\?page=\d+(?:#related-memes)?", a.get("href", "")):
+                self.pages.append(self.anchor)
             if urlsplit(self.page).hostname == "naiwa.meme" and re.fullmatch(
                     r"/wallpaper/w\d+/", urlsplit(self.anchor).path):
                 self.pages.append(self.anchor)
         if tag == "img":
+            if urlsplit(self.page).hostname == "gengtu.net":
+                return
             name = a.get("alt") or a.get("title") or self.caption
             self.caption = name
             if not relevant(name):
@@ -128,16 +133,63 @@ class Album(HTMLParser):
 
     def close(self):
         super().close()
-        if self.cover and relevant(self.title) and urlsplit(self.page).hostname != "naiwa.meme":
+        if self.cover and relevant(self.title) and urlsplit(self.page).hostname == "gengtu.net":
+            if self.cover.startswith("https://gengtu.net/image/memes/") and self.cover.endswith("/l"):
+                self.links.append(Link(self.cover, self.page, self.title.split(" - ")[0]))
+        elif self.cover and relevant(self.title) and urlsplit(self.page).hostname != "naiwa.meme":
             self.links.append(Link(urljoin(self.page, self.cover), self.page, self.title))
 
 
 def album(web, url):
     page, raw = web.get(url)
     parser = Album(page)
-    parser.feed(raw.decode("utf8", "replace"))
+    html = raw.decode("utf8", "replace")
+    if re.fullmatch(r"https://www\.bilibili\.com/video/BV[a-zA-Z0-9]{10}/?", page):
+        bilibili(parser, html)
+        return parser
+    parser.feed(html)
     parser.close()
     return parser
+
+
+def bilibili(doc, html):
+    # 只读页面公开的静态封面和相关推荐，不执行脚本或请求视频流。
+    marker = re.search(r"window\.__INITIAL_STATE__\s*=\s*", html)
+    if not marker:
+        raise ValueError("没有识别到公开封面信息")
+    state, _ = json.JSONDecoder().raw_decode(html, marker.end())
+    for work in [state.get("videoData"), *(state.get("related") or [])]:
+        if not isinstance(work, dict):
+            continue
+        title, key, cover = work.get("title"), work.get("bvid"), work.get("pic")
+        if not isinstance(title, str) or not isinstance(key, str) or not isinstance(cover, str):
+            continue
+        if not relevant(title) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", key):
+            continue
+        page = f"https://www.bilibili.com/video/{key}/"
+        doc.related.append(page)
+        if not re.fullmatch(r"(?:https?:)?//i[0-9]+\.hdslb\.com/bfs/archive/[a-f0-9]+\.(?:jpg|png|webp)", cover):
+            continue
+        owner = work.get("owner")
+        credit = owner.get("name") if isinstance(owner, dict) else ""
+        doc.links.append(Link("https:" + cover[cover.index("//"):], page, title,
+                              credit if isinstance(credit, str) else ""))
+
+
+def directory(web):
+    home = "https://nailong.noshower.com/"
+    html = web.get(home)[1].decode("utf8", "replace")
+    script = re.search(r"""<script\b[^>]*\bsrc=["'](/assets/js/data\.js(?:\?v=[\d.]+)?)["']""", html)
+    if not script:
+        raise ValueError("未找到导航站图集入口")
+    body = web.get(urljoin(home, script[1]))[1].decode("utf8", "replace")
+    # 限定 MEMES 数组，只解析静态文件名和标题，不执行站点脚本。
+    block = body.partition("const MEMES = [")[2].partition("];")[0]
+    for line in block.splitlines():
+        name = re.search(r'\bfile:\s*"(m\d+_[a-zA-Z0-9_-]+\.(?:jpg|jpeg|webp|png))"', line)
+        title = re.search(r'\btitle:\s*"([^"]+)"', line)
+        if name and title:
+            yield Link(home + "assets/memes/" + name[1], home, title[1])
 
 
 def next_pages(doc, follow_sites):

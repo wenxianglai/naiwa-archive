@@ -13,6 +13,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
   const [items, setItems] = useState<readonly DownloadItem[]>([]);
   const [expandable, setExpandable] = useState(false);
   const [web, setWeb] = useState(false);
+  const [newSites, setNewSites] = useState(false);
   const [job, setJob] = useState<CrawlStatus>();
   const [jobError, setJobError] = useState('');
   const [changing, setChanging] = useState(false);
@@ -41,7 +42,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
     setChanging(true);
     setProblem('');
     try {
-      setJob(await api.setCrawling(!job?.running));
+      setJob(await api.setCrawling(!job?.running, newSites));
     } catch (error) {
       setProblem((error as Error).message);
     } finally {
@@ -135,10 +136,15 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
           {web && (
             <div className="crawl-status">
               <div className="download-limit">
-                <span>GitHub 搜索、Steam、Pixiv 等 8 个图源</span>
+                <span>B 站、梗图网、奶蛙导航站等 11 个图源</span>
                 <PressButton className="button button-small button-quiet" disabled={changing || !job || !!jobError}
                   onPress={toggleJob}>{job?.running ? '停止采集' : '采集一轮'}</PressButton>
               </div>
+              <label className="download-choice">
+                <input type="checkbox" checked={newSites} disabled={changing || job?.running}
+                  onChange={event => { event.stopPropagation(); setNewSites(event.target.checked); }} />
+                只采集新站点（预览仍显示全部缓存）
+              </label>
               {jobError && <p className="problem" role="alert">{jobError}，5 秒后重试。</p>}
               {job && !jobError && <p className="muted" role="status">
                 缓存 {count(job.ready)} 张 · 待抓取 {count(job.pending)} · 失败 {count(job.failed)}

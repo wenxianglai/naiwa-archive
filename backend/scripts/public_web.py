@@ -2,6 +2,7 @@
 import ipaddress
 import socket
 import time
+import zlib
 from email.utils import parsedate_to_datetime
 from fnmatch import fnmatchcase
 from urllib.parse import unquote
@@ -10,6 +11,32 @@ import httpx
 
 AGENT = "NaiwaArchiveDownloader"
 MIB = 1024**2
+
+
+def limited_body(response, limit):
+    # 部分站点忽略 Accept-Encoding。对压缩体和解压后数据分别限长。
+    encoding = response.headers.get("content-encoding", "identity").strip().lower()
+    if encoding not in ("gzip", "identity"):
+        raise ValueError("不支持的压缩格式")
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == "gzip" else None
+    data = bytearray()
+    received = 0
+    chunks = response.iter_raw(65536) if decoder else response.iter_bytes(65536)
+    for chunk in chunks:
+        received += len(chunk)
+        if received > limit:
+            raise ValueError("超过下载大小限制")
+        if decoder:
+            try:
+                chunk = decoder.decompress(chunk, limit + 1 - len(data))
+            except zlib.error as exc:
+                raise ValueError("压缩响应损坏") from exc
+        data.extend(chunk)
+        if len(data) > limit:
+            raise ValueError("超过下载大小限制")
+    if decoder and (not decoder.eof or decoder.unused_data):
+        raise ValueError("压缩响应不完整或含额外数据")
+    return bytes(data)
 
 
 def robots(body):
@@ -126,14 +153,7 @@ class Web:
                 response.raise_for_status()
             if response.status_code != 200:
                 return response.status_code, None, b""
-            if response.headers.get("content-encoding", "identity") != "identity":
-                raise ValueError("不支持压缩传输")
-            data = bytearray()
-            for chunk in response.iter_bytes(65536):
-                if len(data) + len(chunk) > limit:
-                    raise ValueError("超过下载大小限制")
-                data.extend(chunk)
-            return 200, None, bytes(data)
+            return 200, None, limited_body(response, limit)
 
     def _delay(self, target):
         host = target.host

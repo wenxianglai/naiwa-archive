@@ -16,7 +16,9 @@
 
 ## 跨站采集高清图
 
-在 **审核 → 爬虫** 里把关键词来源切到 **跨站采集**，按 **采集一轮**。每轮从 Steam 创意工坊、MemeCub、MemeBako、naiwa.meme、milkyfrog.vip、奶蛙宇宙、GitHub 公开仓库和 Pixiv 安全搜索发现链接，轮流检查最多 30 个原件。GitHub 按奶蛙壁纸和表情包搜索新仓库，按提交版本定位文件，跳过没有更新的仓库。
+在 **审核 → 爬虫** 里把关键词来源切到 **跨站采集**，按 **采集一轮**。每轮从 B 站、梗图网、奶蛙导航站、Steam 创意工坊、MemeCub、MemeBako、naiwa.meme、milkyfrog.vip、奶蛙宇宙、GitHub 公开仓库和 Pixiv 安全搜索发现链接，轮流检查最多 30 个原件。B 站只读相关作品的公开静态封面，保留原视频页和作者。GitHub 按奶蛙壁纸和表情包搜索新仓库，按提交版本定位文件，跳过没有更新的仓库。
+
+勾选 **只采集新站点** 或使用命令行 `--new-sites`，即可跳过以前检查过原图的网站。每轮开始时从本机采集缓存和待审目录的来源记录提取原页、图片主机名，忽略开头的 `www.`。旧站队列会保留，不占用本轮下载额度。共用图片主机的网站也可能被跳过。此选项只影响采集，预览仍显示全部候选。想继续下载同一站的剩余图片时取消勾选。
 
 Steam 和 Pixiv 每轮刷新第一页，再从上次停下的页码继续查找旧作品。默认每轮各查两页，到末页后下一轮从头开始。后台会显示待抓取、重复、尺寸不足、不支持和失败的数量及最近一次图片抓取错误。
 
@@ -28,6 +30,7 @@ Steam 和 Pixiv 每轮刷新第一页，再从上次停下的页码继续查找�
 
 ```sh
 python -m scripts.crawl_web --limit 30
+python -m scripts.crawl_web --source bilibili --source gengtu --source directory --new-sites --pages 5
 python -m scripts.crawl_web --source github --source pixiv --pages 3 --limit 0
 python -m scripts.crawl_web --seed https://milkyfrog.com/design --follow-sites --pages 8 --limit 20
 python -m scripts.crawl_web --resume --limit 60
@@ -35,7 +38,7 @@ python -m scripts.crawl_web --report
 python -m scripts.crawl_web --interval 60 --limit 30
 ```
 
-- `--source` 和 `--seed` 可重复。指定来源、入口或搜索词时，默认的八个来源不再自动加入。入口只读取公开 HTTPS 页面，识别带奶蛙关键词的图片、原图链接、结构化数据和分页。`--follow-sites` 额外跟随入口中明确提到奶蛙的其他网站链接。每轮重读入口，子页面优先处理未访问的，24 小时后可重查。每个相册默认最多读 2 页，可用 `--pages` 调整。
+- `--source` 和 `--seed` 可重复。指定来源、入口或搜索词时，默认图源不再自动加入。入口只读取公开 HTTPS 页面，识别带奶蛙关键词的图片、原图链接、结构化数据和分页。`--follow-sites` 额外跟随入口中明确提到奶蛙的其他网站链接。每轮重读入口，子页面优先处理未访问的，24 小时后可重查。每个相册默认最多读 2 页，可用 `--pages` 调整。
 - 可选的 `--query "奶蛙 高清壁纸"` 使用 [Brave 图片搜索](https://api-dashboard.search.brave.com/app/documentation/image-search/get-started)，需在进程环境中设置 `BRAVE_SEARCH_API_KEY`，可能产生费用。后台不调用此服务。密钥只发给搜索接口。
 - 每个来源每轮默认最多新增 3000 条链接，`--discover` 可调整。原图队列跨轮、跨来源共享，来源参数只限定发现范围。`--limit 0` 只发现链接，`--resume` 只处理队列。`--interval` 按分钟指定两轮之间的等待时间，至少 15 分钟。命令保持前台运行，按 Ctrl+C 结束，不会自动加入待审或发布。
 - 默认保留短边至少 1024 像素的静态 JPEG、PNG 和 WebP，不放大。按来源地址、文件摘要和画面比对待审、已退回、图库原图、历史原图和缓存。视觉比对包含水平镜像，可能漏掉大幅裁切、加字或换背景的版本，也可能误判相似作品。无法解码或超过 2500 万像素的旧图仅按摘要比对，可在报告中查看数量。所有图源确认入队时再次核对。首次生成指纹需要读取原图，耗时较长。

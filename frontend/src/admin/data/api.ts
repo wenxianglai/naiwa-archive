@@ -320,8 +320,8 @@ export const api = {
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
   addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
   crawlStatus: () => request<CrawlStatus>('inbox/crawl'),
-  setCrawling: (start: boolean) => request<CrawlStatus>(
-    start ? 'inbox/crawl' : 'inbox/crawl/stop', json('POST', {}),
+  setCrawling: (start: boolean, newSites: boolean) => request<CrawlStatus>(
+    start ? 'inbox/crawl' + (newSites ? '?new_sites=true' : '') : 'inbox/crawl/stop', json('POST', {}),
   ),
   previewDownloads: (query: {
     source: string; limit: number; min_short_edge: number; include_collections: boolean;

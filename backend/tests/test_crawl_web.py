@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 from contextlib import closing
@@ -15,6 +16,56 @@ from scripts import public_web, web_sources
 from scripts.web_sources import Album, Link
 from tests.test_dashboard import _AdminCase, _gradient, _picture
 from tests.test_download_images import image_bytes
+
+
+def test_gzip_response_caps_input_and_output():
+    def response(data):
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(data))
+    page = "奶蛙".encode() * 5000
+    encoded = gzip.compress(page)
+    assert public_web.limited_body(response(encoded), len(page)) == page
+    for bad, limit in [(encoded, 1000), (encoded[:-3], len(page)), (encoded + b"tail", len(page)),
+                       (gzip.compress(b"x"), 3), (b"bad", 100)]:
+        with pytest.raises(ValueError):
+            public_web.limited_body(response(bad), limit)
+
+
+def test_bilibili_public_covers_only():
+    web = Mock()
+    page = "https://www.bilibili.com/video/BV14oJC6QEWq/"
+    work = dict(title="奶蛙出游", bvid="BV14oJC6QEWq", owner={"name": "画师"},
+                pic="http://i1.hdslb.com/bfs/archive/a123.jpg")
+    state = dict(videoData=work, related=[
+        dict(work, title="无关", bvid="BV1z8Lj6DEk2"), dict(work, bvid="BV1JVLh6fELc", pic="//evil.org/a.jpg"),
+        dict(work, bvid="../secret"), None])
+    web.get.return_value = page, ("window.__INITIAL_STATE__ = " + json.dumps(state) + ";other()").encode()
+    doc = web_sources.album(web, page)
+    assert doc.links == [Link("https://i1.hdslb.com/bfs/archive/a123.jpg", page, "奶蛙出游", "画师")]
+    assert doc.related == [page, "https://www.bilibili.com/video/BV1JVLh6fELc/"]
+
+
+def test_directory_limits_static_entries_to_public_album():
+    web = Mock()
+    web.get.side_effect = [("", b'<script src="/assets/js/data.js?v=2.11" defer></script>'),
+                           ("", b'const MEMES = [\n{file: "m08_art.png", title: "ok"},\n'
+                                b'{file: "m01_new.gif", title: "animated"},\n'
+                                b'{file: "../bad.jpg", title: "bad"}\n];\n'
+                                b'{file: "m10_foo.jpg", title: "not a meme"}')]
+    item, = web_sources.directory(web)
+    assert item.url == "https://nailong.noshower.com/assets/memes/m08_art.png"
+    assert web.get.call_args_list[1].args[0] == "https://nailong.noshower.com/assets/js/data.js?v=2.11"
+
+
+def test_gengtu_detail_links_and_original():
+    doc = Album("https://gengtu.net/memes/origin/nai-wa/")
+    doc.feed('<a href="/memes/example/" aria-label="奶蛙"></a><a href="?page=2#related-memes">2</a>')
+    assert list(web_sources.next_pages(doc, False)) == [
+        "https://gengtu.net/memes/origin/nai-wa/?page=2", "https://gengtu.net/memes/example/"]
+    doc = Album("https://gengtu.net/memes/example/")
+    doc.feed('<title>奶蛙艺术 - 梗图网</title><img alt="奶蛙" src="/thumb.png">'
+             '<meta property="og:image" content="https://gengtu.net/image/memes/x.jpg/l">')
+    doc.close()
+    assert doc.links == [Link("https://gengtu.net/image/memes/x.jpg/l", doc.page, "奶蛙艺术")]
 
 
 def test_gallery_chooses_originals_and_scopes_pagination(tmp_path):
@@ -66,6 +117,24 @@ def test_large_album_keeps_tail_and_stop_saves_batch(tmp_path):
         with pytest.raises(Stopped):
             crawl.discover(db, [("test", interrupted())], 10, lambda *_: None)
         assert db.execute("SELECT count(*) FROM links").fetchone()[0] == 1
+
+
+def test_new_sites_skips_history_and_backlog_before_applying_limit(tmp_path):
+    with closing(store.open_store(tmp_path / "crawl")) as db:
+        past = add(db, 1)
+        store.finish(db, past.url, "尺寸不足")
+        add(db, 2)
+        with patch("scripts.crawl_web.source_records", return_value=[
+                ("digest", {"page": "https://www.bilibili.com/video/BV1/", "url": "https://i1.hdslb.com/x.jpg"})]):
+            exclude = crawl.previous_sites(db, tmp_path)
+        assert exclude == {"example.org", "bilibili.com", "i1.hdslb.com"}
+        args = crawl.parse_args(["--new-sites", "--source", "bilibili", "--seed", "https://example.org/"])
+        assert args.new_sites and not list(crawl.feeds(args, Mock(), db, exclude))
+        fresh = [Link(f"https://art.org/{i}", "https://art.org/", "奶蛙") for i in range(2)]
+        other = [Link("https://i1.hdslb.com/old.jpg", "https://art.org/", "奶蛙"), *fresh]
+        assert not crawl.discover(db, [("test", other)], 2, lambda *_: None, exclude)
+        assert [r["url"] for r in store.queued(db, 2, 1024, exclude)] == [x.url for x in fresh]
+        assert len(store.queued(db, 10, 1024)) == 3
 
 
 def test_discovery_budget_only_counts_new_urls(tmp_path):
@@ -357,8 +426,9 @@ class TestWebAdmin(_AdminCase):
             store.finish(db, add(db, 2).url, "尺寸不足")
         status = (await self.admin.get("/inbox/crawl")).json()
         assert status["issue"] == "test HTTP 429" and status["small"] == status["failed"] == 1
-        with patch("admin.crawler.Thread"):
-            assert (await self.admin.post("/inbox/crawl")).json()["running"]
+        with patch("admin.crawler.Thread") as thread:
+            assert (await self.admin.post("/inbox/crawl?new_sites=true")).json()["running"]
+            assert thread.call_args.kwargs["args"] == (True,)
             assert (await self.admin.post("/inbox/crawl")).status_code == 409
             assert "停止" in (await self.admin.post("/inbox/crawl/stop")).json()["message"]
         job = Jobs(self.root, self.inbox)
