@@ -6,6 +6,7 @@ import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
 import { doEach } from '../../messages';
+import { reviewName } from './opinion';
 
 interface AddedPicture extends AddedEntry {
   /** manifest.json 里来的草稿 */
@@ -30,8 +31,9 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<B
 
 /** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
 function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
-  const labels = batch.labels.get(name);
-  if (!labels || state === 'accepted') return undefined;
+  const manifest = batch.labels.get(name);
+  if (!manifest || state === 'accepted') return undefined;
+  const labels = { ...manifest, name: manifest.name ?? reviewName(name) };
   const draft = readDraft(digest, labels.name);
   if (!draft) {
     replaceDraft(digest, labels);

@@ -20,7 +20,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested } from './opinion';
+import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 
 export function ReviewForm({ entry }: { entry: Entry }) {
   if (entry.state === 'accepted') {
@@ -97,7 +97,7 @@ function WaitingForm({ entry }: { entry: Entry }) {
         </dd>
         <dt>大小</dt>
         <dd className="number" id="fact-bytes">
-          {weightOf(entry.bytes)}
+          {numberedSize(entry) ?? weightOf(entry.bytes)}
         </dd>
         {!isAsking && (
           <>

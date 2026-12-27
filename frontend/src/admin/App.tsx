@@ -9,6 +9,7 @@ import { CategoriesPage } from './pages/CategoriesPage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PicturesPage } from './pages/PicturesPage';
+import { BatchReviewPage } from './pages/BatchReviewPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { ServerPage } from './pages/ServerPage';
 import { UsersPage } from './pages/UsersPage';
@@ -31,6 +32,7 @@ function Pages() {
   return (
     <Routes key={visit.number}>
       <Route path="/" element={<OverviewPage />} />
+      <Route path="/review/batch" element={<BatchReviewPage />} />
       <Route path="/review/:digest?" element={<ReviewPage />} />
       <Route path="/pictures/:code?" element={<PicturesPage />} />
       <Route path="/categories" element={<CategoriesPage kind="series" />} />

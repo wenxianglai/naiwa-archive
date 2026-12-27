@@ -1,13 +1,12 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { ReadyImage } from '../components/ReadyImage';
 import type { Entry, EntryState } from '../data/api';
 import { imageOf, waitingImageOf } from '../data/api';
-import { useDraft } from '../data/drafts';
 import { chooseFiles } from '../data/files';
 import {
   clearSearch,
@@ -24,7 +23,7 @@ import {
   walk,
 } from '../features/review/desk';
 import { Groups } from '../features/review/Groups';
-import { remarkOn, suggestionFor } from '../features/review/opinion';
+import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
@@ -92,6 +91,9 @@ function ReviewDesk() {
           <PressButton className="button button-quiet button-small" onPress={pickFolder}>
             选文件夹
           </PressButton>
+          <Link className="button button-quiet button-small" to="/review/batch" state={{ digest: shown?.digest }}>
+            批量加标签
+          </Link>
         </div>
       </div>
 
@@ -122,9 +124,11 @@ function ReviewDesk() {
 
 // 队列里可能有几百张，只重新画变了的
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
-  const { name, series, tag } = useDraft(entry.digest) ?? suggestionFor(entry);
-  // 合集和标签连成一行，代替还没确定的大小
-  const labels = [series, tag.join('、')].filter(Boolean).join(' · ');
+  const { name, series, tag } = useEntryLabels(entry);
+  const fileInfo = entry.state === 'waiting' ? numberedSize(entry) : null;
+  const title = entry.state === 'accepted' ? entry.title : name;
+  const fallback = fileInfo ? reviewName(entry.name) : entry.name;
+  const note = remarkOn(entry) || [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
     <button
       className="row-button q"
@@ -136,8 +140,9 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
     >
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{(entry.state === 'accepted' ? entry.title : name) ?? entry.name}</b>
-        <small>{remarkOn(entry) || labels || weightOf(entry.bytes)}</small>
+        <b>{title ?? fallback}</b>
+        {fileInfo && <small className="file-info">{fileInfo}</small>}
+        {(note || !fileInfo) && <small>{note || weightOf(entry.bytes)}</small>}
       </span>
     </button>
   );

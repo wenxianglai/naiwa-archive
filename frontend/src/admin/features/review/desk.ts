@@ -81,7 +81,7 @@ export async function openDesk(digest = ''): Promise<void> {
   lastOpen = {};
   images.clear();
   desk.set({ ...NEW_DESK, accepting: desk.get().accepting });
-  await read();
+  await readInbox();
   await goTo(digest);
 }
 
@@ -109,7 +109,7 @@ function neighborOf({ digest }: Entry): Entry | undefined {
   return list[at + 1] ?? list[at - 1];
 }
 
-async function read(): Promise<void> {
+export async function readInbox(): Promise<void> {
   const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
   desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder });
@@ -267,7 +267,7 @@ async function decide<Result>(entry: Entry, action: () => Promise<Result>): Prom
   try {
     return await action();
   } finally {
-    await read();
+    await readInbox();
     await draw(wanted, next?.digest); // 这时用户已经打开了别的图片，就留在那一张
   }
 }
@@ -328,7 +328,7 @@ async function undoAccept(ids: readonly number[], text: string): Promise<void> {
   const library = await api.pictures();
   const left = library.filter(({ id, deleted }) => ids.includes(id) && !deleted); // 有的可能已经在图片页下架了
   if (left.length > 0) await api.takeDown(left);
-  await read(); // 画面上的图片可能只和这几张像
+  await readInbox(); // 画面上的图片可能只和这几张像
   await draw(wanted);
   say(`${text}，在图片页可以再上架`);
 }
@@ -376,7 +376,7 @@ export async function rejectTwin(): Promise<void> {
 /** 重新审核 entry，再打开 next */
 async function reopen(entry: Entry, next = entry): Promise<void> {
   await api.reopen(entry);
-  await read();
+  await readInbox();
   await goTo(next.digest);
   keepFocus('#open-reject');
 }
@@ -405,13 +405,13 @@ async function finishRound(round: Round): Promise<void> {
   await draw(wanted);
   keepFocus(OPEN_ROW);
   try {
-    await read(); // 别的窗口可能刚退回了几张
+    await readInbox(); // 别的窗口可能刚退回了几张
     // 刚回到这个页面时，还没有读到有哪些图片
     await acceptRound(round, ({ digest }) => {
       const current = entryWith(digest);
       return !current || (current.state === 'waiting' && isIn('clear', current));
     });
-    await read();
+    await readInbox();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => finishRound(round)) };
@@ -441,7 +441,7 @@ async function addBatch(batch: Batch): Promise<void> {
   const before = wanted;
   try {
     await addToInbox(batch);
-    await read();
+    await readInbox();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => addBatch(batch)) };
@@ -466,7 +466,7 @@ async function addBatch(batch: Batch): Promise<void> {
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
   const number = await takeBack(batch);
-  await read();
+  await readInbox();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
