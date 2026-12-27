@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -18,12 +19,17 @@ from app.database import PROJECT, database_url, storage_root
 BACKUPS = PROJECT / "storage/backups"
 
 
-def utility(command, url, *args):
+def postgres_tool(command):
     binary = shutil.which(command)
     if not binary and sys.platform == "darwin":
         binary = shutil.which(f"/Library/PostgreSQL/18/bin/{command}")
     if not binary:
         raise ValueError(f"找不到 {command}，请将 PostgreSQL 的 bin 目录加入 PATH 后重试")
+    return binary
+
+
+def utility(command, url, *args):
+    binary = postgres_tool(command)
     env = os.environ.copy()
     if url.password:
         env["PGPASSWORD"] = url.password
@@ -31,30 +37,94 @@ def utility(command, url, *args):
                     "-U", url.username, "-d", url.database, *args], check=True, env=env)
 
 
-def inventory(folder):
-    def digest(path):
-        if path.is_symlink():
-            raise ValueError("备份不能包含符号链接")
+def is_plain_directory(path: Path, *, missing_ok: bool = False) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return missing_ok
+    # Windows 目录联接的类型仍是目录，需要另外检查重解析标记。
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_reparse_tag", 0)
+
+
+def inventory(folder: Path) -> dict[str, str]:
+    def digest(path: Path) -> str:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(f"备份不能包含符号链接、目录联接或特殊文件：{path}")
         with path.open("rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
-    files = [folder / "archive.dump"]
+
     media = folder / "media"
-    if not media.is_dir():
-        raise ValueError("缺少 media 目录")
-    files.extend(p for p in sorted(media.rglob("*")) if not p.is_dir() or p.is_symlink())
-    return {p.relative_to(folder).as_posix(): digest(p) for p in files}
+    if not is_plain_directory(folder) or not is_plain_directory(media):
+        raise ValueError("备份目录或 media 目录缺失，或为符号链接、目录联接")
+    files = {"archive.dump": digest(folder / "archive.dump")}
+
+    def collect(directory: Path) -> None:
+        for path in sorted(directory.iterdir()):
+            if is_plain_directory(path):
+                collect(path)
+            else:
+                files[path.relative_to(folder).as_posix()] = digest(path)
+    collect(media)
+    return files
 
 
-def verify(folder):
-    expected = json.loads((folder / "checksums.json").read_text(encoding="utf-8"))
-    if not isinstance(expected, dict):
+def _manifest(pairs: list[tuple[str, str]]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for name, value in pairs:
+        # Older Windows manifests used backslashes.
+        key = name.replace("\\", "/")
+        if key in result:
+            raise ValueError(f"备份文件校验不一致，清单路径重复：{key}")
+        if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value):
+            raise ValueError(f"备份校验清单格式错误：{key}")
+        result[key] = value
+    return result
+
+
+def verify(folder: Path, *, check_dump: bool = False) -> None:
+    manifest = folder / "checksums.json"
+    if not is_plain_directory(folder) or not stat.S_ISREG(manifest.lstat().st_mode):
+        raise ValueError("备份目录或校验清单异常")
+    expected = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=_manifest)
+    if not isinstance(expected, dict) or "archive.dump" not in expected:
         raise ValueError("备份校验清单格式错误")
-    # 旧版 Windows 清单使用反斜线。不同键归一化后若重名，不能静默覆盖。
-    normalized = {key.replace("\\", "/"): value for key, value in expected.items()}
     actual = inventory(folder)
-    if actual != expected and (len(normalized) != len(expected) or actual != normalized):
-        raise ValueError("备份文件校验不一致，已停止")
-    print(f"校验通过：{len(expected)} 个文件")
+    if actual != expected:
+        problems = []
+        for key in sorted(actual.keys() | expected.keys()):
+            if key not in actual:
+                problems.append(f"缺失 {key}")
+            elif key not in expected:
+                problems.append(f"多出 {key}")
+            elif actual[key] != expected[key]:
+                problems.append(f"内容变化 {key}")
+        raise ValueError("备份文件校验不一致：\n" + "\n".join(problems))
+    if check_dump:
+        # Decode all sections to the null device. Never connect to a database or execute SQL.
+        subprocess.run([postgres_tool("pg_restore"), "--file", os.devnull,
+                        str(folder / "archive.dump")], check=True)
+    print(f"校验通过：{len(expected)} 个文件" + ("，dump 可读取" if check_dump else ""))
+
+
+def backups() -> list[Path]:
+    if not BACKUPS.exists():
+        return []
+    return sorted((p for p in BACKUPS.iterdir() if p.name.startswith("pg-") and p.is_dir()), reverse=True)
+
+
+def verify_backups(folder: Path | None, *, every: bool, check_dump: bool) -> int:
+    choices = [folder] if folder else backups()
+    if not choices:
+        raise ValueError("找不到 pg-* 备份目录")
+    failed = False
+    for path in choices if every else choices[:1]:
+        print(f"检查 {path}", flush=True)
+        try:
+            verify(path, check_dump=check_dump)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"校验失败：{path.name} · {exc}", file=sys.stderr)
+            failed = True
+    return int(failed)
 
 
 def backup():
@@ -111,7 +181,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("create")
-    sub.add_parser("verify").add_argument("folder", type=Path)
+    sub.add_parser("list")
+    check = sub.add_parser("verify", help="默认校验最新的 pg-* 备份")
+    selection = check.add_mutually_exclusive_group()
+    selection.add_argument("folder", nargs="?", type=Path, help="备份目录路径")
+    selection.add_argument("--all", action="store_true", help="校验全部 pg-* 备份")
+    check.add_argument("--check-dump", action="store_true", help="额外用 pg_restore 解码，不执行恢复")
     recovery = sub.add_parser("restore")
     recovery.add_argument("folder", type=Path)
     recovery.add_argument("target")
@@ -119,8 +194,11 @@ if __name__ == "__main__":
     try:
         if args.action == "create":
             backup()
+        elif args.action == "list":
+            folders = backups()
+            print("\n".join(map(str, folders)) or "没有 pg-* 备份")
         elif args.action == "verify":
-            verify(args.folder)
+            sys.exit(verify_backups(args.folder, every=args.all, check_dump=args.check_dump))
         else:
             restore(args.folder, args.target)
     except (OSError, ValueError, subprocess.CalledProcessError, SQLAlchemyError) as exc:

@@ -131,7 +131,16 @@ async function serve() {
 }
 
 async function main() {
+  const args = process.argv.slice(3)
+  if (args[0] === '--') args.shift()
   switch (mode) {
+    case 'storage:check': return python('scripts.storage_check', ...args).exited
+    case 'backup:list': return python('scripts.backup', 'list', ...args).exited
+    case 'backup:verify': {
+      // Python runs in backend/. Resolve paths typed in the repo root before changing cwd.
+      const paths = args.map(arg => arg.startsWith('-') ? arg : resolve(arg))
+      return python('scripts.backup', 'verify', ...paths).exited
+    }
     case 'db:status': return python('scripts.db_status').exited
     case 'db:backup': return python('scripts.backup', 'create').exited
     case 'db:migrate': return python('alembic', 'upgrade', 'head').exited
