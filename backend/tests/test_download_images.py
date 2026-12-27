@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 from io import BytesIO
 
 import httpx
@@ -61,7 +62,7 @@ def test_hub_preview_then_resume(run_cli, tmp_path, capsys):
     for _ in range(2):
         assert run([url, "--download"], routes, [entry]) == 0
     assert calls.count(file_url) == 1
-    record = json.loads((tmp_path / "inbox/sources.jsonl").read_text())
+    record = json.loads((tmp_path / "inbox/sources.jsonl").read_text(encoding="utf-8"))
     assert record["rightsUnknown"] and record["page"].endswith("/meme-hello")
     saved = tmp_path / "inbox/images" / record["file"]
     assert saved.read_bytes() == raw
@@ -114,7 +115,7 @@ def test_generic_download_skips_preview_and_deduplicates(run_cli, tmp_path):
     assert run(["--gallery", start, "--pages", "4", "--download"], routes) == 0
     assert calls == list(routes)
     assert len(list((tmp_path / "inbox/images").glob("*.png"))) == 1
-    assert len((tmp_path / "inbox/sources.jsonl").read_text().splitlines()) == 2
+    assert len((tmp_path / "inbox/sources.jsonl").read_text(encoding="utf-8").splitlines()) == 2
 
 
 def test_reject_foreign_redirect_and_rate_limit(run_cli, tmp_path):
@@ -130,7 +131,13 @@ def test_reject_foreign_redirect_and_rate_limit(run_cli, tmp_path):
 
 def test_no_write_to_archive(run_cli, tmp_path):
     run, calls = run_cli
-    (tmp_path / "inbox").symlink_to(tmp_path / "live", target_is_directory=True)
+    live = tmp_path / "live"
+    live.mkdir()
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(live), str(tmp_path / "inbox"))
+    else:
+        (tmp_path / "inbox").symlink_to(live, target_is_directory=True)
     with pytest.raises(ValueError, match="正式图库"):
         run(["--gallery", "https://example.com/", "--download"],
             {"https://example.com/": '<a download href="/a.png">'})
