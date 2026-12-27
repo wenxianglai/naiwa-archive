@@ -1,5 +1,5 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
-import { memo, useEffect, useLayoutEffect } from 'react';
+import { memo, useEffect, useLayoutEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
@@ -23,6 +23,7 @@ import {
   takeFiles,
   walk,
 } from '../features/review/desk';
+import { DownloadDialog } from '../features/review/DownloadDialog';
 import { Groups } from '../features/review/Groups';
 import { remarkOn, suggestionFor } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
@@ -47,6 +48,7 @@ export function ReviewPage() {
 
 function ReviewDesk() {
   const { tab, query, list, shown, images } = desk.use();
+  const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
@@ -92,9 +94,18 @@ function ReviewDesk() {
           <PressButton className="button button-quiet button-small" onPress={pickFolder}>
             选文件夹
           </PressButton>
+          <button
+            className="button button-quiet button-small"
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setDownloadOpen(true)}
+          >
+            下载图片
+          </button>
         </div>
       </div>
 
+      {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
       {tab === 'waiting' && <Groups />}
 
       {list.length === 0 ? (

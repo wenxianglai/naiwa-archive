@@ -6,20 +6,65 @@
   width: 168px;
 }
 
+.tools {
+  flex-wrap: wrap;
+}
+
 .tools .search {
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 0;
   margin-left: auto;
 }
 
-/* 选图片、选文件夹，三个标签页都在 */
+/* 三个标签页都能收新图片 */
 .intake-buttons {
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 
 #empty-intake {
   width: 100%;
   max-width: 360px;
+}
+
+.dialog-download .dialog-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.dialog-download fieldset .muted {
+  margin: 8px 0 16px;
+  font-size: 13px;
+}
+
+.download-limit,
+.dialog-download li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.download-limit .input {
+  width: 96px;
+}
+
+.dialog-download ul {
+  max-height: 32vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog-download li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.dialog-download li .number {
+  white-space: nowrap;
 }
 
 /* 模型看过以后分成的组，和右边的“一起通过” */
@@ -297,6 +342,30 @@
 }
 
 @media (max-width: 860px) {
+  .tools .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .tools .tabs button {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .tools .search {
+    max-width: none;
+  }
+
+  .intake-buttons {
+    flex: 1 1 320px;
+  }
+
+  .intake-buttons .button {
+    flex: 1;
+    min-width: 0;
+    padding: 0 8px;
+  }
+
   .desk {
     grid-template-columns: 1fr;
     gap: 16px;

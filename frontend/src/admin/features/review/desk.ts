@@ -2,7 +2,7 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Entry, EntryState, RestoreIssue } from '../../data/api';
+import type { DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
@@ -12,8 +12,8 @@ import { codeOf, count, mention } from '../../format';
 import type { LabelField, LabelForm } from '../../labels';
 import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
-import type { Batch } from './intake';
-import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
+import type { Batch, FileBatch } from './intake';
+import { addToInbox, describeBatch, downloadPictures, prepareBatch, takeBack } from './intake';
 import type { Group } from './opinion';
 import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
 import type { Round } from './together';
@@ -436,17 +436,37 @@ export async function takeFiles(selection: FileSelection): Promise<void> {
   await enqueue(async () => addBatch(await prepareBatch(selection)));
 }
 
-/** 加一批文件，再打开新来的第一张 */
-async function addBatch(batch: Batch): Promise<void> {
+export function takeDownloads(items: readonly DownloadItem[]): Promise<void> {
+  dismiss();
+  return enqueue(async () => {
+    const before = wanted;
+    const batch = await downloadPictures(items);
+    await showBatch(batch, before);
+  });
+}
+
+async function addBatch(batch: FileBatch): Promise<void> {
   const before = wanted;
   try {
     await addToInbox(batch);
-    await read();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => addBatch(batch)) };
     const text = `${describeBatch(batch)}。${error.message}`;
     afterMessage(() => tell(text, { buttons: [goOn], isProblem: true }));
+    return;
+  }
+  await showBatch(batch, before);
+}
+
+/** 只重试读取队列，不重复下载或上传。 */
+async function showBatch(batch: Batch, before?: string): Promise<void> {
+  try {
+    await read();
+  } catch (error) {
+    const retry = { label: '刷新队列', action: () => enqueue(() => showBatch(batch, before)) };
+    const text = `${describeBatch(batch)}。队列还没刷新。${(error as Error).message}`;
+    afterMessage(() => tell(text, { buttons: [retry], isProblem: true }));
     return;
   }
 

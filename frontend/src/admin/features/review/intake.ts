@@ -1,5 +1,5 @@
-// 把选来的或者拖来的文件放进 inbox/，也能再拿走。这里不管画面怎么显示。
-import type { AddedEntry, EntryState, Labels } from '../../data/api';
+// 把本地文件或下载的图片放进 inbox/，也能再拿走。这里不管画面怎么显示。
+import type { AddedEntry, DownloadItem, EntryState, Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import { readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
@@ -12,24 +12,26 @@ interface AddedPicture extends AddedEntry {
   readonly draft?: Labels;
 }
 
-/** 一起选来的一批文件。加的时候会改它，所以连不上后台时可以接着加 */
 export interface Batch {
-  /** 还没有加的文件 */
-  readonly left: File[];
-  readonly labels: ReadonlyMap<string, Labels>;
-  /** 里面还有几个文件夹没有读 */
-  readonly folders: number;
+  readonly left: readonly File[] | readonly DownloadItem[];
+  readonly folders?: number;
   readonly pictures: AddedPicture[];
   readonly refused: { readonly name: string; readonly reason: string }[];
 }
 
-export async function prepareBatch({ files, folders }: FileSelection): Promise<Batch> {
+/** 一起选来的一批文件。加的时候会改它，所以连不上后台时可以接着加 */
+export interface FileBatch extends Batch {
+  readonly left: File[];
+  readonly labels: ReadonlyMap<string, Labels>;
+}
+
+export async function prepareBatch({ files, folders }: FileSelection): Promise<FileBatch> {
   const sorted = await sortFiles(files);
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
 /** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
-function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
+function saveDraft(batch: FileBatch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
   const labels = batch.labels.get(name);
   if (!labels || state === 'accepted') return undefined;
   const draft = readDraft(digest, labels.name);
@@ -42,7 +44,7 @@ function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry):
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
-export async function addToInbox(batch: Batch): Promise<void> {
+export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
@@ -54,6 +56,21 @@ export async function addToInbox(batch: Batch): Promise<void> {
     }
     batch.left.shift();
   });
+}
+
+/** 下载遇错就停，把成功的部分交给审核台。 */
+export async function downloadPictures(items: readonly DownloadItem[]): Promise<Batch> {
+  const pictures: AddedEntry[] = [];
+  try {
+    await doEach(items, '正在下载', async ({ token }) => {
+      pictures.push(await api.downloadToInbox(token));
+    });
+  } catch (error) {
+    const name = items[pictures.length].title;
+    const reason = (error as Error).message;
+    return { pictures, refused: [{ name, reason }], left: items.slice(pictures.length + 1) };
+  }
+  return { pictures, refused: [], left: [] };
 }
 
 /** 从 inbox/ 里拿走这批新加的图片，已经通过或退回的不动。manifest.json 里来的草稿也不留。返回拿走了几张 */
@@ -68,7 +85,7 @@ export async function takeBack(batch: Batch): Promise<number> {
 }
 
 /** 把一批文件的结果说成一句话，没有的就不说 */
-export function describeBatch({ left, folders, pictures, refused }: Batch): string {
+export function describeBatch({ left, folders = 0, pictures, refused }: Batch): string {
   const known = (state: EntryState) => pictures.filter((picture) => !picture.added && picture.state === state);
   const added = pictures.filter((picture) => picture.added);
   const waiting = known('waiting');
