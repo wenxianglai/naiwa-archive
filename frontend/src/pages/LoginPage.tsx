@@ -148,9 +148,6 @@ export function LoginPage() {
                   <Link to="/signup" state={errand && { ...errand, steps: errand.steps + 1 }}>
                     还没有账号？去注册
                   </Link>
-                  <button type="button" onClick={leave}>
-                    先逛逛
-                  </button>
                   <Link to="?recover" state={{ ...errand, isFromLogin: true }}>
                     忘记密码？
                   </Link>
