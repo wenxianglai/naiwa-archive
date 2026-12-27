@@ -37,21 +37,30 @@ def utility(command, url, *args):
                     "-U", url.username, "-d", url.database, *args], check=True, env=env)
 
 
+def is_plain_directory(path: Path, *, missing_ok: bool = False) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return missing_ok
+    # Windows 目录联接的类型仍是目录，需要另外检查重解析标记。
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_reparse_tag", 0)
+
+
 def inventory(folder: Path) -> dict[str, str]:
     def digest(path: Path) -> str:
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise ValueError(f"备份不能包含符号链接或特殊文件：{path}")
+            raise ValueError(f"备份不能包含符号链接、目录联接或特殊文件：{path}")
         with path.open("rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
 
     media = folder / "media"
-    if media.is_symlink() or not media.is_dir():
-        raise ValueError("缺少 media 目录或目录为符号链接")
+    if not is_plain_directory(folder) or not is_plain_directory(media):
+        raise ValueError("备份目录或 media 目录缺失，或为符号链接、目录联接")
     files = {"archive.dump": digest(folder / "archive.dump")}
 
     def collect(directory: Path) -> None:
         for path in sorted(directory.iterdir()):
-            if stat.S_ISDIR(path.lstat().st_mode):
+            if is_plain_directory(path):
                 collect(path)
             else:
                 files[path.relative_to(folder).as_posix()] = digest(path)
@@ -74,7 +83,7 @@ def _manifest(pairs: list[tuple[str, str]]) -> dict[str, str]:
 
 def verify(folder: Path, *, check_dump: bool = False) -> None:
     manifest = folder / "checksums.json"
-    if folder.is_symlink() or not stat.S_ISREG(manifest.lstat().st_mode):
+    if not is_plain_directory(folder) or not stat.S_ISREG(manifest.lstat().st_mode):
         raise ValueError("备份目录或校验清单异常")
     expected = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=_manifest)
     if not isinstance(expected, dict) or "archive.dump" not in expected:

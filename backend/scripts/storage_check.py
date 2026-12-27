@@ -3,6 +3,7 @@ import argparse
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import stat
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session, raiseload
 from app.database import begin_request, check_schema, database, storage_root
 from app.models import ArchiveItem, Avatar, RestoreSource
 from app.services.ingest import PREVIEW_SIZES, decode
+from scripts.backup import is_plain_directory
 
 
 @dataclass
@@ -34,6 +36,18 @@ class Report:
     history: int = 0
     errors: list[Finding] = field(default_factory=list)
     warnings: list[Finding] = field(default_factory=list)
+
+
+def preview_dimensions(width: int, height: int, limit: int) -> tuple[int, int]:
+    # 与 Pillow thumbnail 一致，选宽高比最接近原图的尺寸，误差相同时向下取整。
+    aspect = width / height
+    if width <= height:
+        short = limit * aspect
+        candidates = ((max(1, math.floor(short)), limit), (math.ceil(short), limit))
+    else:
+        short = limit / aspect
+        candidates = ((limit, max(1, math.floor(short))), (limit, math.ceil(short)))
+    return min(candidates, key=lambda size: abs(aspect - size[0] / size[1]))
 
 
 def inspect_image(root: Path, key: str, kind: str, report: Report, item: ArchiveItem | None = None) -> None:
@@ -66,20 +80,16 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         report.errors.append(Finding("format_mismatch", key, f"实际格式为 {ext}"))
     if kind == "preview" and item:
         limit = int(key.split("/")[0])
-        # Pillow rounds the short side to the nearest pixel, with a minimum of one.
-        valid = max(width, height) == limit and abs(width * item.height - height * item.width) <= max(
-            item.width, item.height)
-        expected = f"长边 {limit}，比例 {item.width}:{item.height}"
+        dimensions = preview_dimensions(item.width, item.height, limit)
     else:
         dimensions = (item.width, item.height) if item else (256, 256)
-        valid = (width, height) == dimensions
+    if (width, height) != dimensions:
         expected = f"{dimensions[0]}×{dimensions[1]}"
-    if not valid:
         report.errors.append(Finding("dimensions_mismatch", key, f"预期 {expected}，实际 {width}×{height}"))
 
 
 def scan(root: Path, engine: Engine) -> Report:
-    if not root.is_dir() or root.is_symlink():
+    if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
     check_schema(engine)
     with Session(engine) as db:
@@ -97,9 +107,9 @@ def scan(root: Path, engine: Engine) -> Report:
     blocked = set()
     for folder in folders:
         directory = root / folder
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        if not is_plain_directory(directory, missing_ok=True):
             blocked.add(folder)
-            report.errors.append(Finding("unsafe_path", folder, "目录异常或符号链接，已跳过"))
+            report.errors.append(Finding("unsafe_path", folder, "目录异常、符号链接或目录联接，已跳过"))
 
     def check(key: str, kind: str, item: ArchiveItem | None = None) -> None:
         folder, name = key.split("/", 1)
