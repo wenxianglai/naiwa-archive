@@ -32,7 +32,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
     try {
       const result = await api.previewDownloads(source, Number(data.get('limit')));
       setItems(result.items);
-      if (!result.items.length) setProblem('没找到可下载的图片，换个链接或关键词试试');
+      if (!result.items.length) setProblem('没有新的静态 JPG 或 PNG。已在审核队列、已退回和已入库的图片会跳过。');
     } catch (error) {
       setProblem((error as Error).message);
     } finally {
@@ -70,7 +70,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
               autoFocus
             />
           </label>
-          <p className="muted" id="download-hint">也可以输入“系列=奶蛙”、“心情=开心”或“标签=经典表情”。</p>
+          <p className="muted" id="download-hint">也可以输入“系列=奶蛙”“心情=开心”或“标签=经典表情”。</p>
           <label className="download-limit">
             下载上限（1 至 100 张）
             <input className="input number" name="limit" type="number" min="1" max="100" defaultValue="10" required />
