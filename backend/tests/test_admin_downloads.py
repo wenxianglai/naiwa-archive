@@ -117,6 +117,17 @@ class TestDownloads(_AdminCase):
         assert not (self.inbox / ".sources" / f"{digest}.json").exists()
         assert not (self.inbox / f"{digest}.png").exists()
 
+    async def test_undo_keeps_preexisting_source(self):
+        digest = self.item["sha256"]
+        info = self.inbox / ".sources" / f"{digest}.json"
+        info.parent.mkdir(parents=True)
+        original = {"sha256": digest, "title": "原来的标题"}
+        info.write_text(json.dumps(original), encoding="utf-8")
+        item, = await self.preview()
+        assert (await self.admin.post(DOWNLOAD, json={"token": item["token"]})).json()["added"]
+        assert (await self.admin.post("/inbox/undo", json={"digests": [digest]})).json()["removed"] == [digest]
+        assert json.loads(info.read_text(encoding="utf-8")) == original
+
     async def test_reject_corrupt_downloads_redirects_and_failures(self):
         item, = await self.preview()
         for response in (httpx.Response(200, content=self.raw[::-1]), httpx.Response(200, content=self.raw[:-1]),

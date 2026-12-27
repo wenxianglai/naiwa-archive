@@ -79,3 +79,35 @@ test('批量通过时，清单可以只写标签、指定名称或明确留空',
   assert.equal(accepted['再见.jpg'].name, null);
   assert.equal(accepted['睡觉.jpg'].name, '做个好梦');
 });
+
+test('上传弹窗清空名称后，审核页不再自动填回', async (t) => {
+  const page = await review(t);
+  const { replaceDraft } = await page.load('admin/data/drafts.ts');
+  const { labelsFor } = await page.load('admin/features/review/opinion.ts');
+  replaceDraft(entry.digest, { name: '早上好', tag: [], series: null });
+  replaceDraft(entry.digest, { name: null, tag: [], series: null });
+  assert.equal(labelsFor(entry).name, null);
+});
+
+test('撤销清单补名后恢复先前的标签草稿', async (t) => {
+  const page = await review(t);
+  const { prepareBatch, addToInbox, takeBack } = await page.load('admin/features/review/intake.ts');
+  const { api } = await page.load('admin/data/api.ts');
+  const { labelsFor } = await page.load('admin/features/review/opinion.ts');
+  api.addToInbox = async () => ({ digest: entry.digest, state: 'waiting', added: false });
+  api.undoAdd = async () => ({ removed: [] });
+  async function add(labels) {
+    const files = [
+      new File([Uint8Array.of(255, 216, 255)], entry.name),
+      new File([JSON.stringify({ [entry.name]: labels })], 'manifest.json'),
+    ];
+    const batch = await prepareBatch({ files, folders: 0 });
+    await addToInbox(batch);
+    return batch;
+  }
+  await add({ tag: ['招手'] });
+  const batch = await add({ name: '早上好' });
+  assert.equal(labelsFor(entry).name, '早上好');
+  await takeBack(batch);
+  assert.deepEqual(labelsFor(entry), { name: '奶蛙娘伸手打招呼', tag: ['招手'], series: null });
+});
