@@ -1,6 +1,7 @@
 """Opt-in search. Keep the public v1 literal/ask behaviour in Archive.search."""
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from itertools import groupby
 import re
 from unicodedata import normalize
 
@@ -45,7 +46,9 @@ class Words:
 
     def fallback(self) -> tuple[str, ...]:
         # Only after a miss. Never turn a query such as “奶蛙” into unfiltered browsing.
-        return tuple(dict.fromkeys(part for term in self.terms for part in GENERIC.split(term) if part))
+        return tuple(dict.fromkeys(
+            part for term in self.terms for part in GENERIC.split(term) if compact(part) or term == "_"
+        ))
 
 
 def parse(text: str | None) -> Words:
@@ -243,8 +246,9 @@ def ranked(db: Session, stmt, words: Words, model_ids: list[int]) -> Ranking:
     # The phrase tier always wins. Within scattered matches, prefer ordered terms
     # in one field and then the smaller gap. Scores and model ties follow as before.
     tier = func.coalesce(scores.c.quality, 0)
-    ordered = case((scores.c.gap.is_not(None), 1), else_=0)
-    rank: tuple[SQLColumnExpression, ...] = (tier, ordered, -func.coalesce(scores.c.gap, 0), relevance)
+    gap = case((tier == 0, scores.c.gap))
+    ordered = case((gap.is_not(None), 1), else_=0)
+    rank: tuple[SQLColumnExpression, ...] = (tier, ordered, -func.coalesce(gap, 0), relevance)
     if model_ids:
         priority = case({key: len(model_ids) - i for i, key in enumerate(model_ids)}, value=Item.id, else_=0)
         rank = (*rank, priority)
@@ -263,9 +267,7 @@ def suggestions(db: Session, typed: str, model_words: list[str], limit: int) -> 
     fields = normalized_fields(db).subquery()
     query = func.lower(compact(normalize("NFKC", typed)))
     matches = (select(fields.c.value, Item.id, Item.likes).join(Item, Item.id == fields.c.id)
-               .where(Item.visible(), func.strpos(fields.c.key, query) > 0).distinct().subquery())
-    stats = (select(matches.c.value, func.count(), func.max(matches.c.likes))
-             .group_by(matches.c.value))
+               .where(Item.visible(), func.strpos(fields.c.key, query) > 0).order_by(fields.c.value))
 
     # Prefix before substring, preserving model order within each tier. For local candidates
     # break ties by gallery coverage, highest likes, then spelling (independent of DB collation).
@@ -277,19 +279,24 @@ def suggestions(db: Session, typed: str, model_words: list[str], limit: int) -> 
             model_rank.setdefault(key, index)
             display.setdefault(key, word)
 
-    popularity: dict[str, tuple[int, int, str]] = {}
-    for word, count, likes in db.execute(stats):
-        key = suggestion_key(word)
+    # 按原文选展示词，按归一化后的词合并图片。同一张图的多个字段只计一次。
+    pictures: dict[str, dict[int, int]] = {}
+    spellings: dict[str, tuple[int, int, str]] = {}
+    for word, rows in groupby(db.execute(matches), key=lambda row: row.value):
         if not can_suggest(word):
             continue
-        score = (-count, -likes, word)
-        if key not in popularity or score < popularity[key]:
-            popularity[key] = score
+        key = suggestion_key(word)
+        likes = {row.id: row.likes for row in rows}
+        pictures.setdefault(key, {}).update(likes)
+        score = (-len(likes), -max(likes.values()), word)
+        if key not in spellings or score < spellings[key]:
+            spellings[key] = score
             display[key] = word
 
     def order(key: str):
+        likes = pictures.get(key, {})
         return (not key.startswith(needle), model_rank.get(key, len(model_words)),
-                popularity.get(key, (0, 0, display[key])))
+                -len(likes), -max(likes.values(), default=0), display[key])
 
     display.pop(needle, None)
     return [display[key] for key in sorted(display, key=order)[:limit]]
