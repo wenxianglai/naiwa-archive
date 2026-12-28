@@ -23,6 +23,7 @@ import {
   takeFiles,
   walk,
 } from '../features/review/desk';
+import { DraftButton } from '../features/backup/DraftDialog';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
@@ -99,6 +100,7 @@ function ReviewDesk() {
           <Link className="button button-quiet button-small" to="/review/batch" state={{ digest: shown?.digest }}>
             批量加标签
           </Link>
+          <DraftButton />
         </div>
       </div>
 
