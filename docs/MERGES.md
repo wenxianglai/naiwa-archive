@@ -4,7 +4,7 @@
 
 ## 升级与测试
 
-旧图库先暂停服务，在项目根目录的 VS Code Terminal 逐条执行。备份成功后才继续 migration，确认 revision 为 `pg_0008` 再启动。
+旧图库先暂停服务，在项目根目录的 VS Code Terminal 逐条执行。备份成功后才继续 migration，确认 revision 为 `pg_0011` 再启动。
 
 ```sh
 bun run db:backup

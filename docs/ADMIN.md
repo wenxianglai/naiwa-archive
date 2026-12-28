@@ -123,7 +123,7 @@ uv run backend/scripts/ask_model.py
 
 ### 去水印高清
 
-旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0008`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
+旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0011`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
 
 按上面的步骤安装 uv，确认模型目录中有 `scripts/restore.py` 和 `model/restore.pt`。使用其他目录时，在后台的环境变量或项目根目录的 `.env` 中把 `NAIWA_YOLO_MODELS` 设为模型仓库的路径。后台会运行这里的 Python 代码，只使用可信的本地仓库。第一次运行时 uv 会安装推理依赖。已有独立环境时，可以把 `NAIWA_RESTORE_PYTHON` 设为装有 PyTorch、NumPy、OpenCV 和 Pillow 的 Python 可执行文件路径。
 
@@ -330,7 +330,7 @@ NAIWA_DB_NAME=naiwa_restore_check NAIWA_STORAGE=storage/naiwa_restore_check ../.
 
 ## 查重与合并
 
-先按照 [升级步骤](MERGES.md#升级与测试) 备份、迁移到 `pg_0008` 并启动 `bun run dev:all`。打开本机 [查重](http://127.0.0.1:8765/#/duplicates)，入口在「合集」和「趋势」之间。Demo 和公开网站不支持这些操作。
+先按照 [升级步骤](MERGES.md#升级与测试) 备份、迁移到 `pg_0011` 并启动 `bun run dev:all`。打开本机 [查重](http://127.0.0.1:8765/#/duplicates)，入口在「合集」和「趋势」之间。Demo 和公开网站不支持这些操作。
 
 1. **查找相似图片**。已配置[查重模型](DUPLICATES.md)时，选择「自动」并点「开始扫描」。自动模式会复用有效报告。「全量重扫」重新计算，「已有报告」读取当前图库对应的 CLI 报告。扫描期间可以离开页面，停止扫描会保留上一次的复核列表。
 2. **人工复核**。从「待复核」选择一对图片，点大图可看原图。不同配字或内容可标「非重复」，暂时拿不准就选「稍后再看」。误判可点「重新复核」。点「确认重复」只会将候选移入「已确认」。

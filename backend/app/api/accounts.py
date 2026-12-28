@@ -1,6 +1,7 @@
 """Account endpoints, separate from the loopback-only Admin application."""
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Body, Request, Response
 from fastapi.responses import FileResponse
+from pydantic import SecretStr
 from sqlalchemy import delete, select
 
 from app.database import coordinate_votes
@@ -12,31 +13,44 @@ from app.schemas.accounts import (
 from app.schemas.archive import Failure
 from app.services import accounts as auth
 
-router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
+router = APIRouter(prefix="/api/v1", tags=["账号"], max_body_size=16 * 1024, responses={
     401: {"model": Failure, "description": "未登录或凭据无效"},
     403: {"model": Failure, "description": "来源不允许"},
     422: {"model": Failure, "description": "参数错误"},
     429: {"model": Failure, "description": "请求过于频繁"},
 })
-BODY_ERRORS: dict[int | str, dict[str, object]] = {400: {"model": Failure, "description": "无法解析请求体"}}
+BODY_ERRORS: dict[int | str, dict[str, object]] = {
+    400: {"model": Failure, "description": "无法解析请求体"},
+    413: {"model": Failure, "description": "请求体超过 16 KiB"},
+    415: {"model": Failure, "description": "请使用 application/json"},
+}
+NAME_RESPONSES = {**BODY_ERRORS, 409: {"model": Failure, "description": "用户名已被使用"}}
 
 
-@router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=BODY_ERRORS)
+def check_new_password(request: Request, password: SecretStr) -> None:
+    if request.app.state.public and len(password.get_secret_value()) < 15:
+        raise auth.AccountError(422, "INVALID_ARGUMENT", "新密码至少需要 15 个字符")
+
+
+@router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=NAME_RESPONSES)
 def register(body: Register, request: Request, response: Response) -> WithRecovery:
-    with auth.transaction(request, throttle=True) as db:
+    check_new_password(request, body.password)
+    auth.check_throttle(request)
+    with auth.transaction(request) as db:
         auth.validate_avatar(db, body.avatar_id)
         user = User(username=body.username, avatar_id=body.avatar_id,
                     password_hash=auth.hash_password(body.password))
         db.add(user)
-        db.flush()
+        auth.save_login_name(db, user, body.login_name)
         auth.issue_session(db, user, request, response)
         return auth.rotate_recovery(user)
 
 
-@router.post("/auth/login", summary="使用数字用户 ID 和密码登录", responses=BODY_ERRORS)
+@router.post("/auth/login", summary="使用用户名或数字账号和密码登录", responses=BODY_ERRORS)
 def login(body: Login, request: Request, response: Response) -> Me:
-    with auth.transaction(request, throttle=True) as db:
-        user = auth.get_user(db, body.user_id)
+    user_id = auth.login_target(request, body)
+    with auth.transaction(request) as db:
+        user = auth.get_user(db, user_id)
         auth.verify_password(user, body.password)
         auth.issue_session(db, user, request, response)
         return auth.profile(user)
@@ -54,8 +68,10 @@ def logout(request: Request, response: Response) -> Success:
 
 @router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备", responses=BODY_ERRORS)
 def reset(body: ResetPassword, request: Request) -> WithRecovery:
-    with auth.transaction(request, throttle=True) as db:
-        user = auth.get_user(db, body.user_id)
+    check_new_password(request, body.new_password)
+    user_id = auth.login_target(request, body)
+    with auth.transaction(request) as db:
+        user = auth.get_user(db, user_id)
         auth.verify_recovery(user, body.recovery_code)
         user.password_hash = auth.hash_password(body.new_password)
         auth.revoke_all(db, user)
@@ -68,21 +84,75 @@ def me(request: Request) -> Me:
         return auth.profile(auth.current(db, request))
 
 
-@router.patch("/me", summary="更改显示名称或官方头像", responses=BODY_ERRORS)
+@router.patch("/me", summary="更改昵称或官方头像，或为旧账号设置登录用户名", responses=NAME_RESPONSES)
 def edit(body: EditProfile, request: Request) -> Me:
+    if body.login_name is not None and body.current_password is not None:
+        auth.check_throttle(request)
+        with auth.transaction(request) as db:
+            user = auth.current(db, request, write=True)
+            if user.login_name is not None:
+                raise auth.AccountError(422, "INVALID_ARGUMENT", "用户名已设置，不能更改")
+            auth.verify_password(user, body.current_password)
+            auth.save_login_name(db, user, body.login_name)
+            return auth.profile(user)
+    old_avatar = None
     with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
         if body.username is not None:
             user.username = body.username
         if "avatar_id" in body.model_fields_set:
             auth.validate_avatar(db, body.avatar_id)
+            old_avatar = auth.user_avatar_path(request.app.state.root, user)
             user.avatar_id = body.avatar_id
-        return auth.profile(user)
+            user.custom_avatar = None
+        result = auth.profile(user)
+    if old_avatar is not None:
+        old_avatar.unlink(missing_ok=True)
+    return result
+
+
+@router.put("/me/avatar", summary="上传自定义头像", max_body_size=auth.MAX_AVATAR_BYTES, responses={
+    413: {"model": Failure, "description": "头像图片超过 5 MB"},
+    415: {"model": Failure, "description": "请使用 application/octet-stream"},
+})
+def upload_avatar(request: Request, raw: bytes = Body(media_type="application/octet-stream")) -> Me:
+    auth.check_throttle(request)
+    with auth.transaction(request, write=False) as db:
+        auth.current(db, request)
+    png = auth.encode_user_avatar(raw)
+    new_path = old_path = None
+    try:
+        with auth.transaction(request) as db:
+            user = auth.current(db, request, write=True)
+            new_path, old_path = auth.save_user_avatar(request.app.state.root, user, png)
+            result = auth.profile(user)
+    except BaseException:
+        if new_path is not None:
+            new_path.unlink(missing_ok=True)
+        raise
+    if old_path is not None:
+        old_path.unlink(missing_ok=True)
+    return result
+
+
+@router.get("/me/avatar", summary="当前账号的自定义头像图片", response_class=Response, responses={
+    200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}},
+    404: {"model": Failure, "description": "找不到头像"},
+})
+def my_avatar(request: Request):
+    with auth.transaction(request, write=False) as db:
+        user = auth.current(db, request)
+        path = auth.user_avatar_path(request.app.state.root, user)
+        if path is None:
+            raise auth.AccountError(404, "NOT_FOUND", "找不到头像")
+        return FileResponse(path, media_type="image/png")
 
 
 @router.put("/me/password", summary="修改密码并退出所有设备", responses=BODY_ERRORS)
 def change(body: ChangePassword, request: Request, response: Response) -> Success:
-    with auth.transaction(request, throttle=True) as db:
+    check_new_password(request, body.new_password)
+    auth.check_throttle(request)
+    with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
         user.password_hash = auth.hash_password(body.new_password)
@@ -93,7 +163,8 @@ def change(body: ChangePassword, request: Request, response: Response) -> Succes
 
 @router.post("/me/recovery-code", summary="凭当前密码换发恢复码", responses=BODY_ERRORS)
 def recovery(body: PasswordProof, request: Request) -> WithRecovery:
-    with auth.transaction(request, throttle=True) as db:
+    auth.check_throttle(request)
+    with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
         return auth.rotate_recovery(user)
@@ -101,13 +172,18 @@ def recovery(body: PasswordProof, request: Request) -> WithRecovery:
 
 @router.delete("/me", summary="注销当前账号，撤销所有登录及点赞", responses=BODY_ERRORS)
 def remove(body: PasswordProof, request: Request, response: Response) -> Success:
-    with auth.transaction(request, throttle=True) as db:
+    auth.check_throttle(request)
+    old_avatar = None
+    with auth.transaction(request) as db:
         coordinate_votes(db)
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
+        old_avatar = auth.user_avatar_path(request.app.state.root, user)
         auth.remove_account(db, user)
         auth.forget_cookie(request, response)
-        return Success()
+    if old_avatar is not None:
+        old_avatar.unlink(missing_ok=True)
+    return Success()
 
 
 @router.get("/avatars", summary="可选官方头像")

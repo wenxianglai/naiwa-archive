@@ -12,7 +12,7 @@
 
 1. `PUT /memes/{id}/like`、`DELETE /memes/{id}/like`、`GET /me/likes` 未登录时返回 [401 AUTH_REQUIRED](mock/unauthorized.json)。点击点赞时可显示登录框，登录后重新取图再决定是否提交原操作，避免重复切换。访客看图时 liked_ids 为空。
 2. 刷新后用 `GET /me` 恢复状态。401 表示 Guest。账号切换、退出或注销时丢弃旧用户的已点赞列表、liked_ids、游标和仍在途的旧响应。已点赞按点赞时间倒序，同时间按图片 ID 降序。
-3. 注册成功时突出显示 **User ID** 和 **Recovery Code**，提供用户主动复制或保存的按钮，离开前提醒保存。username 和 avatar 可重复，不能用来找回身份。Code 仅在生成的那次响应中出现。不要写进日志、URL、埋点或浏览器持久化缓存。丢失密码和 Code 时没有自助找回方式。
+3. 注册后显示登录用户名，恢复码按需展开。备份含用户名、数字账号和恢复码，请访客保存在安全的地方。恢复码仅在生成时返回，不能写入日志、URL、埋点或浏览器缓存。密码和恢复码同时丢失时无法自助找回。
 
 ## API contract
 
@@ -20,12 +20,14 @@ Base URL 为 `/api/v1`。所有写入参数以 JSON body 提交，fetch 使用 `
 
 | Method 和 Path | Body | 成功结果 |
 |---|---|---|
-| POST /auth/register | username、password、可选 avatar_id | Recovery，自动登录 |
-| POST /auth/login | user_id、password | Me，建立当前设备 Session |
+| POST /auth/register | username、password，可选 login_name、avatar_id | Recovery，自动登录 |
+| POST /auth/login | login_name 或 user_id，另传 password | Me，建立当前设备 Session |
 | POST /auth/logout | 无 | OK，退出当前设备，可重复 |
-| POST /auth/reset-password | user_id、recovery_code、new_password | Recovery，撤销该账号所有 Session，使用新密码重新登录 |
+| POST /auth/reset-password | login_name 或 user_id，另传 recovery_code、new_password | Recovery，撤销该账号所有 Session，使用新密码重新登录 |
 | GET /me | 无 | Me |
-| PATCH /me | username 和 avatar_id 至少一项 | Me，省略的字段不变 |
+| PATCH /me | username 或 avatar_id，或单独提交 login_name 和 current_password | Me，省略的字段不变；修改 avatar_id 会清除自定义头像 |
+| PUT /me/avatar | 图片二进制（`application/octet-stream`，不超过 5 MiB，支持 PNG/JPEG/WebP） | Me，裁剪为 256×256 PNG，设置 custom_avatar 并清空 avatar_id |
+| GET /me/avatar | 无 | 当前账号的自定义头像 PNG，未设置时返回 404 |
 | PUT /me/password | current_password、new_password | OK，退出所有设备。原 Recovery Code 仍有效 |
 | POST /me/recovery-code | current_password | Recovery，旧码立即失效 |
 | DELETE /me | current_password | OK，立即注销。先在 UI 二次确认 |
@@ -33,18 +35,19 @@ Base URL 为 `/api/v1`。所有写入参数以 JSON body 提交，fetch 使用 `
 | GET /avatars/{id}/image | 无 | PNG。停用后只允许仍在使用它的账号访问 |
 
 ```ts
-type Profile = { id: number; username: string; readonly display_name: string; avatar_id: number | null }
+type Profile = { id: number; username: string; login_name: string | null; readonly display_name: string; avatar_id: number | null; custom_avatar: string | null }
 type Me = { data: Profile }
 type Recovery = Me & { recovery_code: string }
 type OK = { ok: true }
 type Avatars = { data: { id: number; name: string }[] }
 ```
 
-- user_id 为正整数，注册后用响应的 data.id 登录。同名、同头像不代表同一个人。username 去除两端空格后为 2–20 个字符，按 Unicode 码点计数。允许统一汉字（包括扩展区）、〇、英文字母、数字 0–9 和下划线，例如「二〇二六」「𠮷野」。用户角色不能由客户端设置。
-- 用户名展示用只读的 `data.display_name`，例如 `小蛙#2`。注册或编辑只提交原始 `username`，例如 `小蛙`。改名后后缀保持不变。登录仍输入数字 ID。
-- 注册、修改和重置时新密码为 6–15 个字符，包含两端，保留空格和中文。登录和验证当前密码仍接受最长 128 个字符的旧密码，前端不要截断。当前实现通过 Argon2id 储存密码，参见 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
-- avatar_id 为空时由前端展示默认头像。传 null 清空。只可选官方提供且启用的头像。若清单为空仍可注册。
-- 账号注销后清除 username、avatar_id、密码与找回凭据，撤销所有 Session，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
+- 网站只要求填写用户名和密码。注册时将用户名同时传入 `login_name` 和 `username`，后者是可重复、可修改的初始昵称。两项都去除两端空格，允许 2 到 20 个汉字（包括扩展区和〇）、英文字母、数字和下划线。登录用户名还必须含汉字或英文字母。英文按小写保存和匹配。数据库保证登录用户名唯一。客户端不能设置角色。
+- 公开展示用 `display_name`（昵称加数字编号，例如小蛙#2）。修改昵称不会改变登录用户名或数字账号。旧客户端注册时可省略 `login_name`。未设置用户名的用户先用数字账号登录，再通过“编辑资料”输入当前密码设置一次。已有昵称不会自动变成登录用户名。
+- 登录和重置密码时只传 `login_name` 或 `user_id` 其中一个。数字账号始终是注册响应中的正整数 `data.id`。
+- 注册、修改和重置密码时，网站和正式 API 要求新密码为 15 到 128 个字符，按 Unicode 码点计数，保留空格。仅本机开发 API 兼容最短 6 个字符的测试密码。登录和验证当前密码仍接受最长 128 个字符的旧密码。服务端用 Argon2id 存储密码摘要，参见 [OWASP 认证指南](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
+- 优先展示自定义头像，其次是已启用的官方头像。两者都没有时展示默认头像。传 avatar_id 为 null 可清空头像。
+- 账号注销后清除 login_name、username、avatar_id、密码与找回凭据，撤销所有 Session，删除自定义头像文件，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
 - 已有匿名点赞保留总数，旧关系表只保留历史数据，旧访客 Cookie 不参与认证。新账号的已点赞始终从空列表开始。历史访客注册后可以重新以账号点赞。
 
 ### 请求示例
@@ -55,25 +58,28 @@ const api = createNaiwa('http://127.0.0.1:8000/api/v1')
 const avatars = await api.avatars()
 // username、password 来自注册表单
 const registration = await api.register({
-  username, password, avatar_id: avatars.data[0]?.id ?? null,
+  username, login_name: username, password, avatar_id: avatars.data[0]?.id ?? null,
 })
-// 在注册完成页展示 registration.data.id 和 registration.recovery_code
+// 在注册完成页展示 registration.data.login_name 和 registration.recovery_code
 const me = await api.me()
 // 显示 me.data.display_name，编辑框用 me.data.username
 await api.setLiked(1, true)
 const page = await api.liked()
 await api.logout()
-await api.login(me.data.id, password)
+await api.login(username, password)
 ```
 
 | HTTP | error.code | 前端操作 |
 |---|---|---|
 | 400 | INVALID_ARGUMENT | 检查请求体是否以 UTF-8 编码 |
 | 401 | AUTH_REQUIRED | 回到访客状态，按需提示登录 |
-| 401 | INVALID_CREDENTIALS | 检查登录 ID / 密码或当前密码 |
-| 401 | INVALID_RECOVERY | 核对 ID 和最新 Recovery Code |
+| 401 | INVALID_CREDENTIALS | 检查用户名、数字账号或密码 |
+| 401 | INVALID_RECOVERY | 核对账号和最新恢复码 |
+| 409 | LOGIN_NAME_TAKEN | 请用户换一个用户名 |
 | 403 | FORBIDDEN | 检查当前前端 Origin 与后端允许列表 |
 | 404 | NOT_FOUND | 找不到头像时显示默认头像 |
+| 413 | INVALID_ARGUMENT | 账号请求体不能超过 16 KiB |
+| 415 | INVALID_ARGUMENT | 提交账号数据时使用 `Content-Type: application/json` |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
 | 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
 | 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待 |
@@ -83,7 +89,7 @@ await api.login(me.data.id, password)
 
 在 VS Code 打开根目录的 `.env`，保留原有 PostgreSQL 设置。根据 `.env.example` 增加 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`。请使用独立的测试凭据，不要加 `VITE_` 前缀，不要把 `.env` 放入 frontend 或提交 Git。
 
-- 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2–20 个汉字、英文字母、数字或下划线，密码为 6–15 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
+- 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2 到 20 个汉字、英文字母、数字或下划线，测试密码为 6 到 128 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
 - 两项都设置时，Mock 启动后在临时 SQLite 中预建 User ID 1，重启还原。打开 Swagger UI，用 `POST /api/v1/auth/login` 提交数字 `user_id` 1 和本地密码。每个浏览器都需独立登录。修改配置后重启 Mock。真实 PostgreSQL 服务不会创建这个账号。
 - 在 VS Code 中运行 **Naiwa: API (Mock)**，或按 [README](../README.md) 使用 Python 启动。两种方式都读取根目录 `.env`，进程环境变量优先。
 - 在 `backend` 目录运行 `../.venv/bin/python -m scripts.export_contract`，在独立的临时 Mock 中自动登录并更新样例，不访问 8000。未配置时生成一次性账号，导出时用固定的展示样例替代账号信息。
@@ -95,10 +101,37 @@ await api.login(me.data.id, password)
 2. 打开 [Swagger UI](http://127.0.0.1:8000/docs)。GET /avatars 选一张头像。POST /auth/register 输入 username、password 和 avatar_id。保存返回的 ID、Code。GET /me 应显示相同 ID。
 3. 点赞两次同一张图片，POST /auth/logout 后 GET /me/likes 应返回 401。用另一个浏览器登录同一 ID，检查已点赞。再注册同名同头像的新用户，检查两个 ID 和列表独立。
 4. 用一次 Recovery Code 重置密码，检查旧 Code 失效、旧 Session 失效，使用新密码重新登录。仅在 Mock 测试注销。也可以在项目根目录运行 `node frontend/smoke.mjs` 对 Mock 自动验收。
-5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0008。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
+5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0011。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
+
+## 在 Windows 本机验证 HTTPS
+
+本机入口只监听 `https://127.0.0.1:8443`，网站和 API 共用端口，连接真实 PostgreSQL。注册和点赞会永久保存。管理端、Swagger 和 OpenAPI 不在这个入口开放。启动命令只在当前进程中设置 HTTPS 来源和安全 Cookie，不修改根目录的 `.env`。
+
+启动前确认数据库已迁移到 `pg_0011`。在 `%LOCALAPPDATA%\NaiwaArchive\https-8443` 准备 PEM 格式的服务器证书 `site.pem` 和对应的 ECDSA 私钥 `site.key`。证书的 IP 地址须包含 `127.0.0.1`。限制私钥的读取权限，不把它复制到仓库或网站目录。
+
+在项目根目录的 PowerShell 运行以下命令。
+
+```powershell
+npm --prefix frontend run build
+Set-Location backend
+..\.venv\Scripts\python.exe -m scripts.local_https
+```
+
+按 Ctrl+C 停止服务。自签名证书不会自动加入 Windows 信任库。浏览器提示证书不受信任时，不要忽略警告或输入密码。可以另开 PowerShell 窗口，明确指定本机证书来验证只读请求。
+
+```powershell
+curl.exe --cacert "$env:LOCALAPPDATA\NaiwaArchive\https-8443\site.pem" "https://127.0.0.1:8443/api/v1/memes?limit=1"
+```
 
 ## 配置及上线边界
 
-默认放行 localhost 和 127.0.0.1 的 HTTP 3000、5173、8000 端口。自定义前端使用项目根目录 .env 的 NAIWA_ORIGINS，逗号分隔完整 Origin，替换默认列表。写请求检查 Origin。前后端统一主机名或同源代理。Session 有效期为 30 天，数据库只保留随机令牌摘要。HTTPS 下启用 Secure，部署时显式设置 NAIWA_SECURE_COOKIE=1。参见 [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
+默认只接受本机连接，允许 `localhost` 和 `127.0.0.1` 的 HTTP 3000、5173、8000 端口。自定义本机端口时，在项目根目录的 `.env` 设置 `NAIWA_ORIGINS`。多个完整来源用逗号分隔，替换默认列表。
 
-开发期按客户端 IP 和凭据操作分别限速，每个进程每分钟 10 次。多实例上线前需统一限速、验证可信代理及 HTTPS、审查备份保留期、完成 CSRF 和安全测试。Cloudflare 必须透传 Cookie、Set-Cookie 和请求体，不共享缓存账号或点赞状态。旧的匿名写入服务需要同时停用。尚未进行线上部署。
+公开部署时另行申请与正式域名匹配的受信任证书。本机证书仅供回环地址使用。上线前按以下步骤配置。
+
+1. 备份数据库并迁移到 `pg_0011`。`users.login_name` 有唯一约束。`auth_throttles` 让连接同一数据库的进程共享限流计数。所有实例同步系统时间。
+2. 把 `NAIWA_ORIGINS` 设为正式前端来源，例如 `https://gallery.example.com`，不带路径和末尾斜杠。只填 HTTPS 来源，不能混入本机 HTTP。重启服务。所有写请求都要携带列表内的单个 `Origin`，脚本也一样。
+3. 在入口终止 TLS，禁止从公网直连后端。代理应覆盖客户端提供的转发头，传递真实客户端 IP 和协议。仅信任指定代理地址。核对 API 识别到 HTTPS，否则会返回 403。前后端优先同源，透传 Cookie、Set-Cookie 和请求体，禁用共享缓存。
+4. 验证登录、刷新、退出及跨设备改密。会话有效期为 30 天，Cookie 使用 HttpOnly、SameSite=Lax，正式环境强制 Secure。数据库只保存令牌摘要。参见 [OWASP 会话管理指南](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
+
+注册、登录、设置用户名、重置密码、改密、换恢复码和注销分别按来源 IP 限速。登录和重置还分别按目标用户 ID 限速，用户名和数字账号共用该账号的额度。查不到的用户名或数字账号各自计数。每个计数窗口从首次请求开始，60 秒内允许 10 次，成功和失败都计数。超限返回 429，拒绝不会延长窗口。限流表保存键摘要、次数和过期时间，后续请求分批清理过期记录。入口还需限制总流量，避免大量请求占满数据库连接。

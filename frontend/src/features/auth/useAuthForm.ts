@@ -2,7 +2,7 @@
 import { useState } from 'react';
 
 /** 输入框的名字也是它的 id。登录和注册页的奶蛙看到 password 就会闭上眼睛 */
-export type FieldName = 'nickname' | 'user-id' | 'recovery-code' | 'password' | 'new-password';
+export type FieldName = 'nickname' | 'login-name' | 'user-id' | 'recovery-code' | 'password' | 'new-password';
 
 /** 每个输入框下面的提示。other 是和输入框无关的，例如没有连上 */
 export type Problems = Partial<Record<FieldName | 'other', string>>;
@@ -58,7 +58,6 @@ export function useAuthForm(initial: Partial<Record<FieldName, string>>, onProbl
     setIsSending(false);
   }
 
-  /** 换画面时，密码和恢复码不带到下一个画面。昵称和用户 ID 留着 */
   function forgetSecrets() {
     setValues((now) => ({ ...now, password: '', 'new-password': '', 'recovery-code': '' }));
     setProblems({});

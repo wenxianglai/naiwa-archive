@@ -75,14 +75,22 @@ class Visitor:
     def __init__(self, website: str):
         self.website, self.cookies = website, SimpleCookie()
 
-    def send(self, method: str, path: str, body: dict | None = None) -> Answer:
-        headers = {"Content-Type": "application/json"} if body else {}
+    def send(self, method: str, path: str, body: dict | bytes | None = None) -> Answer:
+        if isinstance(body, bytes):
+            headers = {"Content-Type": "application/octet-stream"}
+            payload: str | bytes | None = body
+        elif body:
+            headers = {"Content-Type": "application/json"}
+            payload = json.dumps(body)
+        else:
+            headers = {}
+            payload = None
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{name}={cookie.value}" for name, cookie in self.cookies.items())
         connection = HTTPConnection(self.website, timeout=PATIENCE)
         start = perf_counter()
         try:
-            connection.request(method, f"/api/v1{path}", json.dumps(body) if body else None, headers)
+            connection.request(method, f"/api/v1{path}", payload, headers)
             response = connection.getresponse()
             content = response.read()
         except (OSError, BrokenAnswer):
@@ -115,7 +123,7 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
     A call that couldn't be tried has no answer, for example when nobody could log in before it."""
     answers = {}
 
-    def call(name: str, method: str, path: str, body: dict | None = None) -> Answer:
+    def call(name: str, method: str, path: str, body: dict | bytes | None = None) -> Answer:
         answers[name] = answer = visitor.send(method, path, body)
         if answer.code == 0:
             raise NoAnswer
@@ -135,6 +143,8 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
         call("unlike", "DELETE", f"/memes/{picture}/like")
         call("me", "GET", "/me")
         call("edit", "PATCH", "/me", {"username": "改过名字的测试账号"})
+        call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
+        call("my_avatar", "GET", "/me/avatar")
         recovery = call("recovery", "POST", "/me/recovery-code", {"current_password": password})
         if recovery.code == 200:
             code = WithRecovery.model_validate(recovery.body, extra="ignore").recovery_code

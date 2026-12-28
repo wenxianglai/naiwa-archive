@@ -289,8 +289,8 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         assert about["writes"] is True
         assert response.status_code == 200
         answers = response.json()
-        assert set(answers) == {"register", "like", "likes", "unlike", "me", "edit", "recovery",
-                                "password", "reset", "login", "logout", "remove"}
+        assert set(answers) == {"register", "like", "likes", "unlike", "me", "edit", "upload_avatar",
+                                "my_avatar", "recovery", "password", "reset", "login", "logout", "remove"}
         assert all(answer["code"] == 200 for answer in answers.values())
         assert (await self.client.get("/admin/users")).json() == []
         with Session(self.engine) as db:

@@ -9,7 +9,7 @@ import { useEditSteps } from '../features/profile/useEditSteps';
 
 export function ProfilePage() {
   const account = useAccount();
-  const { screen, openScreen, openEdit, goBack, closeSheet } = useEditSteps();
+  const { screen, direction, openScreen, openEdit, goBack, closeSheet } = useEditSteps();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchText = searchParams.get('q') ?? '';
   const [news, setNews] = useState(''); // 为什么回到了访客的样子，例如“已经退出登录”
@@ -45,6 +45,7 @@ export function ProfilePage() {
         <EditProfileSheet
           key={account.id}
           screen={screen}
+          direction={direction}
           profile={account}
           onOpen={openScreen}
           onBack={goBack}

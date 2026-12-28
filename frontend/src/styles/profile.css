@@ -4,6 +4,63 @@
 
 /* ---------- 个人资料 ---------- */
 
+@media (prefers-reduced-motion: no-preference) {
+  [data-arriving="true"] :is(.who, .liked-title, .empty) {
+    animation: arrive 260ms cubic-bezier(.2, 0, 0, 1) backwards;
+  }
+
+  [data-arriving="true"] .who + section :is(.liked-title, .empty) {
+    animation-delay: 18ms;
+  }
+
+  .photo-edit .photo,
+  .sheet-button .icon,
+  .choices img {
+    transition: scale 200ms var(--press-ease), opacity var(--control-fade);
+  }
+
+  .save {
+    transition: scale 200ms var(--press-ease), background-color var(--control-fade), color var(--control-fade), border-color var(--control-fade);
+  }
+
+  .photo-edit:is(:active, [data-press]) .photo,
+  .sheet-button:is(:active, [data-press]) .icon,
+  .choices button:is(:active, [data-press]) img,
+  .save:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+    scale: .94;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  .choices button {
+    transition: box-shadow 200ms var(--press-ease);
+  }
+
+  /* 头像随面板一起就位，选框和点击范围始终保持原尺寸。 */
+  @starting-style {
+    .choices img {
+      opacity: .6;
+      scale: .96;
+    }
+  }
+
+  .sheet-button,
+  .account-card,
+  .settings-row {
+    transition: background-color var(--control-fade);
+  }
+
+  .account-card-chevron,
+  .settings-row-chevron {
+    transition: translate 200ms var(--press-ease);
+  }
+
+  :is(.account-card, .settings-row):is(:active, [data-press]) :is(.account-card-chevron, .settings-row-chevron) {
+    translate: 3px;
+    transition: translate 120ms ease-out;
+  }
+}
+
 .who {
   display: flex;
   align-items: center;
@@ -34,7 +91,8 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .who-text h1 {
@@ -45,7 +103,14 @@
 }
 
 .who-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background-color: var(--panel);
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .edit-open {
@@ -76,7 +141,8 @@
   position: relative;
   display: flex;
   overflow: hidden;
-  height: 430px;
+  height: calc(100svh - 210px);
+  min-height: 430px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -205,7 +271,65 @@
   height: 161px;
 }
 
+.spot:nth-child(9) {
+  top: 4%;
+  left: 44%;
+  width: 112px;
+  height: 112px;
+}
+
+.spot:nth-child(10) {
+  --blur: 4px;
+  top: 46%;
+  left: 16%;
+  width: 84px;
+  height: 84px;
+}
+
+.spot:nth-child(11) {
+  bottom: 5%;
+  left: 43%;
+  width: 128px;
+  height: 96px;
+}
+
+.spot:nth-child(12) {
+  top: 44%;
+  right: 14%;
+  width: 102px;
+  height: 102px;
+}
+
+.spot:nth-child(13) {
+  top: -18px;
+  left: 6%;
+  width: 96px;
+  height: 96px;
+}
+
+.spot:nth-child(14) {
+  --blur: 5px;
+  bottom: -24px;
+  right: 29%;
+  width: 92px;
+  height: 92px;
+}
+
 /* ---------- 编辑资料：宽屏是居中的对话框，手机从屏幕底部升起 ---------- */
+
+&::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  background-color: rgba(29, 29, 31, .6);
+  opacity: 0;
+  pointer-events: none;
+}
+
+&:has(.edit)::before {
+  opacity: 1;
+}
 
 .edit {
   position: fixed;
@@ -213,6 +337,7 @@
   z-index: 50;
   display: flex;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: 24px 16px;
 }
 
@@ -221,14 +346,14 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  background-color: rgba(29, 29, 31, .6);
   cursor: default;
 }
 
-/* --side 是对话框里内容到左右两边的距离，--rise 是出现时往上移多远 */
 .sheet {
   --side: 24px;
-  --rise: 12px;
+  --sheet-start: scale(.95);
+  --sheet-opacity: 0;
+  --sheet-ease: var(--overlay-ease);
   position: relative;
   overflow: hidden;
   width: 100%;
@@ -238,7 +363,42 @@
   border-radius: 24px;
   background-color: #FFFFFF;
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .18);
-  animation: sheet-rise 220ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.sheet[data-direction="forward"] {
+  --step-offset: 18px;
+}
+
+.sheet[data-direction="back"] {
+  --step-offset: -18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  &::before {
+    transition: opacity 150ms ease-in;
+  }
+
+  &:has(.edit)::before {
+    transition: opacity 240ms ease-out;
+  }
+
+  .sheet {
+    transition: opacity 240ms ease-out, transform 300ms var(--sheet-ease);
+
+    @starting-style {
+      opacity: var(--sheet-opacity);
+      transform: var(--sheet-start);
+    }
+  }
+
+  .sheet:not([data-direction="entry"]) :is(.sheet-top h2, .sheet-body > *) {
+    transition: opacity 180ms ease-out, translate 240ms var(--overlay-ease);
+
+    @starting-style {
+      opacity: 0;
+      translate: var(--step-offset) 0;
+    }
+  }
 }
 
 /* 三列：返回，标题，关闭或保存。没有返回按钮时标题也在正中 */
@@ -277,9 +437,28 @@
   height: 24px;
 }
 
+.sheet-brand {
+  grid-column: 2;
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sheet-brand-logo {
+  width: 20px;
+  height: 20px;
+  background: url("/images/logo.svg") center / contain no-repeat;
+}
+
 .sheet-close {
-  justify-self: end;
-  color: var(--muted);
+  grid-column: 1;
+  justify-self: start;
+  color: var(--ink);
 }
 
 .sheet-close .icon {
@@ -288,95 +467,225 @@
 }
 
 .save {
-  min-width: 68px;
-  height: 38px;
+  grid-column: 3;
   justify-self: end;
-  padding: 0 16px;
-  border: 1px solid var(--ink);
-  border-radius: 9999px;
+}
+
+.save .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.save[aria-busy="true"] {
+  opacity: .5;
+}
+
+.sheet-body {
+  overflow: clip;
+}
+
+.sheet-body:has(.choices) {
+  min-height: max-content;
+}
+
+/* ---------- 账号设置主画面 ---------- */
+
+.account-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px var(--side) 24px;
+}
+
+.account-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 6px;
+  text-align: center;
+}
+
+.account-title {
+  font-size: 24px;
+  line-height: 30px;
+  letter-spacing: -.4px;
+  font-weight: 700;
+  color: var(--ink);
+  outline: none;
+}
+
+.account-subtitle {
+  color: var(--muted);
   font-size: 14px;
   line-height: 20px;
-  font-weight: 600;
+  text-wrap: balance;
 }
 
-/* 正在等接口回答 */
-.sheet [aria-disabled="true"] {
-  border-color: var(--line);
-  color: var(--muted);
-}
-
-/* 切换画面时对话框不会忽高忽低 */
-.sheet-body {
-  min-height: 302px;
-}
-
-/* ---------- 编辑资料的第一个画面：每行一项，上面是资料，下面是账号 ---------- */
-
-.rows {
-  padding-bottom: 12px;
-}
-
-.rows + .rows {
-  padding-top: 4px;
-  border-top: 8px solid var(--panel);
-}
-
-.row {
-  display: block;
+.account-card {
+  display: flex;
   width: 100%;
-  padding-left: var(--side);
-  font-size: 16px;
-  line-height: 24px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background-color: var(--panel);
   text-align: left;
 }
 
-button.row:hover {
-  background-color: var(--panel);
-}
-
-.row:focus-visible {
-  border-radius: 12px;
-  outline-offset: -3px;
-}
-
-/* 分隔线从文字开始，不顶到左边 */
-.row-line {
-  display: flex;
-  min-height: 60px;
-  align-items: center;
-  gap: 8px;
-  padding-right: calc(var(--side) - 6px);
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.row:last-child .row-line {
-  border-bottom: 0;
-}
-
-.row-label {
+.account-card-avatar {
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
-  padding-right: 16px;
+  border: 1px solid rgba(0, 0, 0, .06);
+  border-radius: 9999px;
+  object-fit: cover;
 }
 
-/* 用户 ID 不能改，所以这一行没有箭头，但是数字和别的行对齐 */
-.row-value:last-child {
-  padding-right: 30px;
+.account-card-meta {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.row-value {
+.account-card-name {
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-card-id {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.account-card-action {
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.account-card-chevron {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: #8E8E93;
+}
+
+.settings-card {
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background-color: #FFFFFF;
+}
+
+.settings-row {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px 12px 16px;
+  text-align: left;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid rgba(199, 199, 204, .45);
+}
+
+.settings-row-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--ink);
+}
+
+.settings-row-label {
+  flex-shrink: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.settings-row-value {
   overflow: hidden;
   min-width: 0;
   flex: 1;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--muted);
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.row-line > .icon {
-  width: 22px;
-  height: 22px;
+.settings-row-chevron {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-left: auto;
   color: #8E8E93;
+}
+
+.settings-row-danger :is(.settings-row-icon, .settings-row-label) {
+  color: var(--red);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .account-card:hover {
+    background-color: #E8E8EE;
+  }
+
+  .settings-row:hover,
+  .sheet-button:hover,
+  .save:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+    background-color: var(--panel);
+  }
+
+  .photo-edit:hover .photo,
+  .choices button:hover img {
+    opacity: .88;
+  }
+}
+
+.account-card:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.settings-row:focus-visible {
+  position: relative;
+  z-index: 1;
+  background-color: var(--panel);
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+
+.sheet-button:focus-visible,
+.save:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):focus-visible {
+  background-color: var(--panel);
+}
+
+.photo-edit:is(:active, [data-press]) .photo,
+.choices button:is(:active, [data-press]) img {
+  opacity: .72;
+}
+
+.sheet-button:is(:active, [data-press]),
+.save:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]),
+.account-card:is(:active, [data-press]),
+.settings-row:is(:active, [data-press]) {
+  background-color: var(--current);
 }
 
 /* 圆形头像 */
@@ -393,25 +702,108 @@ button.row:hover {
 
 .screen {
   display: flex;
+  min-height: 302px;
   flex-direction: column;
   gap: 14px;
   padding: 12px var(--side) 24px;
 }
 
 .hint {
+  padding-inline: 16px;
   color: var(--muted);
   font-size: 14px;
   line-height: 20px;
   text-wrap: pretty;
 }
 
-.sheet .field:focus {
-  outline: 2px solid var(--ink);
-  outline-offset: -1px;
+/* 堆叠式卡片输入框：标签内嵌在框内，空值居中、输入或聚焦时上移 */
+.field-card {
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background-color: #FFFFFF;
 }
 
-.sheet .field[aria-invalid="true"] {
-  outline-color: var(--red);
+.field-card > div {
+  position: relative;
+  background-color: #FFFFFF;
+}
+
+.field-card > div + div {
+  border-top: 1px solid var(--line-soft);
+}
+
+.field-card .field-label {
+  position: absolute;
+  top: 20px;
+  left: 16px;
+  z-index: 1;
+  padding: 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 400;
+  pointer-events: none;
+  transform-origin: left top;
+}
+
+.field-card > div:focus-within .field-label,
+.field-card > div:has(.field:not(:placeholder-shown)) .field-label {
+  top: 9px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.field-card .field {
+  height: 60px;
+  padding: 25px 16px 7px;
+  border-radius: 0;
+  background-color: transparent;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+.field-card .field:focus {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 2px #007AFF;
+}
+
+.field-card > div:first-child .field:focus {
+  border-top-left-radius: 15px;
+  border-top-right-radius: 15px;
+}
+
+.field-card > div:last-child .field:focus {
+  border-bottom-left-radius: 15px;
+  border-bottom-right-radius: 15px;
+}
+
+.field-card .field[aria-invalid="true"] {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+
+.field-card .password .field {
+  padding-right: 52px;
+}
+
+.field-card .field-hint {
+  padding: 0 16px 10px;
+}
+
+.field-card .problem:not(:empty) {
+  padding: 0 16px 8px;
+}
+
+.field-card + .hint {
+  padding-inline: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .field-card .field:enabled:hover:not(:focus) {
+    box-shadow: none;
+  }
 }
 
 .sheet-main {
@@ -439,22 +831,54 @@ button.row:hover {
   gap: 12px;
 }
 
-.choices button {
+.choices button,
+.choices .loading-shape {
   overflow: hidden;
   width: 48px;
   height: 48px;
   border-radius: 9999px;
+}
+
+.choices button {
   background-color: var(--panel);
 }
 
 .choices [aria-pressed="true"] {
-  box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--ink);
+  box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px #007AFF;
+}
+
+.choices button:focus-visible {
+  outline-offset: 5px;
+}
+
+@media (forced-colors: active) {
+  .choices [aria-pressed="true"] {
+    border: 3px solid Highlight;
+  }
 }
 
 .choices img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.avatar-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.avatar-upload {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.avatar-upload .icon {
+  width: 18px;
+  height: 18px;
 }
 
 /* ---------- 手机布局 ---------- */
@@ -476,6 +900,10 @@ button.row:hover {
   .photo {
     width: 80px;
     height: 80px;
+  }
+
+  .who-text {
+    align-items: center;
   }
 
   .who-text h1 {
@@ -564,7 +992,12 @@ button.row:hover {
     height: 102px;
   }
 
+  .spot:nth-child(n + 9) {
+    display: none;
+  }
+
   .edit {
+    overflow: hidden;
     flex-direction: column;
     justify-content: flex-end;
     padding: 0;
@@ -572,14 +1005,22 @@ button.row:hover {
 
   .sheet {
     --side: 20px;
-    --rise: 24px;
+    --sheet-start: translateY(100%);
+    --sheet-opacity: 1;
+    --sheet-ease: cubic-bezier(.2, .85, .25, 1); /* 底边始终贴住屏幕 */
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     max-height: 92%;
     margin: 0 auto;
     padding-bottom: env(safe-area-inset-bottom);
     border: 0;
     border-radius: 24px 24px 0 0;
     box-shadow: 0 -8px 40px -8px rgba(0, 0, 0, .18);
+  }
+
+  .account-title {
+    font-size: 22px;
+    line-height: 28px;
   }
 
   .save {
@@ -590,8 +1031,14 @@ button.row:hover {
 /* ---------- 系统设置了“减少动态效果” ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .spot img,
-  .sheet {
+  &::before,
+  .sheet,
+  .sheet *,
+  .content :is(.photo-edit, .button) {
+    transition: none;
+  }
+
+  .spot img {
     animation: none;
   }
 }
@@ -611,12 +1058,5 @@ button.row:hover {
     opacity: 1;
     filter: blur(var(--blur));
     transform: none;
-  }
-}
-
-@keyframes sheet-rise {
-  from {
-    opacity: 0;
-    transform: translateY(var(--rise));
   }
 }

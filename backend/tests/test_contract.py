@@ -29,7 +29,7 @@ class TestMockAccount(IsolatedAsyncioTestCase):
     def test_optional_credentials_and_redacted_errors(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
             assert configured_account() is None
-        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 2)]:
+        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 10)]:
             with patch.dict(os.environ, NAIWA_MOCK_USERNAME=username, NAIWA_MOCK_PASSWORD=password):
                 with self.assertRaises(ValueError) as error:
                     configured_account()
@@ -81,7 +81,8 @@ class TestContract(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.api.aclose)
 
     async def test_openapi_and_fixtures(self):
-        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1"):
+        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1",
+                        NAIWA_ORIGINS="https://gallery.example"):
             files = await artifacts()
         for filename, contents in files.items():
             if filename.endswith(".json"):
@@ -96,15 +97,20 @@ class TestContract(IsolatedAsyncioTestCase):
         assert validator.is_valid("二〇二六") and validator.is_valid("𠮷野")
         assert not validator.is_valid("小🐸")
         await signup(self.api)
-        calls: list[tuple[str, str, dict[str, str | int] | None]] = [
+        sample_png = (DOCS / "mock/images/2.png").read_bytes()
+        await self.api.put("me/avatar", content=sample_png, headers={"Content-Type": "application/octet-stream"})
+        calls: list[tuple[str, str, dict[str, str | int] | bytes | None]] = [
             (path, method, None) for path, handlers in spec["paths"].items()
-            if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]
+            if "/auth/" not in path and path != "/api/v1/me/avatar"
+            for method in handlers if "requestBody" not in handlers[method]
         ]
         calls.extend([
             ("/api/v1/auth/register","post",{"username":"同名", "password":PASSWORD}),
             ("/api/v1/auth/logout","post",None),
             ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
             ("/api/v1/me","patch",{"username":"新的名字"}),
+            ("/api/v1/me/avatar","put",sample_png),
+            ("/api/v1/me/avatar","get",None),
             ("/api/v1/me/recovery-code","post",{"current_password":PASSWORD}),
             ("/api/v1/me/password","put",{"current_password":PASSWORD,"new_password":NEW}),
             ("/api/v1/auth/reset-password","post",{"user_id":2,"new_password":PASSWORD}),
@@ -117,10 +123,18 @@ class TestContract(IsolatedAsyncioTestCase):
             meta = spec["paths"][path][method]
             with self.subTest(path=path, method=method):
                 if path.endswith("reset-password"):
-                    assert body is not None and recovery_code is not None
+                    assert isinstance(body, dict) and recovery_code is not None
                     body["recovery_code"] = recovery_code
-                res = await self.api.request(method, "http://localhost" + path.format(id=1),json=body,
-                                             params={"q": "艺"} if path.endswith("suggestions") else None)
+                if isinstance(body, bytes):
+                    res = await self.api.request(
+                        method, "http://localhost" + path.format(id=1),
+                        content=body, headers={"Content-Type": "application/octet-stream"},
+                    )
+                else:
+                    res = await self.api.request(
+                        method, "http://localhost" + path.format(id=1), json=body,
+                        params={"q": "艺"} if path.endswith("suggestions") else None,
+                    )
                 assert res.status_code == 200
                 if path.endswith("recovery-code"):
                     recovery_code = res.json()["recovery_code"]

@@ -4,7 +4,9 @@ import { randomBytes } from 'node:crypto'
 import { createNaiwa, ApiError } from './naiwa.ts'
 
 const raw = globalThis.fetch
-const spec = await (await raw('http://127.0.0.1:8000/openapi.json')).json()
+const port = Number(process.env.NAIWA_SMOKE_PORT ?? 8000)
+const base = `http://127.0.0.1:${port}`
+const spec = await (await raw(base + '/openapi.json')).json()
 assert.match(spec.info.description, /本地 Mock/, '请先启动 Naiwa: API (Mock)，避免修改真实图库')
 let cookie = ''
 globalThis.fetch = async (url, init) => {
@@ -17,7 +19,7 @@ globalThis.fetch = async (url, init) => {
   if (token) cookie = token.split(';')[0]
   return response
 }
-const client = createNaiwa('http://127.0.0.1:8000/api/v1/')
+const client = createNaiwa(base + '/api/v1/')
 const detail = (await client.detail(1)).data
 assert.equal(detail.name, '捧腹大笑的奶蛙')
 assert.deepEqual([detail.width, detail.height], [900, 600])
@@ -37,8 +39,9 @@ const password = randomBytes(10).toString('base64url')
 const next = randomBytes(10).toString('base64url')
 await assert.rejects(client.liked(), e => e.status === 401 && e.code === 'AUTH_REQUIRED')
 const avatar_id = (await client.avatars()).data[0].id
-const username = randomBytes(6).toString('hex')
-const registered = await client.register({username,password,avatar_id})
+const username = 'Frog_' + randomBytes(6).toString('hex')
+const registered = await client.register({username,login_name:username,password,avatar_id})
+assert.equal(registered.data.login_name, username.toLowerCase())
 const userID = registered.data.id
 assert.equal((await client.me()).data.id, userID)
 assert.equal(registered.data.display_name, `${username}#${userID}`)
@@ -60,10 +63,10 @@ const image = await fetch(client.image(1, 'original', true))
 assert.match(image.headers.get('content-disposition'), /^attachment/)
 assert.equal(image.headers.get('content-type'), 'image/jpeg')
 await client.logout()
-await client.login(userID, password)
+await client.login(username, password)
 const rotated = await client.renewRecoveryCode(password)
 assert.notEqual(rotated.recovery_code, registered.recovery_code)
-await client.resetPassword(userID, rotated.recovery_code, next)
+await client.resetPassword(username, rotated.recovery_code, next)
 await assert.rejects(client.me(), e => e.status === 401)
 await client.login(userID, next)
 await client.changePassword(next, password)

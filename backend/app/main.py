@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,13 +10,40 @@ from sqlalchemy.engine import Engine
 from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
-from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
 from app.database import PROJECT, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
+from app.services.accounts import AccountError
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.finder import Finder
 from app.services.hybrid_search import HybridFinder, local_finder
+
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def allowed_origins() -> set[str]:
+    default = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
+                       for port in (3000, 5173, 8000))
+    origins = {value.strip() for value in setting("NAIWA_ORIGINS", default).split(",")}
+    schemes = set()
+    for value in origins:
+        origin = urlsplit(value)
+        schemes.add(origin.scheme)
+        if (not origin.hostname or "*" in value or "@" in value or origin.port == 0
+                or value != f"{origin.scheme}://{origin.netloc}"
+                or not (origin.scheme == "https" or origin.scheme == "http" and origin.hostname in LOOPBACK)):
+            raise ValueError("NAIWA_ORIGINS 只接受完整的 HTTPS 来源或本机 HTTP 来源")
+    if len(schemes) > 1:
+        raise ValueError("NAIWA_ORIGINS 不能混用 HTTP 和 HTTPS 来源")
+    return origins
+
+
+def trusted_write(request: Request, origins: set[str]) -> bool:
+    sources = request.headers.getlist("origin")
+    if sources:
+        return len(sources) == 1 and sources[0] in origins
+    return not request.app.state.public and request.headers.get("sec-fetch-site") in {None, "same-origin"}
 
 
 def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False) -> FastAPI:
@@ -42,7 +70,6 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
-    app.state.throttle = Throttle()
     app.state.finder = Finder(setting("NAIWA_SEARCH_URL"))
     app.state.session_cookie = "naiwa_session"
     # 注入的测试库和 Mock 不加载开发机的本地索引。
@@ -53,34 +80,51 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
             if index.with_suffix(".json").is_file():
                 python = setting("NAIWA_SEARCH_PYTHON") or setting("NAIWA_DEV_PYTHON") or "python"
                 app.state.finder = local_finder(index, python)
-    app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
-    default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
-                               for port in (3000, 5173, 8000))
-    origins = {s.strip() for s in setting("NAIWA_ORIGINS", default_origins).split(",") if s.strip()}
-    if "*" in origins or "null" in origins:
-        raise ValueError("NAIWA_ORIGINS 必须是明确的前端来源")
+    origins = allowed_origins()
+    public = all(origin.startswith("https://") for origin in origins)
+    app.state.public = public
+    app.state.secure_cookie = public or setting("NAIWA_SECURE_COOKIE") == "1"
+
+    @app.middleware("http")
+    async def private_responses(request: Request, call_next):
+        path = request.scope["path"]
+        root_path = request.scope.get("root_path", "")
+        if root_path and path.startswith(root_path + "/"):
+            path = path[len(root_path):]
+        if not path.startswith("/api/v1/"):
+            return await call_next(request)
+        write = request.method not in {"GET", "HEAD", "OPTIONS"}
+        local = request.url.hostname in LOOPBACK and request.client and request.client.host in LOOPBACK
+        body = path.startswith(("/api/v1/auth/", "/api/v1/me/")) or path == "/api/v1/me"
+        types = request.headers.getlist("content-type")
+        if public and request.url.scheme != "https":
+            response = failure(403, "FORBIDDEN", "请使用 HTTPS")
+        elif not public and not local:
+            response = failure(403, "FORBIDDEN", "开发模式仅限本机访问")
+        elif write and not trusted_write(request, origins):
+            response = failure(403, "FORBIDDEN", "请求来源不允许")
+        elif write and path == "/api/v1/me/avatar":
+            if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/octet-stream":
+                response = failure(415, "INVALID_ARGUMENT", "请使用 application/octet-stream")
+            else:
+                response = await call_next(request)
+                if response.status_code == 413 and response.headers.get("content-type", "").startswith("text/plain"):
+                    response = failure(413, "INVALID_ARGUMENT", "头像图片不能超过 5 MB")
+        elif (write and body and path != "/api/v1/auth/logout"
+              and (len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json")):
+            response = failure(415, "INVALID_ARGUMENT", "请使用 application/json")
+        else:
+            response = await call_next(request)
+            if response.status_code == 413 and response.headers.get("content-type", "").startswith("text/plain"):
+                response = failure(413, "INVALID_ARGUMENT", "请求体过大")
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(origins), allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["Content-Type"], expose_headers=["Content-Disposition", "Retry-After"],
     )
-
-    @app.middleware("http")
-    async def private_responses(request: Request, call_next):
-        if not request.url.path.startswith("/api/v1/"):
-            return await call_next(request)
-        origin = request.headers.get("origin")
-        # Write operations are JSON or non-simple HTTP methods. Reject cross-origin
-        # browser forms even when they omit Content-Type or target login/logout.
-        if request.method not in {"GET", "HEAD", "OPTIONS"} and (
-            (origin is not None and origin not in origins) or
-            (origin is None and request.headers.get("sec-fetch-site") == "cross-site")
-        ):
-            response = failure(403, "FORBIDDEN", "请求来源不允许")
-        else:
-            response = await call_next(request)
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
 
     @app.exception_handler(AccountError)
     async def account_error(request, exc):
@@ -95,6 +139,8 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        if exc.errors()[0]["loc"][0] == "body":
+            return failure(422, "INVALID_ARGUMENT", "请求体参数不合法")
         field = ".".join(map(str, exc.errors()[0]["loc"]))
         return failure(422, "INVALID_ARGUMENT", f"参数不合法：{field}")
 
