@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import json
-import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +10,7 @@ from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, f
 from sqlalchemy.orm import Session, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
+from app.services import search as search_engine
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -31,7 +31,6 @@ class MissingMeme(Exception):
 
 MAX_ID = 2**63 - 1
 SUGGESTED = 8
-INVALID_WORD = re.compile(r"[\x00\ud800-\udfff]")
 
 
 def digest(value: str) -> str:
@@ -39,9 +38,14 @@ def digest(value: str) -> str:
 
 
 def cursor_key(query: PageQuery, scope: str) -> str:
-    filters = query.model_dump(exclude={"limit", "cursor"})
-    if "tag" in filters:
-        filters["tag"] = sorted(set(filters["tag"]))
+    filters = query.model_dump(mode="json", exclude={"limit", "cursor"})
+    if isinstance(query, SearchQuery):
+        # Preserve the exact pre-Search-Core fingerprint when all extensions are off.
+        for field in ("tag", "exclude_tag"):
+            filters[field] = sorted(set(filters[field]))
+        for field in ("mode", "tag_mode", "exclude_tag", "min_likes", "max_likes", "added_after", "added_before"):
+            if filters[field] == SearchQuery.model_fields[field].get_default(call_default_factory=True):
+                del filters[field]
     if filters.get("ask") is None:
         filters.pop("ask", None)  # Cursors of requests without it stay as they were.
     return digest(json.dumps([scope, filters], sort_keys=True))[:16]
@@ -124,20 +128,16 @@ class Archive:
         return [ids[value] for value in hashes if value in ids]
 
     def search(self, query: SearchQuery, found: list[str] | None = None) -> MemePage:
-        """found: file hashes from the search model for query.ask, best first. They come before the rest."""
-        stmt = select(Item).where(Item.visible())
+        """Only legacy requests give all model hits unconditional priority."""
+        if query.advanced:
+            return self.search_core(query, found or [])[0]
+        stmt = search_engine.filtered(query)
         # Without any other condition, everything would follow. Look for the words themselves instead.
         words = query.q or (None if query.tag or query.series else query.ask)
-        if query.series:
-            stmt = stmt.where(Item.collection.has(Series.name == query.series))
-        for label in sorted(set(query.tag)):
-            stmt = stmt.where(Item.labels.any(MemeTag.label.has(Tag.name == label)))
         if words:
             if words.isascii() and words.isdecimal():
                 number = int(words)
-                if number <= MAX_ID:
-                    number = self.db.scalar(select(Item.merged_into_id).where(Item.id == number)) or number
-                stmt = stmt.where(Item.id == number if number <= MAX_ID else false())
+                stmt = stmt.where(self.number_matches(number))
             else:
                 # 交给同一数据库处理两边的大小写，避免 Python 和数据库按不同规则转换。
                 def matches(name):
@@ -148,7 +148,14 @@ class Archive:
         if first:
             # 同一张图片只返回一次。模型命中排在前面，其余结果沿用原排序。
             priority = case({item_id: len(first) - i for i, item_id in enumerate(first)}, value=Item.id, else_=0)
-            stmt = select(Item).where(or_(Item.id.in_(first), Item.id.in_(stmt.with_only_columns(Item.id))))
+            # The original ask prefix ignores tag/series. Opting into an extended filter
+            # makes all filters strict even for a client that has not set mode yet.
+            if (query.exclude_tag or query.tag_mode == "any" or query.min_likes is not None
+                    or query.max_likes is not None or query.added_after or query.added_before):
+                base = search_engine.filtered(query)
+            else:
+                base = select(Item)
+            stmt = base.where(or_(Item.id.in_(first), Item.id.in_(stmt.with_only_columns(Item.id))))
             # 模型结果变化或超时时，旧游标不再有效。
             scope = f"memes/{json.dumps(first)}"
             if query.sort == "oldest":
@@ -159,6 +166,34 @@ class Archive:
         if query.sort == "likes":
             return self.page(stmt, query, "memes", Item.likes)
         return self.page(stmt, query, "memes", oldest=query.sort == "oldest")
+
+    def number_matches(self, number: int):
+        if not 0 < number <= MAX_ID:
+            return false()
+        target = self.db.scalar(select(Item.merged_into_id).where(Item.id == number))
+        return Item.id == (target or number)
+
+    def search_core(self, query: SearchQuery, found: list[str]) -> tuple[MemePage, search_engine.Ranking | None, list[int]]:
+        stmt = search_engine.filtered(query)
+        words = search_engine.parse(query.q or query.ask)
+        if words.number is not None:
+            stmt = stmt.where(self.number_matches(words.number))
+        elif (query.q or query.ask) and not words.terms:
+            stmt = stmt.where(false())  # 标点不能变成无条件浏览
+        model_ids = self.with_hashes(found) if words.number is None and query.mode != "text" else []
+        scope = "search/v1/" + json.dumps(model_ids)
+        ranking = search_engine.ranked(self.db, stmt, words, model_ids) if words.terms else None
+        if ranking:
+            stmt = ranking.stmt
+            if ranking.match.strategy != "direct":
+                scope += json.dumps([ranking.match.strategy, ranking.match.terms])
+        keys: tuple[SQLColumnExpression, ...] = ()
+        if query.sort == "relevance" and ranking:
+            keys = ranking.keys
+        elif query.sort == "likes":
+            keys = (Item.likes,)
+        page = self.page(stmt, query, scope, *keys, oldest=query.sort == "oldest")
+        return page, ranking, model_ids
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
@@ -191,22 +226,12 @@ class Archive:
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
 
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
-        """likely: from the search model. Only what finds a picture on display is offered, then names of tags and series."""
-        typed = typed.casefold()
-        if typed.isascii() and typed.isdecimal():  # An ID.
-            return Suggestions(data=[])
+        """Model completions must point to a visible item in this archive."""
         here = set(self.db.scalars(select(Item.sha256).where(
             Item.sha256.in_({value for _, values in likely for value in values}), Item.visible()
         ))) if likely else set()
         words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
-        names = [facet.name for series in (False, True) for facet in self.facets(series=series).data]
-        names = [name for name in names if typed in name.casefold() and name.casefold() != typed]
-        names.sort(key=lambda name: not name.casefold().startswith(typed))
-        # 纯数字会按图片编号查询，不能作为模型词或同名标签返回。
-        valid = (word for word in [*words, *names]
-                 if 1 <= len(word) <= 80 and not INVALID_WORD.search(word)
-                 and not (word.isascii() and word.isdecimal()))
-        return Suggestions(data=list(dict.fromkeys(valid))[:SUGGESTED])
+        return Suggestions(data=search_engine.suggestions(self.db, typed, words, SUGGESTED))
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(Item).join(UserLike).where(

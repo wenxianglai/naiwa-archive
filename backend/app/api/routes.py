@@ -12,6 +12,7 @@ from app.schemas.archive import (
     Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
 )
 from app.services.archive import Archive
+from app.services.search import can_suggest, model_input
 
 router = APIRouter(prefix="/api/v1", responses={
     422: {"model": Failure, "description": "参数错误或游标无效"},
@@ -50,8 +51,12 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
 
 @router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"])
 def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> MemePage:
+    # Preserve the v1 OpenAPI default and distinguish an explicit newest from omission.
+    if query.mode != "legacy" and (query.q or query.ask) and "sort" not in request.query_params:
+        query.sort = "relevance"
     # Ask before opening the transaction, so that a slow model never holds a connection.
-    found = request.app.state.finder(query.ask)
+    prompt = model_input(query)
+    found = request.app.state.finder(prompt) if prompt else []
     with archive(request) as store:
         return store.search(query, found)
 
@@ -89,6 +94,8 @@ def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) 
 
 @router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"])
 def suggestions(query: Annotated[SuggestQuery, Query()], request: Request) -> Suggestions:
+    if not can_suggest(query.q):
+        return Suggestions(data=[])
     likely = request.app.state.finder.suggest(query.q)
     with archive(request) as store:
         return store.suggestions(query.q, likely)
