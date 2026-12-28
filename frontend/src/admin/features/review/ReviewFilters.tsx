@@ -1,31 +1,44 @@
 import { useMemo } from 'react';
 import type { Entry } from '../../data/api';
 import { useDraftVersion } from '../../data/drafts';
+import { names } from '../../data/library';
 import { count } from '../../format';
-import { defaults, orders, progress, states, type Filters } from './filters';
+import { defaults, orders, progress, reviewNames, states, type Filters } from './filters';
+
+export function useReviewOptions(entries: readonly Entry[]) {
+  const version = useDraftVersion();
+  const known = names.use();
+  return useMemo(() => {
+    const stats = progress(entries);
+    return { stats, choices: reviewNames(known, stats), total: entries.length, version };
+  }, [entries, known, version]);
+}
 
 interface Props {
-  entries: readonly Entry[];
+  options: ReturnType<typeof useReviewOptions>;
   visible: number;
   value: Filters;
   change: (filters: Filters) => void;
   disabled?: boolean;
 }
 
-export function ReviewFilters({ entries, visible, value, change, disabled }: Props) {
-  const version = useDraftVersion();
-  const stats = useMemo(() => progress(entries), [entries, version]);
-  const percent = entries.length ? Math.floor(stats.tagged * 100 / entries.length) : 0;
+export function ReviewFilters({ options, visible, value, change, disabled }: Props) {
+  const { stats, choices, total } = options;
+  const percent = total ? Math.floor(stats.tagged * 100 / total) : 0;
   const active = value.tag || value.series || value.order !== 'queue' || value.state !== 'all';
   function menu(field: 'tag' | 'series', label: string) {
     const current = value[field];
-    const options = stats[field];
+    const used = new Set(stats[field]);
+    const labels = choices[field].map(({ name }) => name);
+    // 当前筛选的最后一张图片改名后，保留选项，避免误显示成“全部”。
+    if (current && !labels.includes(current)) labels.push(current);
     return (
       <select aria-label={label + '筛选'} value={current}
         onChange={(e) => change({ ...value, [field]: e.target.value })}>
         <option value="">全部{label}</option>
-        {current && !options.includes(current) && <option value={current}>{current}（0）</option>}
-        {options.map((name) => <option key={name}>{name}</option>)}
+        {labels.map((name) => (
+          <option key={name} value={name}>{name}{!used.has(name) && '（0）'}</option>
+        ))}
       </select>
     );
   }
@@ -33,9 +46,9 @@ export function ReviewFilters({ entries, visible, value, change, disabled }: Pro
     <fieldset className="review-filters" disabled={disabled}>
       <div className="review-progress">
         <b>标签进度 {percent}%</b>
-        <progress aria-label="待审核图片标签进度" value={stats.tagged} max={entries.length || 1} />
-        <span>已标 {count(stats.tagged)} / {count(entries.length)}</span>
-        <span>未标 {count(entries.length - stats.tagged)}</span>
+        <progress aria-label="待审核图片标签进度" value={stats.tagged} max={total || 1} />
+        <span>已标 {count(stats.tagged)} / {count(total)}</span>
+        <span>未标 {count(total - stats.tagged)}</span>
         <span>已设合集 {count(stats.grouped)}</span>
         <span>疑似重复 {count(stats.duplicates)}</span>
       </div>

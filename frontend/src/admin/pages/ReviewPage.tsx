@@ -1,5 +1,5 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
-import { memo, useEffect, useLayoutEffect } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
@@ -23,7 +23,7 @@ import {
   takeFiles,
   walk,
 } from '../features/review/desk';
-import { ReviewFilters } from '../features/review/ReviewFilters';
+import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
@@ -47,7 +47,10 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images, filters } = desk.use();
+  const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const pending = useMemo(() => entries.filter((entry) =>
+    entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
+  const options = useReviewOptions(pending);
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
@@ -99,8 +102,8 @@ function ReviewDesk() {
         </div>
       </div>
 
-      {tab === 'waiting' && entriesIn('waiting').length > 0 && (
-        <ReviewFilters entries={entriesIn('waiting')} visible={list.length} value={filters} change={filterBy} />
+      {tab === 'waiting' && pending.length > 0 && (
+        <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
       )}
       {tab === 'waiting' && <Groups />}
 
@@ -117,7 +120,7 @@ function ReviewDesk() {
             <>
               <Stage entry={shown} images={images} />
               <section aria-label="审核信息">
-                <ReviewForm entry={shown} />
+                <ReviewForm entry={shown} choices={options.choices} />
               </section>
             </>
           )}

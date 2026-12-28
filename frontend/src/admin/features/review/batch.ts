@@ -39,6 +39,11 @@ async function pending() {
   return new Map(entries.map((entry) => [entry.digest, entry]));
 }
 
+/** 以点开铅笔时的草稿为基准，避免用过期的编辑框覆盖其他窗口的改动。 */
+export function renamePlan(entry: Entry, before: Labels, text: string): Plan {
+  return { entry, before, after: { ...before, name: text.trim() || null } };
+}
+
 export async function savePlan(plan: readonly Plan[]) {
   const queue = await pending();
   const failed = new Set<string>();
@@ -49,7 +54,7 @@ export async function savePlan(plan: readonly Plan[]) {
     if (!entry) continue;
     current.push(entry);
     const { digest } = entry;
-    if (!equal(labelsFor(entry), row.before)) {
+    if (entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
       failed.add(digest);
       continue;
     }

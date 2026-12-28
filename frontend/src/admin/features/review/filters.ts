@@ -1,4 +1,4 @@
-import type { Entry } from '../../data/api';
+import type { Entry, Names } from '../../data/api';
 import { editedAt } from '../../data/drafts';
 import { labelsFor, reviewName } from './opinion';
 
@@ -33,6 +33,16 @@ export function progress(entries: readonly Entry[]) {
     if (duplicate(entry)) duplicates++;
   }
   return { tagged, grouped, duplicates, tag: [...tags].sort(), series: [...collections].sort() };
+}
+
+/** 筛选与编辑共用同一份词表。零使用量也可选，不改变图库里的使用次数。 */
+export function reviewNames(known: Names, pending: ReturnType<typeof progress>): Names {
+  function options(field: 'tag' | 'series') {
+    const existing = new Set(known[field].map(({ name }) => name));
+    const local = pending[field].filter((name) => !existing.has(name));
+    return [...known[field], ...local.map((name) => ({ name, count: 0 }))];
+  }
+  return { tag: options('tag'), series: options('series') };
 }
 
 // 同一轮随机排序中，改标签或切换筛选时不会重新洗牌。

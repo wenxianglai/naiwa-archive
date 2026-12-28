@@ -214,3 +214,55 @@ test('人工批量审核重新核对待审状态，部分失败只允许撤销�
   t.mock.method(api, 'takeDown', () => assert.fail('不能下架后来替换的图片'))
   assert.equal(await result.undo(), 0)
 })
+
+test('审核筛选和编辑共用完整词表，保留未用项、草稿与模型建议，同名只出现一次', async t => {
+  const { reviewNames, progress, replaceDraft, filterEntries, defaults } = await review(t)
+  const tags = Array.from({ length: 45 }, (_, i) => ({ name: '标签' + i, count: i }))
+  const known = { tag: tags, series: [{ name: '馆藏', count: 0 }, { name: '世界名画', count: 8 }] }
+  const rows = [waiting, suggested]
+  replaceDraft('one', { name: null, tag: ['标签35', '只在草稿'], series: '草稿合集' })
+  const stats = progress(rows)
+  const result = reviewNames(known, stats)
+  assert.deepEqual(result.tag.map(t => t.name), [...tags.map(t => t.name), ...stats.tag.filter(t => t !== '标签35')])
+  assert.deepEqual(result.series.map(t => t.name), ['馆藏', '世界名画', '草稿合集'])
+  assert.equal(result.tag.find(t => t.name === '标签35').count, 35)
+  assert.equal(result.tag.filter(t => t.name === '标签35').length, 1)
+  assert.equal(result.tag.filter(t => t.name === '艺术').length, 1)
+  assert.equal(filterEntries(rows, { ...defaults, tag: '标签0' }).length, 0)
+  assert.equal(filterEntries(rows, { ...defaults, series: '草稿合集' }).length, 1)
+  assert.equal(reviewNames(known, progress([])).tag.length, 45)
+  assert.equal(known.tag.length, 45)
+})
+
+test('网格改名保留已有标签和合集，可清空、搜索、撤销，且不改文件名', async t => {
+  const { labelsFor, renamePlan, savePlan, defaults, filterEntries, applyLabels } = await review(t)
+  const plan = text => renamePlan(suggested, labelsFor(suggested), text)
+  assert.equal((await savePlan([plan('  新名字  ')])).changed, 1)
+  assert.deepEqual(labelsFor(suggested), { name: '新名字', tag: ['艺术'], series: '世界名画' })
+  assert.deepEqual(filterEntries([suggested], defaults, '新名字'), [suggested])
+  assert.equal(suggested.name, '不发奶龙从我做起.jpg')
+  const cleared = await savePlan([plan('  ')])
+  assert.equal(labelsFor(suggested).name, null)
+  assert.equal(await cleared.undo(), 1)
+  assert.equal(labelsFor(suggested).name, '新名字')
+  await savePlan([plan('')])
+  await applyLabels([suggested], ['经典'])
+  assert.deepEqual(labelsFor(suggested), { name: null, tag: ['艺术', '经典'], series: '世界名画' })
+})
+
+test('点击铅笔后其他窗口修改草稿、改文件名或移出队列均不覆盖', async t => {
+  const entries = [waiting, suggested, { ...waiting, digest: 'gone' }]
+  const { labelsFor, renamePlan, savePlan, replaceDraft, readDraft } = await review(t, entries)
+  const plan = entries.map(entry => renamePlan(entry, labelsFor(entry), '输入中'))
+  replaceDraft('one', { name: null, tag: ['其他窗口'], series: null })
+  replaceDraft('two', plan[1].before)
+  entries[1] = { ...suggested, name: '其他名称.jpg' }
+  entries.pop()
+  const result = await savePlan(plan)
+  assert.deepEqual([...result.failed], ['one', 'two'])
+  assert.equal(result.skipped, 1)
+  assert.equal(result.changed, 0)
+  assert.deepEqual(readDraft('one'), { name: null, tag: ['其他窗口'], series: null })
+  assert.deepEqual(readDraft('two'), plan[1].before)
+  assert.equal(readDraft('gone'), null)
+})

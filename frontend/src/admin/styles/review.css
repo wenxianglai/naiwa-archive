@@ -398,18 +398,11 @@
     margin: 0;
   }
 
-  .picks {
+  .label-editor .picks {
     grid-column: 1 / -1;
     align-self: start;
     max-height: 80px;
-    padding: 0;
-    overflow: auto;
-  }
-
-  .pick {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    margin: 0;
   }
 
   .batch-actions {
@@ -435,7 +428,6 @@
   .batch-tile {
     position: relative;
     min-width: 0;
-    cursor: pointer;
     user-select: none;
     scroll-margin-top: 340px;
   }
@@ -457,7 +449,13 @@
     outline-offset: 2px;
   }
 
-  .batch-tile input {
+  .batch-tile label {
+    display: block;
+    min-width: 0;
+    cursor: pointer;
+  }
+
+  .batch-tile input[type='checkbox'] {
     position: absolute;
     top: 9px;
     right: 9px;
@@ -475,9 +473,45 @@
     text-overflow: ellipsis;
   }
 
-  .batch-tile b {
-    margin-top: 8px;
+  .tile-name {
+    display: flex;
+    align-items: center;
+    height: 28px;
+    margin-top: 4px;
+    cursor: default;
+  }
+
+  .tile-name b {
     font-weight: 500;
+  }
+
+  .tile-name button {
+    display: grid;
+    place-items: center;
+    flex: 0 0 28px;
+    height: 28px;
+    border-radius: 50%;
+    color: var(--quiet);
+  }
+
+  .tile-name .icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  .tile-name button:is(:hover, :focus-visible) {
+    background: var(--panel);
+    color: var(--ink);
+  }
+
+  .tile-name input {
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    padding: 0 6px;
+    background: var(--panel);
+    border-radius: 6px;
+    user-select: text;
   }
 
   .batch-tile small {

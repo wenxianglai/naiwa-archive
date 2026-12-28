@@ -7,19 +7,17 @@ import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Entry } from '../data/api';
 import { waitingImageOf } from '../data/api';
-import { names } from '../data/library';
-import { useDraftVersion } from '../data/drafts';
 import { waiting as badge } from '../data/status';
-import { decidePlan, preview, savePlan, type TagMode, type Undo } from '../features/review/batch';
+import { decidePlan, preview, renamePlan, savePlan, type Plan, type TagMode, type Undo } from '../features/review/batch';
 import { BatchPreview, type Preview } from '../features/review/BatchPreview';
-import { defaults, filterEntries, progress } from '../features/review/filters';
-import { ReviewFilters } from '../features/review/ReviewFilters';
+import { defaults, filterEntries } from '../features/review/filters';
+import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { desk, readInbox } from '../features/review/desk';
 import { numberedSize, useEntryLabels } from '../features/review/opinion';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
 import type { SeriesChoice, TagChoice } from '../labels';
-import { seriesIn, tagsIn } from '../labels';
+import { isEnter, LONGEST_NAME, seriesIn, tagsIn } from '../labels';
 import { say, tell } from '../messages';
 
 const NO_TAGS: TagChoice = { chosen: [], text: '' };
@@ -37,22 +35,14 @@ function BatchReview() {
     () => entries.filter(({ digest, state }) => state === 'waiting' && !accepting.has(digest)),
     [entries, accepting],
   );
-  const version = useDraftVersion();
+  const options = useReviewOptions(pending);
+  const { choices: allNames, version } = options;
   const [filters, setFilters] = useState(defaults);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<TagMode>('add');
   const [dialog, setDialog] = useState<Preview | null>(null);
   const [undo, setUndo] = useState<{ run: Undo; count: number; text: string } | null>(null);
   const waiting = useMemo(() => filterEntries(pending, filters, query), [pending, filters, query, version]);
-  const known = names.use();
-  const allNames = useMemo(() => {
-    const local = progress(pending);
-    function options(field: 'tag' | 'series') {
-      const used = new Set(known[field].map(({ name }) => name));
-      return [...known[field], ...local[field].filter((name) => !used.has(name)).map((name) => ({ name, count: 0 }))];
-    }
-    return { tag: options('tag'), series: options('series') };
-  }, [pending, known, version]);
   const [expanded, setExpanded] = useState(false);
   const [tags, setTags] = useState(NO_TAGS);
   const [series, setSeries] = useState(KEEP_SERIES);
@@ -130,6 +120,24 @@ function BatchReview() {
     }
   }
 
+  const rename = useCallback(async (row: Plan) => {
+    if (row.before.name === row.after.name) return;
+    setSaving(true);
+    try {
+      const { skipped, failed, undo } = await savePlan([row]);
+      if (skipped) tell('图片已离开待审队列，未修改名称', { isProblem: true });
+      else if (failed.size) tell('草稿已改变或无法保存，请核对后重试', { isProblem: true });
+      else {
+        setUndo({ run: undo, count: 1, text: '还原草稿' });
+        say(row.after.name ? '已修改名称' : '已清空名称');
+      }
+    } catch (error) {
+      tell((error as Error).message, { isProblem: true });
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
   function apply() {
     const plan = preview(chosen, { mode, tags: additions, series: collection });
     const change: Preview = { title: actionLabel, plan, kind: 'edit' };
@@ -167,7 +175,7 @@ function BatchReview() {
         <section className="empty"><h2 className="title-large">没有待审核的图片</h2></section>
       ) : (
         <>
-          <ReviewFilters entries={pending} visible={waiting.length} value={filters} disabled={saving}
+          <ReviewFilters options={options} visible={waiting.length} value={filters} disabled={saving}
             change={(next) => { selectAll(false); setFilters(next); }} />
           <div className="batch-controls" data-expanded={expanded || unsaved}>
             <button className="batch-expand text-button" type="button" hidden={unsaved} aria-expanded={expanded}
@@ -235,7 +243,7 @@ function BatchReview() {
           {waiting.length === 0 && <p className="muted">没有符合条件的待审图片，请调整筛选或搜索。</p>}
           <div className="batch-grid" role="group" aria-label="待审核图片" inert={saving}>
             {waiting.map((entry) => (
-              <Tile key={entry.digest} entry={entry} checked={selected.has(entry.digest)} onToggle={toggle} />
+              <Tile key={entry.digest} entry={entry} checked={selected.has(entry.digest)} onToggle={toggle} onRename={rename} />
             ))}
           </div>
         </>
@@ -248,26 +256,61 @@ function BatchReview() {
 interface TileProps {
   readonly entry: Entry;
   readonly checked: boolean;
+  readonly onRename: (row: Plan) => Promise<void>;
   readonly onToggle: (digest: string, checked: boolean, shift: boolean) => void;
 }
 
-const Tile = memo(function Tile({ entry, checked, onToggle }: TileProps) {
-  const { name, tag, series } = useEntryLabels(entry);
+const Tile = memo(function Tile({ entry, checked, onToggle, onRename }: TileProps) {
+  const labels = useEntryLabels(entry);
+  const { name, tag, series } = labels;
+  const [editing, setEditing] = useState<Pick<Plan, 'entry' | 'before'> | null>(null);
+  const id = 'choose-' + entry.digest;
   const fileInfo = numberedSize(entry);
   const details = [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
-    <label className="batch-tile" title={[entry.name, details].filter(Boolean).join('\n')}>
-      <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" decoding="async" />
+    <div className="batch-tile" title={[entry.name, details].filter(Boolean).join('\n')}>
+      <label htmlFor={id}>
+        <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" decoding="async" />
+      </label>
       <input
+        id={id}
         type="checkbox"
         checked={checked}
         aria-label={entry.name}
         onChange={({ target, nativeEvent }) =>
           onToggle(entry.digest, target.checked, nativeEvent instanceof MouseEvent && nativeEvent.shiftKey)}
       />
-      <b>{name ?? '未命名'}</b>
-      <small>{fileInfo || weightOf(entry.bytes)}{entry.width ? ` · ${entry.width}×${entry.height}` : ''}</small>
-      <small>{details || '暂无标签和合集'}</small>
-    </label>
+      <div className="tile-name">
+        {editing ? (
+          <input type="text" autoFocus autoComplete="off" aria-label="图片名称" placeholder="未命名"
+            defaultValue={editing.before.name ?? ''} maxLength={LONGEST_NAME}
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.key === 'Escape') event.currentTarget.value = editing.before.name ?? '';
+              else if (!isEnter(event)) return;
+              event.preventDefault();
+              event.currentTarget.blur();
+            }}
+            onBlur={(event) => {
+              setEditing(null);
+              void onRename(renamePlan(editing.entry, editing.before, event.currentTarget.value));
+            }}
+          />
+        ) : (
+          <>
+            <label htmlFor={id} title={name ?? '未命名'}><b>{name ?? '未命名'}</b></label>
+            <button type="button" title="修改名称" aria-label={`修改名称，${name ?? entry.name}`}
+              onClick={() => setEditing({ entry, before: labels })}>
+              <Icon name="pencil" />
+            </button>
+          </>
+        )}
+      </div>
+      <label htmlFor={id}>
+        <small>{fileInfo || weightOf(entry.bytes)}{entry.width ? ` · ${entry.width}×${entry.height}` : ''}</small>
+        <small>{details || '暂无标签和合集'}</small>
+      </label>
+    </div>
   );
 });
