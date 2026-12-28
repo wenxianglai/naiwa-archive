@@ -107,6 +107,11 @@ class SearchCore(IsolatedAsyncioTestCase):
         for q in ["，，", "表情包", "奶龙", "经典 未知词"]:
             assert await self.ids(q) == []
 
+    async def test_generic_fallback_ignores_punctuation_fragments(self):
+        assert await self.ids("【奶蛙】大笑") == [1, 2, 9, 4, 3]
+        assert await self.ids("大笑（表情包）") == [1, 2, 9, 4, 3]
+        assert await self.ids("【表情包】") == []
+
     async def suggestions(self, q: str) -> list[str]:
         res = await self.api.get("suggestions", params={"q": q})
         assert res.status_code == 200, res.text
@@ -162,6 +167,25 @@ class SearchCore(IsolatedAsyncioTestCase):
         assert first["total"] == 5 and [m["id"] for m in first["data"]] == [10, 11]
         assert await self.ids(**query, cursor=first["next_cursor"]) == [13, 12]
         assert await self.ids("你好，世界", mode="hybrid", tag="经典") == [1]
+
+    async def test_contiguous_matches_rank_by_score_despite_earlier_occurrences(self):
+        with Session(self.engine) as db, db.begin():
+            db.add(Item(**image(10, name="世界你好世界", likes=1000)))
+            db.add(Item(**image(11, name="说你好世界")))
+        first = await self.page(mode="text", q="你好 世界", limit=1)
+        assert [row["id"] for row in first["data"]] == [10]
+        assert await self.ids("你好 世界", cursor=first["next_cursor"]) == [11]
+
+    async def test_suggestions_count_distinct_pictures_across_spellings(self):
+        with Session(self.engine) as db, db.begin():
+            db.add(Item(**image(10, name="你好，世界", likes=5)))
+            db.add(Item(**image(11, name="你好世界")))
+            friend = Item(**image(12, name="你好朋友", likes=100))
+            set_labels(db, friend, ["你好 朋友"], "你好朋友")
+            db.add(friend)
+        suggestions = await self.suggestions("你好")
+        assert suggestions[0] == "你好，世界"
+        assert len(suggestions) == 2
 
     async def test_title_suggestions_preserve_display_and_deduplicate(self):
         with Session(self.engine) as db, db.begin():
