@@ -60,10 +60,9 @@ def checked_file(path: Path, digest: str):
             folder.rmdir()
 
 
-def move_copies(paths: list[Path], folder: Path, digest: str) -> None:
+def move_copies(paths: list[Path], folder: Path, digest: str) -> list[Path]:
     """在审核锁内调用。等所有副本都核对通过，再按原文件名逐份归档。"""
     folder.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         staged = [stack.enter_context(checked_file(path, digest)) for path in paths]
-        for copy in staged:
-            move_without_overwrite(copy, folder / copy.name, digest)
+        return [move_without_overwrite(copy, folder / copy.name, digest) for copy in staged]

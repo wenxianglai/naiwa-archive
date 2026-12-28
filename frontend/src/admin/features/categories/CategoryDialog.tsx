@@ -23,7 +23,10 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
   const word = kind === 'tag' ? '标签' : '合集';
   const source = category.name;
   const chosen = category.shown.filter(({ id }) => selected.has(id));
-  const change = { kind, source, target };
+  const change = {
+    kind, source, target,
+    pictures: partial ? chosen.map(({ id, digest, name, tag }) => ({ id, digest, name, tag })) : undefined,
+  };
   const hidden = preview?.items.filter((row) => row.deleted || row.merged).length ?? 0;
 
   async function inspect() {
@@ -36,16 +39,10 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
     if (!preview || !target) return;
     setBusy(true);
     try {
-      if (partial) {
-        const moved = chosen.map((picture) => ({ ...picture, series: target }));
-        await api.changeLabels(chosen, { add: [], remove: [], series: target });
-        dialog.current?.close();
-        await done(target, `已移动 ${count(chosen.length)} 张，保留原合集`, async () => { await api.giveLabels(moved, chosen); });
-      } else {
-        const result = await api.mergeCategory(change, preview.revision);
-        dialog.current?.close();
-        await done(target, `已将「${source}」并入「${target}」`, async () => { await api.undoCategory(result.token); });
-      }
+      const result = await api.mergeCategory(change, preview.revision);
+      dialog.current?.close();
+      const message = partial ? `已移动 ${count(result.count)} 张，保留原合集` : `已将「${source}」并入「${target}」`;
+      await done(target, message, async () => { await api.undoCategory(result.token); });
     } finally {
       setBusy(false);
     }
@@ -96,7 +93,7 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
               <p>将移除原{word}「{source}」，共影响 {count(preview.items.length)} 张，含 {count(hidden)} 张下架或已合并的图片。
                 {kind === 'tag' && `其中 ${count(preview.overlap)} 张已含目标标签，将自动去重。`}
               </p>
-              <p className="muted">仅更新图库，不改待审草稿。保留目标封面。后台重启或下一次合并后无法撤销。</p>
+              <p className="muted">仅更新图库，不改待审草稿。保留目标封面。</p>
               <div className="batch-preview">
                 {preview.items.map((item) => (
                   <div key={item.id}>
@@ -107,6 +104,7 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
               </div>
             </>
           ) : <p className="muted">将所有使用「{source}」的图片归到目标{word}，包括已下架图片。请先预览影响范围。</p>}
+          {preview && <p className="muted">后台重启或下一次合并、移动后无法撤销。</p>}
         </fieldset>
       </div>
       <div className="dialog-foot button-pair">

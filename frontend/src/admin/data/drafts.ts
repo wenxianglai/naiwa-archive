@@ -55,14 +55,24 @@ function savedText(digest: string): string | null {
   }
 }
 
-function parse(text: string | null, defaultName: string | null = null): Labels | null {
+function stored(text: string | null) {
   if (!text) return null;
   try {
-    const { name = defaultName, tag, series } = JSON.parse(text) as Labels;
+    const { name, tag, series } = JSON.parse(text) as Omit<Labels, 'name'> & { name?: string | null };
     return { name, tag, series };
   } catch {
     return null; // 没有存过，或者存的坏了
   }
+}
+
+/** 导入清单时要区分无名称字段的旧草稿和明确清空的名称。 */
+export const readStoredDraft = (digest: string) => stored(savedText(digest));
+
+function parse(text: string | null, defaultName: string | null = null): Labels | null {
+  const draft = stored(text);
+  if (!draft) return null;
+  const { name = defaultName, tag, series } = draft;
+  return { name, tag, series };
 }
 
 /** 没有草稿时返回 null。以前的草稿里没有名称这一项，这时用传入的默认名称 */

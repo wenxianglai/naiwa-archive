@@ -270,6 +270,15 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert (await self.admin.post(path, json={})).status_code == 409
         assert (await self.admin.post(path + f"&expected_similar={other['id']}", json={})).status_code == 200
 
+    async def test_bulk_accept_requires_current_queue_twin(self):
+        self.drop("a.png", _picture(1))
+        self.drop("b.png", _picture(2))
+        a, b = (row["digest"] for row in (await self.queue()).values())
+        self.answer({"digest": a, "answer": "yes"}, {"digest": b, "answer": "yes", "copy_of": a})
+        path = f"/inbox/{b}/accept?bulk=true"
+        assert (await self.admin.post(path, json={})).status_code == 409
+        assert (await self.admin.post(path + f"&expected_twin={a}", json={})).status_code == 200
+
     async def test_batch_undo_only_reopens_files_moved_by_this_rejection(self):
         raw = _picture(1)
         self.drop("a.png", raw)

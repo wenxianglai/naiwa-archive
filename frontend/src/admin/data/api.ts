@@ -37,6 +37,7 @@ export interface CategoryMerge {
   kind: Kind;
   source: string;
   target: string;
+  pictures?: Pick<Picture, 'id' | 'digest' | 'name' | 'tag'>[];
 }
 export interface MergePreview {
   revision: string;
@@ -311,14 +312,20 @@ export const api = {
   /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
   undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
   accept(entry: Entry, labels: Labels, review: 'bulk' | { restored?: string }) {
-    const query = review === 'bulk' ? '?bulk=true' : review.restored ? `?restored=${review.restored}` : '';
+    const params = new URLSearchParams();
+    if (review === 'bulk') {
+      params.set('bulk', 'true');
+      if (entry.similar != null) params.set('expected_similar', String(entry.similar));
+      if (entry.twin) params.set('expected_twin', entry.twin);
+    } else if (review.restored) params.set('restored', review.restored);
+    const query = params.size ? '?' + params : '';
     return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${query}`, json('POST', labels));
   },
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
   rejectWaiting: (entry: Entry, reason: string) =>
-    request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason, waiting_only: true })),
-  undoRejection: (digest: string, reason: string) =>
-    request<unknown>(`inbox/${digest}`, json('PUT', { reason: null, expected_reason: reason })),
+    request<{ undo_token: string }>(`inbox/${entry.digest}`, json('PUT', { reason, waiting_only: true })),
+  undoRejection: (digest: string, reason: string, token: string) =>
+    request<unknown>(`inbox/${digest}`, json('PUT', { reason: null, expected_reason: reason, undo_token: token })),
   reopen: (entry: Entry) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason: null })),
 
   previewCategory: (change: CategoryMerge) =>

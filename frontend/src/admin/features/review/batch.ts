@@ -85,7 +85,8 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
   const queue = await pending();
   const left = new Set(plan.map(({ entry }) => entry.digest));
   const accepted = new Map<number, Plan>();
-  const rejected: string[] = [];
+  const rejected: { digest: string; token: string }[] = [];
+  let takenDown = 0;
   let problem = '';
   try {
     await doEach(plan, reason ? '正在退回' : '正在通过', async (row) => {
@@ -95,10 +96,14 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
         problem ||= '部分图片或草稿已改变';
         return;
       }
+      if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin)) {
+        problem ||= '重复提示已变化，请重新预览';
+        return;
+      }
       try {
         if (reason) {
-          await api.rejectWaiting(entry, reason);
-          rejected.push(digest);
+          const result = await api.rejectWaiting(entry, reason);
+          rejected.push({ digest, token: result.undo_token });
         } else {
           const result = await api.accept(entry, row.before, 'bulk');
           if (result.status !== 'imported') throw new Error('未收录');
@@ -117,8 +122,8 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
   const undo = async () => {
     if (reason) {
       let done = 0;
-      await doEach(rejected, '重新审核', async (digest) => {
-        try { await api.undoRejection(digest, reason); done++; }
+      await doEach(rejected, '重新审核', async ({ digest, token }) => {
+        try { await api.undoRejection(digest, reason, token); done++; }
         catch (error) { if (error instanceof NoConnection) throw error; }
       });
       return done;
@@ -128,8 +133,14 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
       const row = accepted.get(item.id);
       return row && !item.deleted && row.entry.digest === item.digest && equal(row.before, item);
     });
-    if (rows.length) await api.takeDown(rows);
-    return rows.length;
+    const limit = 5000; // /batch 单次请求上限
+    for (let start = 0; start < rows.length; start += limit) {
+      const chunk = rows.slice(start, start + limit);
+      await api.takeDown(chunk);
+      for (const item of chunk) accepted.delete(item.id);
+      takenDown += chunk.length;
+    }
+    return takenDown;
   };
   return { left, problem, changed: accepted.size + rejected.length, undo };
 }

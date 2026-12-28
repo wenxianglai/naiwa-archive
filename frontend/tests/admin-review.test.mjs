@@ -51,8 +51,9 @@ test('清单草稿写入失败时不把私人文件名送入队列，其他文�
   assert.equal(batch.refused[0].name, name)
   assert.match(batch.refused[0].reason, /草稿/)
   storage.setItem = save
+  storage.setItem('naiwa:v1:' + name, JSON.stringify({ tag: ['早期草稿'], series: null }))
   await addToInbox(await prepareBatch({ files: [files[0], files[2]], folders: 0 }))
-  assert.equal(readDraft(name).name, null)
+  assert.deepEqual(readDraft(name, '私人备注'), { name: null, tag: ['早期草稿'], series: null })
 })
 
 test('批量通过跳过预览后新增或改变的重复提示，重新预览确认后才能通过', async t => {
@@ -74,11 +75,15 @@ test('撤销超过 5000 张的通过按接口上限分批，不重复下架', as
   const pictures = rows.map(row => ({ ...labelsFor(row), digest: row.digest, id: Number(row.digest) }))
   t.mock.method(api, 'pictures', async () => pictures)
   const seen = []
+  let interrupt = true
   t.mock.method(api, 'takeDown', async items => {
     assert.ok(items.length > 0 && items.length <= 5000)
+    if (interrupt && seen.length) throw new Error('中断')
     seen.push(...items.map(item => item.id))
   })
   const result = await decidePlan(preview(rows), null)
+  await assert.rejects(result.undo, /中断/)
+  interrupt = false
   assert.equal(await result.undo(), rows.length)
   assert.deepEqual(seen, pictures.map(item => item.id))
 })

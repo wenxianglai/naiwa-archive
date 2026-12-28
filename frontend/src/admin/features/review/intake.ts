@@ -1,7 +1,7 @@
 // 把选来的或者拖来的文件放进 inbox/，也能再拿走。这里不管画面怎么显示。
 import type { AddedEntry, EntryState, Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
+import { readDraft, readStoredDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
@@ -21,6 +21,8 @@ export interface Batch {
   /** 里面还有几个文件夹没有读 */
   readonly folders: number;
   readonly pictures: AddedPicture[];
+  /** 断网重试时仍能识别本次导入写入的草稿。 */
+  staged?: { digest: string; labels: Labels };
   readonly refused: { readonly name: string; readonly reason: string }[];
 }
 
@@ -29,17 +31,21 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<B
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
-/** manifest.json 里写的名称、合集和标签存成草稿，自己写过的不改。返回存好的草稿 */
-function saveDraft(batch: Batch, { name }: File, { digest, state }: AddedEntry): Labels | undefined {
-  const labels = batch.labels.get(name);
-  if (!labels || state === 'accepted') return undefined;
-  const draft = readDraft(digest, labels.name);
-  if (!draft) {
-    replaceDraft(digest, labels);
-    return labels;
-  }
-  if (draft.name !== readDraft(digest)?.name) replaceDraft(digest, draft); // 以前的草稿，补上了名称
-  return undefined;
+/** 清单草稿必须先落盘，否则空标题会在审核时退回到文件名。 */
+async function stageDraft(batch: Batch, file: File) {
+  const labels = batch.labels.get(file.name);
+  if (!labels) return;
+  const { digest, existing } = await api.inspect(file);
+  if (existing) return;
+  const draft = readStoredDraft(digest);
+  if (draft?.name !== undefined) return;
+  const next = draft ? { ...draft, name: labels.name } : labels;
+  if (!replaceDraft(digest, next)) throw new Error('无法保存清单草稿，请检查浏览器存储空间后重试');
+  if (!draft) batch.staged = { digest, labels };
+}
+
+function removeUnchanged(digest: string, draft?: Labels) {
+  if (draft && JSON.stringify(draft) === JSON.stringify(readDraft(digest))) takeAwayDraft(digest);
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
@@ -47,12 +53,16 @@ export async function addToInbox(batch: Batch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
+      await stageDraft(batch, file);
       const picture = await api.addToInbox(file);
-      batch.pictures.push({ ...picture, draft: saveDraft(batch, file, picture) });
+      if (picture.state === 'accepted' && batch.staged) removeUnchanged(batch.staged.digest, batch.staged.labels);
+      batch.pictures.push({ ...picture, draft: batch.staged?.labels });
     } catch (error) {
       if (error instanceof NoConnection) throw error;
+      if (batch.staged) removeUnchanged(batch.staged.digest, batch.staged.labels);
       batch.refused.push({ name: file.name, reason: (error as Error).message });
     }
+    batch.staged = undefined;
     batch.left.shift();
   });
 }
@@ -62,8 +72,7 @@ export async function takeBack(batch: Batch): Promise<number> {
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
   const removed = new Set((await api.undoAdd(added)).removed);
   for (const { digest, draft, added: isNew } of batch.pictures) {
-    const isUnchanged = draft && JSON.stringify(draft) === JSON.stringify(readDraft(digest));
-    if (isUnchanged && (!isNew || removed.has(digest))) takeAwayDraft(digest);
+    if (!isNew || removed.has(digest)) removeUnchanged(digest, draft);
   }
   return removed.size;
 }
