@@ -260,6 +260,54 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert response.status_code == 200
         return response.json()
 
+    async def test_bulk_accept_checks_for_new_duplicates_at_submission(self):
+        raw = _picture(1)
+        self.drop("a.png", raw)
+        row = (await self.admin.get("/inbox")).json()["pictures"][0]
+        assert row["similar"] is None
+        other = await self.inspect_and_import(_picture(2))
+        path = f"/inbox/{row['digest']}/accept?bulk=true"
+        assert (await self.admin.post(path, json={})).status_code == 409
+        assert (await self.admin.post(path + f"&expected_similar={other['id']}", json={})).status_code == 200
+
+    async def test_bulk_accept_requires_current_queue_twin(self):
+        self.drop("a.png", _picture(1))
+        self.drop("b.png", _picture(2))
+        a, b = (row["digest"] for row in (await self.queue()).values())
+        self.answer({"digest": a, "answer": "yes"}, {"digest": b, "answer": "yes", "copy_of": a})
+        path = f"/inbox/{b}/accept?bulk=true"
+        assert (await self.admin.post(path, json={})).status_code == 409
+        assert (await self.admin.post(path + f"&expected_twin={a}", json={})).status_code == 200
+
+    async def test_batch_undo_only_reopens_files_moved_by_this_rejection(self):
+        raw = _picture(1)
+        self.drop("a.png", raw)
+        old = self.drop("a.png", raw, rejected="重复了")
+        other = self.drop("other.png", raw, rejected="太模糊")
+        path = f"/inbox/{sha256(raw).hexdigest()}"
+        reject = dict(reason="重复了", waiting_only=True)
+        first = (await self.admin.put(path, json=reject)).json()
+        undo = dict(reason=None, expected_reason="重复了", undo_token=first["undo_token"])
+        assert (await self.admin.put(path, json=undo)).status_code == 200
+        assert old.read_bytes() == other.read_bytes() == raw
+        assert len(list(self.inbox.glob("*.png"))) == 1
+        second = (await self.admin.put(path, json=reject)).json()
+        assert (await self.admin.put(path, json=undo)).status_code == 409
+        assert (await self.admin.put(path, json={**undo, "undo_token": second["undo_token"]})).status_code == 200
+        assert old.is_file() and other.is_file()
+
+    async def test_batch_triage_does_not_overwrite_newer_decisions(self):
+        self.drop("a.png", _picture(1))
+        row = (await self.admin.get("/inbox")).json()["pictures"][0]
+        assert row["width"] > 0 and row["height"] > 0 and row["imported_at"] > 0
+        path = f"/inbox/{row['digest']}"
+        result = await self.admin.put(path, json=dict(reason="太模糊", waiting_only=True))
+        assert result.status_code == 200
+        undo = dict(reason=None, undo_token=result.json()["undo_token"])
+        assert (await self.admin.put(path, json=dict(reason="重复了", waiting_only=True))).status_code == 409
+        assert (await self.admin.put(path, json=dict(**undo, expected_reason="重复了"))).status_code == 409
+        assert (await self.admin.put(path, json=dict(**undo, expected_reason="太模糊"))).status_code == 200
+
     async def test_waiting_then_accepted_after_import(self):
         raw = _picture(1)
         self.drop("a.jpg", raw)

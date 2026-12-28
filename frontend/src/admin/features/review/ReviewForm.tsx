@@ -4,8 +4,7 @@ import { Icon } from '../../../components/Icon';
 import { LabelEditor, Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { RestoreButton } from '../../components/RestoreButton';
-import type { Entry } from '../../data/api';
-import { names } from '../../data/library';
+import type { Entry, Names } from '../../data/api';
 import { codeOf, sizeOf, weightOf } from '../../format';
 import { labelsIn } from '../../labels';
 import {
@@ -20,9 +19,14 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested } from './opinion';
+import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 
-export function ReviewForm({ entry }: { entry: Entry }) {
+interface ReviewFormProps {
+  entry: Entry;
+  choices: Names;
+}
+
+export function ReviewForm({ entry, choices }: ReviewFormProps) {
   if (entry.state === 'accepted') {
     const code = codeOf(entry.meme!);
     return (
@@ -52,12 +56,11 @@ export function ReviewForm({ entry }: { entry: Entry }) {
       </div>
     );
   }
-  return <WaitingForm entry={entry} />;
+  return <WaitingForm entry={entry} choices={choices} />;
 }
 
-function WaitingForm({ entry }: { entry: Entry }) {
+function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
-  const allNames = names.use();
   const doubt = doubtAbout(entry);
   const opinion = [
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
@@ -81,7 +84,7 @@ function WaitingForm({ entry }: { entry: Entry }) {
       <div id="labels">
         <LabelEditor
           key={formNumber}
-          names={allNames}
+          names={choices}
           form={form}
           autoFocus={wasWriting}
           onChange={changeForm}
@@ -97,7 +100,7 @@ function WaitingForm({ entry }: { entry: Entry }) {
         </dd>
         <dt>大小</dt>
         <dd className="number" id="fact-bytes">
-          {weightOf(entry.bytes)}
+          {numberedSize(entry) ?? weightOf(entry.bytes)}
         </dd>
         {!isAsking && (
           <>

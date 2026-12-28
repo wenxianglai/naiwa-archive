@@ -1,12 +1,34 @@
 // 写名称、选合集和标签的控件。审核页和图片页的编辑弹窗用整个，批量修改只用后两个。内容的样子见 labels.ts。
 import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Names } from '../data/api';
 import { useMenu } from '../hooks';
 import type { LabelField, LabelForm, SeriesChoice, TagChoice } from '../labels';
 import { isEnter, LONGEST_NAME, tagsIn } from '../labels';
 
-const MOST_USED = 12;
+// 保留原来 12 个常用标签排版后的高度，额外的行在控件内滚动。
+const INITIAL_TAGS = 12;
+
+function useTagViewport(options: readonly string[]) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    function measure() {
+      if (!list) return;
+      const edge = list.children[INITIAL_TAGS - 1];
+      if (edge && list.clientWidth) {
+        const height = edge.getBoundingClientRect().bottom - list.children[0].getBoundingClientRect().top;
+        list.style.setProperty('--tag-rows', Math.ceil(height) + 'px');
+      } else list.style.removeProperty('--tag-rows');
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [options.join('\0')]);
+  return ref;
+}
 
 /** 上面写着 label 的一组控件 */
 export function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -62,7 +84,7 @@ interface SeriesPickerProps {
 export function SeriesPicker({ names, choice: { chosen, text }, extra = [], onChange }: SeriesPickerProps) {
   // 还没有图片在用的新合集，不在 names 里。不选它了也留着，还能再选回来
   const [written, setWritten] = useState(chosen ? [chosen] : []);
-  const series = [...new Set([...names.series.map(({ name }) => name), ...written])];
+  const series = [...new Set([...written, ...names.series.map(({ name }) => name), ...(chosen ? [chosen] : [])])];
   const options = [...extra, ...series.map((name) => [name, name] as const)];
   const nothing = extra[0] ? extra[0][1] : null;
 
@@ -71,7 +93,7 @@ export function SeriesPicker({ names, choice: { chosen, text }, extra = [], onCh
     event.preventDefault();
     const name = text.trim();
     if (!name) return;
-    setWritten([...written, name]);
+    setWritten([name, ...written.filter((value) => value !== name)]);
     onChange({ chosen: name, text: '' });
   }
 
@@ -87,7 +109,7 @@ export function SeriesPicker({ names, choice: { chosen, text }, extra = [], onCh
       <div className="picks">
         {options.map(([label, value]) => (
           <Pick
-            key={label}
+            key={typeof value === 'string' ? 'series:' + value : String(value)}
             isChosen={value === chosen}
             onClick={() => onChange({ chosen: value === chosen ? nothing : value, text: '' })}
           >
@@ -98,13 +120,6 @@ export function SeriesPicker({ names, choice: { chosen, text }, extra = [], onCh
     </Group>
   );
 }
-
-const mostUsedOf = (names: Names) =>
-  names.tag
-    .filter(({ count }) => count > 0)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, MOST_USED)
-    .map(({ name }) => name);
 
 interface TagPickerProps {
   readonly names: Names;
@@ -117,16 +132,21 @@ interface TagPickerProps {
 /** 选几个标签，或者写新的，一次可以写几个，用逗号分开。选好的都在下面的一排里，再按一下去掉 */
 export function TagPicker({ names, choice, label = '标签', autoFocus, onChange }: TagPickerProps) {
   const { chosen, text } = choice;
-  // 最常用的，后面是选过的。去掉以后也留着，还能再选回来
-  const [ideas, setIdeas] = useState(() => [...new Set([...mostUsedOf(names), ...chosen])]);
+  // 初始选中项靠前。滚动点选时保持按钮位置，图库、草稿和新输入的标签按名称去重。
+  const [written, setWritten] = useState<readonly string[]>(chosen);
+  const popular = [...names.tag].sort((a, b) => b.count - a.count).map(({ name }) => name);
+  const ideas = [...new Set([...written, ...popular, ...chosen])];
+  const viewport = useTagViewport(ideas);
   const words = text.trim().toLowerCase();
-  const matches = names.tag
-    .map(({ name }) => name)
-    .filter((name) => !chosen.includes(name) && name.toLowerCase().includes(words));
+  const matches = ideas.filter((name) => !chosen.includes(name) && name.toLowerCase().includes(words));
   const menu = useMenu(matches, (name) => choose([...chosen, name]));
 
   function choose(tags: readonly string[]) {
-    setIdeas([...new Set([...ideas, ...tags])]);
+    const added = tags.filter((tag) => !chosen.includes(tag));
+    if (added.length) {
+      setWritten([...new Set([...added, ...written])]);
+      if (viewport.current) viewport.current.scrollTop = 0;
+    }
     onChange({ chosen: tags, text: '' });
   }
   function handleText(next: string) {
@@ -168,7 +188,7 @@ export function TagPicker({ names, choice, label = '标签', autoFocus, onChange
         </div>
       </div>
       {ideas.length > 0 && (
-        <div className="picks picks-small">
+        <div ref={viewport} className="picks picks-small">
           {ideas.map((name) => (
             <Pick
               key={name}
