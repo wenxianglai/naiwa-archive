@@ -12,6 +12,7 @@ import {
   clearSearch,
   desk,
   entriesIn,
+  filterBy,
   entryWith,
   openDesk,
   openEntry,
@@ -22,6 +23,7 @@ import {
   takeFiles,
   walk,
 } from '../features/review/desk';
+import { ReviewFilters } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
@@ -45,7 +47,7 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images } = desk.use();
+  const { tab, query, list, shown, images, filters } = desk.use();
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
@@ -97,6 +99,9 @@ function ReviewDesk() {
         </div>
       </div>
 
+      {tab === 'waiting' && entriesIn('waiting').length > 0 && (
+        <ReviewFilters entries={entriesIn('waiting')} visible={list.length} value={filters} change={filterBy} />
+      )}
       {tab === 'waiting' && <Groups />}
 
       {list.length === 0 ? (
@@ -199,7 +204,7 @@ function Empty() {
   const { tab, folder } = desk.use();
   const isSearching = entriesIn(tab).length > 0; // 有图片，只是没有找到
   const [title, text] = isSearching
-    ? ['没有找到图片', '换一个词再试。']
+    ? ['没有找到图片', '换一个词或重置筛选再试。']
     : {
         waiting: ['都审核完了', `选几张图片或一个文件夹，也可以直接拖进来。放进 ${folder} 的图片也会出现在这里。`],
         accepted: ['还没有通过的图片', '通过的图片会马上在网站上展示。'],
@@ -225,7 +230,7 @@ function Empty() {
       )}
       {isSearching && (
         <button className="button" type="button" id="clear-search" onClick={clearSearch}>
-          清除搜索
+          清除搜索和筛选
         </button>
       )}
     </section>

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import checks, dashboard, duplicates, merges, restore
+from admin import category_merge, checks, dashboard, duplicates, merges, restore
 from admin import inbox as inbox_routes
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
@@ -83,6 +83,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(merges.routes(root, engine))
         app.include_router(duplicates.routes(duplicate_jobs))
     app.include_router(manage_routes(root, engine))
+    app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine))
     app.include_router(inbox_routes.routes(root, engine, inbox))

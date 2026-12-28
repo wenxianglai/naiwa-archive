@@ -33,6 +33,17 @@ interface Name {
 /** 图库里所有的标签和合集 */
 export type Names = Readonly<Record<Kind, readonly Name[]>>;
 
+export interface CategoryMerge {
+  kind: Kind;
+  source: string;
+  target: string;
+}
+export interface MergePreview {
+  revision: string;
+  overlap: number;
+  items: { id: number; name: string | null; deleted: boolean; merged: boolean }[];
+}
+
 export type EntryState = 'waiting' | 'accepted' | 'rejected';
 
 export type RestoreIssue = 'watermark' | 'unclear';
@@ -65,6 +76,9 @@ export interface Entry {
   readonly name: string;
   readonly bytes: number;
   readonly state: EntryState;
+  readonly width?: number;
+  readonly height?: number;
+  readonly imported_at?: number;
   /** 为什么退回 */
   readonly reason: string | null;
   /** 通过以后的编号 */
@@ -301,8 +315,17 @@ export const api = {
     return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${query}`, json('POST', labels));
   },
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
+  rejectWaiting: (entry: Entry, reason: string) =>
+    request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason, waiting_only: true })),
+  undoRejection: (digest: string, reason: string) =>
+    request<unknown>(`inbox/${digest}`, json('PUT', { reason: null, expected_reason: reason })),
   reopen: (entry: Entry) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason: null })),
 
+  previewCategory: (change: CategoryMerge) =>
+    request<MergePreview>('vocabulary/merge/preview', json('POST', change)),
+  mergeCategory: (change: CategoryMerge, revision: string) =>
+    request<{ count: number; token: string }>('vocabulary/merge', json('POST', { ...change, revision })),
+  undoCategory: (token: string) => request<unknown>('vocabulary/merge/undo', json('POST', { token })),
   names: () => request<Names>('vocabulary'),
   createName: (kind: Kind, name: string) => request<unknown>('vocabulary', json('POST', { kind, action: 'create', name })),
   rename: (kind: Kind, name: string, newName: string) =>

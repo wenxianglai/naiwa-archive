@@ -45,6 +45,56 @@ class TestManage(IsolatedAsyncioTestCase):
     async def items(self, group="items"):
         return sorted((await self.admin.get("/library")).json()[group], key=lambda r:r["id"])
 
+    async def test_merge_tags_checks_preview_and_undo_restores_order(self):
+        change = dict(kind="tag", source="笑", target="经典")
+        path = "/vocabulary/merge"
+        async def preview():
+            return (await self.admin.post(path + "/preview", json=change)).json()
+        first = await preview()
+        assert first["overlap"] == 1 and [row["id"] for row in first["items"]] == [1, 2]
+        assert (await self.admin.post("/batch", json=dict(action="trash", rows=self.rows[:1]))).status_code == 200
+        assert (await self.admin.post(path, json=dict(**change, revision=first["revision"]))).status_code == 409
+        current = await preview()
+        assert current["items"][0]["deleted"]
+        result = (await self.admin.post(path, json=dict(**change, revision=current["revision"]))).json()
+        assert result["count"] == 2
+        assert (await self.items("trash"))[0]["tag"] == (await self.items())[0]["tag"] == ["经典"]
+        assert (await self.admin.get("/vocabulary")).json()["tag"] == [dict(name="经典", count=2)]
+        body = {"token": result["token"]}
+        assert (await self.admin.post(path + "/undo", json=body)).status_code == 200
+        assert (await self.items("trash"))[0]["tag"] == ["笑", "经典"]
+        assert (await self.items())[0]["tag"] == ["笑"]
+        assert (await self.admin.post(path + "/undo", json=body)).status_code == 409
+
+    async def test_category_preview_binds_both_names(self):
+        path = "/vocabulary/merge"
+        change = dict(kind="tag", source="笑", target="经典")
+        revision = (await self.admin.post(path + "/preview", json=change)).json()["revision"]
+        rename = dict(kind="tag", name="经典", action="rename", new_name="新")
+        assert (await self.admin.post("/vocabulary", json=rename)).status_code == 200
+        response = await self.admin.post(path, json={**change, "target": "新", "revision": revision})
+        assert response.status_code == 409
+        assert (await self.items())[1]["tag"] == ["笑"]
+
+    async def test_merge_series_after_edit_prevents_undo(self):
+        await self.admin.post("/vocabulary", json=dict(kind="series", action="create", name="新"))
+        change = dict(kind="series", source="旧", target="新")
+        path = "/vocabulary/merge"
+        for name in ("旧", "不存在"):
+            response = await self.admin.post(path + "/preview", json={**change, "target": name})
+            assert response.status_code in (409, 422)
+        for attempt in range(2):
+            revision = (await self.admin.post(path + "/preview", json=change)).json()["revision"]
+            result = (await self.admin.post(path, json=dict(**change, revision=revision))).json()
+            assert all(row["series"] == "新" for row in await self.items())
+            if attempt:
+                body = dict(action="edit", rows=[snapshot((await self.items())[0])], add=["改过"])
+                assert (await self.admin.post("/batch", json=body)).status_code == 200
+            undo = await self.admin.post(path + "/undo", json={"token": result["token"]})
+            assert undo.status_code == (409 if attempt else 200)
+        assert "改过" in (await self.items())[0]["tag"]
+        assert all(row["series"] == "新" for row in await self.items())
+
     async def test_batch_atomic_edit(self):
         body: dict[str, object] = dict(action="edit", rows=self.rows[:2], add=["经典", "新"], remove=["笑"])
         assert (await self.admin.post("/batch", json=body)).status_code == 200

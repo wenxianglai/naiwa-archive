@@ -40,12 +40,14 @@ REASONS: tuple[str, ...] = get_args(Reason)
 FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
 # Keyed by (path, size, mtime), so an edited or replaced file is read again.
-_CACHE: dict[tuple[str, int, float], tuple[str, int | None]] = {}
+_CACHE: dict[tuple[str, int, float], tuple[str, int | None, int, int]] = {}
 
 
 class Triage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: Reason | None = None
+    waiting_only: bool = False
+    expected_reason: Reason | None = None
 
 
 class Selection(BaseModel):
@@ -61,6 +63,9 @@ class Entry:
     size: int
     reason: str | None
     dhash: int | None
+    width: int
+    height: int
+    imported_at: float
     other_reasons: tuple[str, ...] = ()
 
 
@@ -85,31 +90,32 @@ def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
     return found
 
 
-def _dhash(raw: bytes) -> int | None:
+def _inspect(raw: bytes) -> tuple[int | None, int, int]:
     try:
         with Image.open(BytesIO(raw)) as source:
+            width, height = source.size
             source.draft("L", (128, 128))
             frame = source.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
             pixels = frame.tobytes()
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
             Image.DecompressionBombWarning):
-        return None
+        return None, 0, 0
     bits = 0
     for row in range(8):
         offset = row * 9
         for col in range(8):
             bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
-    return bits
+    return bits, width, height
 
 
-def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None]:
+def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None, int, int]:
     """SHA-256 and difference hash, cached by path, size and mtime. Raises OSError if unreadable."""
     key = (str(path), stat.st_size, stat.st_mtime)
     cached = _CACHE.get(key)
     if cached is not None:
         return cached
     raw = path.read_bytes()
-    value = (hashlib.sha256(raw).hexdigest(), _dhash(raw))
+    value = (hashlib.sha256(raw).hexdigest(), *_inspect(raw))
     _CACHE[key] = value
     return value
 
@@ -118,10 +124,11 @@ def _files(folder: Path) -> Iterator[Entry]:
     for dir_entry, reason in _candidates(folder):
         try:
             stat = dir_entry.stat()
-            digest, dhash = _fingerprint(Path(dir_entry.path), stat)
+            digest, dhash, width, height = _fingerprint(Path(dir_entry.path), stat)
         except OSError:
             continue
-        yield Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash)
+        yield Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash,
+                    width, height, getattr(stat, "st_birthtime", stat.st_mtime))
 
 
 def _scan(folder: Path) -> dict[str, Entry]:
@@ -141,7 +148,7 @@ def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
         path = root / item.media_key("original")
         try:
             stat = path.stat()
-            _, dhash = _fingerprint(path, stat)
+            _, dhash, _, _ = _fingerprint(path, stat)
         except OSError:
             continue
         if dhash is not None:
@@ -166,7 +173,7 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
             match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
             if match and (owner := int(match[1])) in replaced:
                 with suppress(OSError):
-                    digest, _ = _fingerprint(Path(entry.path), entry.stat())
+                    digest, _, _, _ = _fingerprint(Path(entry.path), entry.stat())
                     library.setdefault(digest, by_id[owner])
     for digest, target_id in db.execute(reserved_media()):
         library[digest] = by_id[target_id]
@@ -185,6 +192,7 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     state = "accepted" if meme else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
+        "width": entry.width, "height": entry.height, "imported_at": entry.imported_at,
         "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not meme else None,
         "meme": meme.id if meme else None, "title": meme.name if meme else None,
         "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
@@ -399,6 +407,11 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                 raise HTTPException(404, "找不到这张图片")
             entry = copies[0]
             meme = _library(db, root).get(digest)
+            if change.expected_reason and (change.reason or meme or any(
+                    item.reason != change.expected_reason for item in copies)):
+                raise HTTPException(409, "退回状态已改变，请单独复核")
+            if change.waiting_only and (not change.reason or entry.reason or meme):
+                raise HTTPException(409, "图片已离开待审队列，请刷新")
             if change.reason is None and entry.reason is None:
                 return _view(entry, meme, _shown_hashes(db, root) if meme is None else [])
             if entry.reason is None and meme is not None:

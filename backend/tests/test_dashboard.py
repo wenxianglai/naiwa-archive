@@ -260,6 +260,16 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert response.status_code == 200
         return response.json()
 
+    async def test_batch_triage_does_not_overwrite_newer_decisions(self):
+        self.drop("a.png", _picture(1))
+        row = (await self.admin.get("/inbox")).json()["pictures"][0]
+        assert row["width"] > 0 and row["height"] > 0 and row["imported_at"] > 0
+        path = f"/inbox/{row['digest']}"
+        assert (await self.admin.put(path, json=dict(reason="太模糊", waiting_only=True))).status_code == 200
+        assert (await self.admin.put(path, json=dict(reason="重复了", waiting_only=True))).status_code == 409
+        assert (await self.admin.put(path, json=dict(reason=None, expected_reason="重复了"))).status_code == 409
+        assert (await self.admin.put(path, json=dict(reason=None, expected_reason="太模糊"))).status_code == 200
+
     async def test_waiting_then_accepted_after_import(self):
         raw = _picture(1)
         self.drop("a.jpg", raw)

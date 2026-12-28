@@ -1,22 +1,130 @@
-import type { Entry } from '../../data/api';
-import { replaceDraft } from '../../data/drafts';
+import type { Entry, Labels } from '../../data/api';
+import { api, NoConnection } from '../../data/api';
+import { dropDraft, readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
+import { waiting } from '../../data/status';
+import { doEach } from '../../messages';
 import { entriesIn, readInbox } from './desk';
-import { labelsFor } from './opinion';
+import { labelsFor, suggestionFor } from './opinion';
 
-/** 选图后其他窗口可能已通过、退回或移走图片。核对队列后再读草稿追加。 */
-export async function applyLabels(entries: readonly Entry[], tags: readonly string[], series?: string | null) {
-  const selected = new Set(entries.map(({ digest }) => digest));
-  await readInbox();
-  const current = entriesIn('waiting').filter(({ digest }) => selected.has(digest));
-  const failed = new Set<string>();
-  let changed = 0;
-  for (const entry of current) {
+export type TagMode = 'add' | 'remove' | 'replace';
+export interface Change {
+  mode: TagMode;
+  tags: readonly string[];
+  series?: string | null;
+}
+export interface Plan {
+  entry: Entry;
+  before: Labels;
+  after: Labels;
+}
+export type Undo = () => Promise<number>;
+const equal = (a: Labels, b: Labels) => a.name === b.name && a.series === b.series &&
+  a.tag.length === b.tag.length && a.tag.every((name, i) => name === b.tag[i]);
+
+export function preview(entries: readonly Entry[], change?: Change): Plan[] {
+  return entries.map((entry) => {
     const before = labelsFor(entry);
-    const merged = [...new Set([...before.tag, ...tags])];
-    const next = series || before.series;
-    if (merged.length === before.tag.length && next === before.series) continue;
-    if (replaceDraft(entry.digest, { name: before.name, tag: merged, series: next })) changed++;
-    else failed.add(entry.digest);
+    if (!change) return { entry, before, after: before };
+    const { mode, tags, series } = change;
+    const tag = mode === 'remove' ? before.tag.filter((name) => !tags.includes(name))
+      : mode === 'replace' ? tags : [...new Set([...before.tag, ...tags])];
+    return { entry, before, after: { ...before, tag, series: series === undefined ? before.series : series } };
+  });
+}
+
+async function pending() {
+  await readInbox();
+  const entries = entriesIn('waiting');
+  waiting.set(entries.length);
+  return new Map(entries.map((entry) => [entry.digest, entry]));
+}
+
+export async function savePlan(plan: readonly Plan[]) {
+  const queue = await pending();
+  const failed = new Set<string>();
+  const current: Entry[] = [];
+  const saved: (Plan & { hadDraft: boolean })[] = [];
+  for (const row of plan) {
+    const entry = queue.get(row.entry.digest);
+    if (!entry) continue;
+    current.push(entry);
+    const { digest } = entry;
+    if (!equal(labelsFor(entry), row.before)) {
+      failed.add(digest);
+      continue;
+    }
+    if (equal(row.before, row.after)) continue;
+    const hadDraft = !!readDraft(digest, suggestionFor(entry).name);
+    if (replaceDraft(digest, row.after)) saved.push({ ...row, hadDraft });
+    else failed.add(digest);
   }
-  return { changed, failed, current, skipped: selected.size - current.length };
+  const undo = async () => {
+    const queue = await pending();
+    let undone = 0;
+    for (const { entry: { digest }, before, after, hadDraft } of saved) {
+      const entry = queue.get(digest);
+      if (!entry || !equal(labelsFor(entry), after)) continue;
+      if (hadDraft ? replaceDraft(digest, before) : takeAwayDraft(digest)) undone++;
+    }
+    return undone;
+  };
+  return { changed: saved.length, failed, current, skipped: plan.length - current.length, undo };
+}
+
+export function applyLabels(entries: readonly Entry[], tags: readonly string[], series?: string | null) {
+  return savePlan(preview(entries, { mode: 'add', tags, series }));
+}
+
+// 只处理预览仍匹配的待审图片。逐张完成，部分失败不会回滚已成功的收录。
+export async function decidePlan(plan: readonly Plan[], reason: string | null) {
+  const queue = await pending();
+  const left = new Set(plan.map(({ entry }) => entry.digest));
+  const accepted = new Map<number, Plan>();
+  const rejected: string[] = [];
+  let problem = '';
+  try {
+    await doEach(plan, reason ? '正在退回' : '正在通过', async (row) => {
+      const { digest } = row.entry;
+      const entry = queue.get(digest);
+      if (!entry || entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
+        problem ||= '部分图片或草稿已改变';
+        return;
+      }
+      try {
+        if (reason) {
+          await api.rejectWaiting(entry, reason);
+          rejected.push(digest);
+        } else {
+          const result = await api.accept(entry, row.before, 'bulk');
+          if (result.status !== 'imported') throw new Error('未收录');
+          accepted.set(result.id, row);
+          if (equal(labelsFor(entry), row.before)) dropDraft(digest);
+        }
+        left.delete(digest);
+      } catch (error) {
+        if (error instanceof NoConnection) throw error;
+        problem ||= (error as Error).message;
+      }
+    });
+  } catch (error) {
+    problem = (error as Error).message;
+  }
+  const undo = async () => {
+    if (reason) {
+      let done = 0;
+      await doEach(rejected, '重新审核', async (digest) => {
+        try { await api.undoRejection(digest, reason); done++; }
+        catch (error) { if (error instanceof NoConnection) throw error; }
+      });
+      return done;
+    }
+    // 与单张审核一致，撤销通过即下架。只下架本轮收录且没有被替换或编辑的图片。
+    const rows = (await api.pictures()).filter((item) => {
+      const row = accepted.get(item.id);
+      return row && !item.deleted && row.entry.digest === item.digest && equal(row.before, item);
+    });
+    if (rows.length) await api.takeDown(rows);
+    return rows.length;
+  };
+  return { left, problem, changed: accepted.size + rejected.length, undo };
 }

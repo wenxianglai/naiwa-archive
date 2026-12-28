@@ -24,6 +24,7 @@ async function review(t, pictures = [waiting, suggested]) {
   })
   return {
     ...await page.load('admin/features/review/batch.ts'),
+    ...await page.load('admin/features/review/filters.ts'),
     ...await page.load('admin/features/review/opinion.ts'),
     ...await page.load('admin/data/drafts.ts'),
     ...await page.load('admin/features/review/intake.ts'),
@@ -142,4 +143,74 @@ test('四位序号只从默认名称中去掉，手写同名标题在批量保�
     replaceDraft(entry.digest, { ...labels, name })
     assert.equal(labelsFor(entry).name, name)
   }
+})
+
+test('待审状态、标签与合集叠加，进度按全部待审统计，排序稳定且不改变原队列', async t => {
+  const { filterEntries, defaults, progress, replaceDraft } = await review(t)
+  const entries = [
+    { ...waiting, bytes: 80, width: 100, height: 50, imported_at: 1 },
+    { ...suggested, bytes: 10, width: 300, height: 40, imported_at: 3, twin: 'one' },
+    { ...waiting, digest: 'three', bytes: 40, similar: 5, imported_at: 2 },
+  ]
+  replaceDraft('one', { name: '修改过', tag: ['经典'], series: '世界名画' })
+  const ids = (change, q) => filterEntries(entries, { ...defaults, ...change }, q).map(row => row.digest)
+  assert.deepEqual(ids({ state: 'duplicate', series: '世界名画', tag: '艺术' }), ['two'])
+  assert.deepEqual(ids({ state: 'tagged' }, '改过'), ['one'])
+  assert.deepEqual(ids({ state: 'untagged' }), ['three'])
+  assert.deepEqual(ids({ state: 'original' }), ['two', 'three'])
+  assert.deepEqual(ids({ state: 'edited' }), ['one'])
+  assert.deepEqual(ids({ order: 'high' }), ['two', 'one', 'three'])
+  assert.deepEqual(ids({ order: 'low' }), ['one', 'two', 'three'])
+  assert.deepEqual(ids({ order: 'large' }), ['one', 'three', 'two'])
+  assert.deepEqual(ids({ order: 'newest' }), ['two', 'three', 'one'])
+  assert.deepEqual(ids({ order: 'random', seed: 2 }), ids({ order: 'random', seed: 2 }))
+  assert.deepEqual(ids({}), ['one', 'two', 'three'])
+  const stats = progress(entries)
+  assert.deepEqual([stats.tagged, stats.grouped, stats.duplicates], [2, 2, 2])
+})
+
+test('移除、替换、清除合集与撤销，跳过预览后或撤销前被修改的草稿', async t => {
+  const { preview, savePlan, labelsFor, readDraft, replaceDraft } = await review(t)
+  const rows = [waiting, suggested]
+  const change = { mode: 'replace', tags: ['大笑'], series: null }
+  const plan = preview(rows, change)
+  replaceDraft('one', { name: '刚改', tag: [], series: null })
+  const saved = await savePlan(plan)
+  assert.deepEqual([...saved.failed], ['one'])
+  assert.deepEqual(labelsFor(suggested).tag, ['大笑'])
+  assert.equal(labelsFor(suggested).series, null)
+  assert.equal(await saved.undo(), 1)
+  assert.equal(readDraft('two'), null)
+  assert.equal(labelsFor(suggested).series, '世界名画')
+  const removal = await savePlan(preview(rows, { mode: 'remove', tags: ['艺术'] }))
+  assert.deepEqual(labelsFor(suggested).tag, [])
+  replaceDraft('two', { name: '新修改', series: null, tag: [] })
+  assert.equal(await removal.undo(), 0)
+  assert.equal(labelsFor(suggested).name, '新修改')
+})
+
+test('人工批量审核重新核对待审状态，部分失败只允许撤销已完成的操作', async t => {
+  const { preview, decidePlan, api, replaceDraft, readDraft } = await review(t)
+  const rows = [waiting, suggested]
+  replaceDraft('one', { name: '笑', tag: ['大笑'], series: null })
+  const rejected = t.mock.method(api, 'rejectWaiting', async entry => {
+    if (entry.digest === 'two') throw new Error('已经处理')
+  })
+  const reopen = t.mock.method(api, 'undoRejection', async () => {})
+  const rejection = await decidePlan(preview(rows), '重复了')
+  assert.equal(rejected.mock.callCount(), 2)
+  assert.deepEqual([...rejection.left], ['two'])
+  assert.equal(await rejection.undo(), 1)
+  assert.deepEqual(reopen.mock.calls[0].arguments, ['one', '重复了'])
+  assert.equal(readDraft('one').name, '笑')
+  api.inbox.mock.mockImplementation(async () => ({ pictures: [waiting, { ...suggested, state: 'rejected' }] }))
+  const accept = t.mock.method(api, 'accept', async () => ({ status: 'imported', id: 53 }))
+  const result = await decidePlan(preview(rows), null)
+  assert.equal(accept.mock.callCount(), 1)
+  assert.equal(accept.mock.calls[0].arguments[2], 'bulk')
+  assert.equal(result.changed, 1)
+  assert.equal(readDraft('one'), null)
+  t.mock.method(api, 'pictures', async () => [{ ...waiting, id: 53, digest: 'changed' }])
+  t.mock.method(api, 'takeDown', () => assert.fail('不能下架后来替换的图片'))
+  assert.equal(await result.undo(), 0)
 })

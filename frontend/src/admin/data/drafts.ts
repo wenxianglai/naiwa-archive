@@ -18,7 +18,29 @@ function subscribe(digest: string, listener: () => void) {
   };
 }
 
+// 整个队列的筛选和进度共用一次刷新，逐张保存仍然只通知对应卡片。
+let revision = 0;
+const observers = new Set<() => void>();
+function observe(callback: () => void) {
+  observers.add(callback);
+  return () => { observers.delete(callback); };
+}
+export const useDraftVersion = () => useSyncExternalStore(observe, () => revision);
+export function editedAt(digest: string): number {
+  try { return JSON.parse(savedText(digest) ?? 'null')?.editedAt ?? 0; }
+  catch { return 0; }
+}
+
+let dirty = false;
 function announce(digest: string, isElsewhere: boolean): void {
+  revision++;
+  if (!dirty) {
+    dirty = true;
+    queueMicrotask(() => {
+      dirty = false;
+      observers.forEach((listener) => listener());
+    });
+  }
   if (isElsewhere) {
     for (const action of elsewhere) action(digest);
   }
@@ -52,7 +74,7 @@ const textOf = ({ name, tag, series }: Labels) => JSON.stringify({ name, tag, se
 function save(digest: string, labels: Labels | null, isElsewhere: boolean): boolean {
   try {
     if (labels === null) localStorage.removeItem(PREFIX + digest);
-    else localStorage.setItem(PREFIX + digest, textOf(labels));
+    else localStorage.setItem(PREFIX + digest, JSON.stringify({ ...labels, editedAt: Date.now() }));
   } catch {
     return false; // 批量页要能指出哪些没有存下来
   }

@@ -9,6 +9,7 @@ import type { Kind, Picture } from '../data/api';
 import { api, imageOf } from '../data/api';
 import { chooseCovers, copyCovers, COVER_COUNT, coversAmong } from '../data/covers';
 import { names, readLibrary } from '../data/library';
+import { CategoryDialog } from '../features/categories/CategoryDialog';
 import { CoverCandidates } from '../features/categories/CoverCandidates';
 import { CoverDialog } from '../features/categories/CoverDialog';
 import { useCategories, useOnline } from '../features/categories/useCategories';
@@ -30,6 +31,12 @@ function Categories({ kind }: { kind: Kind }) {
   const navigate = useNavigate();
   const online = useOnline();
   const categories = useCategories(kind, online);
+  const [unused, setUnused] = useState(false);
+  const [query, setQuery] = useState('');
+  const [organizing, setOrganizing] = useState(false);
+  const [undoChange, setUndoChange] = useState<{ source: string; run: () => Promise<void> } | null>(null);
+  const visible = categories.filter(({ name, total }) =>
+    (!unused || !total) && name.toLowerCase().includes(query.trim().toLowerCase()));
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const showRef = useRef<HTMLButtonElement>(null);
@@ -99,6 +106,7 @@ function Categories({ kind }: { kind: Kind }) {
         await finish(name, `「${name}」已保存${drafted.length > 0 ? '，封面仅本机预览' : ''}`);
         return;
       }
+      if (category?.total && !window.confirm(`将「${open}」改为「${name}」？将影响 ${count(category.total)} 张图库图片，待审草稿保持原样。`)) return;
       await api.rename(kind, open, name);
       copyCovers(kind, open, name);
       await finish(name, `「${name}」已保存`, async () => {
@@ -125,6 +133,11 @@ function Categories({ kind }: { kind: Kind }) {
 
   return (
     <main className="page page-categories" data-kind={kind}>
+      {undoChange && <PressButton className="text-button category-undo" onPress={async () => {
+        await undoChange.run();
+        setUndoChange(null);
+        await finish(undoChange.source, '已还原');
+      }}>撤销上次整理 · {undoChange.source}</PressButton>}
       <div className="split">
         <section aria-label={TITLE[kind]}>
           <div className="head">
@@ -134,10 +147,18 @@ function Categories({ kind }: { kind: Kind }) {
               新建{word}
             </button>
           </div>
+          <div className="category-filter">
+            <input type="search" className="input" value={query} placeholder={`搜索${word}`} aria-label={`搜索${word}`}
+              onChange={(e) => setQuery(e.target.value)} />
+            <button type="button" className="chip" aria-pressed={unused} onClick={() => setUnused(!unused)}>
+              未使用 {count(categories.filter((item) => !item.total).length)}
+            </button>
+          </div>
+          {categories.length > 0 && !visible.length && <p className="muted">没有符合条件的{word}</p>}
           {categories.length === 0 && <p className="muted">还没有{word}</p>}
-          {categories.length > 0 && kind === 'series' && (
+          {visible.length > 0 && kind === 'series' && (
             <ul className="category-list">
-              {categories.map(({ name, shown, covers }) => (
+              {visible.map(({ name, total, covers }) => (
                 <li key={name}>
                   <button
                     className="category-row"
@@ -152,16 +173,16 @@ function Categories({ kind }: { kind: Kind }) {
                     </span>
                     <span className="category-name">
                       <b>{name}</b>
-                      <small>{count(shown.length)} 项</small>
+                      <small>{count(total)} 项</small>
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          {categories.length > 0 && kind === 'tag' && (
+          {visible.length > 0 && kind === 'tag' && (
             <div className="chips">
-              {categories.map(({ name, covers: [first] }) => (
+              {visible.map(({ name, total, covers: [first] }) => (
                 <button
                   className="chip"
                   key={name}
@@ -170,7 +191,7 @@ function Categories({ kind }: { kind: Kind }) {
                   onClick={() => handleOpen(name)}
                 >
                   {first && <Cover picture={first} />}
-                  <span>{name}</span>
+                  <span>{name}</span><small>{count(total)}</small>
                 </button>
               ))}
             </div>
@@ -239,10 +260,18 @@ function Categories({ kind }: { kind: Kind }) {
               </div>
             </div>
 
+            {category && (
+              <div className="category-usage">
+                <span className="muted">使用 {count(category.total)} 张 · 在架 {count(category.shown.length)} 张</span>
+                {categories.length > 1 && <button type="button" className="text-button" onClick={() => setOrganizing(true)}>
+                  {kind === 'tag' ? '合并标签' : '合并或移动'}
+                </button>}
+              </div>
+            )}
             <div className="form-actions">
-              {open && kind === 'series' && (
+              {open && (
                 <button className="text-button" id="view-link" type="button" ref={showRef} onClick={handleShowGallery}>
-                  查看这个合集的图片
+                  查看这个{word}的图片
                 </button>
               )}
               {category?.total === 0 && (
@@ -285,6 +314,17 @@ function Categories({ kind }: { kind: Kind }) {
 
       {open === '' && online.length > 0 && (
         <CoverCandidates kind={kind} pictures={online} chosen={drafted} onChoose={setDrafted} />
+      )}
+
+      {category && organizing && (
+        <CategoryDialog kind={kind} category={category} categories={categories} close={() => setOrganizing(false)}
+          done={async (target, message, run) => {
+            setOrganizing(false);
+            setUndoChange({ source: category.name, run });
+            setUnused(false);
+            setQuery('');
+            await finish(target, message);
+          }} />
       )}
 
       {category && slot !== null && (

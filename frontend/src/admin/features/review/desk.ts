@@ -14,6 +14,7 @@ import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
 import type { Batch } from './intake';
 import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
+import { defaults, filterEntries, type Filters } from './filters';
 import type { Group } from './opinion';
 import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
 import type { Round } from './together';
@@ -26,6 +27,7 @@ interface Desk {
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
+  readonly filters: Filters;
   readonly query: string;
   /** 队列里的图片：打开的标签页和组里的，正在搜索时只有找到的 */
   readonly list: readonly Entry[];
@@ -52,6 +54,7 @@ const NEW_DESK: Desk = {
   folder: '',
   tab: 'waiting',
   group: 'all',
+  filters: defaults,
   query: '',
   list: [],
   images: [],
@@ -95,11 +98,18 @@ export const entryWith = (digest: string) => desk.get().entries.find((entry) => 
 function listShown(): readonly Entry[] {
   const { tab, group, query } = desk.get();
   const words = query.trim().toLowerCase();
-  return entriesIn(tab).filter((entry) => {
+  const matches = entriesIn(tab).filter((entry) => {
+    if (!words) return tab !== 'waiting' || isIn(group, entry);
     const { name, tag, series } = labelsFor(entry);
     const texts = [entry.name, name, entry.title, remarkOn(entry), series, ...tag]; // 没有的，join 会留空
     return (tab !== 'waiting' || isIn(group, entry)) && texts.join(' ').toLowerCase().includes(words);
   });
+  return tab === 'waiting' ? filterEntries(matches, desk.get().filters) : matches;
+}
+
+export async function filterBy(filters: Filters): Promise<void> {
+  update({ filters });
+  await draw(wanted);
 }
 
 /** 决定以后打开的图片：下一张，没有下一张就是上一张 */
@@ -131,7 +141,7 @@ async function draw(...digests: (string | undefined)[]): Promise<void> {
 async function goTo(digest: string): Promise<void> {
   const { tab, group } = desk.get();
   const entry = entryWith(digest);
-  update({ tab: entry?.state ?? tab, group: entry && isIn(group, entry) ? group : 'all', query: '' });
+  update({ filters: defaults, tab: entry?.state ?? tab, group: entry && isIn(group, entry) ? group : 'all', query: '' });
   await draw(digest);
 }
 
@@ -250,6 +260,7 @@ export async function searchFor(query: string): Promise<void> {
 
 export async function clearSearch(): Promise<void> {
   document.getElementById('search')?.focus(); // 刚按的按钮马上就不见了
+  update({ filters: defaults });
   await searchFor('');
 }
 
