@@ -467,10 +467,10 @@ html[data-over] .page::after {
   gap: 8px;
 }
 
-/* 一排常用的标签，比较多，所以小一点 */
+/* 标签比较多，所以小一点 */
 .picks-small {
   gap: 6px;
-  padding-top: 10px;
+  margin-top: 10px;
 }
 
 .pick {
@@ -521,6 +521,14 @@ html[data-over] .page::after {
   white-space: nowrap;
   transition: background-color 180ms ease-out, color 180ms ease-out;
 }
+
+.chips .chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chips .chip img { flex: none; }
 
 .chip img {
   width: 40px;
@@ -662,7 +670,50 @@ html[data-over] .page::after {
 .label-editor {
   display: grid;
   gap: 20px;
+  min-width: 0;
 }
+
+.label-editor > [role="group"] {
+  min-width: 0;
+}
+
+/* 滚动仅限选项区，搜索输入框和下拉菜单留在外面。 */
+.label-editor .picks,
+.tag-menu,
+.page-pictures .chips {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  background:
+    linear-gradient(var(--page) 45%, transparent) top / 100% 16px local,
+    linear-gradient(transparent, var(--page) 55%) bottom / 100% 16px local,
+    linear-gradient(rgb(0 0 0 / 10%), transparent) top / 100% 7px scroll,
+    linear-gradient(transparent, rgb(0 0 0 / 10%)) bottom / 100% 7px scroll;
+  background-repeat: no-repeat;
+}
+
+.label-editor .picks {
+  max-height: 124px;
+  align-content: start;
+}
+
+.label-editor .picks-small {
+  max-height: min(var(--tag-rows, 96px), 130px);
+}
+
+.label-editor .pick {
+  flex: none;
+  max-width: 100%;
+  min-height: 36px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.label-editor .picks-small .pick { min-height: 28px; }
+.label-editor .pick:focus-visible { outline-offset: -3px; }
+
 
 .label-editor [role="group"] > .small-input {
   display: block;
@@ -693,21 +744,16 @@ html[data-over] .page::after {
   top: calc(100% + 6px);
   left: 0;
   z-index: 40;
-  min-width: 220px;
-  max-height: 220px;
+  width: min(220px, 65vw);
+  max-height: min(220px, 40dvh);
   margin: 0;
   padding: 6px;
   overflow-y: auto;
   list-style: none;
   border-radius: 14px;
-  background: var(--page);
+  background-color: var(--page);
   box-shadow: 0 8px 28px rgba(29, 29, 31, .14);
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.tag-menu::-webkit-scrollbar {
-  display: none;
+  overflow-wrap: anywhere;
 }
 
 .tag-menu li {

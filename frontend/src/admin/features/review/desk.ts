@@ -14,6 +14,7 @@ import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
 import type { Batch } from './intake';
 import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
+import { defaults, filterEntries, type Filters } from './filters';
 import type { Group } from './opinion';
 import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
 import type { Round } from './together';
@@ -26,6 +27,7 @@ interface Desk {
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
+  readonly filters: Filters;
   readonly query: string;
   /** 队列里的图片：打开的标签页和组里的，正在搜索时只有找到的 */
   readonly list: readonly Entry[];
@@ -52,6 +54,7 @@ const NEW_DESK: Desk = {
   folder: '',
   tab: 'waiting',
   group: 'all',
+  filters: defaults,
   query: '',
   list: [],
   images: [],
@@ -81,7 +84,7 @@ export async function openDesk(digest = ''): Promise<void> {
   lastOpen = {};
   images.clear();
   desk.set({ ...NEW_DESK, accepting: desk.get().accepting });
-  await read();
+  await readInbox();
   await goTo(digest);
 }
 
@@ -95,11 +98,18 @@ export const entryWith = (digest: string) => desk.get().entries.find((entry) => 
 function listShown(): readonly Entry[] {
   const { tab, group, query } = desk.get();
   const words = query.trim().toLowerCase();
-  return entriesIn(tab).filter((entry) => {
+  const matches = entriesIn(tab).filter((entry) => {
+    if (!words) return tab !== 'waiting' || isIn(group, entry);
     const { name, tag, series } = labelsFor(entry);
     const texts = [entry.name, name, entry.title, remarkOn(entry), series, ...tag]; // 没有的，join 会留空
     return (tab !== 'waiting' || isIn(group, entry)) && texts.join(' ').toLowerCase().includes(words);
   });
+  return tab === 'waiting' ? filterEntries(matches, desk.get().filters) : matches;
+}
+
+export async function filterBy(filters: Filters): Promise<void> {
+  update({ filters });
+  await draw(wanted);
 }
 
 /** 决定以后打开的图片：下一张，没有下一张就是上一张 */
@@ -109,7 +119,7 @@ function neighborOf({ digest }: Entry): Entry | undefined {
   return list[at + 1] ?? list[at - 1];
 }
 
-async function read(): Promise<void> {
+export async function readInbox(): Promise<void> {
   const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
   desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder });
@@ -131,7 +141,7 @@ async function draw(...digests: (string | undefined)[]): Promise<void> {
 async function goTo(digest: string): Promise<void> {
   const { tab, group } = desk.get();
   const entry = entryWith(digest);
-  update({ tab: entry?.state ?? tab, group: entry && isIn(group, entry) ? group : 'all', query: '' });
+  update({ filters: defaults, tab: entry?.state ?? tab, group: entry && isIn(group, entry) ? group : 'all', query: '' });
   await draw(digest);
 }
 
@@ -250,6 +260,7 @@ export async function searchFor(query: string): Promise<void> {
 
 export async function clearSearch(): Promise<void> {
   document.getElementById('search')?.focus(); // 刚按的按钮马上就不见了
+  update({ filters: defaults });
   await searchFor('');
 }
 
@@ -267,7 +278,7 @@ async function decide<Result>(entry: Entry, action: () => Promise<Result>): Prom
   try {
     return await action();
   } finally {
-    await read();
+    await readInbox();
     await draw(wanted, next?.digest); // 这时用户已经打开了别的图片，就留在那一张
   }
 }
@@ -328,7 +339,7 @@ async function undoAccept(ids: readonly number[], text: string): Promise<void> {
   const library = await api.pictures();
   const left = library.filter(({ id, deleted }) => ids.includes(id) && !deleted); // 有的可能已经在图片页下架了
   if (left.length > 0) await api.takeDown(left);
-  await read(); // 画面上的图片可能只和这几张像
+  await readInbox(); // 画面上的图片可能只和这几张像
   await draw(wanted);
   say(`${text}，在图片页可以再上架`);
 }
@@ -376,7 +387,7 @@ export async function rejectTwin(): Promise<void> {
 /** 重新审核 entry，再打开 next */
 async function reopen(entry: Entry, next = entry): Promise<void> {
   await api.reopen(entry);
-  await read();
+  await readInbox();
   await goTo(next.digest);
   keepFocus('#open-reject');
 }
@@ -405,13 +416,13 @@ async function finishRound(round: Round): Promise<void> {
   await draw(wanted);
   keepFocus(OPEN_ROW);
   try {
-    await read(); // 别的窗口可能刚退回了几张
+    await readInbox(); // 别的窗口可能刚退回了几张
     // 刚回到这个页面时，还没有读到有哪些图片
     await acceptRound(round, ({ digest }) => {
       const current = entryWith(digest);
       return !current || (current.state === 'waiting' && isIn('clear', current));
     });
-    await read();
+    await readInbox();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => finishRound(round)) };
@@ -441,7 +452,7 @@ async function addBatch(batch: Batch): Promise<void> {
   const before = wanted;
   try {
     await addToInbox(batch);
-    await read();
+    await readInbox();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => addBatch(batch)) };
@@ -466,7 +477,7 @@ async function addBatch(batch: Batch): Promise<void> {
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
   const number = await takeBack(batch);
-  await read();
+  await readInbox();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
