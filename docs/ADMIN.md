@@ -341,6 +341,10 @@ bun run backup:verify -- --check-dump
 - 源文件变化、空间不足、读写或校验失败会终止操作。中断后可能留下隐藏的 `.incomplete-*` 目录，不能当作成功备份。检查剩余空间后重新运行。旧备份保持原样。
 - 备份未加密，可能含账户、会话摘要和私人标注。请选择受保护的磁盘，勿发给他人或提交 Git。此阶段只创建和校验新格式的备份。下节的旧版 restore 命令仅接受 `pg-*`，不会将 Full Backup 误当成旧格式恢复。
 
+### Migration Preview（Phase 4.0C）
+
+在两台电脑分别用 `bun run migration:export -- --source mac` 和 `bun run migration:export -- --source team` 导出目录清单。双方检查内容后，只交换同意分享的清单。用 `bun run migration:preview -- <基准清单> <待比较清单>` 离线比较。见 [Migration Preview 使用指南](MIGRATION.md)，包括 Inbox、草稿和冲突示例。
+
 ### Backup Verification
 
 ```sh

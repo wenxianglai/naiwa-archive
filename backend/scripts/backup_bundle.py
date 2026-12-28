@@ -29,7 +29,7 @@ class Draft(BaseModel):
     editedAt: int = Field(default=0, ge=0, le=2**53 - 1)
 
 
-def draft_info(path: Path) -> dict:
+def read_drafts(path: Path) -> tuple[str, dict[str, Draft]]:
     if path.stat().st_size > 16 * MIB:
         raise ValueError("草稿文件超过 16 MiB")
     try:
@@ -40,17 +40,22 @@ def draft_info(path: Path) -> dict:
                 or not isinstance(data["exportedAt"], str)):
             raise ValueError
         datetime.fromisoformat(data["exportedAt"])
-        seen: set[str] = set()
+        records: dict[str, Draft] = {}
         for row in data["records"]:
             item = Draft.model_validate(row)
             if any("\0" in text or len(text) > 40 for text in [row.get("name") or "", row["series"] or "", *row["tag"]]):
                 raise ValueError
-            if item.digest in seen or len(set(item.tag)) != len(item.tag):
+            if item.digest in records or len(set(item.tag)) != len(item.tag):
                 raise ValueError
-            seen.add(item.digest)
+            records[item.digest] = item
     except (ValueError, RecursionError) as exc:
         raise ValueError("草稿格式无效或有重复记录，请从审核页重新导出 JSON") from exc
-    return {"exportedAt": data["exportedAt"], "records": len(seen)}
+    return data["exportedAt"], records
+
+
+def draft_info(path: Path) -> dict:
+    exported_at, records = read_drafts(path)
+    return {"exportedAt": exported_at, "records": len(records)}
 
 
 def checked_stat(path: Path) -> os.stat_result:

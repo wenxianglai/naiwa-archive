@@ -99,7 +99,7 @@ def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
     return found
 
 
-def _inspect(raw: bytes) -> tuple[int | None, int, int]:
+def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
     try:
         with Image.open(BytesIO(raw)) as source:
             width, height = source.size
@@ -124,7 +124,7 @@ def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None, int
     if cached is not None:
         return cached
     raw = path.read_bytes()
-    value = (hashlib.sha256(raw).hexdigest(), *_inspect(raw))
+    value = (hashlib.sha256(raw).hexdigest(), *inspect_picture(raw))
     _CACHE[key] = value
     return value
 
