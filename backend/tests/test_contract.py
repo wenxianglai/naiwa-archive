@@ -72,7 +72,8 @@ class TestMockAccount(IsolatedAsyncioTestCase):
 
 class TestContract(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        with patch.dict(os.environ, NAIWA_ORIGINS="http://localhost:5173", NAIWA_SECURE_COOKIE="0"):
+        with patch.dict(os.environ, NAIWA_ORIGINS="http://localhost:5173", NAIWA_SECURE_COOKIE="0",
+                        NAIWA_ALLOW_CUSTOM_AVATAR="1"):
             self.app = create_fixture_app()
         await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
         self.transport = ASGITransport(app=self.app)
@@ -82,7 +83,7 @@ class TestContract(IsolatedAsyncioTestCase):
 
     async def test_openapi_and_fixtures(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1",
-                        NAIWA_ORIGINS="https://gallery.example"):
+                        NAIWA_ORIGINS="https://gallery.example", NAIWA_ALLOW_CUSTOM_AVATAR="1"):
             files = await artifacts()
         for filename, contents in files.items():
             if filename.endswith(".json"):

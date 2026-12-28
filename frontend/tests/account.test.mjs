@@ -1,12 +1,49 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { act } from 'react'
+import { act, useState } from 'react'
 import detail from '../../docs/mock/detail.json' with { type: 'json' }
 import me from '../../docs/mock/me.json' with { type: 'json' }
 import { openPage } from './page.mjs'
 
 const member = () => Response.json(me)
 const guest = () => Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status: 401 })
+
+test('只有明确允许时才能上传自定义头像，旧接口仍可选官方头像', async (t) => {
+  const page = await openPage(t)
+  const { useAvatarChoices } = await page.load('data/account.ts')
+  const data = [{ id: 1, name: '小蛙' }]
+  let response = { data }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(response))
+  const choices = await page.show(() => useAvatarChoices(true))
+  assert.equal(choices().allowCustomAvatar, false)
+  assert.deepEqual(choices().avatars, data)
+  for (const allowed of [true, false]) {
+    response = { data, allow_custom_avatar: allowed }
+    await act(() => choices().reload())
+    assert.equal(choices().allowCustomAvatar, allowed)
+    assert.deepEqual(choices().avatars, data)
+  }
+})
+
+test('重开头像设置后，迟到的旧响应不能重新允许上传', async (t) => {
+  const page = await openPage(t)
+  const { useAvatarChoices } = await page.load('data/account.ts')
+  const { api } = await page.load('data/api.ts')
+  const old = Promise.withResolvers()
+  const latest = Promise.withResolvers()
+  const requests = [old, latest]
+  api.avatars = () => requests.shift().promise
+  const choices = await page.show(() => {
+    const [open, setOpen] = useState(true)
+    return { ...useAvatarChoices(open), setOpen }
+  })
+  await act(() => choices().setOpen(false))
+  await act(() => choices().setOpen(true))
+  assert.equal(choices().allowCustomAvatar, false)
+  await act(async () => latest.resolve({ data: [], allow_custom_avatar: false }))
+  await act(async () => old.resolve({ data: [], allow_custom_avatar: true }))
+  assert.equal(choices().allowCustomAvatar, false)
+})
 
 test('登录后，旧账号查询和旧点赞列表的 401 都不能清空新账号', async (t) => {
   const page = await openPage(t)

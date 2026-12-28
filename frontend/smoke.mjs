@@ -40,7 +40,9 @@ await assert.rejects(client.detail(999), e => e instanceof ApiError && e.code ==
 const password = randomBytes(10).toString('base64url')
 const next = randomBytes(10).toString('base64url')
 await assert.rejects(client.liked(), e => e.status === 401 && e.code === 'AUTH_REQUIRED')
-const avatar_id = (await client.avatars()).data[0].id
+const avatars = await client.avatars()
+assert.equal(typeof avatars.allow_custom_avatar, 'boolean')
+const avatar_id = avatars.data[0].id
 const username = 'Frog_' + randomBytes(6).toString('hex')
 const registered = await client.register({username,login_name:username,password,avatar_id})
 assert.equal(registered.data.login_name, username.toLowerCase())
@@ -49,6 +51,7 @@ assert.equal((await client.me()).data.id, userID)
 assert.equal(registered.data.display_name, `${username}#${userID}`)
 const updated = await client.updateProfile({username:'新的名字'})
 assert.equal(updated.data.username, '新的名字')
+assert.equal(updated.data.login_name, registered.data.login_name)
 assert.equal(updated.data.display_name, `新的名字#${userID}`)
 assert.equal((await fetch(client.avatarImage(avatar_id))).headers.get('content-type'),'image/png')
 const before = (await client.detail(23)).data.likes

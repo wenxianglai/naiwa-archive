@@ -1,6 +1,7 @@
 import asyncio
 from io import BytesIO
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -58,7 +59,8 @@ class Accounts(IsolatedAsyncioTestCase):
                 config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
                 config.attributes["connection"] = conn
                 command.upgrade(config, "head")
-        app = create_app(self.root, engine=self.engine)
+        with patch.dict(os.environ, NAIWA_ALLOW_CUSTOM_AVATAR="1"):
+            app = create_app(self.root, engine=self.engine)
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.transport = ASGITransport(app=app)
         self.a = await self.client()
@@ -126,7 +128,9 @@ class Accounts(IsolatedAsyncioTestCase):
         assert one["data"]["display_name"] == f"{USERNAME}#1"
         assert two["data"]["display_name"] == f"{USERNAME}#2"
         assert (await self.a.get("me")).json() == {"data":one["data"]}
-        assert (await self.a.get("avatars")).json() == {"data":[{"id":1,"name":"可用"}]}
+        assert (await self.a.get("avatars")).json() == {
+            "data": [{"id": 1, "name": "可用"}], "allow_custom_avatar": True,
+        }
         assert (await self.a.get("avatars/1/image")).headers["content-type"] == "image/png"
         for avatar_id in (2, 999):
             missing = await self.a.get(f"avatars/{avatar_id}/image")
@@ -243,15 +247,15 @@ class Accounts(IsolatedAsyncioTestCase):
             assert PASSWORD not in response.text
 
     async def test_password_boundaries(self):
-        short, long = token_urlsafe(12)[:6], token_urlsafe(96)
-        for invalid in (token_urlsafe(5)[:5], long + "蛙"):
+        short, long = "🐸" * 6, "🐸" * 15
+        for invalid in (short[:-1], long + "蛙"):
             body = {"username": USERNAME, "password": invalid}
             assert (await self.a.post("auth/register", json=body)).status_code == 422
         signup_data = await signup(self.a, password=short)
         await signup(self.b, password=long)
         change = {"current_password": short}
         reset = {"user_id": signup_data["data"]["id"], "recovery_code": signup_data["recovery_code"]}
-        for invalid in (token_urlsafe(5)[:5], long + "蛙"):
+        for invalid in (short[:-1], long + "蛙"):
             assert (await self.a.put("me/password", json={**change, "new_password": invalid})).status_code == 422
             assert (await self.b.post("auth/reset-password", json={**reset, "new_password": invalid})).status_code == 422
         assert (await self.a.put("me/password", json={**change, "new_password": long})).status_code == 200
@@ -259,7 +263,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert result.status_code == 200 and result.json()["data"] == signup_data["data"]
 
     async def test_legacy_password_can_log_in_and_change(self):
-        old = token_urlsafe(18)
+        old = token_urlsafe(96)
         with Session(self.engine) as db, db.begin():
             db.add(User(username="旧用户", password_hash=hash_password(SecretStr(old))))
         login = await self.a.post("auth/login", json={"user_id": 1, "password": old})
@@ -341,24 +345,53 @@ class Accounts(IsolatedAsyncioTestCase):
         return await self.a.put("me/avatar", content=(DOCS / "mock/images/2.png").read_bytes(),
                                 headers={"Content-Type": "application/octet-stream"})
 
+    async def test_custom_avatar_requires_opt_in_and_preserves_previous_image(self):
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        previous = (await self.a.get("me/avatar")).content
+        with patch("app.database.PROJECT", self.root), patch.dict(os.environ):
+            os.environ.pop("NAIWA_ALLOW_CUSTOM_AVATAR", None)
+            app = create_app(self.root, engine=self.engine)
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url=self.a.base_url, cookies=self.a.cookies,
+        ) as api:
+            response = await api.put("me/avatar", content=(DOCS / "mock/images/1.jpg").read_bytes(),
+                                     headers={"Content-Type": "application/octet-stream"})
+            assert response.status_code == 403 and response.json()["error"]["code"] == "FORBIDDEN"
+            assert (await api.get("avatars")).json() == {
+                "data": [{"id": 1, "name": "可用"}], "allow_custom_avatar": False,
+            }
+            assert (await api.get("me/avatar")).content == previous
+            assert (await api.patch("me", json={"avatar_id": 1})).status_code == 200
+            assert (await api.get("me/avatar")).status_code == 404
+            assert not list((self.root / "user_avatars").iterdir())
+
+    async def test_custom_avatar_rejects_other_opt_in_values(self):
+        with patch.dict(os.environ, NAIWA_ALLOW_CUSTOM_AVATAR="true"):
+            app = create_app(self.root, engine=self.engine)
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url=self.a.base_url,
+        ) as api:
+            assert (await api.get("avatars")).json()["allow_custom_avatar"] is False
+
     async def test_locked_avatar_cleanup(self):
         from app.services import accounts
 
         await signup(self.a)
-        folder = self.root / "user_avatars"
+        aliased_avatar_dir = self.root / "avatars" / ".." / "user_avatars"
         assert (await self.upload_png()).status_code == 200
         unlink = Path.unlink
 
         def locked(path, *args, **kwargs):
-            if path.parent == folder and path.suffix == ".png":
+            if path.suffix == ".png" and path.parent.samefile(aliased_avatar_dir):
                 raise PermissionError("locked")
             return unlink(path, *args, **kwargs)
 
         with patch.object(Path, "unlink", locked):
             assert (await self.upload_png()).status_code == 200
-            assert len(list(folder.glob("*.png"))) == 2
+            assert len(list(aliased_avatar_dir.glob("*.png"))) == 2
         accounts.retry_avatar_cleanup(self.root, self.engine)
-        assert len(list(folder.glob("*.png"))) == 1
+        assert len(list(aliased_avatar_dir.glob("*.png"))) == 1
         assert (await self.a.get("me/avatar")).status_code == 200
         with patch.object(Path, "unlink", locked):
             assert (await self.a.patch("me", json={"avatar_id": 1})).status_code == 200
@@ -367,9 +400,9 @@ class Accounts(IsolatedAsyncioTestCase):
             assert result.status_code == 200
             assert (await self.a.get("me")).status_code == 401
             accounts.retry_avatar_cleanup(self.root, self.engine)
-            assert len(list(folder.glob("*.png"))) == 2
+            assert len(list(aliased_avatar_dir.glob("*.png"))) == 2
         accounts.retry_avatar_cleanup(self.root, self.engine)
-        assert not list(folder.iterdir())
+        assert not list(aliased_avatar_dir.iterdir())
 
     async def test_avatar_failed_sync_preserves_previous_image(self):
         await signup(self.a)

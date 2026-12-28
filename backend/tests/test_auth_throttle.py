@@ -48,7 +48,7 @@ class AuthThrottleTests(IsolatedAsyncioTestCase):
     async def test_apps_and_peers_share_atomic_target_limit_by_operation(self):
         attempts = [
             ("auth/login", {"user_id": 120, "password": PASSWORD}, "INVALID_CREDENTIALS"),
-            ("auth/reset-password", {"user_id": 120, "recovery_code": "invalid", "new_password": NEW * 2},
+            ("auth/reset-password", {"user_id": 120, "recovery_code": "invalid", "new_password": NEW},
              "INVALID_RECOVERY"),
         ]
         for path, body, error in attempts:
@@ -63,18 +63,18 @@ class AuthThrottleTests(IsolatedAsyncioTestCase):
 
     async def test_login_name_and_number_share_target_limit_across_peers(self):
         created = await self.a.post("auth/register", json={
-            "username": "小蛙", "login_name": "FrogName", "password": PASSWORD * 2,
+            "username": "小蛙", "login_name": "FrogName", "password": PASSWORD,
         })
         user_id = created.json()["data"]["id"]
         for identity in [{"login_name": "FrogName"}, {"login_name": "frogname"}] * 5:
             assert (await self.a.post("auth/login", json={**identity, "password": NEW})).status_code == 401
-        limited = await self.other.post("auth/login", json={"user_id": user_id, "password": PASSWORD * 2})
+        limited = await self.other.post("auth/login", json={"user_id": user_id, "password": PASSWORD})
         assert limited.status_code == 429
         assert (await self.other.post("auth/login", json={"login_name": "unknown", "password": NEW})).status_code == 401
 
     async def test_denial_does_not_extend_the_window(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        body = {"user_id": 130, "recovery_code": "invalid", "new_password": NEW * 2}
+        body = {"user_id": 130, "recovery_code": "invalid", "new_password": NEW}
         with patch("app.services.accounts.datetime", wraps=datetime) as clock:
             clock.now.return_value = start
             assert (await self.other.post("auth/login", json={"user_id": 131, "password": PASSWORD})).status_code == 401
