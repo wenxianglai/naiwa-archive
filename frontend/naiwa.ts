@@ -40,11 +40,19 @@ export type Pagination = { limit?: number; cursor?: string | null }
 export type Suggestions = { data: string[] }
 export type Search = Pagination & {
   q?: string
-  /** 访客写的原话，给搜索模型看 */
+  /** 模型查询原文。text 模式不调用模型，hybrid 省略时使用 q。 */
   ask?: string
+  mode?: 'legacy' | 'text' | 'hybrid'
   tag?: string[]
+  tag_mode?: 'all' | 'any'
+  exclude_tag?: string[]
   series?: string | null
-  sort?: 'newest' | 'oldest' | 'likes'
+  min_likes?: number
+  max_likes?: number
+  /** 北京时间的收录日期，格式为 YYYY-MM-DD，含起止日。 */
+  added_after?: string
+  added_before?: string
+  sort?: 'newest' | 'oldest' | 'likes' | 'relevance'
 }
 export type Size = 320 | 640 | 'original'
 export class ApiError extends Error {

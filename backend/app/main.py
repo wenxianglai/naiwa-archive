@@ -12,12 +12,11 @@ from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
 from app.api.routes import router
-from app.database import PROJECT, check_schema, database, setting, storage_root
+from app.database import check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.accounts import AccountError, retry_avatar_cleanup
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
-from app.services.finder import Finder
-from app.services.hybrid_search import HybridFinder, local_finder
+from app.services.hybrid_search import HybridFinder, configured_finder
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -86,16 +85,8 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
-    app.state.finder = Finder(setting("NAIWA_SEARCH_URL"))
     app.state.session_cookie = "naiwa_session"
-    # 注入的测试库和 Mock 不加载开发机的本地索引。
-    if not app.state.finder.url and (demo or engine is None):
-        models = setting("NAIWA_SEARCH_MODELS") or (".naiwa-search" if demo else "")
-        if models:
-            index = PROJECT / Path(models).expanduser() / "review" / ("demo.pt" if demo else "search_index.pt")
-            if index.with_suffix(".json").is_file():
-                python = setting("NAIWA_SEARCH_PYTHON") or setting("NAIWA_DEV_PYTHON") or "python"
-                app.state.finder = local_finder(index, python)
+    app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
     origins = allowed_origins()
     public = all(origin.startswith("https://") for origin in origins)
     app.state.public = public

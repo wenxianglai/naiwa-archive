@@ -82,6 +82,7 @@ class TestMerges(IsolatedAsyncioTestCase):
             assert response.status_code == 307 and response.headers["location"] == "/api/v1/memes/1" + path
         assert (await self.api.get("memes/1/image")).content == self.images[1]
         assert (await self.api.get("memes?q=2")).json()["data"][0]["id"] == 1
+        assert (await self.api.get("memes?mode=text&q=NW-000002")).json()["data"][0]["id"] == 1
         assert (await self.api.get("memes?sort=likes")).json()["total"] == 2
         assert (await self.api.get("tags")).json()["data"][0]["count"] == 2
         assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
@@ -96,6 +97,7 @@ class TestMerges(IsolatedAsyncioTestCase):
         assert ingest(self.images[0], Metadata(), self.root, self.engine).id == 1
         await self.run_action("/merges/1/undo")
         assert self.vote_times() == before
+        assert (await self.api.get("memes?mode=text&q=NW-000002")).json()["data"][0]["id"] == 2
         for i, likes in ((1, 12), (2, 7)):
             assert (await self.api.get(f"memes/{i}")).json()["data"]["likes"] == likes
             assert (await self.api.get(f"memes/{i}/image")).content == self.images[i-1]

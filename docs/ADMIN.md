@@ -339,3 +339,7 @@ NAIWA_DB_NAME=naiwa_restore_check NAIWA_STORAGE=storage/naiwa_restore_check ../.
 5. **撤销**。在「合并记录」点「预览撤销」，核对两张图及点赞。若合并后编辑过主图，按提示选择保留当前或恢复原来，再更新预览。按「确认撤销」后恢复两个编号。同一张主图的多次操作从最近一次开始撤销。旧编号不会进入回收站。合并或撤销后可重新扫描，更新候选列表。
 
 接口及点赞细则见 [Meme Merge API](MERGES.md)。
+
+## 搜索诊断
+
+在 VS Code Terminal 的项目根目录运行 `bun run search:debug "经典大笑" --limit 5`。只需本机 PostgreSQL 在线，无需启动网页。先比较 `strategy` 与 `tokens`，再看每张图的 `matches` 和 `score`。只有已通过且在架的图片参与检索。详见 [参数和评分说明](SEARCH.md#local-admin-搜索诊断)。

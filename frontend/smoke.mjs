@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createNaiwa, ApiError } from './naiwa.ts'
+import { searchQuery } from './tests/search-query.ts'
 
 const raw = globalThis.fetch
 const port = Number(process.env.NAIWA_SMOKE_PORT ?? 8000)
@@ -26,6 +27,7 @@ assert.deepEqual([detail.width, detail.height], [900, 600])
 assert.equal(detail.created_at, '2026-01-01T00:00:00Z')
 assert.equal((await client.detail(2)).data.name, null)
 assert.deepEqual((await client.list({q:'向日葵'})).data.map(row => row.id), [9])
+assert.deepEqual((await client.list(searchQuery)).data.map(row => row.id), [3, 1, 17])
 const query = {tag:['经典','艺术'], limit:1}
 const first = await client.list(query)
 assert.equal(first.data[0].id, 9)

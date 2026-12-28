@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · Frontend API 清单
 
-**Phase 3.3.1 · v1.2.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+**Phase 3.3.2 E1–E6 · v1.2.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
 
 ## 本地联调选哪个后端？
 
@@ -20,7 +20,7 @@
 
 | Method | Path | 参数 | 用途与返回 |
 |---|---|---|---|
-| GET | `/memes` | q, tag, series, sort, limit, cursor | 首页、搜索、筛选、排行 · Page |
+| GET | `/memes` | q, ask, mode, tag, tag_mode, exclude_tag, series, min_likes, max_likes, added_after, added_before, sort, limit, cursor | 首页、搜索、筛选、排行 · Page |
 | GET | `/memes/{id}` | — | 详情 · Detail |
 | GET | `/memes/{id}/image` | size, download | 预览、复制、保存 · JPEG 或 PNG |
 | GET | `/memes/{id}/related` | limit, cursor | 相关奶蛙 · Page |
@@ -30,6 +30,8 @@
 | GET | `/me/likes` | limit, cursor | 已点赞，按点赞时间降序，同时间按图片 ID 降序 · Page |
 | PUT | `/memes/{id}/like` | — | 点赞 · LikeResult |
 | DELETE | `/memes/{id}/like` | — | 取消点赞 · LikeResult |
+
+**搜索联调**　打字时可用 `GET /memes?mode=text&q=经典%20大笑&sort=relevance`，提交时可改用 `mode=hybrid`。请保留用户输入的空格和标点。新版搜索由 Backend 处理紧凑匹配和多词 AND。可对比 `GET /memes?mode=text&q=经典大笑&sort=relevance`，连续输入时优先完整匹配，未命中才尝试用在架 Tag 和 Series 拆词。未配置模型也能查文字，`GET /suggestions` 可以联想在架图片名称、标签和系列，返回原文。已有请求和 Page 返回结构保持兼容。TypeScript 客户端的 `Search` 类型已支持新参数。见 [Search Core](SEARCH.md#search-core)。
 
 **账号和头像** · [完整字段、错误与验收步骤](ACCOUNTS.md)。所有路径沿用上面的 Base URL。
 
