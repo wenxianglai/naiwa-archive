@@ -8,6 +8,7 @@ async function review(t, pictures = [waiting, suggested]) {
   t.after(() => { delete globalThis.document })
   window.clearTimeout = clearTimeout
   const { api } = await page.load('admin/data/api.ts')
+  t.mock.method(api, 'inspect', async file => ({ digest: file.name }))
   t.mock.method(api, 'inbox', async () => ({ pictures, folder: 'test' }))
   t.mock.method(api, 'names', async () => ({ tag: [], series: [] }))
   const entries = new Map()
@@ -35,6 +36,52 @@ async function review(t, pictures = [waiting, suggested]) {
 
 const waiting = { digest: 'one', name: '不发奶龙从我做起.jpg', state: 'waiting' }
 const suggested = { ...waiting, digest: 'two', model: { tag: ['艺术'], series: '世界名画' } }
+
+test('清单草稿写入失败时不把私人文件名送入队列，其他文件仍可加入', async t => {
+  const { api, prepareBatch, addToInbox, storage, readDraft } = await review(t)
+  const name = '0001 私人备注.jpg'
+  const jpg = filename => new File([Uint8Array.of(255, 216, 255)], filename)
+  const files = [jpg(name), jpg('普通.jpg'), new File([JSON.stringify({ [name]: { name: null } })], 'manifest.json')]
+  const upload = t.mock.method(api, 'addToInbox', async file => ({ digest: file.name, state: 'waiting', added: true }))
+  const save = storage.setItem
+  storage.setItem = () => { throw new Error('QuotaExceededError') }
+  const batch = await prepareBatch({ files, folders: 0 })
+  await addToInbox(batch)
+  assert.deepEqual(upload.mock.calls.map(call => call.arguments[0].name), ['普通.jpg'])
+  assert.equal(batch.refused[0].name, name)
+  assert.match(batch.refused[0].reason, /草稿/)
+  storage.setItem = save
+  await addToInbox(await prepareBatch({ files: [files[0], files[2]], folders: 0 }))
+  assert.equal(readDraft(name).name, null)
+})
+
+test('批量通过跳过预览后新增或改变的重复提示，重新预览确认后才能通过', async t => {
+  const rows = [waiting, { ...suggested, twin: 'old' }]
+  const current = [{ ...waiting, similar: 15 }, { ...suggested, twin: 'new' }]
+  const { api, preview, decidePlan } = await review(t, current)
+  const accept = t.mock.method(api, 'accept', async entry => ({ status: 'imported', id: entry === current[0] ? 1 : 2 }))
+  const result = await decidePlan(preview(rows), null)
+  assert.equal(accept.mock.callCount(), 0)
+  assert.deepEqual([...result.left], ['one', 'two'])
+  assert.match(result.problem, /重复/)
+  assert.equal((await decidePlan(preview(current), null)).changed, 2)
+})
+
+test('撤销超过 5000 张的通过按接口上限分批，不重复下架', async t => {
+  const rows = Array.from({ length: 5001 }, (_, i) => ({ ...waiting, digest: String(i + 1) }))
+  const { api, preview, decidePlan, labelsFor } = await review(t, rows)
+  t.mock.method(api, 'accept', async entry => ({ status: 'imported', id: Number(entry.digest) }))
+  const pictures = rows.map(row => ({ ...labelsFor(row), digest: row.digest, id: Number(row.digest) }))
+  t.mock.method(api, 'pictures', async () => pictures)
+  const seen = []
+  t.mock.method(api, 'takeDown', async items => {
+    assert.ok(items.length > 0 && items.length <= 5000)
+    seen.push(...items.map(item => item.id))
+  })
+  const result = await decidePlan(preview(rows), null)
+  assert.equal(await result.undo(), rows.length)
+  assert.deepEqual(seen, pictures.map(item => item.id))
+})
 
 test('清单明确留空时不公开文件名，省略名称才用文件名，撤销导入时删除未改动的草稿', async t => {
   const { api, prepareBatch, addToInbox, takeBack, labelsFor, readDraft } = await review(t)
@@ -195,13 +242,14 @@ test('人工批量审核重新核对待审状态，部分失败只允许撤销�
   replaceDraft('one', { name: '笑', tag: ['大笑'], series: null })
   const rejected = t.mock.method(api, 'rejectWaiting', async entry => {
     if (entry.digest === 'two') throw new Error('已经处理')
+    return { undo_token: 'first' }
   })
   const reopen = t.mock.method(api, 'undoRejection', async () => {})
   const rejection = await decidePlan(preview(rows), '重复了')
   assert.equal(rejected.mock.callCount(), 2)
   assert.deepEqual([...rejection.left], ['two'])
   assert.equal(await rejection.undo(), 1)
-  assert.deepEqual(reopen.mock.calls[0].arguments, ['one', '重复了'])
+  assert.deepEqual(reopen.mock.calls[0].arguments, ['one', '重复了', 'first'])
   assert.equal(readDraft('one').name, '笑')
   api.inbox.mock.mockImplementation(async () => ({ pictures: [waiting, { ...suggested, state: 'rejected' }] }))
   const accept = t.mock.method(api, 'accept', async () => ({ status: 'imported', id: 53 }))
