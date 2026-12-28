@@ -31,9 +31,15 @@ npm run dev
 
 打开[奶蛙档案馆首页](http://127.0.0.1:5173/)。本地访问时统一使用 `127.0.0.1`，因为 `localhost` 和它不共享登录状态。用完后在两个终端分别按 `Ctrl+C`。
 
-也可在根目录用 Bun 1.4 或更新版本启动。运行 `bun run dev` 或 `bun run dev:demo` 会打开示例图库和网站，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。按[本机混合搜索指南](docs/SEARCH.md)生成示例索引后，可以试试拼音“haol”或搜索“我要累死了”。
+也可在根目录用 Bun 1.4 或更新版本启动。`bun run dev` 默认打开示例图库和网站，开启下文的自动启动后会连接真实图库。随时可以用 `bun run dev:demo` 打开示例图库，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。按[本机混合搜索指南](docs/SEARCH.md)生成示例索引后，可以试试拼音“haol”或搜索“我要累死了”。
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
+
+**Windows 本机数据库自动启动（可选）**　如果已在项目的 `storage/pg-local/data` 初始化独立实例，PostgreSQL 安装在 Windows 默认目录中，可在根目录的 `.env.local` 加入 `NAIWA_PG_AUTOSTART=1`。确认 `.env` 中的 `NAIWA_DB_HOST=127.0.0.1` 和 `NAIWA_DB_PORT` 与数据库配置一致，实例只监听该回环地址。系统服务和远程数据库无需开启此项。
+
+开启后，`bun run dev`、`bun run dev:real` 和 `bun run dev:all` 会复用已有实例，或等数据库启动后再打开真实图库。**修改会永久保存。** 按 Ctrl+C 后数据库继续运行。启动失败时查看 `storage/pg-local/` 下的 `startup.log` 和 `server.log`。脚本不会创建数据库或执行迁移。
+
+在 WSL 里共用这份 Windows 图库时，再在 `.env.local` 加入 `NAIWA_WSL_WINDOWS_DB=1`，确认能运行 `node.exe`。前端和 API 在 Linux 运行，通过当前用户的临时套接字连接 Windows 本机数据库，无需开放新端口。可用 `NAIWA_WSL_NODE` 指定 Linux 版 Node.js 24 的绝对路径。备份和迁移请在 Windows 中执行。
 
 已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0008` 后重启服务。
 

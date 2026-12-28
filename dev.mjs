@@ -2,8 +2,13 @@
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
+import { localPostgres } from './scripts/start-postgres.mjs'
 
-const mode = process.argv[2] ?? 'dev'
+const requested = process.argv[2] ?? 'dev'
+const mode = requested === 'dev' && localPostgres() ? 'dev:real' : requested
+const wsl = process.platform === 'linux' && Boolean(process.env.WSL_INTEROP)
+const node = (wsl && process.env.NAIWA_WSL_NODE) || 'node'
+let windowsDb
 const host = '127.0.0.1'
 const vite = resolve('frontend/node_modules/vite/bin/vite.js')
 const venv = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
@@ -32,7 +37,10 @@ function start(command, cwd, extra = {}) {
 }
 
 const python = (...args) => start([...pythonCommand(), '-m', ...args], 'backend',
-  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : { NAIWA_DEV_PYTHON: modelPython })
+  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : {
+    NAIWA_DEV_PYTHON: modelPython,
+    ...(windowsDb && { NAIWA_DB_HOST: windowsDb.directory }),
+  })
 
 async function stop() {
   if (stopping) return
@@ -114,7 +122,7 @@ async function serve() {
     const app = demo ? ['library:create_demo_app', '--factory', '--app-dir', resolve('frontend/demo')]
       : mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
     services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000')])
-    services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
+    services.push(['Frontend', start([node, vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
       'frontend', { VITE_NAIWA_DATA: data })])
   }
   if (withAdmin) services.push(['Local Admin', python('admin')])
@@ -131,6 +139,13 @@ async function serve() {
 }
 
 async function main() {
+  if (wsl && process.env.NAIWA_WSL_WINDOWS_DB === '1' &&
+      (process.env.NAIWA_DB_HOST || host) === host &&
+      ['dev:real', 'dev:all', 'admin', 'db:status'].includes(mode)) {
+    const { windowsPostgres } = await import('./scripts/wsl-postgres.mjs')
+    windowsDb = await windowsPostgres()
+    console.log('通过 WSL 连接 Windows 本机 PostgreSQL')
+  }
   const args = process.argv.slice(3)
   if (args[0] === '--') args.shift()
   switch (mode) {
@@ -178,4 +193,5 @@ try {
   }
 } finally {
   await shutdownAll()
+  await windowsDb?.close()
 }
