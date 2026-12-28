@@ -40,11 +40,13 @@ export class ApiError extends Error {
   code: string
   /** 接口要求等待的秒数 */
   retryAfter?: number
-  constructor(status: number, code: string, message: string, retryAfter?: number) {
+  targetId?: number
+  constructor(status: number, code: string, message: string, retryAfter?: number, targetId?: number) {
     super(message)
     this.status = status
     this.code = code
     this.retryAfter = retryAfter
+    this.targetId = targetId
   }
 }
 
@@ -70,7 +72,7 @@ export function createNaiwa(base = '/api/v1') {
         const delay = response.headers.get('Retry-After')
         const seconds = delay && /^\d+$/.test(delay) ? Number(delay) : undefined
         throw new ApiError(response.status, body?.error?.code ?? 'HTTP_ERROR',
-          body?.error?.message ?? '无法读取接口响应', Number.isSafeInteger(seconds) ? seconds : undefined)
+          body?.error?.message ?? '无法读取接口响应', Number.isSafeInteger(seconds) ? seconds : undefined, body?.error?.target_id)
       }
       return body as T
     }

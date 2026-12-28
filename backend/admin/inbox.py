@@ -34,7 +34,7 @@ from admin.analysis import Analyzer
 from admin.opinions import add_opinions, current_review_version, save_opinion
 from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
-from app.services.ingest import Metadata, decode, ingest
+from app.services.ingest import Metadata, decode, ingest, reserved_media
 from scripts.import_images import natural_key
 from scripts import crawl_store
 from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, review_lock
@@ -145,7 +145,7 @@ def _scan(folder: Path) -> dict[str, Entry]:
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     """(id, dhash) for every shown library picture whose original file can still be read."""
     pairs = []
-    for item in db.scalars(select(Item).where(Item.deleted_at.is_(None))):
+    for item in db.scalars(select(Item).where(Item.visible())):
         path = root / item.media_key("original")
         try:
             stat = path.stat()
@@ -159,20 +159,26 @@ def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
 
 def _library(db: Session, root: Path) -> dict[str, Row]:
     """当前原图和替换前保留的原图都算已通过。相同内容优先使用当前记录。"""
-    rows = db.execute(select(Item.sha256, Item.id, Item.name, Item.deleted_at, Item.media_version)).all()
+    rows = db.execute(select(Item.sha256, Item.id, Item.name, Item.deleted_at,
+                             Item.media_version, Item.media_owner_id, Item.merged_into_id)).all()
+    by_id = {row.id: row for row in rows}
     library = {row.sha256: row for row in rows}
-    replaced = {row.id: row for row in rows if row.media_version}
+    for digest, item_id in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
+        library.setdefault(digest, by_id[item_id])
+    # 合并只交换文件引用。换图后，原文件可能已没有任何记录在使用。
+    owners = {row.media_owner_id or row.id for row in rows}
+    replaced = {row.media_owner_id or row.id for row in rows if row.media_version}
+    replaced.update(by_id.keys() - owners)
     if replaced:
-        for digest, item_id in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
-            if item_id in replaced:
-                library.setdefault(digest, replaced[item_id])
         for entry in _listing(root / "original"):
             match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
-            if match and (row := replaced.get(int(match[1]))):
+            if match and (owner := int(match[1])) in replaced:
                 with suppress(OSError):
                     digest, _ = _fingerprint(Path(entry.path), entry.stat())
-                    library.setdefault(digest, row)
-    return library
+                    library.setdefault(digest, by_id[owner])
+    for digest, target_id in db.execute(reserved_media()):
+        library[digest] = by_id[target_id]
+    return {digest: by_id[row.merged_into_id or row.id] for digest, row in library.items()}
 
 
 def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:

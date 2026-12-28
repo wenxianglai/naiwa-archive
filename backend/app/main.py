@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.engine import Engine
 from starlette.exceptions import HTTPException
 
@@ -13,7 +13,7 @@ from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
 from app.database import PROJECT, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
-from app.services.archive import InvalidCursor, MissingMeme
+from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.finder import Finder
 from app.services.hybrid_search import HybridFinder, local_finder
 
@@ -101,6 +101,15 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     @app.exception_handler(InvalidCursor)
     async def bad_cursor(request, exc):
         return failure(422, "INVALID_CURSOR", "游标无效，请从第一页重新加载")
+
+    @app.exception_handler(MergedMeme)
+    async def merged(request, exc):
+        if request.method == "GET":
+            path = request.scope["route"].path.format(id=exc.target_id)
+            query = request.url.query
+            return RedirectResponse(path + ("?" + query if query else ""), status_code=307)
+        return JSONResponse({"error": {"code": "MEME_MERGED", "target_id": exc.target_id,
+                                       "message": "这张奶蛙已合并，请刷新后重新确认"}}, status_code=409)
 
     @app.exception_handler(MissingMeme)
     async def missing(request, exc):

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 
+from app.database import coordinate_votes
 from app.models import Avatar, User, UserSession
 from app.schemas.accounts import (
     AvatarChoice, Avatars, ChangePassword, EditProfile, Login, Me, PasswordProof,
@@ -101,6 +102,7 @@ def recovery(body: PasswordProof, request: Request) -> WithRecovery:
 @router.delete("/me", summary="注销当前账号，撤销所有登录及点赞", responses=BODY_ERRORS)
 def remove(body: PasswordProof, request: Request, response: Response) -> Success:
     with auth.transaction(request, throttle=True) as db:
+        coordinate_votes(db)
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
         auth.remove_account(db, user)

@@ -135,7 +135,7 @@ uv run backend/scripts/ask_model.py
 
 ### 去水印高清
 
-旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0006`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
+旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0008`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
 
 按上面的步骤安装 uv，确认模型目录中有 `scripts/restore.py` 和 `model/restore.pt`。使用其他目录时，在后台的环境变量或项目根目录的 `.env` 中把 `NAIWA_YOLO_MODELS` 设为模型仓库的路径。后台会运行这里的 Python 代码，只使用可信的本地仓库。第一次运行时 uv 会安装推理依赖。已有独立环境时，可以把 `NAIWA_RESTORE_PYTHON` 设为装有 PyTorch、NumPy、OpenCV 和 Pillow 的 Python 可执行文件路径。
 
@@ -178,6 +178,10 @@ uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.
 - `erase` 和 `both` 可用 `box` 框出拼图中的内图，按转正后原图的左、上、右、下像素坐标填写，不含右边和下边。宽高至少各 32 像素。只在框内去水印，高清仍处理整张图。没有检出可擦除的区域时，该图会报错。
 - 如果预览里还留有角标，可在 `erase` 或 `both` 的记录里用 `fill` 标出残留，坐标仍相对转正后的整张原图。模型去水印后、高清前会用周围像素补齐这些矩形内的全部内容。最多填 8 个框，须在去水印范围内，合计面积不能超过该范围的 10%。只框背景简单的区域，避开主体和配字，重新预览确认后再采用。
 - 单张预览、批量任务和离线扫描都优先使用清单。图片改名仍然有效，内容有变化就重新判断。命令行可用 `--review-dir` 指定清单所在目录。批量任务启动时读取一次，请等任务结束再修改。修改后刷新页面并重新预览，删除某条记录即可恢复自动判断。请另存清单，图库备份不包含它。
+
+### 已入库图片查重
+
+专用模型查重的候选列表、人工决定和扫描控制由 [Local Admin API](DUPLICATES.md#pr-c--local-admin-人工复核-api) 提供。在「合集」右边点 [查重](#查重与合并) 即可打开。确认重复仅记录决定，不自动合并或下架。
 
 ### 直接上传
 
@@ -272,8 +276,44 @@ uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.
 
 从旧版本升级时，先停止 Admin 和 API，备份，运行 **Naiwa: Migrate Database**，再启动两个 task 并刷新浏览器。后台只使用本机 8765，不要在 Railway 或外部网站公开它。
 
+<a id="integrity"></a>
+## 4. 检查图库和备份
+
+在 VS Code 的 **Terminal → New Terminal** 中从项目根目录运行。检查期间可浏览图片，建议暂停导入、换图和头像上传，避免文件变动影响检查结果。下面的命令均只读，不会修复、下架或删除图片。
+
+### Storage Integrity Check
+
+```sh
+bun run storage:check
+bun run storage:check -- --json
+```
+
+用当前 `.env` 的 PostgreSQL 和 `NAIWA_STORAGE`。先核对报告中的图库路径。第二条输出 JSON，包含 `storage`、`originals`、`previews`、`avatars`、`history`、`errors`、`warnings`。其中四项计数分别表示数据库预期的原图数、独立预览数、头像数和磁盘上可能的历史文件数。报告可包含本机路径和图片摘要。
+
+- `original/` 包括已下架图片。按真实文件内容解码，核对 SHA-256、文件字节数、格式和 EXIF 转正后的宽高。
+- `320/`、`640/` 仅在原图长边超过对应上限时才需要独立预览。检查可读性、格式、长边和比例。`avatars/` 包括停用的头像，要求 256 × 256 PNG。预览和头像没有数据库摘要，无法发现所有内容替换。
+- 对换图记录，按 ID 和版本命名规则单独统计历史文件。常规换图没有完整历史清单，因此只能推断归属。另按 `restore_sources` 核对修复前原图摘要。检查范围限上述四个目录，不扫描 inbox、模型缓存或 `.restore/`。
+- `missing_*`、`corrupt_*`、`*_mismatch` 表示缺失、解码或数据不一致。先核对 database 和媒体目录是否匹配，再从匹配的备份中检查对应文件。`unsafe_path` 表示路径异常，脚本跳过该项。`unexpected_file` 仅提醒人工确认，不能据此删除文件。
+- Exit code 0 表示无错误（可能有提醒），1 表示检查出错误，2 表示检查未完成。JSON 模式下未能完成检查时请查看 stderr。
+
+### Backup Verification
+
+```sh
+bun run backup:list
+bun run backup:verify
+bun run backup:verify -- --all --check-dump
+```
+
+`backup:list` 按目录名从新到旧列出 `storage/backups/pg-*`。默认只校验最新一个，即使它不完整也会报错，不会自动跳过。`--all` 逐一校验全部，单份失败后继续检查其他备份。也可指定从项目根目录算起的相对路径或绝对路径，例如将下方目录替换为实际备份目录。
+
+```sh
+bun run backup:verify -- "storage/backups/pg-20260101-120000-000000" --check-dump
+```
+
+脚本离线核对 `checksums.json`、`archive.dump` 和 `media/`，逐项报告缺失、多出或内容变化。默认只需项目的 Python 环境。`--check-dump` 还需本机有兼容的 `pg_restore`，它将备份解码到空设备，不连接数据库、不执行 SQL。没有备份、清单损坏、文件不符或解码失败均返回非零状态。需要验证恢复结果时，仍要按下节做隔离恢复。另存人工复核文件 `.restore/scenes.json`，现有备份范围没有变化。
+
 <a id="backup"></a>
-## 4. 备份与隔离恢复
+## 5. 备份与隔离恢复
 
 使用项目专用本地 PostgreSQL。先暂停写入，在 VS Code 运行 **Naiwa: Backup Archive**。成功后复制整个输出目录到另一块磁盘。包括 public schema 的 archive.dump、media 目录和 checksums.json。备份含非公开数据，不要提交到 Git。媒体包括被替换的旧版本。校验用于检测文件变化，不证明来源可信。
 
@@ -293,3 +333,15 @@ NAIWA_DB_NAME=naiwa_restore_check NAIWA_STORAGE=storage/naiwa_restore_check ../.
 ```
 
 若决定切换图库，停止服务后将根目录 .env 中 NAIWA_DB_NAME 和 NAIWA_STORAGE 同时指向验证过的恢复库和媒体目录，再运行 migration 并重启。请保留旧库直到验证完成。
+
+## 查重与合并
+
+先按照 [升级步骤](MERGES.md#升级与测试) 备份、迁移到 `pg_0008` 并启动 `bun run dev:all`。打开本机 [查重](http://127.0.0.1:8765/#/duplicates)，入口在「合集」和「趋势」之间。Demo 和公开网站不支持这些操作。
+
+1. **查找相似图片**。已配置[查重模型](DUPLICATES.md)时，选择「自动」并点「开始扫描」。自动模式会复用有效报告。「全量重扫」重新计算，「已有报告」读取当前图库对应的 CLI 报告。扫描期间可以离开页面，停止扫描会保留上一次的复核列表。
+2. **人工复核**。从「待复核」选择一对图片，点大图可看原图。不同配字或内容可标「非重复」，暂时拿不准就选「稍后再看」。误判可点「重新复核」。点「确认重复」只会将候选移入「已确认」。
+3. **选择图片**。从「已确认」点「合并图片」。没有配置模型时，点「手动选图」，按编号、名称、合集或标签搜索在架图片，选中两张后点「比较图片」。再次点已选项可以取消。
+4. **预览合并**。分别选择保留的编号和原图，检查名称、合集和标签。已有合并记录的主图会自动保留编号，原图仍可任选。若两张主图都有合并记录，先撤销其中一张的全部合并。有合集冲突时需显式选择或点「不放进合集」。预览中会显示重叠账号数量和合并后的总赞。确认后才写入图库。若其他窗口修改过图片或点赞，请重新预览。
+5. **撤销**。在「合并记录」点「预览撤销」，核对两张图及点赞。若合并后编辑过主图，按提示选择保留当前或恢复原来，再更新预览。按「确认撤销」后恢复两个编号。同一张主图的多次操作从最近一次开始撤销。旧编号不会进入回收站。合并或撤销后可重新扫描，更新候选列表。
+
+接口及点赞细则见 [Meme Merge API](MERGES.md)。

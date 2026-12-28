@@ -238,6 +238,16 @@
                 }
               }
             }
+          },
+          "307": {
+            "description": "已合并，临时跳转到保留编号",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -342,6 +352,16 @@
                 }
               }
             }
+          },
+          "307": {
+            "description": "已合并，临时跳转到保留编号",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -438,6 +458,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "307": {
+            "description": "已合并，临时跳转到保留编号",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -761,6 +791,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "已合并，请刷新并重新确认",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeFailure"
+                }
+              }
+            }
           }
         }
       },
@@ -841,6 +881,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "已合并，请刷新并重新确认",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeFailure"
                 }
               }
             }
@@ -2088,6 +2138,45 @@
           "next_cursor"
         ],
         "title": "MemePage"
+      },
+      "MergeError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "MEME_MERGED",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "target_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Target Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "target_id"
+        ],
+        "title": "MergeError"
+      },
+      "MergeFailure": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/MergeError"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "MergeFailure"
       },
       "PasswordProof": {
         "properties": {

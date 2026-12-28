@@ -35,7 +35,7 @@ npm run dev
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0006` 后重启服务。
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0008` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt
@@ -43,6 +43,8 @@ bun run db:backup
 bun run db:migrate
 bun run db:status
 ```
+
+专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
 
 ## 找到并保存第一张奶蛙
 
@@ -98,6 +100,7 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 | 从奶蛙 Hub 下载原图 | [批量下载原图](docs/DOWNLOAD.md) |
 | 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
+| 检查真实图库和备份 | [Storage Integrity Check 和 Backup Verification](docs/ADMIN.md#integrity) · `bun run storage:check` · `bun run backup:verify` |
 | 整理图片、管理账号或备份图库 | [后台操作指南](docs/ADMIN.md) · [批量导入图片](docs/IMPORT.md) · [备份与恢复](docs/ADMIN.md#backup) |
 | 修改网站或后台页面 | [前端启动、页面路由与构建](frontend/README.md) · [界面设计规范](frontend/design_system.md) |
 | 接入搜索、分类和点赞 | [搜索模型](docs/SEARCH.md) · [API 清单](docs/API-QUICKSTART.md) · [API 接入指南](docs/API.md) · [TypeScript 客户端](frontend/naiwa.ts) |

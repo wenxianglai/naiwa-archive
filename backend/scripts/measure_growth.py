@@ -66,7 +66,7 @@ def seed(db, lo, hi, series_ids, tag_ids):
 def middle_cursor(db, size):
     """The cursor of a visitor who has read half of the pictures."""
     query = SearchQuery.model_validate({"limit": 10})
-    ids = db.scalars(select(ArchiveItem.id).where(ArchiveItem.deleted_at.is_(None))
+    ids = db.scalars(select(ArchiveItem.id).where(ArchiveItem.visible())
                      .order_by(ArchiveItem.id.desc())).all()
     return token(cursor_key(query, "memes"), ids[size // 2 - 1])
 

@@ -99,5 +99,15 @@ class Error(Contract):
     message: str
 
 
+class MergeError(Contract):
+    code: Literal["MEME_MERGED"]
+    message: str
+    target_id: Id
+
+
+class MergeFailure(Contract):
+    error: MergeError
+
+
 class Failure(Contract):
     error: Error
