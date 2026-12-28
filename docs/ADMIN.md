@@ -72,9 +72,11 @@ cd ../backend
 
 撤销通过会把图片下架，因为图库不永久删除图片。
 
-### 让模型先看一遍
+### 审核时自动识别
 
-等审核的图片很多时，先让 [naiwa-yolo-model](https://github.com/JunWeiLi233/naiwa-yolo-model) 的四个模型看一遍。它们会说每张图片是不是奶蛙，选好合集和标签，再找出很像的图片。不运行也可以，审核页和上面写的一样。
+选中一张待审核图片后，后台会自动调用 [naiwa-yolo-model](https://github.com/JunWeiLi233/naiwa-yolo-model) 的四个模型，判断是否为奶蛙、比对馆内原图和其他待审核图片，预填标签与合集。自己写过的草稿和正在编辑的表单会保留。模型只给建议，不会自动通过、退回、删除或修改图库。切换图片时不会把上一张的建议填到当前图片上。
+
+首次加载和比对大量原图需要时间。显示“正在比对更多图片”时仍可编辑，建议等比对完成再决定是否重复。模型未安装或启动失败时，可以继续手动审核。审核建议保存在 `inbox/.model.jsonl`，相似度索引在 `inbox/.similar.db`。停止查看 3 分钟后，后台释放推理进程。
 
 只有第一次要准备：安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，再把模型放在项目文件夹的旁边。命令都从项目根目录执行。
 
@@ -82,7 +84,39 @@ cd ../backend
 git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model ../naiwa-yolo-model
 ```
 
-每次加了新图片以后运行：
+模型在其他目录时设置 `NAIWA_YOLO_MODELS`。后台使用 `uv run backend/scripts/ask_model.py --serve` 启动独立进程，也可以用 `NAIWA_REVIEW_PYTHON` 指定已安装脚本依赖的 Python。自动审核使用本机缓存的 SigLIP 2 权重。首次准备时可以用以下命令加载模型，完成后自动退出。自定义目录时请追加 `--models 模型仓库路径`。请使用可信模型仓库。
+
+```sh
+uv run backend/scripts/ask_model.py --prepare
+```
+
+已在媒体目录安装爬虫的 `crawl/naiwa-vision.json` 和同名 ONNX 时，后台可通过 `backend/requirements-vision.txt` 的依赖复核判断。未安装联合模型时，两个模型意见相反会显示“说不准”。
+
+批量通过前，按文件摘要核对人工复核结果，并与馆藏和其他待审图片查重。手势、表情或配字不同的版本可以分别保留。确认是同一张图时优先保留清晰的版本。如果馆藏中已有同图，先把更清晰的待审版本留下，另行换图。角色或重复关系存疑的图片继续待审。
+
+### 新图自动预审
+
+在媒体目录的 `crawl/` 中放入同一版的 `review.json`、`review.npz` 和 `naiwa-vision.onnx`，并为管理端的 Python 安装 `backend/requirements-vision.txt`。这套联合模型结合图片特征与检测器分数。配置里记录了所需的编码器、分类权重摘要和检测器版本。分数只用于分类，不代表概率。
+
+在同一目录创建空文件 `auto-review.enabled` 后启动管理端。无需打开审核页，后台会在启动时扫描待审核图片，每轮最多处理 8 张，间隔 15 秒。前台查看图片优先。后台补齐识别、查重、标签和合集建议。版本过期或索引未完成的图片会重新检查。模型给不出可靠判断时图片继续待审。此过程不会发布、退回或移动图片。
+
+移走 `auto-review.enabled` 可停止后台扫描，重新启用需重启管理端。只安装联合模型、不放启用文件时，仍可在审核页按需识别。升级模型时先停管理端，备份原有权重和配置，换入匹配的文件后重新启动。
+
+### 重新训练审核模型
+
+在 `backend/` 下使用已安装视觉依赖的 Python 运行以下命令。输出目录必须尚不存在，脚本只生成配置和权重，不会替换后台模型。
+
+```powershell
+python -m scripts.train_review_head input.npz candidate --encoder naiwa-vision.onnx --detector-version "检测器版本"
+```
+
+训练文件按行对齐四个数组。`x` 是同一编码器生成的 768 维单位向量，`y` 用 1 表示奶蛙、0 表示普通奶龙，`groups` 将同图和近似图归到同一整数编号，`detector` 存对应版本检测器的原始分数，范围为 0 到 1。检测器版本取自 `scripts.ask_model.version_of`。
+
+脚本按组做五折交叉验证，用折外分数选择检测器权重和筛查阈值。上线前另留未参与训练和调参的图片，检查普通奶龙识别率及奶蛙误判，单独统计存疑项。避免把存疑图或模型自己的建议当作可靠标签回填训练集。
+
+### 可选的离线批量预审
+
+以下旧命令会把判断为非奶蛙的图片自动移到已退回。日常在审核页逐张看图无需运行。
 
 ```sh
 uv run backend/scripts/ask_model.py

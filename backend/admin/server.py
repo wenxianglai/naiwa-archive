@@ -18,6 +18,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.database import PROJECT, begin_request, check_schema, database
 from admin import checks, dashboard, restore
 from admin import inbox as inbox_routes
+from admin.analysis import Analyzer
+from admin.auto_review import AutoReview
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
@@ -45,12 +47,18 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
+    analyzer = Analyzer(root, inbox)
+    auto_review = AutoReview(root, inbox, engine, analyzer)
+
     @asynccontextmanager
     async def lifespan(app):
         try:
             check_schema(engine)
+            auto_review.start()
             yield
         finally:
+            auto_review.close()
+            analyzer.close()
             engine.dispose()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -78,7 +86,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     app.include_router(manage_routes(root, engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine))
-    app.include_router(inbox_routes.routes(root, engine, inbox))
+    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer))
 
     @app.get("/library")
     def library():

@@ -221,4 +221,4 @@ def source_records(inbox: Path):
 
 
 def source_titles(inbox: Path) -> dict[str, str]:
-    return {digest: record["title"] for digest, record in source_records(inbox)}
+    return {digest: record["title"].strip() for digest, record in source_records(inbox)}

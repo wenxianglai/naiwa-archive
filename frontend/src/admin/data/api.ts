@@ -59,6 +59,15 @@ export interface Opinion extends Omit<Labels, 'name'> {
   readonly answer: 'yes' | 'no' | 'unsure';
 }
 
+export interface Analysis {
+  readonly status: 'ready' | 'pending' | 'unavailable';
+  readonly model?: Opinion | null;
+  readonly similar?: number | null;
+  readonly twin?: string | null;
+  readonly indexing?: boolean;
+  readonly message?: string;
+}
+
 /** inbox/ 里的一张图片 */
 export interface Entry {
   readonly digest: string;
@@ -311,6 +320,8 @@ export const api = {
       raw('POST', file, { 'X-Digest': digest, 'X-Metadata': encodeURIComponent(JSON.stringify(labels)) }),
     ),
 
+  analyze: (digest: string, signal: AbortSignal) =>
+    request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
   /** 等审核、已通过和已退回的图片 */
   inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),

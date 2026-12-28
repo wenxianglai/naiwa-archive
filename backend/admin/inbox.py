@@ -30,7 +30,8 @@ from admin.downloads import (
     Download, Downloads, Preview, dimensions, source_folder, source_records, source_titles, static_png,
 )
 from admin.manage import validated_image
-from admin.opinions import add_opinions
+from admin.analysis import Analyzer
+from admin.opinions import add_opinions, current_review_version, save_opinion
 from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, decode, ingest
@@ -289,7 +290,7 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
         return len(waiting - _library(db, root).keys())
 
 
-def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None = None) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
     downloads = Downloads(root)
@@ -332,7 +333,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
-            add_opinions(pictures, inbox, originals)
+            add_opinions(pictures, inbox, originals, root=root)
             restore.add_reports(root, pictures)
             return {"folder": str(inbox), "pictures": pictures}
 
@@ -466,6 +467,41 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         if raw is None:
             raise HTTPException(409, conflict)
         return raw
+
+    @router.post("/inbox/{digest}/analyze")
+    def analyze(digest: str):
+        conflict = "图片已经处理过或已改变，请刷新审核列表"
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise HTTPException(404, "找不到这张图片")
+        entry = previews.get(digest) or refresh().get(digest)
+        if not entry or entry.reason or _verified(entry) is None:
+            raise HTTPException(409, conflict)
+        with Session(engine) as db:
+            if digest in _library(db, root):
+                raise HTTPException(409, conflict)
+        if not analyzer:
+            return {"status": "unavailable", "message": "当前服务未启用自动识别"}
+        result = analyzer.request(digest, entry.path)
+        if result["status"] != "ready":
+            return result
+        # 推理期间不持有审核锁。收到建议后，按最新状态确认当前图和对照图。
+        with changing(), Session(engine) as db:
+            entries = refresh()
+            current = entries.get(digest)
+            library = _library(db, root)
+            if not current or current.reason or digest in library or _verified(current) is None:
+                raise HTTPException(409, conflict)
+            answer = result["row"]
+            copy = answer.get("copy_of")
+            other = entries.get(copy)
+            item = library.get(copy)
+            similar = item.id if item and item.deleted_at is None else _similar(current.dhash, _shown_hashes(db, root))
+            twin = copy if not similar and not item and other and not other.reason and copy != digest else None
+            if answer.get("review_version") != current_review_version(root):
+                return {"status": "pending"}
+            save_opinion(inbox, answer)
+            return dict(status="ready", model=result["model"], similar=similar, twin=twin,
+                        indexing=result["indexing"])
 
     @router.post("/inbox/{digest}/restore")
     def restore_waiting(digest: str):

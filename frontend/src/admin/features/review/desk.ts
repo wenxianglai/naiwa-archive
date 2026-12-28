@@ -2,9 +2,9 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
-import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
+import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
 import { waiting } from '../../data/status';
@@ -35,6 +35,8 @@ interface Desk {
   readonly images: readonly HTMLImageElement[];
   /** 画面上这张图片的名称、合集和标签 */
   readonly form: LabelForm;
+  /** 不用异步建议覆盖手动修改。 */
+  readonly edited: boolean;
   /** 换了图片，或者别的地方改了草稿，就加一。编辑控件看到它变了，就从头来过 */
   readonly formNumber: number;
   /** 换上来以前，正在写上一张的哪一格 */
@@ -56,6 +58,7 @@ const NEW_DESK: Desk = {
   list: [],
   images: [],
   form: formOf({ name: null, tag: [], series: null }),
+  edited: false,
   formNumber: 0,
   wasWriting: null,
   isAsking: false,
@@ -185,13 +188,13 @@ export async function openEntry(entry?: Entry): Promise<void> {
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
 
   // 还是这一张，只是和它很像的那张变了：正在写的和选好的原因都留着
-  const { shown: before } = desk.get();
+  const { shown: before, edited } = desk.get();
   const isNew = entry?.digest !== before?.digest || entry?.state !== before?.state;
   const labels = formFor(entry);
   update({
     shown: entry,
     images: loading,
-    ...((isNew || !labels.wasWriting) && labels),
+    ...((isNew || (!edited && !labels.wasWriting)) && labels),
     ...(isNew && { isAsking: false, reason: usualReason(entry), problem: '' }),
   });
   if (!entry) return;
@@ -212,6 +215,7 @@ export function walk(step: 1 | -1): void {
 function formFor(entry?: Entry) {
   return {
     form: entry ? formOf(labelsFor(entry)) : NEW_DESK.form,
+    edited: false,
     formNumber: desk.get().formNumber + 1,
     wasWriting: focusedField(),
   };
@@ -219,9 +223,49 @@ function formFor(entry?: Entry) {
 
 /** 每改一下就存成草稿 */
 export function changeForm(form: LabelForm): void {
-  update({ form });
+  update({ form, edited: true });
   const shown = desk.get().shown!;
   keepDraft(shown.digest, labelsIn(form), suggestionFor(shown)); // 模型选的都去掉了，也要记住，不然它们又会回来
+}
+
+/** 只更新正在看的待审图。保留手写的内容、输入焦点和选好的退回原因。 */
+export async function applyAnalysis(digest: string, result: Analysis, signal: AbortSignal): Promise<void> {
+  // 逐张推理返回最近的图片。若它已在重复组里，沿用队列选出的对照图，避免两张互指。
+  const match = result.twin ? entryWith(result.twin) : undefined;
+  const representative = match?.state === 'waiting' ? match.twin ?? match.digest : null;
+  const other = representative && entryWith(representative);
+  if (!result.similar && other && other.state === 'waiting' && other.digest !== digest) {
+    await imageAt(waitingImageOf(other.digest), other.name).decode().catch(() => {});
+  }
+  if (signal.aborted) return;
+  const shown = readyEntry();
+  const { entries, list, group, tab, edited, accepting, form } = desk.get();
+  if (shown?.digest !== digest || shown.state !== 'waiting' || tab !== 'waiting' || accepting.has(digest)) return;
+  const current = entryWith(digest);
+  if (current?.state !== 'waiting') return;
+  const similar = result.similar === undefined ? current.similar : result.similar ?? match?.similar ?? null;
+  const twin = result.twin === undefined ? current.twin : representative;
+  const checked: Entry = {
+    ...current,
+    model: result.model ?? current.model,
+    similar,
+    twin: !similar && twin && twin !== digest && entryWith(twin)?.state === 'waiting' ? twin : null,
+  };
+  const replace = (entry: Entry) => (entry.digest === digest ? checked : entry);
+  const saved = readDraft(digest);
+  // 等结果时清空的输入原来和空表单相同，没有草稿。现在要记住，切回来也不能再填。
+  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form), suggestionFor(checked));
+  // 新建议让这张图离开当前组时，仍在原图上继续审核。
+  const regroup = !isIn(group, checked);
+  update({
+    entries: entries.map(replace),
+    shown: checked,
+    images: loadImages(checked),
+    list: list.map(replace),
+    ...(regroup && { group: 'all' }),
+    ...(result.model && !edited && !saved && { form: formOf(suggestionFor(checked)) }),
+  });
+  if (regroup) update({ list: listShown() });
 }
 
 // 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的
