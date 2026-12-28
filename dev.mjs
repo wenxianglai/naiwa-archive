@@ -136,7 +136,8 @@ async function main() {
   switch (mode) {
     case 'search:debug': return python('scripts.search_debug', ...args).exited
     case 'storage:check': return python('scripts.storage_check', ...args).exited
-    case 'backup:list': return python('scripts.backup', 'list', ...args).exited
+    case 'backup:preview': case 'backup:inbox': case 'backup:full': case 'backup:list':
+      return python('scripts.backup', mode.split(':')[1], ...args).exited
     case 'backup:verify': {
       // Python runs in backend/. Resolve paths typed in the repo root before changing cwd.
       const paths = args.map(arg => arg.startsWith('-') ? arg : resolve(arg))

@@ -157,7 +157,7 @@ uv run backend/scripts/ask_model.py
 uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.restore --scan-only
 ```
 
-刷新 **审核** 就能看到分组。脚本按原图的 SHA-256 写入 JSON 记录。去掉 `--scan-only` 会另存需要修复的 PNG。试跑可用 `--limit 5`，并把 `--out` 改成独立目录。两种方式都不会自动发布。图库备份不包含 `.restore` 目录，恢复后可重新生成预览。
+刷新 **审核** 就能看到分组。脚本按原图的 SHA-256 写入 JSON 记录。去掉 `--scan-only` 会另存需要修复的 PNG。试跑可用 `--limit 5`，并把 `--out` 改成独立目录。两种方式都不会自动发布。常规 `db:backup` 不包含 `.restore` 目录，恢复后可重新生成预览。
 
 后台分别检查模型标出的区域，优先识别横向文字，避免把分散的高光和衣扣当成水印。上下边缘允许较淡的水印，画面中间的判断更严格。去水印后再判断清晰度，避免把水印上的清晰文字算进主体。小图上密集的网点也会触发高清。竖排水印、单个图标和配字容易误判，请检查预览。
 
@@ -177,7 +177,7 @@ uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.
 - `keep` 保留原图，适合像素画。`enhance` 只做高清，适合带配字的模糊图。`erase` 只去水印。`both` 先去水印再高清。
 - `erase` 和 `both` 可用 `box` 框出拼图中的内图，按转正后原图的左、上、右、下像素坐标填写，不含右边和下边。宽高至少各 32 像素。只在框内去水印，高清仍处理整张图。没有检出可擦除的区域时，该图会报错。
 - 如果预览里还留有角标，可在 `erase` 或 `both` 的记录里用 `fill` 标出残留，坐标仍相对转正后的整张原图。模型去水印后、高清前会用周围像素补齐这些矩形内的全部内容。最多填 8 个框，须在去水印范围内，合计面积不能超过该范围的 10%。只框背景简单的区域，避开主体和配字，重新预览确认后再采用。
-- 单张预览、批量任务和离线扫描都优先使用清单。图片改名仍然有效，内容有变化就重新判断。命令行可用 `--review-dir` 指定清单所在目录。批量任务启动时读取一次，请等任务结束再修改。修改后刷新页面并重新预览，删除某条记录即可恢复自动判断。请另存清单，图库备份不包含它。
+- 单张预览、批量任务和离线扫描都优先使用清单。图片改名仍然有效，内容有变化就重新判断。命令行可用 `--review-dir` 指定清单所在目录。批量任务启动时读取一次，请等任务结束再修改。修改后刷新页面并重新预览，删除某条记录即可恢复自动判断。常规 `db:backup` 不含清单，`backup:full` 会保存默认位置的清单。
 
 ### 已入库图片查重
 
@@ -302,6 +302,45 @@ bun run storage:check -- --json
 - `missing_*`、`corrupt_*`、`*_mismatch` 表示缺失、解码或数据不一致。先核对 database 和媒体目录是否匹配，再从匹配的备份中检查对应文件。`unsafe_path` 表示路径异常，脚本跳过该项。`unexpected_file` 仅提醒人工确认，不能据此删除文件。
 - Exit code 0 表示无错误（可能有提醒），1 表示检查出错误，2 表示检查未完成。JSON 模式下未能完成检查时请查看 stderr。
 
+### Inbox Backup 与 Full Backup（Phase 4.0B）
+
+这些命令只写入本机目录或你指定的已挂载磁盘，不自动上传到任何云服务。默认输出目录是项目的 `storage/backups/`，每次生成一个新目录，不覆盖、不自动删除旧备份。所有命令都从 VS Code Terminal 的项目根目录执行。
+
+| Command | 内容 | 需要本机 PostgreSQL |
+| --- | --- | --- |
+| `bun run backup:preview -- --inbox-only` | 只读估算 Inbox 备份空间 | 否 |
+| `bun run backup:inbox` | `inbox-*`，待审队列、退回目录、来源和已有标注文件 | 否 |
+| `bun run backup:preview` | 只读估算 Full Backup 空间，数据库用占用量估算 | 是 |
+| `bun run backup:full` | `full-*`，Inbox、数据库 public schema、媒体及历史版本、头像、人工复核清单 | 是 |
+| `bun run db:backup` | 原有 `pg-*`，数据库和媒体，保持原格式 | 是 |
+
+**浏览器草稿需要单独导出。** 在原浏览器的 **审核 → 草稿 → 导出草稿** 下载 JSON。备份时用 `--drafts` 指定文件，支持 4.0A 的 UTF-8 JSON v1。脚本按原字节保存到 `drafts/drafts.json`，记录条数和导出时间。未提供文件就明确标记未包含草稿，无法确认其他浏览器是否还有草稿。导出后请先暂停编辑。
+
+**只备份 Inbox** 可在不启动数据库、Admin 或 API 时执行。先停止导入、审核、修复与模型任务。两条命令中的文件名都要换成实际下载的文件名。若暂时不需要草稿，可以去掉 `--drafts` 和后面的路径。
+
+```sh
+bun run backup:preview -- --inbox-only --drafts "$HOME/Downloads/naiwa-drafts-2026-12-28.json"
+bun run backup:inbox -- --drafts "$HOME/Downloads/naiwa-drafts-2026-12-28.json"
+```
+
+**完整备份** 已包含 Inbox，不必再单独备份一次。保留本机 PostgreSQL 运行，暂停其他写入，确保 `pg_dump` 和 `pg_restore` 与数据库兼容。先核对数据库和媒体路径，并用 `storage:check` 检查原图库是否已缺图。文件校验无法判断备份前就缺失的文件。
+
+```sh
+bun run db:status
+bun run storage:check
+bun run backup:preview -- --drafts "$HOME/Downloads/naiwa-drafts-2026-12-28.json"
+bun run backup:full -- --drafts "$HOME/Downloads/naiwa-drafts-2026-12-28.json"
+bun run backup:list
+bun run backup:verify -- --check-dump
+```
+
+**外接硬盘** 请先确认硬盘已挂载。给 preview、inbox、full、list、verify 加同一个 `--output` 参数，例如 `bun run backup:preview -- --output "/Volumes/Archive/Naiwa"`。也支持相对项目根目录的路径。请使用独立目录，勿与 Inbox 或图库目录互相嵌套。预估会额外保留 5% 空间，最少 32 MiB。真实 dump 大小、文件系统开销与可用空间仍可能变化。
+
+- `manifest.json` 记录版本、类型、时间、Schema Revision、文件数、字节数、草稿状态与排除项。`checksums.json` 对保存的文件及 manifest 做 SHA-256 校验。Full Backup 的数据库位于 `database/archive.dump`，媒体位于 `media/`。创建时会先校验文件并用 pg_restore 解码 dump，再将临时目录改名。
+- 同内容的多个文件保留各自相对路径。已有的 `inbox/.sources/` 和 `.model.jsonl` 原样保存，不调用模型。排除审核锁、相似度缓存、常用模型权重、.env 和系统杂项。Full Backup 保留 `media/.restore/scenes.json`，其他修复预览及 `crawl/` 不在范围内。另存需要的采集数据和自定义路径的人工复核清单。
+- 源文件变化、空间不足、读写或校验失败会终止操作。中断后可能留下隐藏的 `.incomplete-*` 目录，不能当作成功备份。检查剩余空间后重新运行。旧备份保持原样。
+- 备份未加密，可能含账户、会话摘要和私人标注。请选择受保护的磁盘，勿发给他人或提交 Git。此阶段只创建和校验新格式的备份。下节的旧版 restore 命令仅接受 `pg-*`，不会将 Full Backup 误当成旧格式恢复。
+
 ### Backup Verification
 
 ```sh
@@ -310,13 +349,13 @@ bun run backup:verify
 bun run backup:verify -- --all --check-dump
 ```
 
-`backup:list` 按目录名从新到旧列出 `storage/backups/pg-*`。默认只校验最新一个，即使它不完整也会报错，不会自动跳过。`--all` 逐一校验全部，单份失败后继续检查其他备份。也可指定从项目根目录算起的相对路径或绝对路径，例如将下方目录替换为实际备份目录。
+`backup:list` 按目录名中的时间从新到旧列出 `pg-*`、`inbox-*` 和 `full-*`。默认校验三类中最新一个，注意检查输出的类型。Inbox 不含数据库，`--check-dump` 对它不执行解码。`--all` 逐一校验全部，单份失败后继续检查其他备份。也可指定从项目根目录算起的相对路径或绝对路径，例如将下方目录替换为实际备份目录。
 
 ```sh
 bun run backup:verify -- "storage/backups/pg-20260101-120000-000000" --check-dump
 ```
 
-脚本离线核对 `checksums.json`、`archive.dump` 和 `media/`，逐项报告缺失、多出或内容变化。默认只需项目的 Python 环境。`--check-dump` 还需本机有兼容的 `pg_restore`，它将备份解码到空设备，不连接数据库、不执行 SQL。没有备份、清单损坏、文件不符或解码失败均返回非零状态。需要验证恢复结果时，仍要按下节做隔离恢复。另存人工复核文件 `.restore/scenes.json`，现有备份范围没有变化。
+脚本离线核对 `checksums.json` 与对应的备份内容，逐项报告缺失、多出或内容变化。默认只需项目的 Python 环境。`--check-dump` 还需本机有兼容的 `pg_restore`，它将备份解码到空设备，不连接数据库、不执行 SQL。没有备份、清单损坏、文件不符或解码失败均返回非零状态。校验成功不等于已经验证恢复。常规备份的隔离恢复见下节。
 
 <a id="backup"></a>
 ## 5. 备份与隔离恢复
