@@ -10,7 +10,7 @@ from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, f
 from sqlalchemy.orm import Session, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
-from app.services import search
+from app.services import search as search_engine
 from app.schemas.archive import (
     Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -129,9 +129,9 @@ class Archive:
 
     def search(self, query: SearchQuery, found: list[str] | None = None) -> MemePage:
         """Only legacy requests give all model hits unconditional priority."""
-        stmt = search.filtered(query)
         if query.advanced:
-            return self.search_core(query, stmt, found or [])
+            return self.search_core(query, found or [])[0]
+        stmt = search_engine.filtered(query)
         # Without any other condition, everything would follow. Look for the words themselves instead.
         words = query.q or (None if query.tag or query.series else query.ask)
         if words:
@@ -152,7 +152,7 @@ class Archive:
             # makes all filters strict even for a client that has not set mode yet.
             if (query.exclude_tag or query.tag_mode == "any" or query.min_likes is not None
                     or query.max_likes is not None or query.added_after or query.added_before):
-                base = search.filtered(query)
+                base = search_engine.filtered(query)
             else:
                 base = select(Item)
             stmt = base.where(or_(Item.id.in_(first), Item.id.in_(stmt.with_only_columns(Item.id))))
@@ -173,21 +173,27 @@ class Archive:
         target = self.db.scalar(select(Item.merged_into_id).where(Item.id == number))
         return Item.id == (target or number)
 
-    def search_core(self, query: SearchQuery, stmt: Select[tuple[Item]], found: list[str]) -> MemePage:
-        words = search.parse(query.q or query.ask)
+    def search_core(self, query: SearchQuery, found: list[str]) -> tuple[MemePage, search_engine.Ranking | None, list[int]]:
+        stmt = search_engine.filtered(query)
+        words = search_engine.parse(query.q or query.ask)
         if words.number is not None:
             stmt = stmt.where(self.number_matches(words.number))
         elif (query.q or query.ask) and not words.terms:
             stmt = stmt.where(false())  # 标点不能变成无条件浏览
         model_ids = self.with_hashes(found) if words.number is None and query.mode != "text" else []
         scope = "search/v1/" + json.dumps(model_ids)
-        if words.terms:
-            stmt, ranking = search.ranked(self.db, stmt, words, model_ids)
-            if query.sort == "relevance":
-                return self.page(stmt, query, scope, *ranking)
-        if query.sort == "likes":
-            return self.page(stmt, query, scope, Item.likes)
-        return self.page(stmt, query, scope, oldest=query.sort == "oldest")
+        ranking = search_engine.ranked(self.db, stmt, words, model_ids) if words.terms else None
+        if ranking:
+            stmt = ranking.stmt
+            if ranking.match.strategy != "direct":
+                scope += json.dumps([ranking.match.strategy, ranking.match.terms])
+        keys: tuple[SQLColumnExpression, ...] = ()
+        if query.sort == "relevance" and ranking:
+            keys = ranking.keys
+        elif query.sort == "likes":
+            keys = (Item.likes,)
+        page = self.page(stmt, query, scope, *keys, oldest=query.sort == "oldest")
+        return page, ranking, model_ids
 
     def related(self, item_id: int, query: PageQuery) -> MemePage:
         item = self.get(item_id)
@@ -225,7 +231,7 @@ class Archive:
             Item.sha256.in_({value for _, values in likely for value in values}), Item.visible()
         ))) if likely else set()
         words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
-        return Suggestions(data=search.suggestions(self.db, typed, words, SUGGESTED))
+        return Suggestions(data=search_engine.suggestions(self.db, typed, words, SUGGESTED))
 
     def favorites(self, query: PageQuery) -> MemePage:
         stmt = select(Item).join(UserLike).where(

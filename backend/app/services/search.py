@@ -4,11 +4,13 @@ from datetime import date, datetime, time, timedelta, timezone
 import re
 from unicodedata import normalize
 
-from sqlalchemy import String, case, column, func, literal, literal_column, or_, select, union_all, values
+from sqlalchemy import Integer, SQLColumnExpression, Select, String, and_, case, column, func, literal, literal_column, or_, select, union_all, values
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.selectable import Subquery
 
 from app.models import ArchiveItem as Item, MemeTag, Series, Tag
 from app.schemas.archive import SearchQuery
+from app.services import vocabulary
 
 # A fixed UTC+8 calendar makes today's collection independent of the server's timezone.
 BEIJING = timezone(timedelta(hours=8))
@@ -122,8 +124,54 @@ def normalized_fields(db: Session):
     return select(source, func.lower(text).label("text"), func.lower(stripped).label("key"))
 
 
-def text_scores(db: Session, terms: tuple[str, ...], phrase: str):
-    """Each distinct term must match, possibly in different fields of the same picture."""
+@dataclass(frozen=True)
+class Match:
+    terms: tuple[str, ...]
+    phrase: str
+    strategy: str
+
+
+def alternatives(db: Session, words: Words):
+    """Lazily load vocabulary only if the preceding text strategies missed."""
+    shorter = words.fallback()
+    generic = bool(shorter) and shorter != words.terms
+    if generic:
+        yield Match(shorter, " ".join(shorter), "generic")
+
+    seen = {words.terms, shorter}
+    names = None
+    for terms in (words.terms, shorter if generic else ()):
+        keys = [suggestion_key(term) for term in terms]
+        if not any(vocabulary.eligible(key) for key in keys):
+            continue
+        if names is None:
+            names = {suggestion_key(value) for value in vocabulary.visible_names(db)}
+        parts: list[str] = []
+        for term, key in zip(terms, keys):
+            pieces = vocabulary.split(key, names)
+            parts.extend(pieces if len(pieces) > 1 else (term,))
+        split = tuple(dict.fromkeys(parts))
+        if split not in seen:
+            seen.add(split)
+            strategy = "vocabulary" if terms == words.terms else "generic_vocabulary"
+            yield Match(split, " ".join(terms), strategy)
+
+
+def ordered_gap(field, terms: tuple[str, ...]):
+    """Gap between ordered, non-overlapping first occurrences within one field."""
+    if len(terms) < 2:
+        return literal(None).cast(Integer)
+    parts = [func.lower(compact(term) or term) for term in terms]
+    positions = [func.strpos(field, part) for part in parts]
+    gaps = [positions[i + 1] - positions[i] - func.length(parts[i]) for i in range(len(parts) - 1)]
+    ordered = and_(positions[0] > 0, *(gap >= 0 for gap in gaps))
+    distance = positions[-1] - positions[0] - func.length(func.lower("".join(compact(t) or t for t in terms[:-1])))
+    return case((ordered, distance), else_=None)
+
+
+def text_scores(db: Session, match: Match):
+    """Score each distinct term once. Retain the winning fields for Admin inspection."""
+    terms, phrase = match.terms, match.phrase
     fields = normalized_fields(db).cte("fields").prefix_with("MATERIALIZED", dialect="postgresql")
     raw = values(column("term", String)).data([(compact(term) or term,) for term in terms]).cte("raw_words")
     words = select(func.lower(raw.c.term).label("term")).distinct().cte("words")
@@ -139,28 +187,50 @@ def text_scores(db: Session, terms: tuple[str, ...], phrase: str):
     # Keep the full phrase before token de-duplication. Prefer a literal title, then a
     # compact title, then a contiguous match over scattered AND terms.
     whole = func.lower(compact(phrase) or phrase)
-    match = case(
+    quality = case(
         ((fields.c.exact == 100) & (fields.c.text == func.lower(phrase)), 3),
         ((fields.c.exact == 100) & (fields.c.key == whole), 2),
         (func.strpos(fields.c.key, whole) > 0, 1),
         else_=0,
     )
-    best = (select(fields.c.id, words.c.term, func.max(points).label("points"), func.max(match).label("quality"))
-            .join(words, position > 0).group_by(fields.c.id, words.c.term).subquery())
-    scores = (select(best.c.id, func.sum(best.c.points).label("points"), func.max(best.c.quality).label("quality"))
+    hits = (select(fields.c.id, words.c.term, fields.c.value, fields.c.exact,
+                   points.label("points"), quality.label("quality"), ordered_gap(field, terms).label("gap"))
+            .join(words, position > 0).subquery())
+    best = (select(hits.c.id, hits.c.term, func.max(hits.c.points).label("points"),
+                   func.max(hits.c.quality).label("quality"), func.min(hits.c.gap).label("gap"))
+            .group_by(hits.c.id, hits.c.term).subquery())
+    scores = (select(best.c.id, func.sum(best.c.points).label("points"), func.max(best.c.quality).label("quality"),
+                     func.min(best.c.gap).label("gap"))
               .group_by(best.c.id).having(func.count() == count).subquery())
-    return scores, count
+    return scores, count, hits
 
 
-def ranked(db: Session, stmt, words: Words, model_ids: list[int]):
-    """Merge by ID, never let model hits bypass the already filtered statement."""
-    terms = words.terms
-    scores, count = text_scores(db, terms, words.phrase)
-    shorter = words.fallback()
-    if shorter and shorter != terms:
-        exact = stmt.join(scores, scores.c.id == Item.id).with_only_columns(Item.id).limit(1)
-        if db.scalar(exact) is None:
-            scores, count = text_scores(db, shorter, " ".join(shorter))
+@dataclass(frozen=True)
+class Ranking:
+    """Public paging and local diagnostics share the same match, SQL and ranking keys."""
+    stmt: Select[tuple[Item]]
+    keys: tuple[SQLColumnExpression, ...]
+    match: Match
+    scores: Subquery
+    hits: Subquery
+    count: SQLColumnExpression
+    popularity: SQLColumnExpression
+    relevance: SQLColumnExpression
+
+
+def ranked(db: Session, stmt, words: Words, model_ids: list[int]) -> Ranking:
+    """Only consider a broader reading if there is no text match inside the requested filters."""
+    match = Match(words.terms, words.phrase, "direct")
+    scores, count, hits = text_scores(db, match)
+    # Ordinary short queries need no extra SQL. Defer reading the vocabulary until after a miss.
+    if words.fallback() != words.terms or any(vocabulary.eligible(compact(term)) for term in words.terms):
+        options = alternatives(db, words)
+        while db.scalar(stmt.join(scores, scores.c.id == Item.id).with_only_columns(Item.id).limit(1)) is None:
+            alternative = next(options, None)
+            if alternative is None:
+                break
+            match = alternative
+            scores, count, hits = text_scores(db, match)
     if model_ids:
         stmt = stmt.outerjoin(scores, scores.c.id == Item.id).where(
             or_(scores.c.id.is_not(None), Item.id.in_(model_ids)))
@@ -170,11 +240,15 @@ def ranked(db: Session, stmt, words: Words, model_ids: list[int]):
     popularity = case((Item.likes >= 1000, 5), (Item.likes >= 100, 4), (Item.likes >= 25, 3),
                       (Item.likes >= 5, 2), (Item.likes > 0, 1), else_=0)
     relevance = func.coalesce(scores.c.points + popularity * count, 60 * count)
-    rank = (func.coalesce(scores.c.quality, 0), relevance)
-    if not model_ids:
-        return stmt, rank
-    priority = case({key: len(model_ids) - i for i, key in enumerate(model_ids)}, value=Item.id, else_=0)
-    return stmt, (*rank, priority)
+    # The phrase tier always wins. Within scattered matches, prefer ordered terms
+    # in one field and then the smaller gap. Scores and model ties follow as before.
+    tier = func.coalesce(scores.c.quality, 0)
+    ordered = case((scores.c.gap.is_not(None), 1), else_=0)
+    rank: tuple[SQLColumnExpression, ...] = (tier, ordered, -func.coalesce(scores.c.gap, 0), relevance)
+    if model_ids:
+        priority = case({key: len(model_ids) - i for i, key in enumerate(model_ids)}, value=Item.id, else_=0)
+        rank = (*rank, priority)
+    return Ranking(stmt, rank, match, scores, hits, count, popularity, relevance)
 
 
 def can_suggest(text: str) -> bool:

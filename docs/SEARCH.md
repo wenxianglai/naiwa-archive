@@ -59,7 +59,7 @@ bun run dev:demo
 
 ## Search Core
 
-Phase 3.3.2 E1–E5 扩展 `GET /api/v1/memes`，沿用原有的 `data`、`liked_ids`、`total` 和 `next_cursor`。本阶段无需迁移数据库或安装依赖。公开页面仍发送原参数，[TypeScript 客户端](../frontend/naiwa.ts) 的 `Search` 类型已支持新参数。所有字段与取值见 [API 契约](API.md#3-列表搜索筛选与排行)。
+Phase 3.3.2 E1–E6 扩展 `GET /api/v1/memes`，沿用原有的 `data`、`liked_ids`、`total` 和 `next_cursor`。本阶段无需迁移数据库或安装依赖。公开页面仍发送原参数，[TypeScript 客户端](../frontend/naiwa.ts) 的 `Search` 类型已支持新参数。所有字段与取值见 [API 契约](API.md#3-列表搜索筛选与排行)。
 
 ### 模式选择
 
@@ -91,7 +91,7 @@ Phase 3.3.2 E1–E5 扩展 `GET /api/v1/memes`，沿用原有的 `data`、`liked
 
 - NFKC 后忽略空白、常用中英文标点、引号、括号、连接符和下划线。保留百分号、加号、乘除号和 Emoji 等有意义的字符。单独查询 `_` 或 `%` 仍作字面匹配。只输入被忽略的标点返回空页，纯空白沿用参数校验返回 422。
 - `sort=relevance` 依次优先匹配原文标题（忽略大小写与全半角）、去掉空格标点后相等的标题、单字段连续命中、分散的多词 AND 命中。同层使用上方评分。显式 `likes`、`oldest`、`newest` 仍按所选方式排序。
-- 保留分词信息使 `经典 大笑` 仍能跨字段匹配。只输入 `经典大笑` 时，需要在同一个字段中连续匹配，不会拼接两个独立标签。自动识别无分隔的跨字段组合不在 E4 范围内。精确 `tag`、`series`、`exclude_tag` 筛选不做紧凑匹配。
+- 保留分词信息使 `经典 大笑` 仍能跨字段匹配。只输入 `经典大笑` 时先查单字段连续匹配，未命中才尝试下方 E6 的拆词。精确 `tag`、`series`、`exclude_tag` 筛选不做紧凑匹配。
 
 ### E5 · Suggestions
 
@@ -106,6 +106,34 @@ Phase 3.3.2 E1–E5 扩展 `GET /api/v1/memes`，沿用原有的 `data`、`liked
 | intheaeroplane | `/suggestions?q=in%20the` | 可补全「intheaeroplane」 |
 
 这些示例依赖图库内容。可用 `tests/test_search_core.py` 中的隔离数据复测。前端高亮时需要从紧凑匹配位置映射回候选原文，不能直接使用输入长度截断。翻页继续传同一份原始查询。
+
+### E6 · 连续中文、词序与间距
+
+如果图片名称是「大笑」且标签有「经典」，输入 `经典 大笑` 可以直接跨字段命中。输入 `经典大笑` 时，后端按以下顺序尝试，选中第一个在当前 Filter 内有文字结果的策略。
+
+1. `direct` 优先完整查询。如果另有一张在架图叫「经典大笑」，只保留连续匹配的文字结果。
+2. `generic` 沿用原有通用词处理。比如「大笑表情包」找不到时再查「大笑」。
+3. `vocabulary` 用全部在架图片的 Tag 和 Series 尝试完整拆词。示例需要「经典」「大笑」都出现在这个词表里。拆成两词后，允许分别命中同一张图的名称、标签或合集。
+4. `generic_vocabulary` 先去掉通用词，再尝试拆分，例如「经典大笑奶蛙」。
+
+只有包含汉字的连续片段才启用拆词，每段至少两个字符，不能丢掉未知前后缀。优先选择词数最少的完整拆法，同词数优先左侧较长的词。不会把「经典未知词」简化成「经典」，也不会把「大笑大笑」自动缩成「大笑」。同名 Tag 或 Series 在所有关联图片下架后即退出词表。仅名称命中不产生新词。
+
+`relevance` 保留 E4 的四档优先级。分散匹配中，先看同一字段中各词首次出现的位置是否按输入顺序且互不重叠，再比较这些词之间的总间隔，越短越靠前。例如「愤怒 模式」优先返回「愤怒模式」，接着是「愤怒的模式」「愤怒的其他模式」，最后才是「模式很愤怒」。其余按上面的分值、模型顺序和 ID 排序。模型候选在选定文字策略后合并，同样受明确 Filter 约束。拆词策略或拆词结果改变时，从第一页重新获取 Cursor。
+
+### Local Admin 搜索诊断
+
+从 VS Code Terminal 的项目根目录运行，只需 PostgreSQL 在线。默认 `text`，不写入图库，输出 JSON。若传 `--hybrid`，会使用与公开 API 相同的模型配置，HTTP 模式会把查询发给已配置的服务。
+
+```sh
+bun run search:debug "经典大笑" --limit 5
+bun run search:debug "经典 大笑" --tag 经典 --sort likes
+bun run search:debug "经典大笑" --hybrid
+```
+
+- 先看 `normalized`（去分隔符的对照文本）、`number`、`tokens`、`strategy`，再看分页前的 `total` 和本页 `data`。编号和纯标点分别显示 `id`、`empty`。没有文字结果时显示最后尝试的策略。翻页保留原参数，加 `--cursor` 和返回的 `next_cursor`。
+- `model.source` 为 skipped、disabled、local 或 http，分别表示跳过、未配置、使用本地词表或模型、调用 HTTP 服务。`candidates` 和 `visible` 分别是返回数量与在架数量，均在显式筛选前统计。返回零条也可能是服务不可用。`elapsed_ms` 包括诊断额外查询，不能当作公开 API 延迟。
+- 每张图的 `matches` 列出命中字段和分值，只有各词最高分参与文字平均分。`text_match=false` 表示未满足全部文字条件，模型单独命中只计 60 分。`tier` 从 3 到 0 代表原文标题、紧凑标题、连续匹配、分散匹配。`gap` 为首次出现的总间隔，无同字段顺序匹配时为 null。`score` 已含 `likes_bonus`，不含档位、间隔和 `model_rank`。纯编号定位没有文字分。
+- 启动独立 Local Admin 后也可以向 `http://127.0.0.1:8765/checks/search` 发送 POST，Header 需包含 `X-Naiwa-Admin: 1`，JSON Body 例如 `{"q":"经典大笑","mode":"text","limit":5}`。支持列表 API 的 Filter 和 Cursor，数组参数使用 JSON 数组，只接受 text 或 hybrid，必须传 q 或 ask。公开 API 和 Demo 不挂载此接口。
 
 ### 用 Mock API 复测
 

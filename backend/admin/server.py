@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import checks, dashboard, duplicates, merges, restore
+from admin import checks, dashboard, duplicates, merges, restore, search_debug
 from admin import inbox as inbox_routes
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
@@ -42,7 +42,7 @@ class Edit(BaseModel):
 
 
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
-               duplicate_review: bool = True) -> FastAPI:
+               duplicate_review: bool = True, search_diagnostics: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
@@ -79,6 +79,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
+    if search_diagnostics:
+        app.include_router(search_debug.routes(root, engine))
     if duplicate_review:
         app.include_router(merges.routes(root, engine))
         app.include_router(duplicates.routes(duplicate_jobs))

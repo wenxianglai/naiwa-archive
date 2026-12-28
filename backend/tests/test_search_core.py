@@ -3,12 +3,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
+from admin.server import create_app as create_admin
 from app.main import create_app
+from app.services.vocabulary import split
 from app.models import ArchiveItem as Item, MemeTag, Tag
 from app.services.labels import set_labels
 from tests.auth_helpers import signup
@@ -26,6 +29,7 @@ def image(i, *, name=None, likes=0):
 class SearchCore(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
+        self.root = root
         self.engine = self.enterContext(store(root))
         app = create_app(root, engine=self.engine)
         await self.enterAsyncContext(app.router.lifespan_context(app))
@@ -294,3 +298,99 @@ class SearchCore(IsolatedAsyncioTestCase):
                 break
             assert len(seen) < 1000
         assert seen == list(range(1009, 9, -1))
+
+    async def test_vocabulary_only_after_filtered_miss(self):
+        expected = [1, 2, 4]
+        for q in ("经典大笑", "大笑经典", "经典大笑奶蛙", "经典-大笑"):
+            assert await self.ids(q) == expected
+        assert await self.ids("艺术世界名画") == [3]
+        assert await self.ids("大笑经典 2") == [2]
+        assert await self.ids("经典大笑", sort="likes") == [4, 2, 1]
+        assert await self.ids("经典大笑", mode="legacy") == []
+        assert await self.ids("经典未知词") == []
+        assert await self.ids("大笑大笑") == []
+        assert await self.ids("经典大笑", exclude_tag="经典") == []
+        page = await self.page(q="经典大笑", mode="text", limit=1)
+        assert page["total"] == 3
+        assert await self.ids("经典大笑", cursor=page["next_cursor"]) == [2, 4]
+        with Session(self.engine) as db, db.begin():
+            item = Item(**image(10, name="经典大笑"))
+            set_labels(db, item, ["经典大笑"], None)
+            db.add(item)
+        assert await self.ids("经典大笑") == [10]
+        assert await self.ids("经典大笑", tag="经典") == expected
+        response = await self.api.get("memes", params=dict(q="经典大笑", mode="text", cursor=page["next_cursor"]))
+        assert response.status_code == 422
+
+    async def test_vocabulary_follows_visible_labels(self):
+        with Session(self.engine) as db, db.begin():
+            item = Item(**image(10, name="舞蹈"))
+            set_labels(db, item, ["经典"], None)
+            db.add(item)
+            hidden = Item(**image(11))
+            set_labels(db, hidden, ["舞蹈"], None)
+            hidden.deleted_at = hidden.created_at
+            db.add(hidden)
+        assert await self.ids("经典舞蹈") == []
+        with Session(self.engine) as db, db.begin():
+            db.get_one(Item, 11).deleted_at = None
+        assert await self.ids("经典舞蹈") == [10]
+
+    async def test_maximum_length_query(self):
+        # Forty separate terms, or up to forty two-character vocabulary segments.
+        chars = "".join(chr(0x4e00 + i) for i in range(40))
+        with Session(self.engine) as db, db.begin():
+            db.add(Item(**image(10, name=chars)))
+        assert await self.ids(" ".join(chars)) == [10]
+        assert await self.ids("经典" * 40) == []
+
+    async def test_proximity_sort_and_model(self):
+        with Session(self.engine) as db, db.begin():
+            db.add(Item(**image(10, name="愤怒的模式")))
+            db.add(Item(**image(11, name="愤怒的其他模式", likes=10000)))
+            db.add(Item(**image(12, name="模式很愤怒")))
+            db.add(Item(**image(13, name="愤怒模式")))
+        self.model.return_value = [f"{i:064x}" for i in (1, 11)]
+        q = "愤怒 模式"
+        first = await self.page(q=q, mode="hybrid", limit=2)
+        assert [item["id"] for item in first["data"]] == [13, 10]
+        assert await self.ids(q, mode="hybrid", cursor=first["next_cursor"]) == [11, 12, 1]
+        assert await self.ids(q, sort="likes") == [11, 13, 12, 10]
+
+    async def test_debug_requires_local_admin_and_matches_public(self):
+        app = create_admin(self.root, engine=self.engine, search_diagnostics=True)
+        admin = await self.enterAsyncContext(AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost"))
+        path = "/checks/search"
+        query = dict(q="经典大笑", limit=2)
+        assert (await self.api.post("checks/search", json=query)).status_code == 404
+        assert (await admin.post(path, json=query)).status_code == 403
+        admin.headers["X-Naiwa-Admin"] = "1"
+        assert (await admin.post(path, json=query, headers={"Origin": "https://example.com"})).status_code == 403
+        for bad in ({}, dict(q="经典", mode="legacy"), dict(q="大笑", cursor="bad")):
+            assert (await admin.post(path, json=bad)).status_code == 422
+        with patch("admin.search_debug.configured_finder") as configured:
+            data = (await admin.post(path, json=query)).json()
+            page = await self.page(**query, mode="text")
+            assert data["strategy"] == "vocabulary" and data["tokens"] == ["经典", "大笑"]
+            assert data["total"] == page["total"] and data["next_cursor"] == page["next_cursor"]
+            assert [m["id"] for m in data["data"]] == [m["id"] for m in page["data"]]
+            first = data["data"][0]
+            assert {h["field"] for h in first["matches"]} == {"name", "tag"}
+            assert first["score"] == 97.5 and first["likes_bonus"] == 0
+            assert (await admin.post(path, json=dict(q="#1", mode="hybrid"))).json()["strategy"] == "id"
+            configured.assert_not_called()
+            configured.return_value = self.model
+            self.model.return_value = [f"{i:064x}" for i in (8, 3, 1)]
+            data = (await admin.post(path, json=dict(q="经典大笑", mode="hybrid"))).json()
+            assert data["model"] == dict(source="http", candidates=3, visible=2)
+            assert [row["id"] for row in data["data"]] == await self.ids("经典大笑", mode="hybrid")
+            assert data["data"][-1]["score"] == 60
+            assert data["data"][-1]["model_rank"] == 1
+            assert "sha256" not in str(data)
+
+
+def test_segmentation_prefers_shortest_complete_path_then_longest_left():
+    names = {"甲乙", "丙丁", "戊己", "甲乙丙", "丁戊己", "甲乙丙丁"}
+    assert split("甲乙丙丁戊己", names) == ("甲乙丙丁", "戊己")
+    assert split("甲乙丙丁戊庚", names) == ("甲乙丙丁戊庚",)
+    assert split("甲乙丙丁戊己", names - {"甲乙丙丁"}) == ("甲乙丙", "丁戊己")

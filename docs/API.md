@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.2.0 · Phase 3.3.2 E1–E3**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.2.0 · Phase 3.3.2 E1–E6**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
 共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
@@ -107,7 +107,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 | `limit` | 整数，默认 20 | 每页 1–50 条 |
 | `cursor` | 可选字符串 | 首次省略。后续透传上次的 `next_cursor`，长度 1–256 |
 
-**旧请求**中 `q`、`tag`、`series` 取交集，`ask` 的模型结果优先且可跨越筛选条件。**新版请求**使用 `mode=text` 或 `mode=hybrid`，所有结果必须满足显式 Filter，手动选择的排序作用于整个结果集。文字匹配可忽略空格和常用标点，同时保留跨字段多词 AND。精确筛选仍按原值比较。只新增 `sort=relevance` 也会启用新版匹配规则。有任一非默认扩展 Filter 时，即使沿用 legacy，模型命中也需要符合所有 Filter。详见 [调用示例与排序规则](SEARCH.md#search-core)。
+**旧请求**中 `q`、`tag`、`series` 取交集，`ask` 的模型结果优先且可跨越筛选条件。**新版请求**使用 `mode=text` 或 `mode=hybrid`，所有结果必须满足显式 Filter，手动选择的排序作用于整个结果集。文字匹配可忽略空格和常用标点，同时保留跨字段多词 AND。文字未命中时可用在架 Tag 和 Series 拆分连续中文，词序与间距仅影响 relevance。精确筛选仍按原值比较。只新增 `sort=relevance` 也会启用新版匹配规则。有任一非默认扩展 Filter 时，即使沿用 legacy，模型命中也需要符合所有 Filter。详见 [调用示例与排序规则](SEARCH.md#search-core)。
 
 无输入时省略参数，避免发送空字符串或字面量 `null`。用 `URLSearchParams.append('tag', value)` 分别追加每个标签，避免逗号拼接或 `tag[]`。以下示例为可读形式，发出请求时由客户端编码中文。
 

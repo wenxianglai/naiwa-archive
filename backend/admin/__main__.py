@@ -23,7 +23,7 @@ def main():
                 webbrowser.open(f"http://{host}:{args.port}/")
 
     print(f"PostgreSQL：{engine.url.database}  本地图库：{root}", flush=True)
-    LocalServer(uvicorn.Config(create_app(root, engine=engine), host=host, port=args.port,
+    LocalServer(uvicorn.Config(create_app(root, engine=engine, search_diagnostics=True), host=host, port=args.port,
                                proxy_headers=False, access_log=False)).run()
 
 

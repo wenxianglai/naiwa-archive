@@ -134,6 +134,7 @@ async function main() {
   const args = process.argv.slice(3)
   if (args[0] === '--') args.shift()
   switch (mode) {
+    case 'search:debug': return python('scripts.search_debug', ...args).exited
     case 'storage:check': return python('scripts.storage_check', ...args).exited
     case 'backup:list': return python('scripts.backup', 'list', ...args).exited
     case 'backup:verify': {
