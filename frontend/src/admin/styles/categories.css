@@ -310,3 +310,21 @@
   }
 }
 }
+
+.category-filter,
+.category-usage,
+.category-transfer fieldset {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+.category-filter,
+.category-undo { margin-bottom: 16px; }
+.category-filter .input { flex: 1 1 150px; min-width: 0; }
+.category-transfer fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+.category-transfer .tabs button[aria-pressed="true"] { background: var(--panel); }
+.category-transfer fieldset > label { display: flex; gap: 10px; align-items: center; }
+.category-transfer .batch-preview { width: 100%; }
+.category-transfer .batch-preview input { accent-color: currentColor; margin-right: 6px; }

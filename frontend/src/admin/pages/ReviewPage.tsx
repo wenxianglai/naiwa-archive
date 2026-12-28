@@ -1,18 +1,18 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
-import { memo, useEffect, useLayoutEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { ReadyImage } from '../components/ReadyImage';
 import type { Entry, EntryState } from '../data/api';
 import { imageOf, waitingImageOf } from '../data/api';
-import { useDraft } from '../data/drafts';
 import { chooseFiles } from '../data/files';
 import {
   clearSearch,
   desk,
   entriesIn,
+  filterBy,
   entryWith,
   openDesk,
   openEntry,
@@ -24,8 +24,9 @@ import {
   walk,
 } from '../features/review/desk';
 import { DownloadDialog } from '../features/review/DownloadDialog';
+import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
-import { labelsFor, remarkOn } from '../features/review/opinion';
+import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
@@ -47,7 +48,10 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images } = desk.use();
+  const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const pending = useMemo(() => entries.filter((entry) =>
+    entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
+  const options = useReviewOptions(pending);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
@@ -102,10 +106,16 @@ function ReviewDesk() {
           >
             爬虫
           </button>
+          <Link className="button button-quiet button-small" to="/review/batch" state={{ digest: shown?.digest }}>
+            批量加标签
+          </Link>
         </div>
       </div>
 
       {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
+      {tab === 'waiting' && pending.length > 0 && (
+        <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
+      )}
       {tab === 'waiting' && <Groups />}
 
       {list.length === 0 ? (
@@ -121,7 +131,7 @@ function ReviewDesk() {
             <>
               <Stage entry={shown} images={images} />
               <section aria-label="审核信息">
-                <ReviewForm entry={shown} />
+                <ReviewForm entry={shown} choices={options.choices} />
               </section>
             </>
           )}
@@ -133,9 +143,11 @@ function ReviewDesk() {
 
 // 队列里可能有几百张，只重新画变了的
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
-  const { name, series, tag } = labelsFor(entry, useDraft(entry.digest));
-  // 合集和标签连成一行，代替还没确定的大小
-  const labels = [series, tag.join('、')].filter(Boolean).join(' · ');
+  const { name, series, tag } = useEntryLabels(entry);
+  const fileInfo = entry.state === 'waiting' ? numberedSize(entry) : null;
+  const title = entry.state === 'accepted' ? entry.title : name;
+  const fallback = fileInfo ? reviewName(entry.name) : entry.name;
+  const note = remarkOn(entry) || [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
     <button
       className="row-button q"
@@ -147,8 +159,9 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
     >
       <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{(entry.state === 'accepted' ? entry.title : name) ?? entry.name}</b>
-        <small>{remarkOn(entry) || labels || weightOf(entry.bytes)}</small>
+        <b>{title ?? fallback}</b>
+        {fileInfo && <small className="file-info">{fileInfo}</small>}
+        {(note || !fileInfo) && <small>{note || weightOf(entry.bytes)}</small>}
       </span>
     </button>
   );
@@ -205,7 +218,7 @@ function Empty() {
   const { tab, folder } = desk.use();
   const isSearching = entriesIn(tab).length > 0; // 有图片，只是没有找到
   const [title, text] = isSearching
-    ? ['没有找到图片', '换一个词再试。']
+    ? ['没有找到图片', '换一个词或重置筛选再试。']
     : {
         waiting: ['都审核完了', `选几张图片或一个文件夹，也可以直接拖进来。放进 ${folder} 的图片也会出现在这里。`],
         accepted: ['还没有通过的图片', '通过的图片会马上在网站上展示。'],
@@ -231,7 +244,7 @@ function Empty() {
       )}
       {isSearching && (
         <button className="button" type="button" id="clear-search" onClick={clearSearch}>
-          清除搜索
+          清除搜索和筛选
         </button>
       )}
     </section>

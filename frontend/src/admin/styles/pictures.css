@@ -5,7 +5,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 36px;
+  max-height: 190px;
+  margin-bottom: 36px;
 }
 
 /* 搜索框和状态 */

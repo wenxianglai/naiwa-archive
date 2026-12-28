@@ -16,6 +16,7 @@ from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal, get_args
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import Response
@@ -23,7 +24,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, raiseload
 
 from admin import crawler, restore
 from admin.downloads import (
@@ -47,12 +48,22 @@ REASONS: tuple[str, ...] = get_args(Reason)
 FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
 # Keyed by (path, size, mtime), so an edited or replaced file is read again.
-_CACHE: dict[tuple[str, int, float], tuple[str, int | None]] = {}
+_CACHE: dict[tuple[str, int, float], tuple[str, int | None, int, int]] = {}
 
 
 class Triage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: Reason | None = None
+    waiting_only: bool = False
+    expected_reason: Reason | None = None
+    undo_token: str | None = None
+
+
+@dataclass
+class Rejection:
+    token: str
+    reason: Reason
+    files: dict[Path, os.stat_result]
 
 
 class Selection(BaseModel):
@@ -68,6 +79,9 @@ class Entry:
     size: int
     reason: str | None
     dhash: int | None
+    width: int
+    height: int
+    imported_at: float
     other_reasons: tuple[str, ...] = ()
     source_title: str | None = None
 
@@ -93,31 +107,32 @@ def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
     return found
 
 
-def _dhash(raw: bytes) -> int | None:
+def _inspect(raw: bytes) -> tuple[int | None, int, int]:
     try:
         with Image.open(BytesIO(raw)) as source:
+            width, height = source.size
             source.draft("L", (128, 128))
             frame = source.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
             pixels = frame.tobytes()
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
             Image.DecompressionBombWarning):
-        return None
+        return None, 0, 0
     bits = 0
     for row in range(8):
         offset = row * 9
         for col in range(8):
             bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
-    return bits
+    return bits, width, height
 
 
-def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None]:
+def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None, int, int]:
     """SHA-256 and difference hash, cached by path, size and mtime. Raises OSError if unreadable."""
     key = (str(path), stat.st_size, stat.st_mtime)
     cached = _CACHE.get(key)
     if cached is not None:
         return cached
     raw = path.read_bytes()
-    value = (hashlib.sha256(raw).hexdigest(), _dhash(raw))
+    value = (hashlib.sha256(raw).hexdigest(), *_inspect(raw))
     _CACHE[key] = value
     return value
 
@@ -126,10 +141,11 @@ def _files(folder: Path) -> Iterator[Entry]:
     for dir_entry, reason in _candidates(folder):
         try:
             stat = dir_entry.stat()
-            digest, dhash = _fingerprint(Path(dir_entry.path), stat)
+            digest, dhash, width, height = _fingerprint(Path(dir_entry.path), stat)
         except OSError:
             continue
-        yield Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash)
+        yield Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash,
+                    width, height, getattr(stat, "st_birthtime", stat.st_mtime))
 
 
 def _scan(folder: Path) -> dict[str, Entry]:
@@ -145,11 +161,11 @@ def _scan(folder: Path) -> dict[str, Entry]:
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     """(id, dhash) for every shown library picture whose original file can still be read."""
     pairs = []
-    for item in db.scalars(select(Item).where(Item.visible())):
+    for item in db.scalars(select(Item).where(Item.visible()).options(raiseload("*"))):
         path = root / item.media_key("original")
         try:
             stat = path.stat()
-            _, dhash = _fingerprint(path, stat)
+            _, dhash, _, _ = _fingerprint(path, stat)
         except OSError:
             continue
         if dhash is not None:
@@ -174,7 +190,7 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
             match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
             if match and (owner := int(match[1])) in replaced:
                 with suppress(OSError):
-                    digest, _ = _fingerprint(Path(entry.path), entry.stat())
+                    digest, _, _, _ = _fingerprint(Path(entry.path), entry.stat())
                     library.setdefault(digest, by_id[owner])
     for digest, target_id in db.execute(reserved_media()):
         library[digest] = by_id[target_id]
@@ -193,6 +209,7 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     state = "accepted" if meme else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
+        "width": entry.width, "height": entry.height, "imported_at": entry.imported_at,
         "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not meme else None,
         "meme": meme.id if meme else None, "title": meme.name if meme else None,
         "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
@@ -277,12 +294,12 @@ def _verified(entry: Entry) -> bytes | None:
     return None
 
 
-def _relocate(paths: list[Path], digest: str, reason: str | None, inbox: Path) -> None:
+def _relocate(paths: list[Path], digest: str, reason: str | None, inbox: Path) -> list[Path]:
     folder = inbox if reason is None else inbox / REJECTED / reason
     try:
         for path in paths:
             _forget(path)
-        move_copies(paths, folder, digest)
+        return move_copies(paths, folder, digest)
     except OSError as exc:
         raise HTTPException(409, "移动不了这个文件，可能正被别的程序使用。请稍后再试") from exc
 
@@ -306,6 +323,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     router.post("/inbox/crawl/stop")(collection.stop)
     moving = Lock()
     added: dict[str, Added] = {}
+    rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
 
     def refresh() -> dict[str, Entry]:
@@ -358,7 +376,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 files = {d: e.path for d, e in entries.items()}
                 for original in _listing(root / "original"):
                     path = Path(original.path)
-                    key, _ = _fingerprint(path, original.stat())
+                    key = _fingerprint(path, original.stat())[0]
                     if key in library:
                         files.setdefault(key, path)
                 similar = crawl_store.Similar()
@@ -461,14 +479,28 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             raise HTTPException(404, "找不到这张图片")
         return Response(raw, media_type=_media_type(entry.path))
 
-    def waiting_image(digest: str) -> bytes:
+    def waiting_image(digest: str, expected: tuple[int | None, str | None] | None = None) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
-        entry = _scan(inbox).get(digest)
+        entries = _scan(inbox)
+        entry = entries.get(digest)
         if entry is None or entry.reason is not None:
             raise HTTPException(409, conflict)
         with Session(engine) as db:
-            if digest in _library(db, root):
+            library = _library(db, root)
+            if digest in library:
                 raise HTTPException(409, conflict)
+            if expected is not None:
+                # 前一张刚收录的图片也可能是本张的新重复项。
+                shown = _shown_hashes(db, root)
+                ids = {item_id for item_id, _ in shown}
+                originals = {key: row.id for key, row in library.items() if row.id in ids}
+                view = _view(entry, None, shown)
+                waiting = [view if item.digest == digest else dict(digest=item.digest, state="waiting", similar=None)
+                           for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
+                           if not item.reason and item.digest not in library]
+                add_opinions(waiting, inbox, originals, root=root)
+                if (view["similar"], view["twin"]) != expected:
+                    raise HTTPException(409, "重复提示已变化，请重新预览")
         raw = _verified(entry)
         if raw is None:
             raise HTTPException(409, conflict)
@@ -517,9 +549,10 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             return restore.preview(root, raw)
 
     @router.post("/inbox/{digest}/accept")
-    def accept(digest: str, metadata: Metadata, restored: str | None = None, bulk: bool = False):
+    def accept(digest: str, metadata: Metadata, restored: str | None = None, bulk: bool = False,
+               expected_similar: int | None = None, expected_twin: str | None = None):
         with changing():
-            raw = waiting_image(digest)
+            raw = waiting_image(digest, (expected_similar, expected_twin) if bulk else None)
             if bulk:
                 jobs.check_bulk(digest)
             with validated_image():
@@ -542,23 +575,40 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 raise HTTPException(404, "找不到这张图片")
             entry = copies[0]
             meme = _library(db, root).get(digest)
-            if change.reason is None and entry.reason is None:
+            if change.waiting_only and (not change.reason or entry.reason or meme):
+                raise HTTPException(409, "图片已离开待审队列，请刷新")
+            if change.expected_reason or change.undo_token is not None:
+                record = rejections.get(digest)
+                if (not record or record.token != change.undo_token or record.reason != change.expected_reason
+                        or change.reason or meme or entry.reason is None):
+                    raise HTTPException(409, "退回状态已改变，请单独复核")
+                paths = [copy.path for copy in copies if copy.reason == record.reason and copy.path in record.files]
+                if len(paths) != len(record.files) or any(
+                        not os.path.samestat(path.stat(), record.files[path]) for path in paths):
+                    raise HTTPException(409, "退回的副本已改变，请单独复核")
+            elif change.reason is None and entry.reason is None:
                 return _view(entry, meme, _shown_hashes(db, root) if meme is None else [])
-            if entry.reason is None and meme is not None:
+            elif entry.reason is None and meme is not None:
                 raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
-            if change.reason is None:
+            elif change.reason is None:
                 paths = [copy.path for copy in copies]
             elif entry.reason is not None and any(copy.reason == change.reason for copy in copies):
                 paths = []
             else:
                 paths = [copy.path for copy in copies if copy.reason == entry.reason]
             if paths:
-                _relocate(paths, digest, change.reason, inbox)
+                destinations = _relocate(paths, digest, change.reason, inbox)
                 added.pop(digest, None)
+                rejections.pop(digest, None)
+                if change.waiting_only and change.reason:
+                    rejections[digest] = Rejection(uuid4().hex, change.reason, {p: p.stat() for p in destinations})
             moved = refresh().get(digest)
             if moved is None or (moved.reason is None) != (change.reason is None):
                 raise HTTPException(409, "文件已变化，请刷新审核列表后再试")
             shown = _shown_hashes(db, root) if change.reason is None and meme is None else []
-            return _view(moved, meme, shown)
+            result = _view(moved, meme, shown)
+            if change.waiting_only:
+                result["undo_token"] = rejections[digest].token
+            return result
 
     return router

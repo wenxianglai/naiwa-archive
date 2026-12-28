@@ -207,7 +207,7 @@ def library(root, inbox):
     files = {d: entry.path for d, entry in _scan(inbox).items()}
     for path in (root / "original").glob("*"):
         if path.suffix.lower() in (".png", ".jpg", ".jpeg") and not path.is_symlink() and path.is_file():
-            digest, _ = _fingerprint(path, path.stat())
+            digest = _fingerprint(path, path.stat())[0]
             files.setdefault(digest, path)
     known = set(files)
     urls = {}

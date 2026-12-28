@@ -1,7 +1,7 @@
 // 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。模型没有看过时，审核页和以前一样。
 import type { Entry, Labels } from '../../data/api';
-import { readDraft } from '../../data/drafts';
-import { codeOf, restoreAction } from '../../format';
+import { readDraft, useDraft } from '../../data/drafts';
+import { codeOf, restoreAction, weightOf } from '../../format';
 import { LONGEST_NAME } from '../../labels';
 
 export type Group = 'all' | 'clear' | 'rest' | 'restore';
@@ -39,26 +39,46 @@ export function isIn(group: Group, entry: Entry): boolean {
   return group === (clear ? 'clear' : 'rest');
 }
 
-function suggestedName({ source_title, name }: Entry): string | null {
-  const stem = name.replace(/\.[^.]+$/, '').trim().replace(/^\d{4}\s+/, '');
-  const identifier = /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem);
-  const title = source_title?.trim() || (identifier ? '' : stem);
-  return [...title].slice(0, LONGEST_NAME).join('').trimEnd() || null;
+// 本地文件的四位序号与收录后的 NW 编号无关。只拆开「四位数字 + 空白 + 标题」。
+const PREFIX = /^(\d{4})\s+(?=\S)/;
+const stemOf = (filename: string) => filename.replace(/\.(?:jpe?g|png)$/i, '').trim();
+const limited = (text: string) => [...text].slice(0, LONGEST_NAME).join('').trimEnd() || null;
+
+export function reviewName(filename: string): string | null {
+  return limited(stemOf(filename).replace(PREFIX, ''));
 }
 
-export const suggestionFor = (entry: Entry): Labels => ({
-  name: suggestedName(entry),
-  tag: entry.model?.tag ?? [],
-  series: entry.model?.series ?? null,
+/** 带编号的文件在标题下单独显示编号和大小，保留前导零。 */
+export function numberedSize(entry: Entry): string | null {
+  const number = stemOf(entry.name).match(PREFIX)?.[1];
+  return number ? `${number} · ${weightOf(entry.bytes)}` : null;
+}
+
+function filenameSuggestion(name: string): string | null {
+  const stem = stemOf(name).replace(PREFIX, '');
+  return /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem) ? null : limited(stem);
+}
+
+/** 待审核图片的默认名称，以及模型选的合集和标签 */
+export const suggestionFor = ({ model, name, state, source_title }: Entry): Labels => ({
+  name: state === 'waiting' ? limited(source_title?.trim() || '') ?? filenameSuggestion(name) : null,
+  tag: model?.tag ?? [],
+  series: model?.series ?? null,
 });
 
 /** 合集和标签都还是模型选的，没有改过 */
 export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>
   model?.series != null && series === model.series && tag.join() === model.tag.join();
 
-/** 草稿没写名称时才补上，手动清空的 null 要保留 */
-export const labelsFor = (entry: Entry, draft = readDraft(entry.digest)): Labels =>
-  draft ? { name: suggestedName(entry), ...draft } : suggestionFor(entry);
+export function labelsFor(entry: Entry): Labels {
+  const defaults = suggestionFor(entry);
+  return readDraft(entry.digest, defaults.name) ?? defaults;
+}
+
+export function useEntryLabels(entry: Entry): Labels {
+  const defaults = suggestionFor(entry);
+  return useDraft(entry.digest, defaults.name) ?? defaults;
+}
 
 /** 退回的原因就是模型觉得的。多半是 ask_model.py 自己退回的，还没有人看过 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';

@@ -22,6 +22,8 @@ async function review(t) {
   });
   window.clearTimeout = clearTimeout;
   globalThis.document = { createElement: () => ({}), querySelectorAll: () => [] };
+  const { api } = await page.load('admin/data/api.ts');
+  api.inspect = async ({ name }) => ({ digest: name });
   return page;
 }
 
@@ -94,6 +96,7 @@ test('撤销清单补名后恢复先前的标签草稿', async (t) => {
   const { prepareBatch, addToInbox, takeBack } = await page.load('admin/features/review/intake.ts');
   const { api } = await page.load('admin/data/api.ts');
   const { labelsFor } = await page.load('admin/features/review/opinion.ts');
+  api.inspect = async () => ({ digest: entry.digest });
   api.addToInbox = async () => ({ digest: entry.digest, state: 'waiting', added: false });
   api.undoAdd = async () => assert.fail('没有新文件时无需删除图片');
   async function add(labels) {

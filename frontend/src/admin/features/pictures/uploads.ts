@@ -144,10 +144,10 @@ function createUpload() {
       }
       const row = find(key);
       if (!row) return; // 已经移除了
-      const draft = readDraft(digest); // 在这里或者审核页写过的，比 manifest.json 里的要紧
+      const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
       if (row.isEdited) replaceDraft(digest, labelsIn(row));
       else if (draft?.series) addSeries(draft.series);
-      const saved = draft && !row.isEdited && withLabels({ name: row.labels.name, ...draft });
+      const saved = draft && !row.isEdited && withLabels(draft);
       change(key, { digest, state: 'ready', ...saved });
     } catch (error) {
       if (error instanceof NoConnection) throw error;

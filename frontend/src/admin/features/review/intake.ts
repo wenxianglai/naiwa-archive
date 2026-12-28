@@ -1,7 +1,7 @@
 import type { AddedEntry, DownloadItem, EntryState } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
-import { readDraft, replaceDraft } from '../../data/drafts';
+import { readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
@@ -22,6 +22,7 @@ export interface Batch {
 export interface FileBatch extends Batch {
   readonly left: File[];
   readonly labels: ReadonlyMap<string, Draft>;
+  staged?: { digest: string; draft: NonNullable<AddedPicture['draft']> };
 }
 
 export async function prepareBatch({ files, folders }: FileSelection): Promise<FileBatch> {
@@ -29,15 +30,25 @@ export async function prepareBatch({ files, folders }: FileSelection): Promise<F
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
-function saveDraft(batch: FileBatch, { name }: File, { digest, state }: AddedEntry): AddedPicture['draft'] {
-  const labels = batch.labels.get(name);
-  if (!labels || state === 'accepted') return undefined;
-  const before = readDraft(digest);
-  if (before && (before.name !== undefined || labels.name === undefined)) return undefined;
-  if (labels.name === undefined && !labels.tag.length && !labels.series) return undefined;
-  const after = before ? { name: labels.name, ...before } : labels;
-  replaceDraft(digest, after);
-  return { before, after };
+// 先保存清单，避免存储空间不足时把明确留空的名称误填成文件名。
+async function stageDraft(batch: FileBatch, file: File) {
+  const labels = batch.labels.get(file.name);
+  if (!labels || batch.staged) return;
+  if (labels.name === undefined && !labels.tag.length && !labels.series) return;
+  const { digest, existing } = await api.inspect(file);
+  if (existing) return;
+  const before = readStoredDraft(digest);
+  if (before && (before.name !== undefined || labels.name === undefined)) return;
+  const after = before ? { ...before, name: labels.name } : labels;
+  if (!replaceDraft(digest, after)) throw new Error('无法保存清单草稿，请检查浏览器存储空间后重试');
+  batch.staged = { digest, draft: { before, after } };
+}
+
+function restoreDraft(digest: string, { before, after }: NonNullable<AddedPicture['draft']>) {
+  const current = readStoredDraft(digest);
+  if (!current || current.name !== after.name || current.series !== after.series ||
+      JSON.stringify(current.tag) !== JSON.stringify(after.tag)) return false;
+  return replaceDraft(digest, before);
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
@@ -45,12 +56,20 @@ export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
+      await stageDraft(batch, file);
       const picture = await api.addToInbox(file);
-      batch.pictures.push({ ...picture, draft: saveDraft(batch, file, picture) });
+      const staged = batch.staged;
+      if (staged && (picture.state === 'accepted' || staged.digest !== picture.digest)) {
+        restoreDraft(staged.digest, staged.draft);
+        batch.staged = undefined;
+      }
+      batch.pictures.push({ ...picture, draft: batch.staged?.draft });
     } catch (error) {
       if (error instanceof NoConnection) throw error;
+      if (batch.staged) restoreDraft(batch.staged.digest, batch.staged.draft);
       batch.refused.push({ name: file.name, reason: (error as Error).message });
     }
+    batch.staged = undefined;
     batch.left.shift();
   });
 }
@@ -76,9 +95,7 @@ export async function takeBack(batch: Batch) {
   let restored = 0;
   for (const { digest, draft, added: isNew } of [...batch.pictures].reverse()) {
     if (!draft || (isNew && !removed.has(digest))) continue;
-    if (JSON.stringify(draft.after) !== JSON.stringify(readDraft(digest))) continue;
-    replaceDraft(digest, draft.before);
-    restored += 1;
+    if (restoreDraft(digest, draft)) restored += 1;
   }
   return { removed: removed.size, restored };
 }
