@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
+import logging
 import os
 from pathlib import Path
 import re
@@ -21,7 +22,8 @@ from pydantic import SecretStr
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
@@ -38,6 +40,7 @@ _HEX_VERSION = re.compile(r"^[0-9a-f]{32}$")
 _hasher = PasswordHasher(type=Type.ID, memory_cost=19456, time_cost=2, parallelism=1)
 _dummy = _hasher.hash(token_urlsafe(32))
 _hash_slots = BoundedSemaphore(4)
+logger = logging.getLogger(__name__)
 
 
 class AccountError(Exception):
@@ -173,22 +176,68 @@ def user_avatar_path(root: Path, user: User) -> Path | None:
     if not version or not _HEX_VERSION.match(version):
         return None
     folder = (root / "user_avatars").resolve()
-    path = (folder / f"{user.id}-{version}.png").resolve()
-    if not path.is_file() or not path.is_relative_to(folder):
+    path = folder / f"{user.id}-{version}.png"
+    if folder != root.resolve() / "user_avatars" or path.is_symlink() or not path.is_file():
         return None
     return path
 
 
+def retire_avatar(root: Path, user: User) -> Path | None:
+    path = user_avatar_path(root, user)
+    if path is not None:
+        path.with_suffix(".pending").touch()
+    return path
+
+
+def finish_avatar(path: Path | None, *, keep: bool = False, suffix: str = ".pending") -> None:
+    if path is None:
+        return
+    try:
+        if not keep:
+            path.unlink(missing_ok=True)
+        path.with_suffix(suffix).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("头像文件暂时无法清理，稍后重试")
+
+
+def retry_avatar_cleanup(root: Path, engine: Engine) -> None:
+    # 标记可能来自已经回滚的事务。和上传共用账号锁，以数据库提交后的版本为准。
+    try:
+        folder = (root / "user_avatars").resolve()
+        if folder != root.resolve() / "user_avatars":
+            return
+        for marker in folder.glob("*pending"):
+            match = re.fullmatch(r"([1-9][0-9]{0,18})-([0-9a-f]{32})\.(?:upload-)?pending", marker.name)
+            if not match or int(match[1]) >= 2**63:
+                continue
+            with Session(engine) as db, db.begin():
+                begin_request(db, write=True)
+                user = db.get(User, int(match[1]), with_for_update=True)
+                if user is not None and marker.is_file():
+                    finish_avatar(marker.with_suffix(".png"), keep=user.custom_avatar == match[2],
+                                  suffix=marker.suffix)
+    except (OSError, SQLAlchemyError):
+        logger.warning("头像清理任务暂时不可用，稍后重试")
+
+
 def save_user_avatar(root: Path, user: User, png: bytes) -> tuple[Path, Path | None]:
-    old_path = user_avatar_path(root, user)
+    old_path = retire_avatar(root, user)
     version = uuid4().hex
-    folder = root / "user_avatars"
+    folder = (root / "user_avatars").resolve()
+    if folder != root.resolve() / "user_avatars":
+        raise OSError("头像目录无效")
     folder.mkdir(parents=True, exist_ok=True)
     new_path = folder / f"{user.id}-{version}.png"
-    with new_path.open("xb") as output:
-        output.write(png)
-        output.flush()
-        os.fsync(output.fileno())
+    output = new_path.open("xb")
+    try:
+        with output:
+            new_path.with_suffix(".upload-pending").touch()
+            output.write(png)
+            output.flush()
+            os.fsync(output.fileno())
+    except BaseException:
+        finish_avatar(new_path, suffix=".upload-pending")
+        raise
     user.custom_avatar = version
     user.avatar_id = None
     return new_path, old_path

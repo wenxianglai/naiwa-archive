@@ -102,12 +102,11 @@ def edit(body: EditProfile, request: Request) -> Me:
             user.username = body.username
         if "avatar_id" in body.model_fields_set:
             auth.validate_avatar(db, body.avatar_id)
-            old_avatar = auth.user_avatar_path(request.app.state.root, user)
+            old_avatar = auth.retire_avatar(request.app.state.root, user)
             user.avatar_id = body.avatar_id
             user.custom_avatar = None
         result = auth.profile(user)
-    if old_avatar is not None:
-        old_avatar.unlink(missing_ok=True)
+    auth.finish_avatar(old_avatar)
     return result
 
 
@@ -120,18 +119,12 @@ def upload_avatar(request: Request, raw: bytes = Body(media_type="application/oc
     with auth.transaction(request, write=False) as db:
         auth.current(db, request)
     png = auth.encode_user_avatar(raw)
-    new_path = old_path = None
-    try:
-        with auth.transaction(request) as db:
-            user = auth.current(db, request, write=True)
-            new_path, old_path = auth.save_user_avatar(request.app.state.root, user, png)
-            result = auth.profile(user)
-    except BaseException:
-        if new_path is not None:
-            new_path.unlink(missing_ok=True)
-        raise
-    if old_path is not None:
-        old_path.unlink(missing_ok=True)
+    with auth.transaction(request) as db:
+        user = auth.current(db, request, write=True)
+        new_path, old_path = auth.save_user_avatar(request.app.state.root, user, png)
+        result = auth.profile(user)
+    auth.finish_avatar(new_path, keep=True, suffix=".upload-pending")
+    auth.finish_avatar(old_path)
     return result
 
 
@@ -140,12 +133,12 @@ def upload_avatar(request: Request, raw: bytes = Body(media_type="application/oc
     404: {"model": Failure, "description": "找不到头像"},
 })
 def my_avatar(request: Request):
-    with auth.transaction(request, write=False) as db:
-        user = auth.current(db, request)
+    with auth.transaction(request) as db:
+        user = auth.current(db, request, write=True)
         path = auth.user_avatar_path(request.app.state.root, user)
         if path is None:
             raise auth.AccountError(404, "NOT_FOUND", "找不到头像")
-        return FileResponse(path, media_type="image/png")
+        return Response(path.read_bytes(), media_type="image/png")
 
 
 @router.put("/me/password", summary="修改密码并退出所有设备", responses=BODY_ERRORS)
@@ -178,11 +171,10 @@ def remove(body: PasswordProof, request: Request, response: Response) -> Success
         coordinate_votes(db)
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
-        old_avatar = auth.user_avatar_path(request.app.state.root, user)
+        old_avatar = auth.retire_avatar(request.app.state.root, user)
         auth.remove_account(db, user)
         auth.forget_cookie(request, response)
-    if old_avatar is not None:
-        old_avatar.unlink(missing_ok=True)
+    auth.finish_avatar(old_avatar)
     return Success()
 
 

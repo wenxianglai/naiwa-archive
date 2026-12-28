@@ -16,7 +16,7 @@
 
 ## API contract
 
-Base URL 为 `/api/v1`。所有写入参数以 JSON body 提交，fetch 使用 `credentials: 'include'`。所有成功状态为 200。服务设置 HttpOnly 的 `naiwa_session`（Mock 使用独立的 `naiwa_mock_session`），前端不读取 token。个人资料仅当前账号可见。
+Base URL 为 `/api/v1`。上传头像时直接发送图片二进制数据，其他写入参数用 JSON 提交。fetch 使用 `credentials: 'include'`。所有成功状态为 200。服务设置 HttpOnly 的 `naiwa_session`（Mock 使用独立的 `naiwa_mock_session`），前端不读取 token。个人资料仅当前账号可见。
 
 | Method 和 Path | Body | 成功结果 |
 |---|---|---|
@@ -48,6 +48,7 @@ type Avatars = { data: { id: number; name: string }[] }
 - 注册、修改和重置密码时，网站和正式 API 要求新密码为 15 到 128 个字符，按 Unicode 码点计数，保留空格。仅本机开发 API 兼容最短 6 个字符的测试密码。登录和验证当前密码仍接受最长 128 个字符的旧密码。服务端用 Argon2id 存储密码摘要，参见 [OWASP 认证指南](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
 - 优先展示自定义头像，其次是已启用的官方头像。两者都没有时展示默认头像。传 avatar_id 为 null 可清空头像。
 - 账号注销后清除 login_name、username、avatar_id、密码与找回凭据，撤销所有 Session，删除自定义头像文件，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
+- 换头像或注销后，旧图立即无法通过账号接口读取。若文件被占用，服务会保留清理标记，在启动时及每分钟核对账号当前版本并重试。持续出现清理警告时，请检查存储目录权限和文件占用情况。
 - 已有匿名点赞保留总数，旧关系表只保留历史数据，旧访客 Cookie 不参与认证。新账号的已点赞始终从空列表开始。历史访客注册后可以重新以账号点赞。
 
 ### 请求示例
@@ -78,8 +79,8 @@ await api.login(username, password)
 | 409 | LOGIN_NAME_TAKEN | 请用户换一个用户名 |
 | 403 | FORBIDDEN | 检查当前前端 Origin 与后端允许列表 |
 | 404 | NOT_FOUND | 找不到头像时显示默认头像 |
-| 413 | INVALID_ARGUMENT | 账号请求体不能超过 16 KiB |
-| 415 | INVALID_ARGUMENT | 提交账号数据时使用 `Content-Type: application/json` |
+| 413 | INVALID_ARGUMENT | PUT /me/avatar 图片上限为 5 MiB，其他账号请求体上限为 16 KiB |
+| 415 | INVALID_ARGUMENT | PUT /me/avatar 使用 `Content-Type: application/octet-stream`，JSON 请求使用 `Content-Type: application/json` |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
 | 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
 | 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待 |

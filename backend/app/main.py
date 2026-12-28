@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,7 +14,7 @@ from app.api.accounts import router as account_routes
 from app.api.routes import router
 from app.database import PROJECT, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
-from app.services.accounts import AccountError
+from app.services.accounts import AccountError, retry_avatar_cleanup
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.finder import Finder
 from app.services.hybrid_search import HybridFinder, local_finder
@@ -46,6 +47,15 @@ def trusted_write(request: Request, origins: set[str]) -> bool:
     return not request.app.state.public and request.headers.get("sec-fetch-site") in {None, "same-origin"}
 
 
+async def maintain_avatars(root: Path, engine: Engine, stop: asyncio.Event):
+    while not stop.is_set():
+        await asyncio.to_thread(retry_avatar_cleanup, root, engine)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=60)
+        except TimeoutError:
+            continue
+
+
 def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
@@ -53,7 +63,13 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
         app.state.engine = engine or database()
         try:
             check_schema(app.state.engine)
-            yield
+            stop = asyncio.Event()
+            worker = asyncio.create_task(maintain_avatars(app.state.root, app.state.engine, stop))
+            try:
+                yield
+            finally:
+                stop.set()
+                await worker
         finally:
             if isinstance(app.state.finder, HybridFinder):
                 app.state.finder.model.close()

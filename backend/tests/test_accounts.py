@@ -337,6 +337,102 @@ class Accounts(IsolatedAsyncioTestCase):
         assert responses[-1].status_code == 429 and responses[-1].headers["retry-after"] == "60"
         assert "no-store" in responses[-1].headers["cache-control"]
 
+    async def upload_png(self):
+        return await self.a.put("me/avatar", content=(DOCS / "mock/images/2.png").read_bytes(),
+                                headers={"Content-Type": "application/octet-stream"})
+
+    async def test_locked_avatar_cleanup(self):
+        from app.services import accounts
+
+        await signup(self.a)
+        folder = self.root / "user_avatars"
+        assert (await self.upload_png()).status_code == 200
+        unlink = Path.unlink
+
+        def locked(path, *args, **kwargs):
+            if path.parent == folder and path.suffix == ".png":
+                raise PermissionError("locked")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", locked):
+            assert (await self.upload_png()).status_code == 200
+            assert len(list(folder.glob("*.png"))) == 2
+        accounts.retry_avatar_cleanup(self.root, self.engine)
+        assert len(list(folder.glob("*.png"))) == 1
+        assert (await self.a.get("me/avatar")).status_code == 200
+        with patch.object(Path, "unlink", locked):
+            assert (await self.a.patch("me", json={"avatar_id": 1})).status_code == 200
+            assert (await self.upload_png()).status_code == 200
+            result = await self.a.request("DELETE", "me", json={"current_password": PASSWORD})
+            assert result.status_code == 200
+            assert (await self.a.get("me")).status_code == 401
+            accounts.retry_avatar_cleanup(self.root, self.engine)
+            assert len(list(folder.glob("*.png"))) == 2
+        accounts.retry_avatar_cleanup(self.root, self.engine)
+        assert not list(folder.iterdir())
+
+    async def test_avatar_failed_sync_preserves_previous_image(self):
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        folder = self.root / "user_avatars"
+        previous, = folder.iterdir()
+        with patch("app.services.accounts.os.fsync", side_effect=OSError("sync failed")):
+            with self.assertRaises(OSError):
+                await self.upload_png()
+        assert list(folder.glob("*.png")) == [previous]
+        assert (await self.a.get("me/avatar")).content == previous.read_bytes()
+
+    async def test_avatar_retry_after_rollback(self):
+        from app.services import accounts
+
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        folder = self.root / "user_avatars"
+        previous, = folder.iterdir()
+        with patch.object(accounts, "profile", side_effect=RuntimeError("rollback")):
+            with self.assertRaises(RuntimeError):
+                await self.upload_png()
+        assert len(list(folder.glob("*.png"))) == 2
+        from app.main import maintain_avatars
+
+        stop = asyncio.Event()
+        worker = asyncio.create_task(maintain_avatars(self.root, self.engine, stop))
+        try:
+            async with asyncio.timeout(5):
+                while list(folder.glob("*pending")):
+                    await asyncio.sleep(0.02)
+        finally:
+            stop.set()
+            await worker
+        assert list(folder.iterdir()) == [previous]
+        assert (await self.a.get("me/avatar")).content == previous.read_bytes()
+
+    async def test_avatar_content_type_and_limit(self):
+        await signup(self.a)
+        assert (await self.a.put("me/avatar", json={})).status_code == 415
+        headers = {"Content-Type": "application/octet-stream"}
+        for size, status in ((5 * 1024**2, 422), (5 * 1024**2 + 1, 413)):
+            result = await self.a.put("me/avatar", content=bytes(size), headers=headers)
+            assert result.status_code == status
+
+    async def test_avatar_replaced_before_response_is_sent(self):
+        from starlette.responses import Response
+
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        expected = (await self.a.get("me/avatar")).content
+        original = Response.__call__
+
+        async def replace(response, scope, receive, send):
+            if response.media_type == "image/png":
+                assert (await self.a.patch("me", json={"avatar_id": 1})).status_code == 200
+            await original(response, scope, receive, send)
+
+        with patch.object(Response, "__call__", replace):
+            result = await self.a.get("me/avatar")
+        assert result.status_code == 200 and result.content == expected
+        assert (await self.a.get("me/avatar")).status_code == 404
+
     async def test_custom_avatar_upload_and_cleanup(self):
         raw_jpg = (DOCS / "mock/images/1.jpg").read_bytes()
         raw_png = (DOCS / "mock/images/2.png").read_bytes()
