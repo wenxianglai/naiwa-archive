@@ -339,11 +339,15 @@ bun run backup:verify -- --check-dump
 - `manifest.json` 记录版本、类型、时间、Schema Revision、文件数、字节数、草稿状态与排除项。`checksums.json` 对保存的文件及 manifest 做 SHA-256 校验。Full Backup 的数据库位于 `database/archive.dump`，媒体位于 `media/`。创建时会先校验文件并用 pg_restore 解码 dump，再将临时目录改名。
 - 同内容的多个文件保留各自相对路径。已有的 `inbox/.sources/` 和 `.model.jsonl` 原样保存，不调用模型。排除审核锁、相似度缓存、常用模型权重、.env 和系统杂项。Full Backup 保留 `media/.restore/scenes.json`，其他修复预览及 `crawl/` 不在范围内。另存需要的采集数据和自定义路径的人工复核清单。
 - 源文件变化、空间不足、读写或校验失败会终止操作。中断后可能留下隐藏的 `.incomplete-*` 目录，不能当作成功备份。检查剩余空间后重新运行。旧备份保持原样。
-- 备份未加密，可能含账户、会话摘要和私人标注。请选择受保护的磁盘，勿发给他人或提交 Git。此阶段只创建和校验新格式的备份。下节的旧版 restore 命令仅接受 `pg-*`，不会将 Full Backup 误当成旧格式恢复。
+- 备份未加密，可能含账户、会话摘要和私人标注。请选择受保护的磁盘，勿发给他人或提交 Git。新格式可按下方 Phase 4.0D 步骤隔离恢复。旧版 restore 命令仅接受 `pg-*`。
 
 ### Migration Preview（Phase 4.0C）
 
 在两台电脑分别用 `bun run migration:export -- --source mac` 和 `bun run migration:export -- --source team` 导出目录清单。双方检查内容后，只交换同意分享的清单。用 `bun run migration:preview -- <基准清单> <待比较清单>` 离线比较。见 [Migration Preview 使用指南](MIGRATION.md)，包括 Inbox、草稿和冲突示例。
+
+### Migration Verification 与隔离 Restore（Phase 4.0D）
+
+`bun run migration:restore` 将本人可信的备份复制到全新目录，Full Backup 另需在本机准备独立空库。恢复后直接核对。用 `bun run migration:verify` 只读复查同一批次。请先看 [隔离恢复与检查步骤](MIGRATION.md#restore)，其中有 pgAdmin 4 设置、空间要求与失败处理。下方的 `backup:verify` 仅校验备份文件。
 
 ### Backup Verification
 

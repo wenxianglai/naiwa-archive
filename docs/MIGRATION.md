@@ -64,3 +64,73 @@ bun run migration:preview -- storage/migrations/mac.json storage/migrations/team
 - `suggestion = new` 表示单纯的新增候选。其他情况标为 `review`。两者均不分配 ID，不合并标注，不发布图片。
 - 清单必须是 `naiwa.catalog` v1，单份最多 64 MiB、10 万条。相同来源代号、重复 ID 或摘要、无效格式都会中止比较。检查路径时请使用实际文件，避免符号链接。
 - 预览只描述导出当时的状态。正式迁移前必须重新验证双方来源、原图、标注及审核状态，并先完成备份与恢复验证。
+
+<a id="restore"></a>
+## 4. Migration Verification 与隔离 Restore · Phase 4.0D
+
+这一步回答“这份备份能否在独立环境还原，恢复结果是否与备份时一致”。输入为 **本人可信的完整备份目录**。4.0C 的目录清单和比较报告不能恢复图片或账号。全程不会把 B 合入 A，也不会切换原图库、启动服务或上传文件。
+
+| 命令 | 输入与作用 |
+|---|---|
+| `backup:verify -- 路径 --check-dump` | 对原备份做文件校验和 dump 解码，不执行 SQL |
+| `migration:restore -- 路径 --target 隔离名` | 保留独立副本并立即核对。Full 还需要同名本机空库及 `--trusted` |
+| `migration:verify -- 路径 --target 隔离名` | 使用原备份和上次成功恢复的隔离目标只读复查，不重复执行 Restore |
+
+### 准备
+
+- 从 VS Code 的项目根目录运行，使用已安装的 Bun、Backend 和 Frontend 依赖。先暂停写入，在原浏览器的 Local Admin 导出草稿。详见 [Backup 操作](ADMIN.md#integrity)。
+- 先运行 `bun run backup:list`。用实际路径替换下面的示例。一次完整演练需为整个备份的副本，以及 PostgreSQL 另一个完整数据库、索引和临时写入预留空间。脚本只能检查副本所在磁盘的基本空间，数据库可能在另一块盘。
+- 目录在 `storage/restores/隔离名/data/`，包含原始层级、空目录和重复文件。Full 副本也含数据库 dump 和账号信息。输出受 Git 忽略，仍需按私人备份妥善保管。
+- 仅恢复自己的可信备份。Full Restore 会执行 dump 中的 SQL，checksum 无法验证发送者身份。不要使用来自队友、公共链接或其他未经确认来源的 dump。交换数据范围时只分享已审核的 4.0C 清单。
+
+### 快速演练 Inbox
+
+无需 PostgreSQL。以下为 macOS 的 VS Code Terminal 示例。请把变量值换成自己生成的路径。
+
+```sh
+bun run backup:inbox -- --drafts "$HOME/Downloads/naiwa-drafts-2026-12-28.json"
+source_dir="storage/backups/inbox-实际时间戳"
+bun run migration:restore -- "$source_dir" --target naiwa_restore_queue01
+bun run migration:verify -- "$source_dir" --target naiwa_restore_queue01 --json
+```
+
+Inbox 单独恢复无法知道哪些图片已入库。按文件夹划分待审和退回，同一摘要只统计一次，待审优先。原文件的所有副本都保留。需要核对已入库记录时使用 Full。
+
+### Full Backup 与 pgAdmin 4
+
+1. 在 VS Code Terminal 运行 `bun run db:status` 核对来源，运行 `bun run backup:full -- --drafts "$HOME/Downloads/naiwa-drafts-2026-12-28.json"` 创建一份新备份。无草稿时可以省略 `--drafts`。已有备份可直接使用。
+2. 在 pgAdmin 4 展开本机对应的 PostgreSQL，用有建库权限的账号右键 **Databases → Create → Database**。将 Database 填为 `naiwa_restore_check01`，Owner 选本机项目账号，默认 `naiwa_app`。建议在 Definition 选 `template0` 和 `UTF8`。保存后保持空库，不运行 Alembic，不改项目 `.env`。无需授予项目账号建库权限。
+3. 确认目标与 `db:status` 中的库不同。保持目标无人使用。在 VS Code 运行以下命令。每次新的恢复都换一个未用过的名称。
+
+```sh
+source_dir="storage/backups/full-实际时间戳"
+bun run backup:verify -- "$source_dir" --check-dump
+bun run migration:restore -- "$source_dir" --target naiwa_restore_check01 --trusted
+bun run migration:verify -- "$source_dir" --target naiwa_restore_check01 --json
+```
+
+4. 在 pgAdmin 4 刷新隔离库，选择 **Query Tool**。确认窗口指向隔离库，再与报告中的计数对照。
+
+```sql
+SELECT current_database(),
+       count(*) FILTER (WHERE deleted_at IS NULL AND merged_into_id IS NULL) AS published,
+       count(deleted_at) AS deleted,
+       count(merged_into_id) AS merged,
+       coalesce(sum(likes), 0) AS likes,
+       (SELECT count(*) FROM public.users) AS users,
+       (SELECT count(*) FROM public.user_likes) AS user_likes
+FROM public.memes;
+```
+
+### 阅读报告与处理故障
+
+两条命令均支持 `--json`。已通过和有警告的 Exit code 为 0，阻塞为 1。自动化要求全部通过时还要检查 `status == "passed"`。
+
+- **passed** 表示已核对这份备份范围内的恢复结果。新 Full 在同一个 PostgreSQL snapshot 上执行 pg_dump、统计账号总数和生成数据摘要。恢复后检查 revision、在架、下架、合并、点赞、Tag 和 Series、媒体文件、历史关联、未验证的外键与 ID sequence。账号按总数核对，不在报告中列个人明细。点赞包括历史点赞数，另检查每张图的总数是否等于历史值加账号点赞数。
+- **warning** 需要核对 `warnings`。例如备份未附草稿、旧备份没有同批次统计，或发现未引用文件。草稿通过独立 Bun 进程运行现有 Local Admin 导入逻辑，使用空的内存存储验证导入和回读。`restored` 是演练成功的待审项，`missing` 未匹配，`decided` 已处理。不写入真实浏览器，不验证设备存储配额。需要在另一浏览器使用草稿时仍须在正确的审核队列中手动预览和确认。
+- **blocked** 不要继续切换或迁移。先运行 `backup:verify` 核对原件，再查看 `errors`。`fingerprints.tags` 表示 Tag 内容不一致，`sequence.memes` 表示下一次分配图片 ID 可能出错。遇到非空库、目录重名、空间不足或中断，保留原件和现场，排除问题后换新名称重试。不会清空旧库或覆盖任何目标。仅当首轮恢复没有阻塞项时才创建 `completed.json`，复查会重新核对实际文件与数据库。
+- 当前 Full Restore 支持本分支的 `pg_0008`，不自动升级旧 Schema。早期 4.0B 生成的同版本备份可演练，但缺少统计基准会有警告。旧 `pg-*` 继续使用 [原恢复流程](ADMIN.md#backup)。新备份的核对字段位于 `manifest.json` 的 `verification` 中。
+
+### 云端交接范围
+
+本阶段交付本地导出格式、离线比较和本机验证命令。`database/archive.dump` 用于可信的数据库恢复，`media/`、`inbox/`、可选的 `drafts/drafts.json` 与清单应按同一批次保存。未来可用相同的统计和摘要字段比对目标端数据。当前没有实现网络上传、云端接收、正式库写入、两库自动合并或多人同步。请勿把这些目录提交 Git 或放入公开的静态资源目录。

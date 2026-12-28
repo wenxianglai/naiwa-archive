@@ -102,7 +102,11 @@ def scan(root: Path, engine: Engine) -> Report:
 
     report = Report(originals=len(items), avatars=len(avatars))
     expected: set[str] = set()
-    replaced = {item.id for item in items if item.media_version}
+    # Merges can swap the physical files without renaming their historical versions.
+    owners = {item.media_owner_id or item.id for item in items}
+    replaced = {item.media_owner_id or item.id for item in items if item.media_version}
+    replaced.update({item.id for item in items} - owners)
+    replaced.update(sources.values())
     folders = ("original", *PREVIEW_SIZES, "avatars")
     blocked = set()
     for folder in folders:

@@ -207,7 +207,8 @@ def write_json(path: Path, value: dict):
 
 def create(roots: dict[str, Path], drafts: Path | None, output: Path, *, preview: bool,
            revision: str | None = None, db_size: int | None = None, dump: Callable[[Path], None] | None = None,
-           verify: Callable[[Path], None]) -> Path | None:
+           verify: Callable[[Path], object],
+           baseline: Callable[[dict[str, str]], dict] | None = None) -> Path | None:
     target = destination(output, list(roots.values()))
     plan = scan(roots, drafts)
     show_preview(plan, output, shutil.disk_usage(target).free, db_size)
@@ -233,6 +234,8 @@ def create(roots: dict[str, Path], drafts: Path | None, output: Path, *, preview
                 "revision": revision, "drafts": plan.drafts, "excluded": plan.excluded,
                 "directories": plan.directories, "files": len(sums),
                 "bytes": sum((temp / key).stat().st_size for key in sums)}
+    if baseline:
+        manifest["verification"] = baseline(sums)
     write_json(temp / "manifest.json", manifest)
     sums["manifest.json"] = checksum(temp / "manifest.json")
     write_json(temp / "checksums.json", sums)
@@ -269,6 +272,11 @@ def inventory(folder: Path) -> tuple[dict[str, str], Path | None]:
             or info.get("kind") not in ("inbox", "full")):
         raise ValueError("无法识别的备份格式或版本")
     full = info["kind"] == "full"
+    revision = info.get("revision")
+    if (full and not isinstance(revision, str)) or (not full and revision is not None):
+        raise ValueError("数据库版本格式错误")
+    if "verification" in info and not isinstance(info["verification"], dict):
+        raise ValueError("核对信息格式错误")
     required = {"inbox"}
     if full:
         required.update(("database", "media"))
@@ -285,3 +293,12 @@ def inventory(folder: Path) -> tuple[dict[str, str], Path | None]:
     if DRAFTS in actual and draft_info(folder / DRAFTS) != info["drafts"]:
         raise ValueError("草稿数量或导出时间有变化")
     return actual, folder / DUMP if full else None
+
+
+def check_totals(folder: Path, actual: dict[str, str]) -> None:
+    info = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    files = set(actual) - {"manifest.json"}
+    if (type(info["version"]) is not int or type(info.get("files")) is not int or info["files"] != len(files)
+            or type(info.get("bytes")) is not int
+            or info["bytes"] != sum((folder / key).stat().st_size for key in files)):
+        raise ValueError("备份文件校验不一致，文件数或总字节数不符")

@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.database import PROJECT, database_url, setting, storage_root
 from scripts import backup_bundle as bundle
 from scripts.inbox_files import review_lock
+from scripts.verification import SUPPORTED_REVISION, capture
 
 BACKUPS = PROJECT / "storage/backups"
 
@@ -31,13 +32,14 @@ def postgres_tool(command):
     return binary
 
 
-def utility(command, url, *args):
+def utility(command, url, *args, quiet=False):
     binary = postgres_tool(command)
     env = os.environ.copy()
     if url.password:
         env["PGPASSWORD"] = url.password
     subprocess.run([binary, "--no-password", "-h", url.host, "-p", str(url.port),
-                    "-U", url.username, "-d", url.database, *args], check=True, env=env)
+                    "-U", url.username, "-d", url.database, *args], check=True, env=env,
+                   stderr=subprocess.PIPE if quiet else None)
 
 
 def is_plain_directory(path: Path, *, missing_ok: bool = False) -> bool:
@@ -84,7 +86,7 @@ def _manifest(pairs: list[tuple[str, str]]) -> dict[str, str]:
     return result
 
 
-def verify(folder: Path, *, check_dump: bool = False, pending: bool = False) -> None:
+def verify(folder: Path, *, check_dump: bool = False, pending: bool = False) -> dict[str, str]:
     if folder.name.startswith(".incomplete-") and not pending:
         raise ValueError("这是中断的备份，未完成最终检查")
     manifest = folder / "checksums.json"
@@ -110,13 +112,19 @@ def verify(folder: Path, *, check_dump: bool = False, pending: bool = False) -> 
             elif actual[key] != expected[key]:
                 problems.append(f"内容变化 {key}")
         raise ValueError("备份文件校验不一致：\n" + "\n".join(problems))
+    if "manifest.json" in actual:
+        bundle.check_totals(folder, actual)
     if check_dump and dump is not None:
         # Decode all sections to the null device. Never connect to a database or execute SQL.
-        subprocess.run([postgres_tool("pg_restore"), "--file", os.devnull,
-                        str(dump)], check=True)
+        command = [postgres_tool("pg_restore"), "--file", os.devnull, str(dump)]
+        if pending:
+            subprocess.run(command, check=True, stderr=subprocess.PIPE)
+        else:
+            subprocess.run(command, check=True)
     if not pending:
         note = "，dump 可读取" if check_dump and dump else ""
         print(f"校验通过：{len(expected)} 个文件" + (note if dump else "（Inbox 备份，无数据库）"))
+    return actual
 
 
 def backups(output: Path | None = None) -> list[Path]:
@@ -178,7 +186,8 @@ def snapshot(*, preview: bool, inbox_only: bool, output: Path, drafts: Path | No
     # Match Admin lock order. Preview must not create a lock file.
     with nullcontext() if preview else review_lock(inbox):
         if inbox_only:
-            return bundle.create(roots, drafts, output, preview=preview, verify=lambda p: verify(p, pending=True))
+            return bundle.create(roots, drafts, output, preview=preview, verify=lambda p: verify(p, pending=True),
+                                 baseline=lambda sums: capture(None, sums))
 
         url = database_url()
         if not url.host or (url.host not in ("127.0.0.1", "localhost", "::1") and not url.host.startswith("/")):
@@ -190,13 +199,22 @@ def snapshot(*, preview: bool, inbox_only: bool, output: Path, drafts: Path | No
             with engine.begin() as db:
                 if not preview:
                     db.exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
-                revision, size = db.exec_driver_sql(
-                    "SELECT version_num, pg_database_size(current_database()) FROM public.alembic_version"
-                ).one()
-                db.exec_driver_sql("SELECT 1 FROM public.memes LIMIT 1")
-                return bundle.create(roots, drafts, output, preview=preview, revision=revision, db_size=size,
-                                     dump=lambda path: utility("pg_dump", url, "-Fc", "-n", "public", "-f", str(path)),
-                                     verify=lambda p: verify(p, check_dump=True, pending=True))
+                # Start the snapshot AFTER acquiring the write lock. The exported snapshot
+                # pins pg_dump and our comparison fields to the same account and archive rows.
+                with engine.connect().execution_options(isolation_level="REPEATABLE READ") as reader:
+                    reader.exec_driver_sql("SET TRANSACTION READ ONLY")
+                    revision, size = reader.exec_driver_sql(
+                        "SELECT version_num, pg_database_size(current_database()) FROM public.alembic_version"
+                    ).one()
+                    reader.exec_driver_sql("SELECT 1 FROM public.memes LIMIT 1")
+                    token = None if preview else reader.exec_driver_sql("SELECT pg_export_snapshot()").scalar_one()
+                    return bundle.create(
+                        roots, drafts, output, preview=preview, revision=revision, db_size=size,
+                        dump=lambda path: utility("pg_dump", url, "-Fc", "-n", "public", "--snapshot", token,
+                                                  "-f", str(path)),
+                        baseline=(lambda sums: capture(reader, sums)) if revision == SUPPORTED_REVISION else None,
+                        verify=lambda p: verify(p, check_dump=True, pending=True))
+
         finally:
             engine.dispose()
 
