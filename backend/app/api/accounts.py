@@ -1,7 +1,6 @@
 """Account endpoints, separate from the loopback-only Admin application."""
 from fastapi import APIRouter, Body, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import SecretStr
 from sqlalchemy import delete, select
 
 from app.database import coordinate_votes
@@ -27,14 +26,8 @@ BODY_ERRORS: dict[int | str, dict[str, object]] = {
 NAME_RESPONSES = {**BODY_ERRORS, 409: {"model": Failure, "description": "用户名已被使用"}}
 
 
-def check_new_password(request: Request, password: SecretStr) -> None:
-    if request.app.state.public and len(password.get_secret_value()) < 15:
-        raise auth.AccountError(422, "INVALID_ARGUMENT", "新密码至少需要 15 个字符")
-
-
 @router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=NAME_RESPONSES)
 def register(body: Register, request: Request, response: Response) -> WithRecovery:
-    check_new_password(request, body.password)
     auth.check_throttle(request)
     with auth.transaction(request) as db:
         auth.validate_avatar(db, body.avatar_id)
@@ -68,7 +61,6 @@ def logout(request: Request, response: Response) -> Success:
 
 @router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备", responses=BODY_ERRORS)
 def reset(body: ResetPassword, request: Request) -> WithRecovery:
-    check_new_password(request, body.new_password)
     user_id = auth.login_target(request, body)
     with auth.transaction(request) as db:
         user = auth.get_user(db, user_id)
@@ -111,6 +103,7 @@ def edit(body: EditProfile, request: Request) -> Me:
 
 
 @router.put("/me/avatar", summary="上传自定义头像", max_body_size=auth.MAX_AVATAR_BYTES, responses={
+    403: {"model": Failure, "description": "来源不允许或未开启自定义头像上传"},
     413: {"model": Failure, "description": "头像图片超过 5 MB"},
     415: {"model": Failure, "description": "请使用 application/octet-stream"},
 })
@@ -143,7 +136,6 @@ def my_avatar(request: Request):
 
 @router.put("/me/password", summary="修改密码并退出所有设备", responses=BODY_ERRORS)
 def change(body: ChangePassword, request: Request, response: Response) -> Success:
-    check_new_password(request, body.new_password)
     auth.check_throttle(request)
     with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
@@ -183,7 +175,10 @@ def avatars(request: Request) -> Avatars:
     with auth.transaction(request, write=False) as db:
         choices = db.scalars(select(Avatar).where(Avatar.is_active.is_(True))
                              .order_by(Avatar.sort_order, Avatar.id))
-        return Avatars(data=[AvatarChoice(id=row.id, name=row.name) for row in choices])
+        return Avatars(
+            data=[AvatarChoice(id=row.id, name=row.name) for row in choices],
+            allow_custom_avatar=request.app.state.allow_custom_avatar,
+        )
 
 
 @router.get("/avatars/{id}/image", summary="官方头像图片", response_class=Response, responses={

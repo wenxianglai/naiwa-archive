@@ -41,7 +41,9 @@ const hotTags = tags.data.slice(0, 5)
 
 ## 2. 页面与接口速查
 
-正式服务只接受 HTTPS。写请求须携带允许的 `Origin`。账号表单使用 JSON，最大 16 KiB。上传头像使用二进制，最大 5 MiB。注册、改密和重置时新密码为 15 到 128 个字符。详见[账号配置和限流](ACCOUNTS.md#配置及上线边界)。
+正式服务只接受 HTTPS。写请求须携带允许的 `Origin`。账号表单使用 JSON，最大 16 KiB。注册、改密和重置时新密码为 6 到 15 个字符，旧密码仍可用于登录和身份验证。详见[账号配置和限流](ACCOUNTS.md#配置及上线边界)。
+
+`GET /avatars` 的 `data` 列出可选的官方头像。仅当同级字段 `allow_custom_avatar` 为 `true` 时，客户端才显示上传入口。上传使用二进制，最大 5 MiB。默认关闭上传，`PUT /me/avatar` 返回 `403 FORBIDDEN`。
 
 以下路径一律相对于 `/api/v1`。成功返回 `200`。除图片文件外，响应都是 UTF-8 JSON。下表的图库请求都无需请求体，路径中的 `{id}` 替换为正整数。
 
@@ -265,7 +267,7 @@ async function copyOnClick(id: number) {
 
 ## 6. 账号点赞
 
-网站注册时把自选用户名同时传入 `login_name` 和初始昵称 `username`。登录及重置密码时使用 `login_name` 或 `user_id`，两者选一。修改昵称不影响登录。用户名已被使用时返回 409 `LOGIN_NAME_TAKEN`。
+网站注册时把自选的登录用户名同时传入 `login_name` 和初始昵称 `username`。登录及重置密码时使用 `login_name` 或 `user_id`，两者选一。修改昵称不影响登录。登录用户名已被使用时返回 409 `LOGIN_NAME_TAKEN`。
 
 ### PUT /memes/{id}/like 和 DELETE /memes/{id}/like
 

@@ -40,12 +40,12 @@ export function SignupPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const username = valueOf('login-name').trim();
+    const loginName = valueOf('login-name').trim();
     const password = valueOf('password');
     void submit(
-      { 'login-name': checkLoginName(username), password: checkNewPassword(password) },
+      { 'login-name': checkLoginName(loginName), password: checkNewPassword(password) },
       async () => {
-        setBackup(await signUp({ username, login_name: username, password }));
+        setBackup(await signUp({ login_name: loginName, username: loginName, password }));
         if (errand?.like !== undefined) void likeAfterLogin(errand.like);
       },
       (error) => isError(error, 'LOGIN_NAME_TAKEN') ? { 'login-name': explain(error) } : { password: explain(error) },
@@ -77,16 +77,16 @@ export function SignupPage() {
 
             <TextField
               {...field('login-name')}
-              label="用户名"
+              label="登录用户名"
               autoComplete="username"
-              placeholder="取个用户名，2 到 20 个字"
-              hint="以后用它登录，设置后不能改。英文不分大小写。"
+              placeholder="输入 2 到 20 个字"
+              hint="不能重名，英文不分大小写，注册后不能改。昵称默认与它相同，可随时修改。"
             />
             <PasswordField
               {...passwordField()}
               label="设置密码"
               autoComplete="new-password"
-              placeholder="设置一个好记的长密码"
+              placeholder="设置密码"
               hint={newPasswordHint(valueOf('password'))}
             />
 
@@ -98,7 +98,7 @@ export function SignupPage() {
           <div className="fields">
             <header className="auth-heading">
               <h1 className="big" tabIndex={-1}>注册成功</h1>
-              <p>你已登录。下次用用户名和密码登录。</p>
+              <p>你已登录，请保存好恢复码。</p>
             </header>
             <RecoveryCard
               {...backup}

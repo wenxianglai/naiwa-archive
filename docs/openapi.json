@@ -1781,7 +1781,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "来源不允许或未开启自定义头像上传",
             "content": {
               "application/json": {
                 "schema": {
@@ -2209,12 +2209,17 @@
             },
             "type": "array",
             "title": "Data"
+          },
+          "allow_custom_avatar": {
+            "type": "boolean",
+            "title": "Allow Custom Avatar"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "allow_custom_avatar"
         ],
         "title": "Avatars"
       },
@@ -2230,11 +2235,11 @@
           },
           "new_password": {
             "type": "string",
-            "maxLength": 128,
+            "maxLength": 15,
             "minLength": 6,
             "format": "password",
             "title": "New Password",
-            "description": "新密码为 15 到 128 个字符，本机开发最低 6 个字符",
+            "description": "新密码为 6 到 15 个字符",
             "writeOnly": true
           }
         },
@@ -2786,11 +2791,11 @@
           },
           "password": {
             "type": "string",
-            "maxLength": 128,
+            "maxLength": 15,
             "minLength": 6,
             "format": "password",
             "title": "Password",
-            "description": "新密码为 15 到 128 个字符，本机开发最低 6 个字符",
+            "description": "新密码为 6 到 15 个字符",
             "writeOnly": true
           },
           "avatar_id": {
@@ -2855,11 +2860,11 @@
           },
           "new_password": {
             "type": "string",
-            "maxLength": 128,
+            "maxLength": 15,
             "minLength": 6,
             "format": "password",
             "title": "New Password",
-            "description": "新密码为 15 到 128 个字符，本机开发最低 6 个字符",
+            "description": "新密码为 6 到 15 个字符",
             "writeOnly": true
           }
         },

@@ -23,6 +23,7 @@ async def artifacts() -> dict[str, bytes]:
         username=token_hex(6), password=SecretStr(token_urlsafe(10)), avatar_id=1,
     )
     app = create_fixture_app(account)
+    app.state.allow_custom_avatar = False
     files = {"openapi.json": encode(app.openapi())}
     async with app.router.lifespan_context(app), AsyncClient(
         transport=ASGITransport(app=app), base_url="https://localhost/api/v1/",

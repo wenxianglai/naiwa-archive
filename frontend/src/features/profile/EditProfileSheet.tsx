@@ -3,9 +3,9 @@ import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../naiwa';
 import { Icon, type IconName } from '../../components/Icon';
-import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile, uploadAvatar } from '../../data/account';
+import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile, uploadAvatar, useAvatarChoices } from '../../data/account';
 import { explain, isError } from '../../data/api';
-import { checkLoginName, checkNewPassword, checkNickname } from '../auth/authValidation';
+import { checkLoginName, checkNewPassword, checkNickname, newPasswordHint } from '../auth/authValidation';
 import { PasswordField, Problem, TextField } from '../auth/fields';
 import { RecoveryCard } from '../auth/RecoveryCard';
 import { type Problems, useAuthForm } from '../auth/useAuthForm';
@@ -16,7 +16,7 @@ const TITLES: Record<EditScreen, string> = {
   list: '账号设置',
   avatar: '头像',
   nickname: '昵称',
-  'login-name': '设置用户名',
+  'login-name': '设置登录用户名',
   password: '修改密码',
   recovery: '换恢复码',
   logout: '退出登录',
@@ -62,8 +62,8 @@ function previewOf(selection: AvatarSelection): string {
 
 export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, onClose, onLeave }: EditProfileSheetProps) {
   const loginName = profile.login_name;
-  const loginAccount = loginName ? `用户名 ${loginName}` : `数字账号 ${profile.id}`;
-  const title = screen === 'login-name' && loginName ? '用户名' : TITLES[screen];
+  const loginAccount = loginName ? `登录用户名 ${loginName}` : `用户 ID ${profile.id}`;
+  const title = screen === 'login-name' && loginName ? '登录用户名' : TITLES[screen];
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { valueOf, field, passwordField, otherProblem, isSending, submit, forgetSecrets } = useAuthForm({
@@ -71,7 +71,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
   });
   const [avatar, setAvatar] = useState<AvatarSelection>(() => initialAvatar(profile));
   const [uploadProblem, setUploadProblem] = useState('');
-  const [avatarsVersion, setAvatarsVersion] = useState(0); // 加一就重新取头像列表
+  const { avatars, allowCustomAvatar, reload } = useAvatarChoices(screen === 'avatar');
   const [nextCode, setNextCode] = useState(''); // 换好以后，接口给的新恢复码
   const [isDeleting, setIsDeleting] = useState(false); // 看过说明，还是要注销
   const step = screen === 'recovery' && nextCode ? 'new-code'
@@ -123,7 +123,12 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
 
   function explainProblem(error: unknown): Problems {
     if (isError(error, 'AUTH_REQUIRED')) onLeave('登录已经过期');
-    if (isError(error, 'INVALID_AVATAR')) setAvatarsVersion((version) => version + 1);
+    if (isError(error, 'INVALID_AVATAR')) reload();
+    if (screen === 'avatar' && avatar.kind === 'upload' && isError(error, 'FORBIDDEN')) {
+      setAvatar(initialAvatar(profile));
+      reload();
+      return { other: '目前无法上传图片，请选择官方头像' };
+    }
     if (isError(error, 'LOGIN_NAME_TAKEN')) return { 'login-name': explain(error) };
     return { [isError(error, 'INVALID_CREDENTIALS') ? 'password' : 'other']: explain(error) };
   }
@@ -131,7 +136,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
   function handleAvatarFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || !allowCustomAvatar) return;
     if (file.type && !ALLOWED_AVATAR_TYPES.has(file.type)) {
       setUploadProblem('请选择 PNG、JPEG 或 WebP 格式的图片');
       return;
@@ -164,6 +169,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
             case 'current-custom':
               break;
             case 'upload':
+              if (!allowCustomAvatar) return;
               await uploadAvatar(avatar.file);
               break;
             case 'preset':
@@ -318,7 +324,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
               <button className="account-card" type="button" data-screen="avatar" onClick={() => onOpen('avatar')}>
                 <img className="account-card-avatar" src={avatarOf(profile)} alt="" />
                 <span className="account-card-meta">
-                  <span className="account-card-name">{profile.username}</span>
+                  <span className="account-card-name">{profile.display_name}</span>
                   <span className="account-card-id">{loginAccount}</span>
                 </span>
                 <span className="account-card-action">更换头像</span>
@@ -343,28 +349,31 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
             <div className="screen">
               <img className="portrait portrait-large" src={previewOf(avatar)} alt="" />
               <AvatarChoices
-                key={avatarsVersion}
+                avatars={avatars}
+                onRetry={reload}
                 chosenId={avatar.kind === 'preset' ? avatar.id : undefined}
                 onChoose={handleChoosePreset}
               />
-              <div className="avatar-actions">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  hidden
-                  onChange={handleAvatarFile}
-                />
-                <button
-                  className="button avatar-upload label-lg"
-                  type="button"
-                  disabled={isSending}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Icon name="upload" />
-                  <span>上传自己的图片</span>
-                </button>
-              </div>
+              {allowCustomAvatar && (
+                <div className="avatar-actions">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    hidden
+                    onChange={handleAvatarFile}
+                  />
+                  <button
+                    className="button avatar-upload label-lg"
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Icon name="upload" />
+                    <span>上传自己的图片</span>
+                  </button>
+                </div>
+              )}
               <Problem problem={uploadProblem || otherProblem} />
             </div>
           )}
@@ -374,7 +383,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
               <div className="field-card">
                 <TextField {...field('nickname')} label="昵称" autoComplete="nickname" placeholder=" " />
               </div>
-              <p className="hint">昵称只用于展示，登录请用{loginName ? '用户名' : '数字账号'}。请用 2 到 20 个汉字、字母、数字或下划线，不要加空格或标点。</p>
+              <p className="hint">昵称可以重名，修改后不影响{loginName ? '登录用户名' : '用户 ID'}。请用 2 到 20 个汉字、英文字母、数字或下划线。</p>
               {problem}
             </div>
           )}
@@ -388,13 +397,13 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
                   <div className="field-card">
                     <TextField
                       {...field('login-name')}
-                      label="用户名"
+                      label="登录用户名"
                       autoComplete="username"
                       placeholder=" "
                     />
                     {currentPassword}
                   </div>
-                  <p className="hint">用户名用于登录，保存后不能更改，英文字母不区分大小写。请用 2 到 20 个汉字、字母、数字或下划线，并至少包含一个汉字或字母。</p>
+                  <p className="hint">登录用户名不能重名，保存后不能更改，英文不分大小写。请用 2 到 20 个汉字、英文字母、数字或下划线，至少包含一个汉字或英文字母。</p>
                 </>
               )}
               {problem}
@@ -410,6 +419,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
                   label="新密码"
                   autoComplete="new-password"
                   placeholder=" "
+                  hint={newPasswordHint(valueOf('new-password'))}
                 />
               </div>
               <p className="hint">改好以后，所有设备都要用新密码重新登录。恢复码不变。</p>
@@ -442,7 +452,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
           {screen === 'logout' && (
             <div className="screen">
               <p className="hint">
-                重新登录时，请输入{loginName ? `用户名「${loginName}」` : `数字账号 ${profile.id}`}和密码。忘记密码时需要恢复码。
+                重新登录时，请输入{loginName ? `登录用户名「${loginName}」` : `用户 ID ${profile.id}`}和密码。忘记密码时需要恢复码。
               </p>
               {problem}
               <button className="button sheet-main" type="submit" aria-disabled={isSending} aria-busy={isSending}>

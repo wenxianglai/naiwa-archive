@@ -1,5 +1,6 @@
 // 现在登录的账号。登录以后，浏览器带着一个页面读不到的 Cookie，所以打开网站时要问一次接口：现在是谁
-import { ApiError, type LoginAccount, type Profile, type Registration, type UpdateProfile } from '../../naiwa';
+import { useEffect, useState } from 'react';
+import { ApiError, type AvatarList, type LoginAccount, type Profile, type Registration, type UpdateProfile } from '../../naiwa';
 import { api, isError } from './api';
 import { createStore, storageKey } from './store';
 
@@ -121,6 +122,27 @@ export async function logOut(): Promise<void> {
 
 export async function saveProfile(fields: UpdateProfile): Promise<void> {
   setAccount((await asMember(api.updateProfile(fields))).data);
+}
+
+export function useAvatarChoices(open: boolean) {
+  const [choices, setChoices] = useState<AvatarList | null>();
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    setChoices(undefined);
+    if (!open) return;
+    let current = true;
+    api.avatars().then(
+      (list) => { if (current) setChoices(list); },
+      () => { if (current) setChoices(null); },
+    );
+    return () => { current = false; };
+  }, [open, version]);
+
+  return {
+    avatars: choices === null ? null : choices?.data,
+    allowCustomAvatar: choices?.allow_custom_avatar === true,
+    reload: () => setVersion((now) => now + 1),
+  };
 }
 
 export async function uploadAvatar(file: Blob | Uint8Array): Promise<void> {

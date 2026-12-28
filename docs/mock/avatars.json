@@ -8,5 +8,6 @@
       "id": 2,
       "name": "艺术"
     }
-  ]
+  ],
+  "allow_custom_avatar": false
 }

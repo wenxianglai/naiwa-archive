@@ -11,11 +11,11 @@ const NAME = /^[〇A-Za-z0-9_\u3400-\u4dbf\u4e00-\u9fff\ufa0e\ufa0f\ufa11\ufa13\
 
 export function checkLoginName(text: string): string {
   const name = text.trim();
-  if (!name) return '请填写用户名';
+  if (!name) return '请填写登录用户名';
   if (!NAME.test(name)) return '只能用汉字、英文字母、数字和下划线';
-  if (/^[0-9_]+$/.test(name)) return '用户名里至少要有一个汉字或英文字母';
+  if (/^[0-9_]+$/.test(name)) return '登录用户名里至少要有一个汉字或英文字母';
   const length = [...name].length;
-  return length < 2 || length > 20 ? '用户名要有 2 到 20 个字' : '';
+  return length < 2 || length > 20 ? '登录用户名要有 2 到 20 个字' : '';
 }
 
 export function parseLogin(text: string): string | number | null {
@@ -32,8 +32,8 @@ export function checkNickname(text: string): string {
   return length < 2 || length > 20 ? '昵称要有 2 到 20 个字' : '';
 }
 
-const MIN_PASSWORD_LENGTH = 15;
-const MAX_PASSWORD_LENGTH = 128;
+const MIN_PASSWORD_LENGTH = 6;
+const MAX_PASSWORD_LENGTH = 15;
 
 export function checkNewPassword(password: string): string {
   if (!password) return '请填写密码';
@@ -44,7 +44,7 @@ export function checkNewPassword(password: string): string {
 }
 
 export function newPasswordHint(password: string): string {
-  if (!password) return `至少 ${MIN_PASSWORD_LENGTH} 个字符，可以用一句话`;
+  if (!password) return `密码要有 ${MIN_PASSWORD_LENGTH} 到 ${MAX_PASSWORD_LENGTH} 个字符`;
   return checkNewPassword(password) || '密码长度符合要求';
 }
 

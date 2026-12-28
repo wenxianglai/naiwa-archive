@@ -34,7 +34,7 @@ export function LoginPage() {
   const login = parseLogin(valueOf('user-id'));
   const accountHint = login !== null && login === remembered
     ? '已填入上次登录的账号，可以修改'
-    : '也可以用原来的数字账号登录';
+    : '也可以粘贴带用户 ID 的昵称，例如小蛙#12';
 
   let screen: 'login' | 'welcome' | 'recovery' | 'new-code';
   if (isRecovery) screen = backup ? 'new-code' : 'recovery';
@@ -82,7 +82,7 @@ export function LoginPage() {
     event.preventDefault();
     const form = event.currentTarget;
     const password = valueOf('password');
-    const problems = { 'user-id': login === null ? '请输入用户名或数字账号' : '' };
+    const problems = { 'user-id': login === null ? '请输入登录用户名或用户 ID' : '' };
 
     if (screen === 'login') {
       const found = { ...problems, password: password ? '' : '请填写密码' };
@@ -132,9 +132,9 @@ export function LoginPage() {
 
             <TextField
               {...field('user-id')}
-              label={isRecovery ? '用户名或数字账号' : '用户名'}
+              label="登录用户名或用户 ID"
               autoComplete="username"
-              placeholder={isRecovery ? '输入用户名或数字账号' : '输入用户名'}
+              placeholder="输入登录用户名或用户 ID"
               hint={isRecovery ? undefined : accountHint}
               readOnly={isSending}
               onPaste={pasteBackup}

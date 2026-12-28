@@ -10,7 +10,7 @@
 
 ## 调用前的准备
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用 `login_name` 或数字账号。注册、改密、重置的新密码为 15 到 128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+登录用唯一的登录用户名 `login_name` 或用户 ID `id`。登录用户名设置后不能修改。昵称 `username` 可以重复、可以修改，展示用 `display_name`（如 `小蛙#2`）。注册、改密、重置的新密码为 6 到 15 个字符。登录和验证当前密码时仍接受最长 128 个字符的旧密码。
 
 从项目根目录按 [README](../README.md) 安装依赖。只做前端联调时，用 VS Code → Tasks: Run Task → **Naiwa: API (Mock)**，无需安装 PostgreSQL。24 条样例重启还原。真实数据使用 **Naiwa: API (PostgreSQL)**，两个 task 共用 8000，同时只开一个。8765 仅供本机管理，不供前端调用。
 
@@ -37,18 +37,18 @@
 
 | Method | Path | JSON body | 用途 |
 |---|---|---|---|
-| POST | `/auth/register` | username、password，可选 login_name、avatar_id | 注册、自动登录，保存用户名与恢复码 |
+| POST | `/auth/register` | username、password，可选 login_name、avatar_id | 注册、自动登录，保存登录用户名与恢复码 |
 | POST | `/auth/login` | login_name 或 user_id，另传 password | 登录 |
 | POST | `/auth/logout` | — | 当前设备退出 |
 | POST | `/auth/reset-password` | login_name 或 user_id，另传 recovery_code, new_password | 重置、换码、退出全部设备 |
 | GET | `/me` | — | 当前用户 |
-| PATCH | `/me` | username、avatar_id，或单独传 login_name 和 current_password | 更新资料或首次设置用户名 |
-| PUT | `/me/avatar` | 图片二进制 | 上传自定义头像 |
+| PATCH | `/me` | username、avatar_id，或单独传 login_name 和 current_password | 更新资料或首次设置登录用户名 |
+| PUT | `/me/avatar` | 图片二进制 | 上传自定义头像，未开启时返回 403 |
 | GET | `/me/avatar` | — | 本人自定义头像 PNG |
 | PUT | `/me/password` | current_password, new_password | 改密并退出全部设备 |
 | POST | `/me/recovery-code` | current_password | 换发恢复码 |
 | DELETE | `/me` | current_password | 注销账号 |
-| GET | `/avatars` | — | 官方头像列表 |
+| GET | `/avatars` | — | 官方头像列表和上传开关 `allow_custom_avatar` |
 | GET | `/avatars/{id}/image` | — | 头像 PNG |
 
 ```ts

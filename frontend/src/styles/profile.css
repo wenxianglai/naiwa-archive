@@ -104,13 +104,13 @@
 
 .who-id {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   padding: 3px 8px;
   border: 1px solid var(--line-soft);
   border-radius: 6px;
   background-color: var(--panel);
   color: var(--muted);
-  white-space: nowrap;
 }
 
 .edit-open {
@@ -561,6 +561,7 @@
 }
 
 .account-card-id {
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 18px;
   color: var(--muted);

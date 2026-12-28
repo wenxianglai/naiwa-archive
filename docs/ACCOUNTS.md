@@ -12,7 +12,7 @@
 
 1. `PUT /memes/{id}/like`、`DELETE /memes/{id}/like`、`GET /me/likes` 未登录时返回 [401 AUTH_REQUIRED](mock/unauthorized.json)。点击点赞时可显示登录框，登录后重新取图再决定是否提交原操作，避免重复切换。访客看图时 liked_ids 为空。
 2. 刷新后用 `GET /me` 恢复状态。401 表示 Guest。账号切换、退出或注销时丢弃旧用户的已点赞列表、liked_ids、游标和仍在途的旧响应。已点赞按点赞时间倒序，同时间按图片 ID 降序。
-3. 注册后显示登录用户名，恢复码按需展开。备份含用户名、数字账号和恢复码，请访客保存在安全的地方。恢复码仅在生成时返回，不能写入日志、URL、埋点或浏览器缓存。密码和恢复码同时丢失时无法自助找回。
+3. 注册后显示登录用户名，恢复码按需展开。备份含登录用户名、用户 ID 和恢复码，请访客保存在安全的地方。恢复码仅在生成时返回，不能写入日志、URL、埋点或浏览器缓存。密码和恢复码同时丢失时无法自助找回。
 
 ## API contract
 
@@ -31,7 +31,7 @@ Base URL 为 `/api/v1`。上传头像时直接发送图片二进制数据，其�
 | PUT /me/password | current_password、new_password | OK，退出所有设备。原 Recovery Code 仍有效 |
 | POST /me/recovery-code | current_password | Recovery，旧码立即失效 |
 | DELETE /me | current_password | OK，立即注销。先在 UI 二次确认 |
-| GET /avatars | 无 | 公开的启用中头像列表 |
+| GET /avatars | 无 | 启用中的官方头像列表和自定义头像上传开关 |
 | GET /avatars/{id}/image | 无 | PNG。停用后只允许仍在使用它的账号访问 |
 
 ```ts
@@ -39,13 +39,14 @@ type Profile = { id: number; username: string; login_name: string | null; readon
 type Me = { data: Profile }
 type Recovery = Me & { recovery_code: string }
 type OK = { ok: true }
-type Avatars = { data: { id: number; name: string }[] }
+type Avatars = { data: { id: number; name: string }[]; allow_custom_avatar: boolean }
 ```
 
-- 网站只要求填写用户名和密码。注册时将用户名同时传入 `login_name` 和 `username`，后者是可重复、可修改的初始昵称。两项都去除两端空格，允许 2 到 20 个汉字（包括扩展区和〇）、英文字母、数字和下划线。登录用户名还必须含汉字或英文字母。英文按小写保存和匹配。数据库保证登录用户名唯一。客户端不能设置角色。
-- 公开展示用 `display_name`（昵称加数字编号，例如小蛙#2）。修改昵称不会改变登录用户名或数字账号。旧客户端注册时可省略 `login_name`。未设置用户名的用户先用数字账号登录，再通过“编辑资料”输入当前密码设置一次。已有昵称不会自动变成登录用户名。
-- 登录和重置密码时只传 `login_name` 或 `user_id` 其中一个。数字账号始终是注册响应中的正整数 `data.id`。
-- 注册、修改和重置密码时，网站和正式 API 要求新密码为 15 到 128 个字符，按 Unicode 码点计数，保留空格。仅本机开发 API 兼容最短 6 个字符的测试密码。登录和验证当前密码仍接受最长 128 个字符的旧密码。服务端用 Argon2id 存储密码摘要，参见 [OWASP 认证指南](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
+- 网站只要求填写登录用户名和密码。注册时将登录用户名同时传入 `login_name` 和 `username`，后者是可重复、可修改的初始昵称。两项都去除两端空格，允许 2 到 20 个汉字（包括扩展区和〇）、英文字母、数字和下划线。登录用户名还必须含汉字或英文字母。英文按小写保存和匹配。数据库保证登录用户名唯一。客户端不能设置角色。
+- 公开展示用 `display_name`（昵称加 # 和用户 ID，例如小蛙#2）。修改昵称不会改变登录用户名或用户 ID。旧客户端注册时可省略 `login_name`。未设置登录用户名的用户先通过用户 ID 登录，再通过“编辑资料”输入当前密码设置一次。已有昵称不会自动变成登录用户名。
+- 登录和重置密码时只传 `login_name` 或 `user_id` 其中一个。用户 ID 始终是注册响应中的正整数 `data.id`。
+- 网站、本机与正式 API、Mock 对新密码使用相同规则。注册、修改和重置密码时接受 6 到 15 个字符，按 Unicode 码点计数，保留空格。登录和验证当前密码仍接受最长 128 个字符的旧密码。服务端用 Argon2id 存储密码摘要，参见 [密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
+- 默认只能选择官方头像。在根目录的 `.env` 设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API 后，`GET /avatars` 返回 `allow_custom_avatar: true`，网站才显示上传入口。关闭后，`PUT /me/avatar` 返回 403，已保存的头像仍可读取。用户可以改用官方头像或清空头像。
 - 优先展示自定义头像，其次是已启用的官方头像。两者都没有时展示默认头像。传 avatar_id 为 null 可清空头像。
 - 账号注销后清除 login_name、username、avatar_id、密码与找回凭据，撤销所有 Session，删除自定义头像文件，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
 - 换头像或注销后，旧图立即无法通过账号接口读取。若文件被占用，服务会保留清理标记，在启动时及每分钟核对账号当前版本并重试。持续出现清理警告时，请检查存储目录权限和文件占用情况。
@@ -74,10 +75,10 @@ await api.login(username, password)
 |---|---|---|
 | 400 | INVALID_ARGUMENT | 检查请求体是否以 UTF-8 编码 |
 | 401 | AUTH_REQUIRED | 回到访客状态，按需提示登录 |
-| 401 | INVALID_CREDENTIALS | 检查用户名、数字账号或密码 |
+| 401 | INVALID_CREDENTIALS | 检查登录用户名、用户 ID 或密码 |
 | 401 | INVALID_RECOVERY | 核对账号和最新恢复码 |
-| 409 | LOGIN_NAME_TAKEN | 请用户换一个用户名 |
-| 403 | FORBIDDEN | 检查当前前端 Origin 与后端允许列表 |
+| 409 | LOGIN_NAME_TAKEN | 请用户换一个登录用户名 |
+| 403 | FORBIDDEN | 检查请求来源。上传头像时还需确认服务已开启自定义上传 |
 | 404 | NOT_FOUND | 找不到头像时显示默认头像 |
 | 413 | INVALID_ARGUMENT | PUT /me/avatar 图片上限为 5 MiB，其他账号请求体上限为 16 KiB |
 | 415 | INVALID_ARGUMENT | PUT /me/avatar 使用 `Content-Type: application/octet-stream`，JSON 请求使用 `Content-Type: application/json` |
@@ -90,7 +91,7 @@ await api.login(username, password)
 
 在 VS Code 打开根目录的 `.env`，保留原有 PostgreSQL 设置。根据 `.env.example` 增加 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`。请使用独立的测试凭据，不要加 `VITE_` 前缀，不要把 `.env` 放入 frontend 或提交 Git。
 
-- 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2 到 20 个汉字、英文字母、数字或下划线，测试密码为 6 到 128 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
+- 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2 到 20 个汉字、英文字母、数字或下划线，测试密码为 6 到 15 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
 - 两项都设置时，Mock 启动后在临时 SQLite 中预建 User ID 1，重启还原。打开 Swagger UI，用 `POST /api/v1/auth/login` 提交数字 `user_id` 1 和本地密码。每个浏览器都需独立登录。修改配置后重启 Mock。真实 PostgreSQL 服务不会创建这个账号。
 - 在 VS Code 中运行 **Naiwa: API (Mock)**，或按 [README](../README.md) 使用 Python 启动。两种方式都读取根目录 `.env`，进程环境变量优先。
 - 在 `backend` 目录运行 `../.venv/bin/python -m scripts.export_contract`，在独立的临时 Mock 中自动登录并更新样例，不访问 8000。未配置时生成一次性账号，导出时用固定的展示样例替代账号信息。
@@ -135,4 +136,4 @@ curl.exe --cacert "$env:LOCALAPPDATA\NaiwaArchive\https-8443\site.pem" "https://
 3. 在入口终止 TLS，禁止从公网直连后端。代理应覆盖客户端提供的转发头，传递真实客户端 IP 和协议。仅信任指定代理地址。核对 API 识别到 HTTPS，否则会返回 403。前后端优先同源，透传 Cookie、Set-Cookie 和请求体，禁用共享缓存。
 4. 验证登录、刷新、退出及跨设备改密。会话有效期为 30 天，Cookie 使用 HttpOnly、SameSite=Lax，正式环境强制 Secure。数据库只保存令牌摘要。参见 [OWASP 会话管理指南](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
 
-注册、登录、设置用户名、重置密码、改密、换恢复码和注销分别按来源 IP 限速。登录和重置还分别按目标用户 ID 限速，用户名和数字账号共用该账号的额度。查不到的用户名或数字账号各自计数。每个计数窗口从首次请求开始，60 秒内允许 10 次，成功和失败都计数。超限返回 429，拒绝不会延长窗口。限流表保存键摘要、次数和过期时间，后续请求分批清理过期记录。入口还需限制总流量，避免大量请求占满数据库连接。
+注册、登录、设置登录用户名、重置密码、改密、换恢复码和注销分别按来源 IP 限速。登录和重置还分别按目标用户 ID 限速，登录用户名和用户 ID 共用该账号的额度。查不到的登录用户名或用户 ID 各自计数。每个计数窗口从首次请求开始，60 秒内允许 10 次，成功和失败都计数。超限返回 429，拒绝不会延长窗口。限流表保存键摘要、次数和过期时间，后续请求分批清理过期记录。入口还需限制总流量，避免大量请求占满数据库连接。

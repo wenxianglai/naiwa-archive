@@ -143,8 +143,10 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
         call("unlike", "DELETE", f"/memes/{picture}/like")
         call("me", "GET", "/me")
         call("edit", "PATCH", "/me", {"username": "改过名字的测试账号"})
-        call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
-        call("my_avatar", "GET", "/me/avatar")
+        avatars = visitor.send("GET", "/avatars")
+        if avatars.code == 200 and isinstance(avatars.body, dict) and avatars.body.get("allow_custom_avatar") is True:
+            call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
+            call("my_avatar", "GET", "/me/avatar")
         recovery = call("recovery", "POST", "/me/recovery-code", {"current_password": password})
         if recovery.code == 200:
             code = WithRecovery.model_validate(recovery.body, extra="ignore").recovery_code

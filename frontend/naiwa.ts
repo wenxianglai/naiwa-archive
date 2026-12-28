@@ -17,16 +17,16 @@ export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = {
-  id: number
-  username: string
-  login_name?: string | null
-  readonly display_name: string
+  readonly id: number // 用户 ID
+  username: string // 昵称，可以重名
+  readonly login_name?: string | null // 登录用户名，设置后不能更改
+  readonly display_name: string // 昵称#用户 ID
   avatar_id: number | null
   custom_avatar?: string | null
 }
 export type Me = { data: Profile }
 export type WithRecovery = Me & { recovery_code: string }
-export type AvatarList = { data: { id: number; name: string }[] }
+export type AvatarList = { data: { id: number; name: string }[]; allow_custom_avatar?: boolean }
 export type Registration = { username: string; login_name?: string; password: string; avatar_id?: number | null }
 export type UpdateProfile = { username?: string; avatar_id?: number | null } | { login_name: string; current_password: string }
 export type LoginAccount = string | number

@@ -36,7 +36,7 @@ def normalize_login_name(value: str) -> str:
 
 LoginName = Annotated[Name, AfterValidator(normalize_login_name),
                       Field(description="2 到 20 个字，须含汉字或英文字母，英文不区分大小写")]
-Password = Annotated[SecretStr, Field(min_length=6, max_length=128, description="新密码为 15 到 128 个字符，本机开发最低 6 个字符"),
+Password = Annotated[SecretStr, Field(min_length=6, max_length=15, description="新密码为 6 到 15 个字符"),
                      AfterValidator(valid_secret)]
 Credential = Annotated[SecretStr, Field(min_length=1, max_length=128), AfterValidator(valid_secret)]
 
@@ -123,6 +123,7 @@ class AvatarChoice(Contract):
 
 class Avatars(Contract):
     data: list[AvatarChoice]
+    allow_custom_avatar: bool
 
 
 class Success(Contract):

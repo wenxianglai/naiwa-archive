@@ -91,6 +91,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     public = all(origin.startswith("https://") for origin in origins)
     app.state.public = public
     app.state.secure_cookie = public or setting("NAIWA_SECURE_COOKIE") == "1"
+    app.state.allow_custom_avatar = setting("NAIWA_ALLOW_CUSTOM_AVATAR") == "1"
 
     @app.middleware("http")
     async def private_responses(request: Request, call_next):
@@ -111,7 +112,9 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
         elif write and not trusted_write(request, origins):
             response = failure(403, "FORBIDDEN", "请求来源不允许")
         elif write and path == "/api/v1/me/avatar":
-            if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/octet-stream":
+            if not request.app.state.allow_custom_avatar:
+                response = failure(403, "FORBIDDEN", "未开启自定义头像上传")
+            elif len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/octet-stream":
                 response = failure(415, "INVALID_ARGUMENT", "请使用 application/octet-stream")
             else:
                 response = await call_next(request)
