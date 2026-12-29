@@ -20,7 +20,16 @@ storage/**
 storage/backups/
 storage/postgres/
 *.dump
+# Phase 4.0 local backup exports, including custom output directories
+full-????????-??????-??????/
+inbox-????????-??????-??????/
+.incomplete-full-*/
+.incomplete-inbox-*/
+naiwa-drafts-*.json
+naiwa-catalog-*.json
+naiwa-preview-*.json
 
 /图片/
 /.naiwa-search/
 /.naiwa-duplicates/
+/frontend/src/data/explore-neighbors.generated.json

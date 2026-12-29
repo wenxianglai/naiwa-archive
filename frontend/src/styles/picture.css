@@ -17,6 +17,11 @@
   padding: 0;
 }
 
+.back-top {
+  margin-top: 0;
+  margin-bottom: 48px;
+}
+
 /* ---------- 返回。宽屏上在图片的左上角，手机上是一条顶栏 ---------- */
 
 .picture-bar {
@@ -460,6 +465,10 @@
   /* 最后一排图片要能滚到底部的按钮上面 */
   .content {
     padding-bottom: 88px;
+  }
+
+  .back-top {
+    margin-bottom: 16px;
   }
 
   /* 高度是 56px，PicturePage.tsx 里的 BAR_HEIGHT 要和它一样 */

@@ -19,12 +19,12 @@ export function checkNickname(text: string): string {
   return length < 2 || length > 20 ? '昵称要有 2 到 20 个字' : '';
 }
 
-// 登录时不检查长度，因为以前的密码可能更长。空格也算，所以不要去掉
+// 登录沿用原密码。新密码按 Unicode 码点计数，保留所有空格。
 export function checkNewPassword(password: string): string {
   if (!password) return '请填写密码';
   const { length } = [...password]; // 一个表情也只算一位
   if (length < 6) return '密码至少 6 位';
-  return length > 15 ? '密码最多 15 位' : '';
+  return length > 128 ? '密码最多 128 位' : '';
 }
 
 /** 换画面以后调用 */

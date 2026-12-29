@@ -58,7 +58,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 | 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/suggestions`、`/tags` 和 `/series` |
 | 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
 | 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
-| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars` 和 `/auth/logout` |
+| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars`、`/auth/logout` 和 `/me/logout-all` |
 | 登录 | `/login` | [LoginPage.tsx](./src/pages/LoginPage.tsx) | `/auth/login`、`/auth/logout` |
 | 找回密码 | `/login?recover` | 同上 | `/auth/reset-password` |
 | 注册 | `/signup` | [SignupPage.tsx](./src/pages/SignupPage.tsx) | `/auth/register` |
@@ -143,6 +143,8 @@ frontend/
 ## 改页面时要知道的
 
 - **只在 `src/data/` 里请求接口。** 组件用 `usePictures`、`useAccount` 这些函数拿内容，用 `explain(error)` 告诉访客哪里不对。所有写入都经过 `api.ts` 里的同一个客户端，它会排队，换账号时才不会把点赞记到别人那里。
+- **首页转场由页面统一处理。** 修改滚轮、触屏或键盘操作时，检查从首屏进入分类、切换分类和反向退出，也要检查开启「减少动态效果」后的表现。
+- **长页复用 `AppShell` 的「跳转上方」。** 页面底部已有展开按钮时传入 `hideBackToTop`。图墙的分栏和底行对齐由 `pictureWallLayout.ts` 计算。
 - **不要在页面里另外记点赞。** 每张图片只存一份，所以在详情里点赞，卡片、排行和个人主页也一起变。按钮先变，再告诉接口，没有成功就变回来。
 - **密码和恢复码不能存下来。** 不写进网址、`localStorage`、`sessionStorage` 和日志，换画面时也要清空。
 - **接口变了，先改 `naiwa.ts`。** 它在 `src/` 外面，因为测试也用它。直接引用，不要复制。
@@ -204,4 +206,4 @@ frontend/
 
 Phase 3.2 注册、登录、Recovery Code 及头像参见 [User System](../docs/ACCOUNTS.md)。未登录时三个点赞操作均返回 401。
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–15 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。

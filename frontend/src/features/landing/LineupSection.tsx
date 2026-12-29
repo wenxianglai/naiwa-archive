@@ -1,4 +1,3 @@
-import type { RefObject } from 'react';
 import { Link } from 'react-router-dom';
 
 const LINEUP = [
@@ -12,13 +11,8 @@ const LINEUP = [
   { id: 8, width: 380, height: 423 },
 ] as const;
 
-export function LineupSection({
-  isEnterAside,
-  lineupRef,
-}: {
-  isEnterAside: boolean;
-  lineupRef: RefObject<HTMLElement | null>;
-}) {
+// 合影是最后一节。标题、按钮和一排奶蛙不包在一起，因为手机上按钮要一直停在屏幕底部，经过前面的每一节
+export function LineupSection() {
   return (
     <>
       <div id="lineup" className="end">
@@ -27,10 +21,10 @@ export function LineupSection({
           <span>都等着你来探索！</span>
         </h2>
       </div>
-      <Link className="pill enter" data-aside={isEnterAside} to="/login">
+      <Link className="pill solid enter" to="/login">
         进入档案馆
       </Link>
-      <section ref={lineupRef} className="lineup" aria-label="奶蛙合影">
+      <section className="lineup" aria-label="奶蛙合影">
         <div className="lineup-row" aria-hidden="true">
           {LINEUP.map(({ id, width, height }) => (
             <div key={id} className={`lineup-${id}`}>

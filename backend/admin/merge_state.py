@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem as Item, DuplicateCandidate, MergeLike, SimilarMeme, UserLike
+from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike, SimilarMeme, UserLike
 from app.services.ingest import PREVIEW_SIZES
 from app.services.labels import set_labels
 
@@ -23,12 +23,20 @@ def state(item: Item) -> dict:
             "media": media, "legacy_likes": item.legacy_likes, "likes": item.likes}
 
 
+def media_item(media: dict) -> Item:
+    return Item(id=media["owner"], **{k: media[k] for k in MEDIA_FIELDS})
+
+
+def reserved_files(db: Session) -> list[Item]:
+    query = select(MemeMerge.snapshot["after"]["media"]).where(MemeMerge.undone_at.is_(None))
+    return [media_item(media) for media in db.scalars(query)]
+
+
 def verify_media(db: Session, root: Path, ids: list[int], *pictures: dict) -> None:
     """Check both files even if the operator will use only one. Never mutate storage."""
     checked: set[str] = set()
     for picture in pictures:
-        media = picture["media"]
-        file = Item(id=media["owner"], **{k: media[k] for k in MEDIA_FIELDS})
+        file = media_item(picture["media"])
         key = file.media_key("original")
         if key in checked:
             continue

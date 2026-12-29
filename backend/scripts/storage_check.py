@@ -15,6 +15,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, raiseload
 
+from admin.merge_state import reserved_files
 from app.database import begin_request, check_schema, database, storage_root
 from app.models import ArchiveItem, Avatar, RestoreSource
 from app.services.ingest import PREVIEW_SIZES, decode
@@ -88,24 +89,33 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         report.errors.append(Finding("dimensions_mismatch", key, f"预期 {expected}，实际 {width}×{height}"))
 
 
-def scan(root: Path, engine: Engine) -> Report:
+def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> Report:
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
-    check_schema(engine)
+    check_schema(engine, restore_revision=restore_revision)
+    custom_avatars = restore_revision == "pg_0017"
     with Session(engine) as db:
         begin_request(db, write=False)
         if engine.dialect.name == "postgresql":
             db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
         items = db.scalars(select(ArchiveItem).options(raiseload("*")).order_by(ArchiveItem.id)).all()
         avatars = db.scalars(select(Avatar).order_by(Avatar.id)).all()
+        custom = db.connection().exec_driver_sql(
+            "SELECT id, custom_avatar FROM public.users WHERE custom_avatar IS NOT NULL"
+        ).all() if custom_avatars else []
         sources = dict(db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)).tuples().all())
+        reserved = reserved_files(db)
 
-    report = Report(originals=len(items), avatars=len(avatars))
+    report = Report(originals=len(items), avatars=len(avatars) + len(custom))
     expected: set[str] = set()
-    replaced = {item.id for item in items if item.media_version}
+    # Merges can swap the physical files without renaming their historical versions.
+    owners = {item.media_owner_id or item.id for item in items}
+    replaced = {item.media_owner_id or item.id for item in items if item.media_version}
+    replaced.update({item.id for item in items} - owners)
+    replaced.update(sources.values())
     folders = ("original", *PREVIEW_SIZES, "avatars")
     blocked = set()
-    for folder in folders:
+    for folder in (*folders, "user_avatars") if custom_avatars else folders:
         directory = root / folder
         if not is_plain_directory(directory, missing_ok=True):
             blocked.add(folder)
@@ -120,18 +130,35 @@ def scan(root: Path, engine: Engine) -> Report:
         if folder not in blocked:
             inspect_image(root, key, kind, report, item)
 
-    for item in items:
+    def check_media(item: ArchiveItem, *, historical: bool) -> None:
         original = item.media_key("original")
         check(original, "original", item)
+        if sources.get(item.sha256) == (item.media_owner_id or item.id):
+            del sources[item.sha256]
+        if historical:
+            report.history += 1
         for size in PREVIEW_SIZES:
             key = item.media_key(size)
             if key != original:
-                report.previews += 1
+                if historical:
+                    report.history += 1
+                else:
+                    report.previews += 1
                 check(key, "preview", item)
+
+    for item in items:
+        check_media(item, historical=False)
+    for item in reserved:
+        if item.media_key("original") not in expected:
+            check_media(item, historical=True)
     for avatar in avatars:
         check("avatars/" + avatar.filename, "avatar")
+    for user_id, version in custom:
+        if not re.fullmatch(r"[0-9a-f]{32}", version):
+            report.errors.append(Finding("invalid_avatar_version", "user_avatars", "个人头像版本无效"))
+        else:
+            check(f"user_avatars/{user_id}-{version}.png", "avatar")
 
-    # A replacement keeps its old original and previews. Only Restore records the old digest.
     for folder in folders:
         directory = root / folder
         if folder in blocked or not directory.exists():

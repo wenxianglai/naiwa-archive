@@ -117,6 +117,11 @@ export async function logOut(): Promise<void> {
   setAccount(null);
 }
 
+export async function logOutAll(): Promise<void> {
+  await asMember(api.logoutAll());
+  setAccount(null);
+}
+
 export async function saveProfile(fields: UpdateProfile): Promise<void> {
   setAccount((await asMember(api.updateProfile(fields))).data);
 }
@@ -135,7 +140,9 @@ export async function renewRecoveryCode(password: string): Promise<string> {
 /** 用恢复码换密码，返回新的恢复码。所有设备都要重新登录 */
 export async function resetPassword(id: number, recoveryCode: string, password: string): Promise<string> {
   const { recovery_code: nextCode } = await sessionRequest(api.resetPassword(id, recoveryCode, password));
-  setAccount(null, id);
+  // 找回别的账号时，保留这个浏览器当前登录的账号。
+  const current = account.get();
+  if (!current || current.id === id) setAccount(null, id);
   return nextCode;
 }
 

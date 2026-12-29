@@ -41,7 +41,7 @@ npm run dev
 
 在 WSL 里共用这份 Windows 图库时，再在 `.env.local` 加入 `NAIWA_WSL_WINDOWS_DB=1`，确认能运行 `node.exe`。前端和 API 在 Linux 运行，通过当前用户的临时套接字连接 Windows 本机数据库，无需开放新端口。可用 `NAIWA_WSL_NODE` 指定 Linux 版 Node.js 24 的绝对路径。备份和迁移请在 Windows 中执行。
 
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0008` 后重启服务。
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0009` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt

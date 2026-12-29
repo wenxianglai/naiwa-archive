@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
 import { useNames } from '../data/categories';
+import { useExploreNeighbors } from '../data/exploreNeighbors';
 import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
@@ -119,11 +120,6 @@ export function ExplorePage() {
     setSearchParams(value ? { q: value } : {}, { replace: true });
   }
 
-  function handleBackToTop() {
-    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: lessMotion ? 'auto' : 'smooth' });
-  }
-
   // 点一张图片，在它上面盖一层按钮。颜色从点中的地方散开，用键盘时从正中散开
   function handlePick(id: number, event: ReactMouseEvent<HTMLButtonElement>) {
     // 再次点同一张图片只收起按钮，只有点“详细”才去图片的页面
@@ -151,6 +147,7 @@ export function ExplorePage() {
     });
   }
 
+  const neighbors = useExploreNeighbors(list.source.text === '');
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
   const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()
     && planSearch(text, names)[0].search.ask !== undefined;
@@ -163,13 +160,13 @@ export function ExplorePage() {
       searchValue={rawQuery}
       onSearchChange={handleSearchChange}
     >
-      <h1 className="unseen">探索奶蛙</h1>
+      <h1 className="unseen" tabIndex={-1}>探索奶蛙</h1>
 
       {/* 一行字和图片放在同一个 div 里，没有字的时候，图片上面才不会空出一截 */}
       <div>
         <div role="status">{result && <p className="search-status title-md">{result}</p>}</div>
 
-        <PictureWall list={list} label="奶蛙画廊">
+        <PictureWall list={list} neighbors={neighbors} label="奶蛙画廊">
           {(picture, image) => (
             <>
               <button
@@ -233,15 +230,8 @@ export function ExplorePage() {
       )}
 
       <ListEnd list={list}>
-        {text === '' && isNothing ? (
+        {text === '' && isNothing && (
           <p className="gallery-end body-md">档案馆里还没有图片</p>
-        ) : (
-          !isNothing && (
-            <button className="back-top label-lg" type="button" onClick={handleBackToTop}>
-              跳转上方
-              <Icon name="chevron-down" />
-            </button>
-          )
         )}
       </ListEnd>
     </AppShell>

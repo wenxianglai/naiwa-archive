@@ -67,6 +67,8 @@
 }
 
 .topic {
+  outline: 2px solid transparent;
+  outline-offset: -1px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -124,6 +126,8 @@
 }
 
 .collection-pictures {
+  outline: 2px solid transparent;
+  outline-offset: -1px;
   display: grid;
   overflow: hidden;
   grid-template-columns: repeat(3, 1fr);
@@ -140,6 +144,18 @@
 
 .collection:focus-visible {
   outline: none;
+}
+
+.collection:focus-visible .collection-pictures,
+.collection[aria-pressed="true"] .collection-pictures,
+.topic:focus-visible {
+  outline-color: #007AFF;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topic:hover, .collection:hover .collection-pictures {
+    outline-color: #007AFF;
+  }
 }
 
 .collection-text {
