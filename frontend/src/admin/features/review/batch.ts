@@ -96,7 +96,8 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
         problem ||= '部分图片或草稿已改变';
         return;
       }
-      if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin)) {
+      if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin ||
+        Boolean(entry.indexing) !== Boolean(row.entry.indexing))) {
         problem ||= '重复提示已变化，请重新预览';
         return;
       }

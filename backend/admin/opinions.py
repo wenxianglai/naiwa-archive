@@ -1,7 +1,6 @@
-"""Tells 审核 what the models of naiwa-yolo-model think of the pictures in the inbox. scripts/ask_model.py asks them.
-
-The models need PyTorch, which the admin doesn't have, so it only reads their answers from a file in the inbox folder.
-"""
+"""审核页和批量脚本共用的模型建议缓存。"""
+from hashlib import sha256
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -12,12 +11,22 @@ from app.services.ingest import Metadata
 ANSWERS = ".model.jsonl"
 
 
+def current_review_version(root: Path) -> str | None:
+    """只有配置文件不存在时才沿用未安装联合模型的流程。"""
+    try:
+        return sha256((root / "crawl/review.json").read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
 class Opinion(Metadata):
     """One line of the file, with the labels that the models would give the picture."""
     model_config = ConfigDict(extra="ignore")
     digest: str
     answer: Literal["yes", "no", "unsure"]  # Does it show 奶蛙?
     copy_of: str | None = None  # The digest of a picture from an earlier line, or from the library.
+    review_version: str | None = None
+    indexing: bool = False
 
 
 def _read(inbox: Path) -> list[Opinion]:
@@ -35,27 +44,66 @@ def _read(inbox: Path) -> list[Opinion]:
     return opinions
 
 
-def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int]) -> None:
+def save_opinion(inbox: Path, row: dict) -> None:
+    """持有审核锁时保存。重复轮询不追加相同结果。"""
+    path = inbox / ANSWERS
+    if path.is_symlink():
+        raise OSError("审核缓存不能是符号链接")
+    if path.is_file():
+        for raw in reversed(path.read_bytes().splitlines()):
+            if row["digest"].encode() not in raw:
+                continue
+            try:
+                previous = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(previous, dict) and previous.get("digest") == row["digest"]:
+                if previous == row:
+                    return
+                break
+    with path.open("ab") as output:
+        output.write(b"\n" + json.dumps(row, ensure_ascii=False, allow_nan=False).encode() + b"\n")
+
+
+def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *, root: Path | None = None) -> None:
     """Gives each picture that isn't in the library its `model`, and finds copies among the waiting ones. Only one
     picture of several copies stays unmarked: the others have it as `twin`, or as `similar` when it is in the library.
     `library` is digest -> id of the pictures that it shows, also for originals that were replaced."""
-    opinions = {}
-    originals: dict[str, str] = {}  # digest -> the picture that all of its copies go back to
-    for opinion in _read(inbox):
-        opinions[opinion.digest] = opinion  # A newer version of the models adds its lines below the old ones.
-        originals[opinion.digest] = originals.get(opinion.copy_of, opinion.copy_of) if opinion.copy_of else opinion.digest
+    opinions = {opinion.digest: opinion for opinion in _read(inbox)}
+    try:
+        version = current_review_version(root) if root else None
+    except OSError:
+        version = ""  # 配置暂时不可读，不能确认任何旧结论。
+    originals: dict[str, str] = {}
 
-    in_library = {originals.get(digest, digest): item_id for digest, item_id in library.items()}
+    def original_of(key: str) -> str:
+        while key in originals:
+            if originals[key] in originals:
+                originals[key] = originals[originals[key]]
+            key = originals[key]
+        return key
+
+    # 先看到的图片可能指向尚未审核的副本。合并重复组，避免双向引用造成循环。
+    for opinion in opinions.values():
+        if opinion.copy_of:
+            a, b = original_of(opinion.digest), original_of(opinion.copy_of)
+            if a != b:
+                originals[a] = b
+    in_library = {original_of(digest): item_id for digest, item_id in library.items()}
     first: dict[str, str] = {}
     for view in pictures:
         view["model"] = view["twin"] = None
         match = opinions.get(view["digest"])
-        if view["state"] == "accepted" or match is None:
+        if view["state"] == "accepted":
             continue
-        view["model"] = match.model_dump(include={"answer", "tag", "series"})
+        if match:
+            view["indexing"] = match.indexing
+            view["model"] = match.model_dump(include={"answer", "tag", "series"})
+            if version is not None and (not version or match.review_version != version):
+                view["model"]["answer"] = "unsure"
         if view["state"] == "rejected":
             continue
-        original = originals[match.digest]
+        original = original_of(view["digest"])
         view["similar"] = view["similar"] or in_library.get(original)
         twin = first.setdefault(original, view["digest"])
         if view["similar"] is None and twin != view["digest"]:

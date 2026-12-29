@@ -28,6 +28,11 @@ ORIGIN = "http://127.0.0.1:8765"
 WRITE_HEADERS = {"X-Naiwa-Admin": "1", "Origin": ORIGIN}
 
 
+def _undo_body(*entries):
+    tokens = {entry["digest"]: entry["undo_token"] for entry in entries}
+    return {"digests": list(tokens), "undo_tokens": tokens}
+
+
 def _picture(tag: int, size=(48, 36)) -> bytes:
     """A small, distinct, valid PNG. Content doesn't matter outside the similarity tests."""
     color = ((tag * 40) % 256, (tag * 90) % 256, (tag * 150) % 256)
@@ -638,7 +643,8 @@ class TestInbox(IsolatedAsyncioTestCase):
         raw = _picture(1)
         digest = sha256(raw).hexdigest()
         first = await self.add("新的 1.png", raw)
-        assert first.json() == {"digest": digest, "state": "waiting", "added": True}
+        assert first.json() == {"digest": digest, "state": "waiting", "added": True,
+                                "undo_token": first.json()["undo_token"]}
         again = await self.add("另一个名字.png", raw)
         assert again.json() == {"digest": digest, "state": "waiting", "added": False}
         assert [path.name for path in self.inbox.iterdir() if path.name != ".review.lock"] == ["新的 1.png"]
@@ -682,17 +688,45 @@ class TestInbox(IsolatedAsyncioTestCase):
         actual = {path.name: path.read_bytes() for path in self.inbox.iterdir() if path.name != ".review.lock"}
         assert actual == {**files, f"{longer}-3.png": raw}
 
+    async def test_undo_only_removes_the_requested_upload_in_a_mixed_batch(self):
+        raw = _picture(1)
+        first = (await self.add("same.png", raw)).json()
+        digest = first["digest"]
+        legacy = {"digests": [digest]}
+        assert (await self.admin.post("/inbox/undo", json=legacy)).json() == {"removed": []}
+        assert (await self.admin.post("/inbox/undo", json=_undo_body(first))).json() == {"removed": [digest]}
+
+        latest = (await self.add("same.png", raw)).json()
+        assert latest["undo_token"] and first["undo_token"] != latest["undo_token"]
+        other = (await self.add("other.png", _picture(2))).json()
+        missing = (await self.add("missing.png", _picture(3))).json()
+        batch = _undo_body(first, other)
+        batch["digests"].extend([other["digest"], missing["digest"]])
+        assert (await self.admin.post("/inbox/undo", json=batch)).json() == {"removed": [other["digest"]]}
+        assert (await self.admin.post("/inbox/undo", json=batch)).json() == {"removed": []}
+        assert (self.inbox / "same.png").read_bytes() == raw
+        assert (self.inbox / "missing.png").read_bytes() == _picture(3)
+        assert (await self.admin.post("/inbox/undo", json=_undo_body(latest))).json() == {"removed": [digest]}
+
+    async def test_undo_offers_retry_only_for_a_blocked_file(self):
+        current = (await self.add("busy.png", _picture(1))).json()
+        request = _undo_body(current)
+        with patch("admin.inbox.checked_file", side_effect=PermissionError()):
+            result = await self.admin.post("/inbox/undo", json=request)
+        assert result.json() == {"removed": [], "retry": [current["digest"]]}
+        assert (await self.admin.post("/inbox/undo", json=request)).json() == {"removed": [current["digest"]]}
+
     async def test_undo_deletes_only_unchanged_copies_that_still_wait(self):
         raws = {name: _picture(number) for number, name in enumerate(["copy", "edited", "accepted", "rejected"])}
         digests = {name: sha256(raw).hexdigest() for name, raw in raws.items()}
-        for name, raw in raws.items():
-            await self.add(f"{name}.png", raw)
+        uploads = [(await self.add(f"{name}.png", raw)).json() for name, raw in raws.items()]
         own = self.drop("own.png", _picture(10))
         (self.inbox / "edited.png").write_bytes(_picture(11, size=(60, 40)))
         await self.inspect_and_import(raws["accepted"])
         await self.admin.put(f"/inbox/{digests['rejected']}", json={"reason": "太模糊"})
 
-        body = {"digests": [*digests.values(), sha256(own.read_bytes()).hexdigest(), "0" * 64]}
+        body = _undo_body(*uploads)
+        body["digests"].extend([sha256(own.read_bytes()).hexdigest(), "0" * 64])
         assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": [digests["copy"]]}
         left = {p.name for p in self.inbox.rglob("*") if p.is_file() and p.name != ".review.lock"}
         assert left == {"edited.png", "accepted.png", "rejected.png", "own.png"}
@@ -705,7 +739,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         raw, other = raw.ljust(size, b"\0"), other.ljust(size, b"\0")
         added = await self.add("original.png", raw)
         assert added.status_code == 200
-        body = {"digests": [added.json()["digest"]]}
+        body = _undo_body(added.json())
         await self.admin.get("/inbox")
         path = self.inbox / "original.png"
         stat = path.stat()
@@ -717,7 +751,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert listing[0]["digest"] == sha256(other).hexdigest()
 
         added = await self.add("again.png", _picture(3))
-        body = {"digests": [added.json()["digest"]]}
+        body = _undo_body(added.json())
         assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": body["digests"]}
         new_file = self.drop("again.png", _picture(3))
         assert (await self.admin.post("/inbox/undo", json=body)).json() == {"removed": []}
@@ -725,7 +759,7 @@ class TestInbox(IsolatedAsyncioTestCase):
 
     async def test_undo_keeps_an_arrival_during_deletion(self):
         raw = _picture(1)
-        digest = (await self.add("copy.png", raw)).json()["digest"]
+        added = (await self.add("copy.png", raw)).json()
         path = self.inbox / "copy.png"
         unlink = Path.unlink
 
@@ -734,26 +768,27 @@ class TestInbox(IsolatedAsyncioTestCase):
             unlink(staged, *args, **kwargs)
 
         with patch.object(Path, "unlink", replace_before_delete):
-            reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
-        assert reply.json()["removed"] == [digest]
+            reply = await self.admin.post("/inbox/undo", json=_undo_body(added))
+        assert reply.json()["removed"] == [added["digest"]]
         assert path.read_bytes() == b"new file"
 
     async def test_undo_keeps_a_new_copy_even_when_the_bytes_match(self):
         raw = _picture(1)
-        digest = (await self.add("copy.png", raw)).json()["digest"]
+        added = (await self.add("copy.png", raw)).json()
         path = self.inbox / "copy.png"
         path.rename(self.inbox.parent / "moved.png")
         path.write_bytes(raw)
-        reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        reply = await self.admin.post("/inbox/undo", json=_undo_body(added))
         assert reply.json() == {"removed": []}
         assert path.read_bytes() == raw
 
     async def test_reopening_does_not_restore_an_old_undo(self):
         raw = _picture(1)
-        digest = (await self.add("copy.png", raw)).json()["digest"]
+        added = (await self.add("copy.png", raw)).json()
+        digest = added["digest"]
         for reason in ("太模糊", None):
             assert (await self.admin.put(f"/inbox/{digest}", json={"reason": reason})).status_code == 200
-        reply = await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        reply = await self.admin.post("/inbox/undo", json=_undo_body(added))
         assert reply.json() == {"removed": []}
         assert (self.inbox / "copy.png").read_bytes() == raw
 
