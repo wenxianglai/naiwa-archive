@@ -20,6 +20,8 @@ import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion'
 import type { Round } from './together';
 import { acceptRound, describeRound } from './together';
 
+export const PAGE_SIZE = 20;
+
 interface Desk {
   /** inbox/ 里的所有图片，三个标签页的都在里面 */
   readonly entries: readonly Entry[];
@@ -95,6 +97,20 @@ export function entriesIn(tab: EntryState): readonly Entry[] {
 
 export const entryWith = (digest: string) => desk.get().entries.find((entry) => entry.digest === digest);
 
+/** 页码跟随选中图，筛选、切换标签和打开链接时不用单独同步。 */
+export function queuePage() {
+  const { list, shown } = desk.get();
+  const index = list.findIndex((entry) => entry.digest === shown?.digest);
+  const start = Math.floor(Math.max(0, index) / PAGE_SIZE) * PAGE_SIZE;
+  return { rows: list.slice(start, start + PAGE_SIZE), start, total: list.length };
+}
+
+export async function movePage(step: 1 | -1): Promise<void> {
+  const { start } = queuePage();
+  const entry = desk.get().list[start + step * PAGE_SIZE];
+  if (entry) await openEntry(entry);
+}
+
 function listShown(): readonly Entry[] {
   const { tab, group, query } = desk.get();
   const words = query.trim().toLowerCase();
@@ -168,6 +184,7 @@ function imageAt(address: string, name: string): HTMLImageElement {
   image.src = address;
   image.alt = name;
   images.set(address, image);
+  if (images.size > PAGE_SIZE) images.delete(images.keys().next().value!);
   return image;
 }
 
@@ -206,15 +223,16 @@ export async function openEntry(entry?: Entry): Promise<void> {
   });
   if (!entry) return;
   scrollToRow();
-  const next = neighborOf(entry);
+  const { rows } = queuePage();
+  const next = rows[rows.findIndex((row) => row.digest === entry.digest) + 1];
   if (next) loadImages(next);
 }
 
 /** 按 ← 和 → 时，打开队列里的上一张或下一张 */
-export function walk(step: 1 | -1): void {
+export async function walk(step: 1 | -1): Promise<void> {
   const { list } = desk.get();
   const target = list[list.findIndex((entry) => entry.digest === wanted) + step];
-  if (target) void openEntry(target);
+  if (target) await openEntry(target);
 }
 
 /* ---------- 名称、合集和标签 ---------- */
@@ -491,4 +509,10 @@ async function undoBatch(batch: Batch, before?: string): Promise<void> {
       isProblem: true,
     });
   }
+}
+
+/** 导入后沿用当前搜索和筛选条件，草稿可能让图片加入或离开列表。 */
+export async function refreshAfterDrafts(entries: readonly Entry[]) {
+  update({ entries });
+  await draw(wanted);
 }

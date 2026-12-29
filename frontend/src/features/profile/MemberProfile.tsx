@@ -82,7 +82,7 @@ export function MemberProfile({ profile, searchText, onEdit }: MemberProfileProp
             </Link>
           </ProfileEmptyState>
         ) : (
-          <PictureWall list={{ pictures: found, status: list.status }} label="点过赞的奶蛙">
+          <PictureWall list={{ pictures: found, status: list.status, hasMore: list.hasMore }} label="点过赞的奶蛙">
             {(picture, image) => (
               <Link className="card" to={picture.href} aria-label={picture.label}>
                 {image}

@@ -174,10 +174,7 @@ export function LoginPage() {
               {isRecovery ? (
                 <button type="button" onClick={returnToLogin}>返回登录</button>
               ) : (
-                <>
-                  {!errand && <Link to="/explore">不登录，先逛逛</Link>}
-                  <Link to="?recover" state={{ ...errand, isFromLogin: true }}>忘记密码？</Link>
-                </>
+                <Link to="?recover" state={{ ...errand, isFromLogin: true }}>忘记密码？</Link>
               )}
             </div>
           </form>

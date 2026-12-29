@@ -59,6 +59,9 @@ function stored(text: string | null) {
   if (!text) return null;
   try {
     const { name, tag, series } = JSON.parse(text) as Omit<Labels, 'name'> & { name?: string | null };
+    if (!Array.isArray(tag) || !tag.every((item) => typeof item === 'string') ||
+        (name !== undefined && name !== null && typeof name !== 'string') ||
+        (series !== null && typeof series !== 'string')) return null;
     return { name, tag, series };
   } catch {
     return null; // 没有存过，或者存的坏了
@@ -118,4 +121,32 @@ export function useDraft(digest: string, defaultName?: string | null): Labels | 
 export function onDraftElsewhere(action: (digest: string) => void): () => void {
   elsewhere.add(action);
   return () => elsewhere.delete(action);
+}
+
+// 备份必须区分“读不到”和“没有草稿”。保留原文，用于确认导入前再次核对。
+export function draftSnapshot(): Map<string, string> {
+  const texts = new Map<string, string>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(PREFIX)) continue;
+      const text = localStorage.getItem(key);
+      if (text !== null) texts.set(key.slice(PREFIX.length), text);
+    }
+  } catch {
+    throw new Error('无法读取草稿，请检查浏览器的网站存储权限');
+  }
+  return texts;
+}
+
+/** 从备份恢复时保留原有的编辑时间，旧草稿可以没有 name 和 editedAt。 */
+export function restoreDraft(digest: string, before: string | null, text: string) {
+  try {
+    if (localStorage.getItem(PREFIX + digest) !== before) return '草稿已变动，请重新预览';
+    localStorage.setItem(PREFIX + digest, text);
+  } catch {
+    return '保存失败，请检查浏览器存储空间和权限';
+  }
+  announce(digest, true);
+  return null;
 }

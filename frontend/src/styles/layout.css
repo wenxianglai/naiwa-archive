@@ -48,6 +48,7 @@ html {
 }
 
 .account {
+  gap: 12px;
   justify-content: flex-end;
 }
 
@@ -55,9 +56,11 @@ html {
   border-radius: 9999px;
 }
 
-.logo img {
+.logo > span {
+  display: block;
   width: 3rem;
   height: 3rem;
+  background: url("/images/logo.svg") center / contain no-repeat;
 }
 
 .nav {
@@ -66,14 +69,45 @@ html {
   color: var(--muted);
 }
 
-.nav [aria-current="page"] {
+.nav,
+.tabbar nav {
+  isolation: isolate;
+}
+
+:is(.nav, .tabbar) [aria-current="page"] {
+  position: relative;
   color: var(--ink);
+}
+
+.tabbar [aria-current="page"] {
+  background-color: var(--current);
+}
+
+.nav-label {
+  display: block;
+}
+
+.nav-indicator {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.tabbar a[data-sliding] {
+  background-color: transparent;
+}
+
+.tabbar [data-sliding] .nav-indicator {
+  background-color: var(--current);
 }
 
 /* 内边距让每个链接有 44px 见方、好点中，负的外边距让文字留在原来的位置 */
 .nav a {
   margin: -12px -8px;
   padding: 12px 8px;
+  border-radius: 9999px;
 }
 
 .search {
@@ -82,12 +116,14 @@ html {
   max-width: 32rem;
   border: 1px solid var(--line);
   border-radius: 9999px;
+  outline: 2px solid transparent;
+  outline-offset: -1px;
   background-color: var(--panel);
   box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
 }
 
 .search:focus-within {
-  border-color: var(--ink);
+  outline-color: #007AFF;
   background-color: #FFFFFF;
 }
 
@@ -136,7 +172,9 @@ html {
   right: 0;
   left: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 96px);
   margin: 0;
   padding: 8px 0;
   border: 1px solid var(--line-soft);
@@ -152,14 +190,30 @@ html {
   align-items: center;
   gap: 14px;
   padding: 8px 16px;
+  overflow-wrap: anywhere;
   cursor: pointer;
   font-size: 15px;
   line-height: 22px;
 }
 
-.suggestions li:hover,
 .suggestions [aria-selected="true"] {
   background-color: var(--panel);
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .search:hover:not(:focus-within) {
+    border-color: var(--muted);
+  }
+
+  .suggestions li:hover {
+    background-color: var(--panel);
+  }
+}
+
+.suggestions li:is(:active, [data-press]) {
+  background-color: var(--current);
 }
 
 .suggestions .icon {
@@ -167,6 +221,11 @@ html {
   height: 18px;
   flex: none;
   color: var(--muted);
+}
+
+.search:focus-within > .icon,
+.suggestions :is([aria-selected="true"], li:active, li[data-press]) > .icon {
+  color: var(--ink);
 }
 
 .suggestions .typed {
@@ -203,6 +262,127 @@ html {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav a:not([aria-current]):hover {
+    color: var(--ink);
+  }
+
+  .tabbar a:not([aria-current]):hover,
+  .account a:hover,
+  .search-clear:hover,
+  .login-prompt-close:hover {
+    color: var(--ink);
+    background-color: var(--panel);
+  }
+
+  .logo:hover > span {
+    opacity: .8;
+  }
+}
+
+.nav a:not([aria-current]):focus-visible {
+  color: var(--ink);
+}
+
+.tabbar a:not([aria-current]):focus-visible,
+.account a:focus-visible,
+:is(.search-clear, .login-prompt-close):focus-visible {
+  background-color: var(--panel);
+  color: var(--ink);
+}
+
+:is(.header, .tabbar) a:is(:active, [data-press]) > :not(.nav-indicator) {
+  opacity: .7;
+}
+
+:is(.search-clear, .login-prompt-close):is(:active, [data-press]) {
+  background-color: var(--current);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header .search {
+    transition: border-color var(--control-fade), background-color var(--control-fade), outline-color 180ms ease-out;
+  }
+
+  .header .search > .icon {
+    transition: color 120ms ease-out, scale 120ms ease-out;
+  }
+
+  .header .suggestions .icon {
+    transition: color 120ms ease-out, scale 200ms var(--press-ease);
+  }
+
+  .header .search:focus-within > .icon {
+    scale: 1.06;
+  }
+
+  .header .suggestions {
+    transform-origin: top center;
+    transition: opacity 180ms ease-out, transform 220ms var(--overlay-ease);
+  }
+
+  .header .suggestions[inert] {
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-3px) scale(.985);
+    transition: opacity 120ms ease-in, transform 120ms ease-in;
+  }
+
+  .header .suggestions li {
+    transition: background-color var(--control-fade);
+  }
+
+  .header .suggestions li:is(:active, [data-press]) > .icon {
+    scale: .9;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  :is(.nav, .tabbar) a:not([aria-current]),
+  .account a,
+  .search-clear,
+  .login-prompt-close {
+    transition: background-color var(--control-fade), color var(--control-fade);
+  }
+
+  @starting-style {
+    .header .search:focus-within .search-clear > .icon {
+      opacity: 0;
+      scale: .8;
+    }
+
+    .header .suggestions[data-enter="true"] {
+      opacity: 0;
+      transform: translateY(-4px) scale(.98);
+    }
+  }
+
+  :is(.header, .tabbar) a > :not(.nav-indicator),
+  :is(.search-clear, .login-prompt-close) > .icon {
+    transition: opacity var(--control-fade), scale 200ms var(--press-ease);
+  }
+
+  :is(.header, .tabbar) a:is(:active, [data-press]) > :not(.nav-indicator),
+  :is(.search-clear, .login-prompt-close):is(:active, [data-press]) > .icon {
+    scale: .93;
+    transition: opacity 120ms ease-out, scale 120ms ease-out;
+  }
+
+  [data-sliding] :is(.icon, .avatar, .nav-label) {
+    animation: nav-select 320ms ease-out;
+  }
+}
+
+@keyframes nav-select {
+  0% {
+    transform: scale(.94);
+  }
+
+  48% {
+    transform: scale(1.055);
+  }
 }
 
 /* ---------- 内容区 ---------- */
@@ -262,18 +442,53 @@ html:has(.content textarea:focus) {
   object-fit: cover;
 }
 
+.thumbnail-wait,
+.thumbnail-failed {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.thumbnail-failed {
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background-color: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.thumbnail-wait + img,
+.thumbnail-failed + img {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page:not(.page-picture) [data-arriving="true"] {
+    overflow: clip;
+  }
+}
+
+/* 入场只变换图片，不移动按键、焦点框和操作层。按下时提前结束，防止松开后重播。 */
+.gallery img[data-reveal="enter"] {
+  animation: gallery-enter 260ms cubic-bezier(.2, 0, 0, 1) var(--entry-delay) backwards;
+}
+
+.page img[data-reveal="late"] {
+  animation: thumbnail-reveal 180ms ease-out;
+}
+
+.page :is(a, button):is(:active, [data-press]) img[data-reveal],
+.page-ranking :is(.step, .row):has(a:is(:active, [data-press])) img[data-reveal],
+.gallery .card:has(+ .actions) img[data-reveal] {
+  animation-duration: 0s;
+  animation-delay: 0s;
+}
+
 /* 图片来到以前先占位置。等一会儿才显示，网速快时就不会闪一下 */
 .placeholder {
   border-radius: 16px;
-  background-color: var(--panel);
   aspect-ratio: 1;
-  animation: placeholder-appear 200ms 200ms both;
-}
-
-@keyframes placeholder-appear {
-  from {
-    opacity: 0;
-  }
 }
 
 /* 列表的结尾：正在加载，或者没有加载出来 */
@@ -290,17 +505,99 @@ html:has(.content textarea:focus) {
   color: var(--ink);
 }
 
+.list-end .loading-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-status .loading-mark {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+}
+
+/* 长页面底部共用的“跳转上方”按钮 */
+.back-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px auto 0;
+  padding: 12px 24px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+}
+
+.back-top .icon {
+  width: 16px;
+  height: 16px;
+  transform: rotate(180deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .back-top:hover {
+    background-color: var(--panel);
+  }
+}
+
+.back-top:is(:active, [data-press]) {
+  background-color: var(--current);
+  border-color: var(--muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .back-top {
+    transition: background-color var(--control-fade), border-color var(--control-fade);
+  }
+
+  .back-top .icon {
+    transition: translate 200ms var(--press-ease);
+  }
+
+  .back-top:is(:active, [data-press]) .icon {
+    translate: 0 -2px;
+    transition: translate 120ms ease-out;
+  }
+}
+
 /* 整张图片是一个链接或者按钮 */
 .card {
   display: block;
   width: 100%;
   height: 100%;
   touch-action: manipulation; /* 连着点两下不会放大页面 */
-  transition: transform 280ms cubic-bezier(.22, 1, .36, 1);
 }
 
-.card:active {
-  transform: scale(.972);
+.gallery .card:is(:active, [data-press]) > img {
+  opacity: .88;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gallery .card:hover:not(:active, [data-press], :has(+ .actions)) > img {
+    @media (prefers-reduced-motion: no-preference) {
+      scale: 1.018;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      opacity: .94;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gallery .card:focus-visible:not(:active, [data-press], :has(+ .actions)) > img {
+    scale: 1.018;
+  }
+
+  .gallery .card > img {
+    transition: scale 200ms var(--press-ease), opacity var(--control-fade);
+  }
+
+  .gallery .card:is(:active, [data-press]) > img {
+    scale: .972;
+    transition: scale 120ms ease-out, opacity 120ms ease-out;
+  }
 }
 
 .card:focus-visible {
@@ -340,8 +637,13 @@ html:has(.content textarea:focus) {
 /* ---------- 请访客登录，见 components/LoginPrompt.tsx ---------- */
 
 .login-prompt {
+  /* 关闭后就不再匹配 :modal，淡出期间仍要留在屏幕中央。 */
+  position: fixed;
+  inset: 0;
   width: calc(100% - 32px);
   max-width: 360px;
+  max-height: calc(100% - 32px);
+  margin: auto;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 24px;
@@ -352,6 +654,50 @@ html:has(.content textarea:focus) {
 
 .login-prompt::backdrop {
   background-color: rgba(29, 29, 31, .6);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .login-prompt,
+  .login-prompt::backdrop {
+    transition: opacity 150ms ease-in, scale 150ms ease-in;
+
+    @supports (overlay: auto) {
+      transition-property: opacity, scale, display, overlay;
+      transition-behavior: allow-discrete;
+    }
+  }
+
+  .login-prompt[open] {
+    transition-duration: 240ms, 300ms;
+    transition-timing-function: ease-out, var(--overlay-ease);
+  }
+
+  .login-prompt[open]::backdrop {
+    transition-duration: 240ms;
+    transition-timing-function: ease-out;
+  }
+
+  /* 关闭时焦点已经还给页面，正在淡出的对话框也要让出点击 */
+  .login-prompt:not([open]),
+  .login-prompt:not([open])::backdrop {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .login-prompt:not([open]) {
+    scale: .96;
+  }
+
+  @starting-style {
+    .login-prompt[open],
+    .login-prompt[open]::backdrop {
+      opacity: 0;
+    }
+
+    .login-prompt[open] {
+      scale: .95;
+    }
+  }
 }
 
 .login-prompt-body {
@@ -403,6 +749,58 @@ html:has(.content textarea:focus) {
   color: #FFFFFF;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .button:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+    background-color: var(--panel);
+  }
+
+  .login-prompt-main:hover {
+    background-color: #38383A;
+  }
+}
+
+.button:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):focus-visible {
+  background-color: var(--panel);
+}
+
+.button:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+  background-color: var(--current);
+  border-color: var(--muted);
+}
+
+.login-prompt-main:is(:active, [data-press]) {
+  background-color: #4A4A4F;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.button, .login-prompt-main) {
+    transition: scale 200ms var(--press-ease), background-color var(--control-fade), border-color var(--control-fade), color var(--control-fade);
+
+    &:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+      scale: .975;
+      transition-duration: 120ms;
+      transition-timing-function: ease-out;
+    }
+  }
+}
+
+/* 等待响应时保留文字、焦点框和进度提示，取消悬停和按压的缩放。 */
+button:is(.button, .save, .pill, .picture-send):is(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
+  border-color: var(--line);
+  background-color: #FFFFFF;
+  color: var(--muted);
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: color var(--control-fade), background-color var(--control-fade), border-color var(--control-fade);
+  }
+}
+
+@media (forced-colors: active) {
+  button:is(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
+    --muted: GrayText;
+  }
+}
+
 /* ---------- 手机底部导航 ---------- */
 
 .tabbar {
@@ -417,6 +815,7 @@ html:has(.content textarea:focus) {
   }
 
   .bar {
+    gap: 12px;
     padding: 12px 16px;
   }
 
@@ -443,6 +842,11 @@ html:has(.content textarea:focus) {
     padding: 12px 44px 12px 40px;
     font-size: 16px;
     line-height: 20px;
+  }
+
+  /* 最后一条提示也要能滚到底部导航上方。 */
+  .suggestions {
+    max-height: calc(100dvh - 68px - 6rem - env(safe-area-inset-bottom));
   }
 
   .content {
@@ -508,11 +912,6 @@ html:has(.content textarea:focus) {
     font-weight: 500;
   }
 
-  .tabbar [aria-current="page"] {
-    background-color: var(--panel);
-    color: var(--ink);
-  }
-
   .tabbar .avatar {
     width: 20px;
     height: 20px;
@@ -527,11 +926,37 @@ html:has(.content textarea:focus) {
 /* ---------- 系统设置了“减少动态效果” ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .card {
-    transition: none;
+  .page img[data-reveal] {
+    animation-duration: 0s;
+    animation-delay: 0s;
   }
 
-  .card:active {
-    transform: none;
+  .gallery .card > img,
+  .back-top,
+  .back-top .icon,
+  .header .search,
+  .header .search *,
+  .login-prompt,
+  .login-prompt::backdrop {
+    transition: none;
   }
+}
+
+@keyframes arrive {
+  from {
+    translate: 0 6px;
+    scale: .985;
+    opacity: .45;
+  }
+}
+
+@keyframes gallery-enter {
+  from {
+    transform: scale(.98);
+    opacity: .45;
+  }
+}
+
+@keyframes thumbnail-reveal {
+  from { opacity: .45; }
 }

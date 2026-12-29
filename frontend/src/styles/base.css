@@ -8,10 +8,15 @@
   --ink: #1D1D1F; /* 标题、正文、选中的导航 */
   --muted: #6A6A6F; /* 次要文字、没选中的导航 */
   --panel: #F2F2F7; /* 搜索框、标签和空状态的底色 */
+  --current: #E5E5EA; /* 导航里，现在所在的一页或一节 */
   --line: #C7C7CC; /* 边框 */
   --line-soft: rgba(199, 199, 204, .6); /* 分隔线、浅色边框 */
   --accent: #F5C518; /* 排行榜的第一名 */
   --red: #BA1A1A; /* 已点赞、填错 */
+  --overlay-ease: cubic-bezier(.2, .85, .25, 1.05);
+  --control-fade: 160ms ease-out;
+  --press-ease: cubic-bezier(.2, .85, .3, 1.15);
+  --focus-halo: 0 0 0 4px rgba(29, 29, 31, .09);
 }
 
 /* ---------- 重置 ---------- */
@@ -53,10 +58,21 @@ textarea {
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
+  caret-color: auto;
+  user-select: text;
 }
 
 button {
   cursor: pointer;
+}
+
+/* 指针移入、移出都柔和变色，按下时更快。图标和底板继承按钮的时长。 */
+:where(a, button, [role="option"]):is(:active, [data-press]) {
+  --control-fade: 120ms ease-out;
+}
+
+button:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
+  cursor: default;
 }
 
 input::placeholder,
