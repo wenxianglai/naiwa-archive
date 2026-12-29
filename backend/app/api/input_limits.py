@@ -1,4 +1,4 @@
-"""Bound public API writes before FastAPI buffers and parses their JSON bodies."""
+"""Bound public JSON writes and the optional binary avatar upload before FastAPI parses them."""
 import json
 from urllib.parse import unquote_to_bytes
 
@@ -8,6 +8,7 @@ from starlette.responses import JSONResponse
 from starlette.types import Message, Receive, Scope, Send
 
 from app.schemas.archive import Failure
+from app.services.accounts import MAX_AVATAR_BYTES
 
 RATE_LIMIT: dict[int | str, dict[str, object]] = {
     429: {"model": Failure, "description": "请求过于频繁", "headers": {
@@ -37,9 +38,11 @@ def _bad_constant(_: str) -> None:
     raise ValueError
 
 
-def _invalid(status: int = 422) -> JSONResponse:
+def _invalid(status: int = 422, *, avatar: bool = False) -> JSONResponse:
     messages = {400: "请求体需要 UTF-8 编码", 413: "请求体不能超过 32 KiB",
                 415: "请使用 application/json", 422: "请求参数不合法"}
+    if avatar:
+        messages.update({413: "头像图片不能超过 5 MB", 415: "请使用 application/octet-stream"})
     return JSONResponse({"error": {"code": "INVALID_ARGUMENT", "message": messages[status]}}, status)
 
 
@@ -70,13 +73,22 @@ class PublicRoute(APIRoute):
         if scope["method"] not in ("POST", "PUT", "PATCH", "DELETE"):
             await super().handle(scope, receive, send)
             return
-        lengths = Headers(scope=scope).getlist("content-length")
+        headers = Headers(scope=scope)
+        types = headers.getlist("content-type")
+        avatar = self.path == "/api/v1/me/avatar" and scope["method"] == "PUT"
+        if avatar and not scope["app"].state.allow_custom_avatar:
+            await JSONResponse({"error": {"code": "FORBIDDEN", "message": "未开启自定义头像上传"}}, 403)(scope, receive, send)
+            return
+        media_type = "application/octet-stream" if avatar else "application/json"
+        valid_type = len(types) == 1 and types[0].partition(";")[0].strip().lower() == media_type
+        limit = MAX_AVATAR_BYTES if avatar else MAX_BODY
+        lengths = headers.getlist("content-length")
         if lengths:
             if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal():
                 await _invalid()(scope, receive, send)
                 return
-            if len(lengths[0]) > 19 or int(lengths[0]) > MAX_BODY:
-                await _invalid(413)(scope, receive, send)
+            if len(lengths[0]) > 19 or int(lengths[0]) > limit:
+                await _invalid(413, avatar=avatar)(scope, receive, send)
                 return
 
         body = bytearray()
@@ -85,18 +97,16 @@ class PublicRoute(APIRoute):
             if message["type"] == "http.disconnect":
                 return
             chunk = message.get("body", b"")
-            if len(body) + len(chunk) > MAX_BODY:
-                await _invalid(413)(scope, receive, send)
+            if len(body) + len(chunk) > limit:
+                await _invalid(413, avatar=avatar)(scope, receive, send)
                 return
             body.extend(chunk)
             if not message.get("more_body", False):
                 break
-        types = Headers(scope=scope).getlist("content-type")
-        if body or self.body_field is not None or types:
-            if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json":
-                await _invalid(415)(scope, receive, send)
-                return
-        if body:
+        if (body or self.body_field is not None or types) and not valid_type:
+            await _invalid(415, avatar=avatar)(scope, receive, send)
+            return
+        if body and not avatar:
             try:
                 payload = json.loads(body.decode("utf-8"), object_pairs_hook=_flat_object,
                                      parse_constant=_bad_constant)

@@ -243,7 +243,7 @@ class TestManage(IsolatedAsyncioTestCase):
             assert im.size == (256,256)
         assert (await self.admin.put("/avatars/1",json={"active":False})).status_code == 200
         assert (await self.admin.get("/avatars")).json()[0]["active"] is False
-        assert (await self.api.get("avatars")).json() == {"data": []}
+        assert (await self.api.get("avatars")).json()["data"] == []
         assert (await self.api.post("avatars")).status_code == 405
         assert (await self.api.put("avatars/1", json={"active": True})).status_code == 404
         for path in ["vocabulary", "batch"]:

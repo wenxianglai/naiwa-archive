@@ -249,6 +249,8 @@ function FrogEye({ frog, side }: { frog: FrogSpec; side: 0 | 1 }) {
   );
 }
 
+const FROG_SETTLE_MS = 480;
+
 export interface FrogCrowdHandle {
   lookAgain: () => void;
   shakeHeads: () => void;
@@ -260,6 +262,7 @@ export const FrogCrowd = forwardRef<FrogCrowdHandle, { stageRef: RefObject<HTMLE
     const [blinkingIndex, setBlinkingIndex] = useState<number | null>(null);
     const [closed, setClosed] = useState(false);
     const lookTimerRef = useRef<number>(0);
+    const [motion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)'));
 
     const lookAt = (x: number, y: number) => {
       const layer = layerRef.current;
@@ -297,15 +300,16 @@ export const FrogCrowd = forwardRef<FrogCrowdHandle, { stageRef: RefObject<HTMLE
       lookAt(box.left + box.width / 2, box.top + box.height * 0.45);
     };
 
+    function lookAgain() {
+      window.clearTimeout(lookTimerRef.current);
+      if (!motion.matches) lookTimerRef.current = window.setTimeout(lookAtMiddle, FROG_SETTLE_MS);
+    }
+
     useImperativeHandle(ref, () => ({
-      // 奶蛙换了位置，等它们快站定时重新看向中间
-      lookAgain() {
-        window.clearTimeout(lookTimerRef.current);
-        lookTimerRef.current = window.setTimeout(lookAtMiddle, 700);
-      },
+      lookAgain,
       shakeHeads() {
         const layer = layerRef.current;
-        if (!layer) return;
+        if (!layer || motion.matches) return;
         layer.classList.remove('shaking');
         layer.getBoundingClientRect(); // 先算一次样式，动画才会重新播放
         layer.classList.add('shaking');
@@ -342,7 +346,7 @@ export const FrogCrowd = forwardRef<FrogCrowdHandle, { stageRef: RefObject<HTMLE
         const input = event.target instanceof Element ? event.target.closest<HTMLInputElement>('.field') : null;
         field = input;
         setClosed(isHiding());
-        if (field) lookAtText(field);
+        if (field && !motion.matches) lookAtText(field);
       }
 
       function onFocusOut() {
@@ -365,25 +369,36 @@ export const FrogCrowd = forwardRef<FrogCrowdHandle, { stageRef: RefObject<HTMLE
       }
 
       const phoneMedia = window.matchMedia('(max-width: 767px)');
-      const onMediaChange = () => {
-        window.clearTimeout(lookTimerRef.current);
-        lookTimerRef.current = window.setTimeout(lookAtMiddle, 700);
-      };
-
-      stage.addEventListener('pointermove', followPointer);
-      stage.addEventListener('pointerdown', followPointer);
-      stage.addEventListener('focusin', onFocusIn);
-      stage.addEventListener('focusout', onFocusOut);
-      stage.addEventListener('input', onInput);
-      phoneMedia.addEventListener('change', onMediaChange);
-
-      // 等出场的动画快结束。最后一只要到 1380 毫秒
-      lookTimerRef.current = window.setTimeout(lookAtMiddle, 900);
-
       let blinkTimer = 0;
       let blinkResetTimer = 0;
       let roamTimer = 0;
-      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const stopTracking = () => {
+        window.clearTimeout(lookTimerRef.current);
+        window.clearInterval(blinkTimer);
+        window.clearTimeout(blinkResetTimer);
+        window.clearInterval(roamTimer);
+        stage.removeEventListener('pointermove', followPointer);
+        stage.removeEventListener('pointerdown', followPointer);
+        stage.removeEventListener('input', onInput);
+        phoneMedia.removeEventListener('change', lookAgain);
+      };
+
+      const syncMotion = () => {
+        if (motion.matches) {
+          stopTracking();
+          setBlinkingIndex(null);
+          layerRef.current?.classList.remove('shaking');
+          layerRef.current?.querySelectorAll<SVGGElement>('.pupil').forEach((pupil) => {
+            pupil.style.removeProperty('transform');
+          });
+          return;
+        }
+        stage.addEventListener('pointermove', followPointer);
+        stage.addEventListener('pointerdown', followPointer);
+        stage.addEventListener('input', onInput);
+        phoneMedia.addEventListener('change', lookAgain);
+        lookAgain();
+
         blinkTimer = window.setInterval(() => {
           if (isHiding()) return;
           const idx = Math.floor(Math.random() * FROGS.length);
@@ -395,21 +410,19 @@ export const FrogCrowd = forwardRef<FrogCrowdHandle, { stageRef: RefObject<HTMLE
         roamTimer = window.setInterval(() => {
           if (!field && Date.now() - lastMoved > 3500) lookAround();
         }, 2600);
-      }
+      };
 
+      stage.addEventListener('focusin', onFocusIn);
+      stage.addEventListener('focusout', onFocusOut);
+      motion.addEventListener('change', syncMotion);
+      syncMotion();
       return () => {
-        window.clearTimeout(lookTimerRef.current);
-        window.clearInterval(blinkTimer);
-        window.clearTimeout(blinkResetTimer);
-        window.clearInterval(roamTimer);
-        stage.removeEventListener('pointermove', followPointer);
-        stage.removeEventListener('pointerdown', followPointer);
+        stopTracking();
+        motion.removeEventListener('change', syncMotion);
         stage.removeEventListener('focusin', onFocusIn);
         stage.removeEventListener('focusout', onFocusOut);
-        stage.removeEventListener('input', onInput);
-        phoneMedia.removeEventListener('change', onMediaChange);
       };
-    }, [stageRef]);
+    }, [stageRef, motion]);
 
     return (
       <div ref={layerRef} className={`frogs${closed ? ' closed' : ''}`} aria-hidden="true">

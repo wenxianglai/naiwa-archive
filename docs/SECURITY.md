@@ -2,7 +2,7 @@
 
 ## 日常开发
 
-在 VS Code 打开项目根目录。本机账号和端口不变。Phase 4.1C 使用 `pg_0009`，真实图库须先[备份并升级](POSTGRES.md#phase-41c-升级)，再启动 `bun run dev:all`。隔离测试无需启动日常开发服务。
+在 VS Code 打开项目根目录。本机账号和端口不变。合入登录用户名功能后使用 `pg_0011`，真实图库须先[备份并升级](POSTGRES.md#phase-41c-升级)，再启动 `bun run dev:all`。隔离测试无需启动日常开发服务。
 
 在 VS Code 的 **Terminal → New Terminal** 中运行以下命令即可检查本机的 Python 和 Frontend 规则。示例使用 macOS。
 
@@ -14,9 +14,9 @@
 ## API Contract
 
 - 注册、改密和重置的新密码允许 6–128 个 Unicode 码点，保留空格，前后端均不截断。当前密码验证仍允许原有的 1–128 个字符。6 位是本项目的兼容下限，建议使用密码管理器生成单独的长密码。单因素登录的建议可参考 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)。
-- 公开 `/api/v1/` 写操作的 Body 最多 32 KiB，包含 JSON 编码开销。按实际接收字节数校验，包括没有 Content-Length 的分块请求。现有账号请求只接受一个扁平对象，拒绝重复字段、嵌套值和额外字段。退出及点赞操作无需 Body。无效 UTF-8 Body 返回 400，超出大小返回 413，其余输入校验失败通常为 422。沿用 `INVALID_ARGUMENT` 和现有错误结构。
+- 公开 `/api/v1/` JSON 写操作的 Body 最多 32 KiB，包含 JSON 编码开销。按实际接收字节数校验，包括没有 Content-Length 的分块请求。现有账号请求只接受一个扁平对象，拒绝重复字段、嵌套值和额外字段。退出及点赞操作无需 Body。无效 UTF-8 Body 返回 400，超出大小返回 413，其余输入校验失败通常为 422。沿用 `INVALID_ARGUMENT` 和现有错误结构。
 - 查询字符串按 URL 编码后限 16 KiB，保留多次 `tag` 和 `exclude_tag`。搜索长度 80、标签和合集 40、每组筛选最多 10 项、每页最多 50 张、Cursor 最长 256。Tag、Series 和图片名称的共享校验也用于 Local Admin 和导入。单引号、百分号、下划线及中文标点可以作为普通文本输入。
-- Local Admin 的文件上传、批量审核和导入不经过公开 API 的 JSON 限制。后续对接可选头像上传时，要单独定义二进制请求的路由、大小和解码规则，并复测 `/api/v1/me` 的账号规则。
+- Local Admin 的文件上传、批量审核和导入不经过公开 API 的 JSON 限制。自定义头像默认关闭。显式开启后仅 PUT /me/avatar 接受 application/octet-stream，最大 5 MiB。
 - 数据库异常对外统一返回 `500 INTERNAL_ERROR`。诊断时只在可信的本机环境查看错误，避免保存密码、恢复码、Cookie 或带参数的 SQL。
 
 ## Phase 4.1B · Authentication 与 Session
@@ -35,7 +35,7 @@
 | 操作 | 每个来源 IP | 每个账号 |
 | --- | ---: | ---: |
 | 注册 | 10 | — |
-| 登录、凭恢复码重置密码，各自独立 | 10 | 10 |
+| 登录、凭恢复码重置密码、设置登录用户名、上传头像，各自独立 | 10 | 10 |
 | 改密、换恢复码、注销账号，各自独立 | 10 | 10 |
 | 编辑资料 | 120 | 30 |
 | 点赞与取消点赞，共用额度，跨图片 | 240 | 60 |
@@ -43,7 +43,7 @@
 | 有效搜索提示 | 120 | — |
 | 原图或显式下载，共用额度，跨图片 | 120 | — |
 
-- 公开 API 通过参数和来源校验后才进入计数。登录和重置按提交的 User ID 计数，其他涉及账号的操作由有效 Session 确定账号。所有设备共享账号额度。退出本机和退出所有设备单独可用。无关键词浏览、普通 320 / 640 预览和本机 Admin 操作不占表中额度。
+- 公开 API 通过参数和来源校验后才进入计数。登录和重置将登录用户名和数字 ID 映射到同一账号额度，未知用户名单独计数，其他涉及账号的操作由有效 Session 确定账号。所有设备共享账号额度。退出本机和退出所有设备单独可用。无关键词浏览、普通 320 / 640 预览和本机 Admin 操作不占表中额度。
 - 计数使用独立事务，登录失败、凭据无效和业务回滚都不会撤销已计入的请求。先检查来源，再检查账号。来源已达上限时不创建新的账号计数。被拒绝的维度不会延长窗口。收到 `429 RATE_LIMITED` 时按 `Retry-After` 给出的整数秒等待，过期后可重试。不要循环重发。可参考 [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585#section-4) 和 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)。
 - 同一 PostgreSQL 数据库中的 API 实例用 [ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) 原子计数。各实例应保持系统时间同步。Mock 在自己的临时 SQLite 库内执行相同规则。限流表只保存操作和来源或账号组合的摘要、计数和到期时间。摘要仍可关联，按敏感数据保护。每次放行最多清理 100 条过期记录，空闲期保留至后续请求。计数失败时沿用脱敏数据库错误，不回退到单进程限流。
 - 取 ASGI 的 `request.client.host`，应用不直接解析客户端传入的 Forwarded 或 X-Forwarded-For。部署在反向代理后需按实际拓扑设置可信代理，并确认不同客户端能被区分。校园网等共享出口的用户共用 IP 额度。公网部署前还要在入口限制异常请求和流量。
@@ -64,7 +64,7 @@
 | HSTS | 不发送 | max-age 为一年，仅限当前主机 |
 
 - 默认 Origin 包括 localhost 和 127.0.0.1 的 HTTP 3000、5173、8000 端口。使用 Swagger UI 写入时，8000 的 Origin 也要在列表内。开发入口关闭了 Uvicorn 的 proxy headers。Local Admin 在 8765 独立运行，沿用自身校验。
-- Browser 会自动发送 Origin。Frontend 沿用 `credentials: 'include'` 和现有 TypeScript client。账号和点赞的非空 Body 使用 `application/json`，支持 charset 参数。无 Body 的退出和点赞可省略 Content-Type。格式不支持时返回 415。客户端可以读取 Retry-After 和 Content-Disposition。CORS 限制浏览器读取响应，服务器在执行写操作前另行校验 Origin。账号权限仍由 Session 判断。参见 [FastAPI CORS](https://fastapi.tiangolo.com/tutorial/cors/) 和 [OWASP CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
+- Browser 会自动发送 Origin。Frontend 沿用 `credentials: 'include'` 和现有 TypeScript client。除自定义头像外，账号和点赞的非空 Body 使用 `application/json`，支持 charset 参数。无 Body 的退出和点赞可省略 Content-Type。格式不支持时返回 415。客户端可以读取 Retry-After 和 Content-Disposition。CORS 限制浏览器读取响应，服务器在执行写操作前另行校验 Origin。账号权限仍由 Session 判断。参见 [FastAPI CORS](https://fastapi.tiangolo.com/tutorial/cors/) 和 [OWASP CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
 - 优先通过同一网站代理 API。代理应保留浏览器原始 Origin、Cookie 和 Set-Cookie，按外部实际路径设置 ASGI root_path。例如外部前缀为 `/archive` 时，登录与退出都使用 `Path=/archive/api/v1`。保持 HttpOnly、SameSite=Lax。Origin 放行不会使浏览器自动携带跨站 Cookie。
 - 上线前确认 TLS 终止点、到应用的可信网络路径、scheme 和客户端 IP。由入口覆盖来自客户端的转发头，在 Uvicorn 只信任实际代理，不使用全局通配。不能确认 HTTPS 时应停止上线。参见 [Uvicorn 设置](https://uvicorn.dev/settings/#http)。
 - API 返回 private, no-store、nosniff、禁止嵌入、no-referrer 和 Permissions-Policy。JSON、图片和错误响应使用严格 CSP。本机 Swagger UI 保留脚本加载能力。页面由 Frontend 独立托管时需另行设置页面响应头。参见 [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)。
@@ -83,7 +83,7 @@
 
 ## 可选的独立部署配置
 
-下列脚本为全新专用 PostgreSQL 环境提供 `pg_0009` 权限模板。它们不在应用启动或 Migration 中自动执行。角色名在整个 PostgreSQL 实例内共享。已有同名角色或已由其他账号建表的数据库需先核对对象所有权，避免混用。云服务提供的授权范围在部署阶段单独确认。
+下列脚本为全新专用 PostgreSQL 环境提供 `pg_0011` 权限模板。它们不在应用启动或 Migration 中自动执行。角色名在整个 PostgreSQL 实例内共享。已有同名角色或已由其他账号建表的数据库需先核对对象所有权，避免混用。云服务提供的授权范围在部署阶段单独确认。
 
 1. 在全新的专用测试库，用有建角色及 Schema 授权权限的维护账号执行 [01_roles.sql](../backend/sql/01_roles.sql)。脚本创建两个无预设密码的登录角色，并收回 PUBLIC 在 public Schema 上的建表权限。用受保护的方式分别设置密码，不提交到仓库。若数据库默认禁止 CONNECT，由数据库管理员单独授予这两个角色连接此库的权限。
 2. 在独立的 Migration 环境为 `NAIWA_DB_USER` 和 `NAIWA_DB_PASSWORD` 设置 `naiwa_migration` 及其凭据，运行 `bun run db:migrate`。再以建表账号执行 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。后续 Schema 变化要单独复查权限。

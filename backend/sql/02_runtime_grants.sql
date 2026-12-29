@@ -12,8 +12,8 @@ GRANT SELECT, INSERT, DELETE ON public.sessions, public.user_likes TO naiwa_runt
 GRANT SELECT (id, target_id, undone_at) ON public.meme_merges TO naiwa_runtime;
 GRANT SELECT (merge_id, user_id), DELETE ON public.meme_merge_likes TO naiwa_runtime;
 GRANT SELECT,
-    INSERT (username, avatar_id, password_hash, recovery_code_hash, last_login_at, deleted_at),
-    UPDATE (username, avatar_id, password_hash, recovery_code_hash, last_login_at, deleted_at, updated_at)
+    INSERT (username, login_name, avatar_id, custom_avatar, password_hash, recovery_code_hash, last_login_at, deleted_at),
+    UPDATE (username, login_name, avatar_id, custom_avatar, password_hash, recovery_code_hash, last_login_at, deleted_at, updated_at)
     ON public.users TO naiwa_runtime;
 GRANT USAGE ON SEQUENCE public.users_id_seq TO naiwa_runtime;
 COMMIT;

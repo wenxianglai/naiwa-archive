@@ -26,20 +26,40 @@ NAME_PATTERN = (
 )
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=20,
                                         pattern=NAME_PATTERN)]
-Password = Annotated[SecretStr, Field(min_length=6, max_length=128, description="新密码为 6–128 个字符，拒绝常见弱密码和纯空白"),
+
+
+def normalize_login_name(value: str) -> str:
+    if not value.strip("0123456789_"):
+        raise ValueError("用户名至少要有一个汉字或英文字母")
+    return value.lower()
+
+
+LoginName = Annotated[Name, AfterValidator(normalize_login_name),
+                      Field(description="2 到 20 个字，须含汉字或英文字母，英文不区分大小写")]
+Password = Annotated[SecretStr, Field(min_length=6, max_length=128, description="新密码为 6 到 128 个字符"),
                      AfterValidator(valid_secret)]
-# Login and current-password checks must still accept pre-existing passwords.
 Credential = Annotated[SecretStr, Field(min_length=1, max_length=128), AfterValidator(valid_secret)]
 
 
 class Register(Contract):
     username: Name
+    login_name: LoginName | None = None
     password: Password
     avatar_id: AvatarId | None = None
 
 
-class Login(Contract):
-    user_id: UserId
+class AccountLookup(Contract):
+    user_id: UserId | None = None
+    login_name: LoginName | None = None
+
+    @model_validator(mode="after")
+    def one_identifier(self):
+        if (self.user_id is None) == (self.login_name is None):
+            raise ValueError("请填写用户名或数字账号，两者选一")
+        return self
+
+
+class Login(AccountLookup):
     password: Credential
 
 
@@ -51,8 +71,7 @@ class ChangePassword(PasswordProof):
     new_password: Password
 
 
-class ResetPassword(Contract):
-    user_id: UserId
+class ResetPassword(AccountLookup):
     recovery_code: Credential
     new_password: Password
 
@@ -60,24 +79,33 @@ class ResetPassword(Contract):
 class EditProfile(Contract):
     username: Name | None = None
     avatar_id: AvatarId | None = None
+    login_name: LoginName | None = None
+    current_password: Credential | None = None
 
     @model_validator(mode="after")
     def validate_patch(self):
+        if {"login_name", "current_password"} & self.model_fields_set:
+            if (self.model_fields_set != {"login_name", "current_password"}
+                    or self.login_name is None or self.current_password is None):
+                raise ValueError("设置用户名时只需提供用户名和当前密码")
+            return self
         if not self.model_fields_set or ("username" in self.model_fields_set and self.username is None):
-            raise ValueError("请填写用户名或头像")
+            raise ValueError("请填写昵称或头像")
         return self
 
 
 class Profile(Contract):
     id: int
     username: str
+    login_name: str | None = None
     avatar_id: int | None
+    custom_avatar: str | None = None
 
     @property
     def display_name(self) -> str:
         return f"{self.username}#{self.id}"
 
-    display_name = computed_field(description="展示用用户名，格式为 username#用户ID")(display_name)
+    display_name = computed_field(description="展示用昵称，格式为 username#用户ID")(display_name)
 
 
 class Me(Contract):
@@ -95,6 +123,7 @@ class AvatarChoice(Contract):
 
 class Avatars(Contract):
     data: list[AvatarChoice]
+    allow_custom_avatar: bool
 
 
 class Success(Contract):

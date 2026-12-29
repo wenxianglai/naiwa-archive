@@ -58,7 +58,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 | 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/suggestions`、`/tags` 和 `/series` |
 | 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
 | 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
-| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars`、`/auth/logout` 和 `/me/logout-all` |
+| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/me/avatar`、`/avatars` 和 `/auth/logout` |
 | 登录 | `/login` | [LoginPage.tsx](./src/pages/LoginPage.tsx) | `/auth/login`、`/auth/logout` |
 | 找回密码 | `/login?recover` | 同上 | `/auth/reset-password` |
 | 注册 | `/signup` | [SignupPage.tsx](./src/pages/SignupPage.tsx) | `/auth/register` |
@@ -77,7 +77,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 - **网站上还没有评论，因为接口里没有。** 只有示例图库里，图片详情才有评论、回复、赞、踩和举报。`src/data/samples.ts` 里的 `isDemo` 是唯一的开关。
 - **示例图库里的评论不会存下来。** 别人的评论是示例，写在 `demo/comments.json` 里。访客写的只留在内存里，刷新、换账号和退出登录以后就没有了，所以下一个人看不到。没有人会收到“举报”。
 - **接口有了评论以后，** 让 `comments.ts` 改用接口，去掉 `PicturePage.tsx` 里的 `isDemo`，再删掉 `samples.ts`、`demo/comments.json` 和 `demo/faces/`。
-- **登录用数字 ID。** 昵称可以重复，所以 ID 写在昵称后面，例如 小蛙#12。登录页会填好这台设备上次用的 ID。
+- **登录用户名和昵称分开。** 昵称可以重复，改昵称不影响登录。旧账号可以继续用用户 ID 登录，在编辑资料里验证密码后设置登录用户名。
 - **恢复码只显示一次。** 注册、找回密码和换恢复码以后，页面请访客马上存好。
 - **点赞要登录。** 访客点赞时，页面请他登录。登录以后替他点上，再回到原来的地方。
 - **趋势和分类合集就是图库里的标签和系列。** 图片多的排在前面，封面是点赞最多的图片。要改它们，就在后端改图片的标签和系列。
@@ -206,4 +206,6 @@ frontend/
 
 Phase 3.2 注册、登录、Recovery Code 及头像参见 [User System](../docs/ACCOUNTS.md)。未登录时三个点赞操作均返回 401。
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+登录用唯一的登录用户名 `login_name` 或用户 ID `id`。登录用户名设置后不能修改。注册时将登录用户名用作初始昵称 `username`。昵称可以重复、可以修改，展示用 `display_name`（如 `小蛙#2`）。注册、改密、重置的新密码为 6 到 128 个字符。登录和验证当前密码时仍接受最长 128 个字符的旧密码。
+
+编辑头像时，从 `GET /avatars` 读取官方头像列表。仅在 `allow_custom_avatar` 为 `true` 时允许上传。开关由后端的 `NAIWA_ALLOW_CUSTOM_AVATAR` 控制，无需重新构建网站。

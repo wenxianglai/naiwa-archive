@@ -1,5 +1,7 @@
 import asyncio
+from io import BytesIO
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -11,6 +13,7 @@ from unittest.mock import patch
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import Table, select
 from sqlalchemy.orm import Session
@@ -56,7 +59,8 @@ class Accounts(IsolatedAsyncioTestCase):
                 config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
                 config.attributes["connection"] = conn
                 command.upgrade(config, "head")
-        app = create_app(self.root, engine=self.engine)
+        with patch.dict(os.environ, NAIWA_ALLOW_CUSTOM_AVATAR="1"):
+            app = create_app(self.root, engine=self.engine)
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.transport = ASGITransport(app=app)
         self.a = await self.client()
@@ -85,6 +89,38 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.a.put("memes/1/like")).json()["data"]["likes"] == 12
         assert (await self.a.delete("memes/1/like")).json()["data"]["likes"] == 11
 
+    async def test_concurrent_likes_keep_each_accounts_vote_and_original_count(self):
+        # 迁移前的 11 个赞不属于这些测试账号。请求只进入本用例的临时图库。
+        clients = [await self.client() for _ in range(8)]
+        ids = [(await signup(client))["data"]["id"] for client in clients]
+        path = "memes/1/like"
+
+        async def check(likers):
+            detail = (await self.a.get("memes/1")).json()
+            assert detail["data"]["likes"] == 11 + len(likers)
+            with Session(self.engine) as db:
+                assert set(db.scalars(select(UserLike.user_id).where(UserLike.meme_id == 1))) == likers
+
+        async def vote(likers):
+            responses = await asyncio.gather(*(
+                client.request("PUT" if uid in likers else "DELETE", path)
+                for uid, client in zip(ids, clients, strict=True)
+            ))
+            for uid, response in zip(ids, responses, strict=True):
+                assert response.status_code == 200
+                assert response.json()["data"]["liked"] == (uid in likers)
+            await check(likers)
+
+        # 重复请求、全体取消、两组同时反向操作，最后带赞注销。
+        for likers in (set(ids), set(ids), set(), set(), set(ids[::2]), set(ids[1::2]), set(ids)):
+            await vote(likers)
+        remaining = set(ids)
+        for uid, client in zip(ids, clients, strict=True):
+            response = await client.request("DELETE", "me", json={"current_password": PASSWORD})
+            assert response.status_code == 200
+            remaining.remove(uid)
+            await check(remaining)
+
     async def test_profile_and_avatars(self):
         one = await signup(self.a,avatar_id=1)
         two = await signup(self.b,avatar_id=1)
@@ -92,7 +128,9 @@ class Accounts(IsolatedAsyncioTestCase):
         assert one["data"]["display_name"] == f"{USERNAME}#1"
         assert two["data"]["display_name"] == f"{USERNAME}#2"
         assert (await self.a.get("me")).json() == {"data":one["data"]}
-        assert (await self.a.get("avatars")).json() == {"data":[{"id":1,"name":"可用"}]}
+        assert (await self.a.get("avatars")).json() == {
+            "data": [{"id": 1, "name": "可用"}], "allow_custom_avatar": True,
+        }
         assert (await self.a.get("avatars/1/image")).headers["content-type"] == "image/png"
         for avatar_id in (2, 999):
             missing = await self.a.get(f"avatars/{avatar_id}/image")
@@ -103,6 +141,7 @@ class Accounts(IsolatedAsyncioTestCase):
         r = await self.a.patch("me",json={"avatar_id":None,"username":"新的_用户"})
         assert r.json()["data"] == {
             "id": 1, "username": "新的_用户", "display_name": "新的_用户#1", "avatar_id": None,
+            "custom_avatar": None, "login_name": None,
         }
         assert (await self.b.get("me")).json()["data"] == two["data"]
         assert (await self.a.get("users/2")).status_code == 404
@@ -122,6 +161,64 @@ class Accounts(IsolatedAsyncioTestCase):
             assert response.status_code == status
             assert response.headers["retry-after"] == "12"
             assert response.json()["error"]["code"] == code
+
+    async def test_login_name_survives_renames_and_password_reset(self):
+        created = await signup(self.a, username="小蛙", login_name="  Frog_小蛙9  ")
+        assert created["data"]["login_name"] == "frog_小蛙9"
+        edited = await self.a.patch("me", json={"username": "其他昵称"})
+        assert edited.json()["data"]["login_name"] == "frog_小蛙9"
+        assert (await self.a.post("auth/logout")).status_code == 200
+        payload = {"login_name": "FROG_小蛙9", "password": PASSWORD}
+        assert (await self.b.post("auth/login", json=payload)).json() == edited.json()
+        reset = {"login_name": "Frog_小蛙9", "recovery_code": created["recovery_code"], "new_password": NEW}
+        assert (await self.a.post("auth/reset-password", json=reset)).status_code == 200
+        assert (await self.b.get("me")).status_code == 401
+        bad = await self.b.post("auth/login", json=payload)
+        unknown = await self.b.post("auth/login", json={**payload, "login_name": "其他昵称"})
+        assert bad.status_code == unknown.status_code == 401 and bad.json() == unknown.json()
+        by_number = await self.a.post("auth/login", json={"user_id": created["data"]["id"], "password": NEW})
+        by_name = await self.b.post("auth/login", json={**payload, "password": NEW})
+        assert by_name.status_code == 200 and by_name.json() == by_number.json() == edited.json()
+        await self.a.request("DELETE", "me", json={"current_password": NEW})
+        assert (await self.b.post("auth/login", json={**payload, "password": NEW})).status_code == 401
+
+    async def test_login_name_unique_under_concurrent_registration(self):
+        responses = await asyncio.gather(*[
+            client.post("auth/register", json={"username": "昵称", "login_name": name, "password": PASSWORD})
+            for client, name in [(self.a, "Frog_2"), (self.b, "frog_2")]
+        ])
+        created, conflict = sorted(responses, key=lambda response: response.status_code)
+        assert created.status_code == 200 and conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "LOGIN_NAME_TAKEN"
+        assert "set-cookie" not in conflict.headers and PASSWORD not in conflict.text
+        with Session(self.engine) as db:
+            assert len(db.scalars(select(User)).all()) == len(db.scalars(select(UserSession)).all()) == 1
+
+    async def test_legacy_duplicate_nicknames_need_password_to_claim_login_name(self):
+        one = await signup(self.a, username="同名")
+        await signup(self.b, username="同名")
+        credentials = {"login_name": "同名", "password": PASSWORD}
+        assert (await self.a.post("auth/login", json=credentials)).status_code == 401
+        claim = {"login_name": "同名", "current_password": PASSWORD}
+        for fields in [{"login_name": "同名"}, {"current_password": PASSWORD}, {**claim, "username": "小蛙"}]:
+            assert (await self.a.patch("me", json=fields)).status_code == 422
+        assert (await self.a.patch("me", json={**claim, "current_password": NEW})).status_code == 401
+        assert (await self.a.patch("me", json=claim)).status_code == 200
+        assert (await self.b.patch("me", json=claim)).status_code == 409
+        assert (await self.a.patch("me", json={**claim, "login_name": "改名"})).status_code == 422
+        assert (await self.b.post("auth/login", json=credentials)).json()["data"]["id"] == one["data"]["id"]
+
+    async def test_login_identifier_validation(self):
+        for name in ["12", "_2_", "a", "A" * 21, "小 蛙", "名字#12", "🐸🐸", "Ｆｒｏｇ"]:
+            invalid = {"username": "小蛙", "login_name": name, "password": PASSWORD}
+            assert (await self.a.post("auth/register", json=invalid)).status_code == 422
+        identities: list[dict[str, object]] = [
+            {}, {"login_name": "小蛙", "user_id": 1}, {"login_name": None}, {"user_id": 0},
+        ]
+        for identity in identities:
+            assert (await self.a.post("auth/login", json={**identity, "password": PASSWORD})).status_code == 422
+            reset = {**identity, "recovery_code": NEW, "new_password": PASSWORD}
+            assert (await self.a.post("auth/reset-password", json=reset)).status_code == 422
 
     async def test_username_characters_and_length(self):
         await signup(self.a, username="二〇二六")
@@ -243,7 +340,7 @@ class Accounts(IsolatedAsyncioTestCase):
             assert len(db.scalars(select(UserSession)).all()) == 5
 
     async def test_legacy_password_can_log_in_and_change(self):
-        old = token_urlsafe(18)
+        old = token_urlsafe(96)
         with Session(self.engine) as db, db.begin():
             db.add(User(username="旧用户", password_hash=hash_password(SecretStr(old))))
         login = await self.a.post("auth/login", json={"user_id": 1, "password": old})
@@ -320,3 +417,169 @@ class Accounts(IsolatedAsyncioTestCase):
         assert responses[0].json() == responses[1].json()
         assert responses[-1].status_code == 429 and 1 <= int(responses[-1].headers["retry-after"]) <= 60
         assert "no-store" in responses[-1].headers["cache-control"]
+
+    async def upload_png(self):
+        return await self.a.put("me/avatar", content=(DOCS / "mock/images/2.png").read_bytes(),
+                                headers={"Content-Type": "application/octet-stream"})
+
+    async def test_custom_avatar_requires_opt_in_and_preserves_previous_image(self):
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        previous = (await self.a.get("me/avatar")).content
+        with patch("app.database.PROJECT", self.root), patch.dict(os.environ):
+            os.environ.pop("NAIWA_ALLOW_CUSTOM_AVATAR", None)
+            app = create_app(self.root, engine=self.engine)
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url=self.a.base_url, cookies=self.a.cookies,
+        ) as api:
+            response = await api.put("me/avatar", content=(DOCS / "mock/images/1.jpg").read_bytes(),
+                                     headers={"Content-Type": "application/octet-stream"})
+            assert response.status_code == 403 and response.json()["error"]["code"] == "FORBIDDEN"
+            assert (await api.get("avatars")).json() == {
+                "data": [{"id": 1, "name": "可用"}], "allow_custom_avatar": False,
+            }
+            assert (await api.get("me/avatar")).content == previous
+            assert (await api.patch("me", json={"avatar_id": 1})).status_code == 200
+            assert (await api.get("me/avatar")).status_code == 404
+            assert not list((self.root / "user_avatars").iterdir())
+
+    async def test_custom_avatar_rejects_other_opt_in_values(self):
+        with patch.dict(os.environ, NAIWA_ALLOW_CUSTOM_AVATAR="true"):
+            app = create_app(self.root, engine=self.engine)
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url=self.a.base_url,
+        ) as api:
+            assert (await api.get("avatars")).json()["allow_custom_avatar"] is False
+
+    async def test_locked_avatar_cleanup(self):
+        from app.services import accounts
+
+        await signup(self.a)
+        aliased_avatar_dir = self.root / "avatars" / ".." / "user_avatars"
+        assert (await self.upload_png()).status_code == 200
+        unlink = Path.unlink
+
+        def locked(path, *args, **kwargs):
+            if path.suffix == ".png" and path.parent.samefile(aliased_avatar_dir):
+                raise PermissionError("locked")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", locked):
+            assert (await self.upload_png()).status_code == 200
+            assert len(list(aliased_avatar_dir.glob("*.png"))) == 2
+        accounts.retry_avatar_cleanup(self.root, self.engine)
+        assert len(list(aliased_avatar_dir.glob("*.png"))) == 1
+        assert (await self.a.get("me/avatar")).status_code == 200
+        with patch.object(Path, "unlink", locked):
+            assert (await self.a.patch("me", json={"avatar_id": 1})).status_code == 200
+            assert (await self.upload_png()).status_code == 200
+            result = await self.a.request("DELETE", "me", json={"current_password": PASSWORD})
+            assert result.status_code == 200
+            assert (await self.a.get("me")).status_code == 401
+            accounts.retry_avatar_cleanup(self.root, self.engine)
+            assert len(list(aliased_avatar_dir.glob("*.png"))) == 2
+        accounts.retry_avatar_cleanup(self.root, self.engine)
+        assert not list(aliased_avatar_dir.iterdir())
+
+    async def test_avatar_failed_sync_preserves_previous_image(self):
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        folder = self.root / "user_avatars"
+        previous, = folder.iterdir()
+        with patch("app.services.accounts.os.fsync", side_effect=OSError("sync failed")):
+            with self.assertRaises(OSError):
+                await self.upload_png()
+        assert list(folder.glob("*.png")) == [previous]
+        assert (await self.a.get("me/avatar")).content == previous.read_bytes()
+
+    async def test_avatar_retry_after_rollback(self):
+        from app.services import accounts
+
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        folder = self.root / "user_avatars"
+        previous, = folder.iterdir()
+        with patch.object(accounts, "profile", side_effect=RuntimeError("rollback")):
+            with self.assertRaises(RuntimeError):
+                await self.upload_png()
+        assert len(list(folder.glob("*.png"))) == 2
+        from app.main import maintain_avatars
+
+        stop = asyncio.Event()
+        worker = asyncio.create_task(maintain_avatars(self.root, self.engine, stop))
+        try:
+            async with asyncio.timeout(5):
+                while list(folder.glob("*pending")):
+                    await asyncio.sleep(0.02)
+        finally:
+            stop.set()
+            await worker
+        assert list(folder.iterdir()) == [previous]
+        assert (await self.a.get("me/avatar")).content == previous.read_bytes()
+
+    async def test_avatar_content_type_and_limit(self):
+        await signup(self.a)
+        assert (await self.a.put("me/avatar", json={})).status_code == 415
+        headers = {"Content-Type": "application/octet-stream"}
+        for size, status in ((5 * 1024**2, 422), (5 * 1024**2 + 1, 413)):
+            result = await self.a.put("me/avatar", content=bytes(size), headers=headers)
+            assert result.status_code == status
+
+    async def test_avatar_replaced_before_response_is_sent(self):
+        from starlette.responses import Response
+
+        await signup(self.a)
+        assert (await self.upload_png()).status_code == 200
+        expected = (await self.a.get("me/avatar")).content
+        original = Response.__call__
+
+        async def replace(response, scope, receive, send):
+            if response.media_type == "image/png":
+                assert (await self.a.patch("me", json={"avatar_id": 1})).status_code == 200
+            await original(response, scope, receive, send)
+
+        with patch.object(Response, "__call__", replace):
+            result = await self.a.get("me/avatar")
+        assert result.status_code == 200 and result.content == expected
+        assert (await self.a.get("me/avatar")).status_code == 404
+
+    async def test_custom_avatar_upload_and_cleanup(self):
+        raw_jpg = (DOCS / "mock/images/1.jpg").read_bytes()
+        raw_png = (DOCS / "mock/images/2.png").read_bytes()
+        assert (await self.a.get("me/avatar")).status_code == 401
+        assert (await self.a.put("me/avatar", content=raw_png,
+                                 headers={"Content-Type": "application/octet-stream"})).status_code == 401
+
+        await signup(self.a, avatar_id=1)
+        assert (await self.a.get("me/avatar")).status_code == 404
+        assert (await self.a.put("me/avatar", json={"bad": 1})).status_code == 415
+        for bad in (b"", b"not-an-image"):
+            r = await self.a.put("me/avatar", content=bad, headers={"Content-Type": "application/octet-stream"})
+            assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_ARGUMENT"
+
+        uploaded = await self.a.put("me/avatar", content=raw_jpg, headers={"Content-Type": "application/octet-stream"})
+        assert uploaded.status_code == 200
+        first_version = uploaded.json()["data"]["custom_avatar"]
+        assert uploaded.json()["data"]["avatar_id"] is None and isinstance(first_version, str) and len(first_version) == 32
+        img_res = await self.a.get("me/avatar")
+        assert img_res.status_code == 200 and img_res.headers["content-type"] == "image/png"
+        with Image.open(BytesIO(img_res.content)) as saved:
+            assert saved.size == (256, 256) and saved.format == "PNG"
+        assert list((self.root / "user_avatars").iterdir()) == [self.root / "user_avatars" / f"1-{first_version}.png"]
+
+        replaced = await self.a.put("me/avatar", content=raw_png, headers={"Content-Type": "application/octet-stream"})
+        assert replaced.status_code == 200
+        second_version = replaced.json()["data"]["custom_avatar"]
+        assert second_version and second_version != first_version
+        assert list((self.root / "user_avatars").iterdir()) == [self.root / "user_avatars" / f"1-{second_version}.png"]
+
+        switched = await self.a.patch("me", json={"avatar_id": 1})
+        assert switched.status_code == 200
+        assert switched.json()["data"]["avatar_id"] == 1 and switched.json()["data"]["custom_avatar"] is None
+        assert (await self.a.get("me/avatar")).status_code == 404
+        assert list((self.root / "user_avatars").iterdir()) == []
+
+        again = await self.a.put("me/avatar", content=raw_png, headers={"Content-Type": "application/octet-stream"})
+        assert again.status_code == 200 and again.json()["data"]["custom_avatar"]
+        assert (await self.a.request("DELETE", "me", json={"current_password": PASSWORD})).status_code == 200
+        assert list((self.root / "user_avatars").iterdir()) == []

@@ -16,12 +16,24 @@ export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; n
 export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
-export type Profile = { id: number; username: string; readonly display_name: string; avatar_id: number | null }
+export type Profile = {
+  readonly id: number // 用户 ID
+  username: string // 昵称，可以重名
+  readonly login_name?: string | null // 登录用户名，设置后不能更改
+  readonly display_name: string // 昵称#用户 ID
+  avatar_id: number | null
+  custom_avatar?: string | null
+}
 export type Me = { data: Profile }
 export type WithRecovery = Me & { recovery_code: string }
-export type AvatarList = { data: { id: number; name: string }[] }
-export type Registration = { username: string; password: string; avatar_id?: number | null }
-export type UpdateProfile = { username?: string; avatar_id?: number | null }
+export type AvatarList = { data: { id: number; name: string }[]; allow_custom_avatar?: boolean }
+export type Registration = { username: string; login_name?: string; password: string; avatar_id?: number | null }
+export type UpdateProfile = { username?: string; avatar_id?: number | null } | { login_name: string; current_password: string }
+export type LoginAccount = string | number
+
+function accountFields(account: LoginAccount) {
+  return typeof account === 'number' ? { user_id: account } : { login_name: account }
+}
 export type Success = { ok: boolean }
 export type Pagination = { limit?: number; cursor?: string | null }
 /** 访客可能要写的搜索，最可能的在前 */
@@ -62,7 +74,7 @@ const REQUEST_TIMEOUT = 15_000
 
 export function createNaiwa(base = '/api/v1') {
   const root = base.replace(/\/+$/, '')
-  async function request<T>(path: string, method = 'GET', params: Search = {}, payload?: object): Promise<T> {
+  async function request<T>(path: string, method = 'GET', params: Search = {}, payload?: object | Blob | Uint8Array): Promise<T> {
     const qs = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value == null || value === '') continue
@@ -70,10 +82,15 @@ export function createNaiwa(base = '/api/v1') {
     }
     const url = root + path + (qs.toString() ? '?' + qs : '')
     const controller = new AbortController()
+    const isBinary = payload instanceof Blob || payload instanceof Uint8Array
     async function send(): Promise<T> {
       const response = await fetch(url, {
         method, credentials: 'include', signal: controller.signal,
-        ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
+        ...(payload
+          ? isBinary
+            ? { headers: { 'Content-Type': 'application/octet-stream' }, body: payload as BodyInit }
+            : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+          : {}),
       })
       const body = await response.json().catch(() => null)
       if (!response.ok || !body) {
@@ -103,7 +120,7 @@ export function createNaiwa(base = '/api/v1') {
   // 同一实例串行写入。另一个标签页也能换账号，所以发出前再检查一次。
   let writes = Promise.resolve()
   let session = 0
-  function write<T>(path: string, method: string, payload?: object, kind: 'member' | 'auth' | 'signout' = 'member') {
+  function write<T>(path: string, method: string, payload?: object | Blob | Uint8Array, kind: 'member' | 'auth' | 'signout' = 'member') {
     const owner = session
     const result = writes.then(async () => {
       if (kind !== 'auth' && owner !== session) throw new ApiError(0, 'ACCOUNT_CHANGED', '登录账号已更换')
@@ -122,17 +139,21 @@ export function createNaiwa(base = '/api/v1') {
     /** 已确认切换账号，跳过前一个账号还在排队的操作。登录、注册、找回密码仍按原顺序执行。 */
     discardPendingMemberWrites() { session++ },
     register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields, 'auth'),
-    login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}, 'auth'),
+    login: (account: LoginAccount, password: string) =>
+      write<Me>('/auth/login', 'POST', {...accountFields(account), password}, 'auth'),
     logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
     logoutAll: () => write<Success>('/me/logout-all', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
     updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
+    uploadAvatar: (file: Blob | Uint8Array) => write<Me>('/me/avatar', 'PUT', file),
+    myAvatarImage: (version?: string | null) =>
+      root + '/me/avatar' + (version ? '?v=' + encodeURIComponent(version) : ''),
     changePassword: (current_password: string, new_password: string) =>
       write<Success>('/me/password', 'PUT', {current_password, new_password}, 'signout'),
     renewRecoveryCode: (current_password: string) =>
       write<WithRecovery>('/me/recovery-code', 'POST', {current_password}),
-    resetPassword: (user_id: number, recovery_code: string, new_password: string) =>
-      write<WithRecovery>('/auth/reset-password', 'POST', {user_id, recovery_code, new_password}, 'auth'),
+    resetPassword: (account: LoginAccount, recovery_code: string, new_password: string) =>
+      write<WithRecovery>('/auth/reset-password', 'POST', {...accountFields(account), recovery_code, new_password}, 'auth'),
     deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}, 'signout'),
     avatars: () => request<AvatarList>('/avatars'),
     avatarImage: (id: number) => root + '/avatars/' + id + '/image',

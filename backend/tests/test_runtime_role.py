@@ -95,6 +95,8 @@ def test_runtime_role(tmp_path, monkeypatch):
             app = create_app(media, engine=runtime)
             async with app.router.lifespan_context(app), client(app) as api:
                 who = await signup(api, avatar_id=1)
+                named = await api.patch("me", json={"login_name": "Archive_22", "current_password": PASSWORD})
+                assert named.status_code == 200 and named.json()["data"]["login_name"] == "archive_22"
                 assert (await api.get("memes?q=笑&mode=text")).json()["total"] == 1
                 assert (await api.patch("me", json={"username": "新昵称"})).status_code == 200
                 assert (await api.put("memes/1/like")).json()["data"]["likes"] == 1
@@ -102,7 +104,7 @@ def test_runtime_role(tmp_path, monkeypatch):
                 assert (await api.delete("memes/1/like")).json()["data"]["likes"] == 0
                 assert (await api.post("auth/logout")).status_code == 200
                 credentials = {"user_id": who["data"]["id"], "password": PASSWORD}
-                assert (await api.post("auth/login", json=credentials)).status_code == 200
+                assert (await api.post("auth/login", json={"login_name": "Archive_22", "password": PASSWORD})).status_code == 200
                 assert (await api.post("me/logout-all")).status_code == 200
                 assert (await api.get("me")).status_code == 401
                 assert (await api.post("auth/login", json=credentials)).status_code == 200

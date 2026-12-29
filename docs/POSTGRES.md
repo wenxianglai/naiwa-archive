@@ -33,7 +33,13 @@
 
 ### Phase 4.1C 升级
 
-使用原有图库前先在 VS Code 停止运行中的网站和后台。依次运行 `bun run db:backup`、`bun run db:migrate`、`bun run db:status`，每一步成功后再继续。确认版本为 `pg_0009`，再运行 `bun run dev:all`。从 `pg_0008` 升级会新增共享限流表 `auth_throttles` 和过期时间索引，账号、图片、点赞和 Session 不变。已开启独立 Runtime Role 的部署还需更新[权限](SECURITY.md#rate-limits)。
+在 VS Code 停止服务，先执行 `bun run db:backup`，确认备份成功后依次执行 `bun run db:migrate`、`bun run db:status`。目标为 `pg_0011`。启用 Runtime Role 的环境需重新执行 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。
+
+### 从旧版 `pg_0007` 升级
+
+部分本地账号库的版本号是 `pg_0007`，同一 schema 下已有登录限流表 `auth_throttles`，但缺少查重表 `duplicate_candidates`。如果你的库符合这三个条件，先按第 7 节备份，再运行 **Naiwa: Migrate Database**。无需手动改版本号或删除限流表。
+
+`pg_0008` 会先补建查重表，再创建引用它的合并记录表。`pg_0009` 会保留已有的限流记录。升级完成后，按第 3 节检查版本号是否为 `pg_0011`。
 
 ## 3. 在 pgAdmin 4 添加项目连接
 
@@ -60,7 +66,7 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL AND merged_into_id IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0009` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0011` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 

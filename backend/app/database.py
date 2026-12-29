@@ -62,11 +62,11 @@ def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None
     from app.models import Base
     inspector = inspect(engine)
     required = set(Base.metadata.tables)
-    # Only a drill of a pre-throttle backup can omit this table. App startup stays strict.
     if restore_revision == "pg_0008":
         required.remove("auth_throttles")
     if (not required.issubset(inspector.get_table_names()) or
-            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")}):
+            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")} or
+            (restore_revision not in ("pg_0008", "pg_0009") and not {"custom_avatar", "login_name"} <= {c["name"] for c in inspector.get_columns("users")})):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 
@@ -113,6 +113,8 @@ def check_runtime_role(engine: Engine) -> None:
                AND has_table_privilege('public.memes', 'SELECT')
                AND has_column_privilege('public.memes', 'likes', 'UPDATE')
                AND has_column_privilege('public.users', 'username', 'INSERT')
+               AND has_column_privilege('public.users', 'login_name', 'UPDATE')
+               AND has_column_privilege('public.users', 'custom_avatar', 'UPDATE')
                AND has_table_privilege('public.sessions', 'INSERT')
                AND has_table_privilege('public.auth_throttles', 'SELECT')
                AND has_table_privilege('public.auth_throttles', 'INSERT')

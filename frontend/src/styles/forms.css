@@ -29,23 +29,39 @@
   outline: 2px solid var(--red);
 }
 
+.field-hint {
+  padding: 4px 16px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
 /* Edge 自带的显示密码按钮，页面已经有自己的了 */
 .field::-ms-reveal {
   display: none;
 }
 
-/* 没有提示时高度是 0，有提示时慢慢展开 */
+/* 按实际行数展开。文字清空后，一行的留白随过渡收起。 */
 .problem {
-  height: 24px;
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: 1fr;
+  min-height: 24px;
+  overflow-wrap: anywhere;
   color: var(--red);
   font-size: 13px;
   line-height: 24px;
-  transition: height 200ms cubic-bezier(.2, 0, 0, 1);
+  transition: 200ms cubic-bezier(.2, 0, 0, 1);
+  transition-property: grid-template-rows, min-height;
 }
 
 .problem:empty {
-  height: 0;
+  grid-template-rows: 0fr;
+  min-height: 0;
+}
+
+.problem > span {
+  overflow: hidden;
 }
 
 .password {
@@ -80,7 +96,54 @@
   stroke-linejoin: round;
 }
 
-/* ---------- 用户 ID 和恢复码 ---------- */
+.password button[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .field:enabled:hover:not(:focus) {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .password button:hover {
+    color: var(--ink);
+  }
+}
+
+.password button:focus-visible {
+  color: var(--ink);
+}
+
+.password button:is(:active, [data-press]) {
+  background-color: var(--current);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .field {
+    transition: background-color var(--control-fade), box-shadow 140ms ease-out;
+  }
+
+  .password button {
+    transition: background-color var(--control-fade), color var(--control-fade);
+  }
+
+  .password path {
+    transition: opacity 120ms ease-out;
+  }
+
+  .password svg {
+    transition: scale 200ms var(--press-ease);
+  }
+
+  .password button[aria-pressed="true"] svg {
+    scale: 1.08;
+  }
+
+  .password button:is(:active, [data-press]) svg {
+    scale: .88;
+    transition: scale 120ms ease-out;
+  }
+}
 
 .recovery {
   display: flex;
@@ -88,45 +151,79 @@
   gap: 12px;
 }
 
-.recovery dl {
-  margin: 0;
-  padding: 16px;
-  border-radius: 16px;
+.recovery-details {
+  padding: 16px 12px 6px;
+  border-radius: 18px;
   background-color: var(--panel);
-}
-
-.recovery dt {
   color: var(--muted);
+  text-align: center;
+  text-wrap: balance;
 }
 
-.recovery dd {
-  margin: 0;
-  word-break: break-all; /* 恢复码里有横线，不然会在横线那里换行，前一行空出一大截 */
-  user-select: all; /* 点一下就选中整个 */
+.recovery-details button {
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.recovery .recovery-id {
-  margin-bottom: 8px;
-  font-size: 32px;
-  line-height: 40px;
+.recovery-id,
+.recovery-code {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  user-select: all;
+}
+
+.recovery-id {
+  margin: 2px 0 8px;
+  font-size: 36px;
+  line-height: 44px;
   font-weight: 700;
 }
 
 .recovery-code {
+  padding: 0 4px 10px;
   font-size: 16px;
   line-height: 24px;
-  font-weight: 500;
+  word-break: break-all;
 }
 
 .recovery-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1.8fr 1fr;
   gap: 8px;
+}
+
+.recovery .button {
+  min-width: 0;
+  height: auto;
+  min-height: 48px;
+  padding: 6px;
+}
+
+.recovery-actions .icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.recovery[data-exported="false"] .recovery-actions .button:first-child,
+.recovery[data-exported="true"] .recovery-continue {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: white;
 }
 
 .recovery-note {
   color: var(--muted);
   text-align: center;
+  text-wrap: balance;
+}
+
+.recovery-continue {
+  width: 100%;
+  font-size: 16px;
+  font-weight: 500;
 }
 
 /* ---------- 手机布局 ---------- */
