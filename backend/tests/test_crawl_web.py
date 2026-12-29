@@ -601,6 +601,15 @@ class TestWebAdmin(_AdminCase):
             result = (await self.admin.post("/inbox/download", json={"token": "hub"})).json()
         assert not result["added"] and result["digest"] == added["digest"]
 
+    async def test_crawl_waits_for_manual_start(self):
+        with patch("admin.crawler.Thread") as thread:
+            for _ in range(2):
+                assert not (await self.admin.get("/inbox/crawl")).json()["running"]
+            thread.assert_not_called()
+            assert (await self.admin.post("/inbox/crawl", json={})).json()["running"]
+            thread.return_value.start.assert_called_once_with()
+            assert thread.call_args.kwargs["args"] == (False,)
+
     async def test_job_controls(self):
         with closing(store.open_store(self.root / "crawl")) as db, db:
             link = add(db, 1)

@@ -69,6 +69,8 @@ def check(mode, ports):
                     if rows:
                         assert all(rows[0][key] == value for key, value in item.items())
             wait_for(lambda: "已就绪".encode() in os.pread(log.fileno(), 65536, 0))
+            if 8765 in ports:
+                assert not get(8765, "/inbox/crawl").json()["running"], f"{mode} 启动时不应自动采集"
             os.killpg(p.pid, signal.SIGINT)
             p.wait(timeout=10)
             wait_for(lambda: not any(map(listening, PORTS)), 5)
