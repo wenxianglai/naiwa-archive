@@ -28,7 +28,7 @@ export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
   if (similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
   if (twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
   if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
-  if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
+  if (model?.answer === 'unsure') return { note: '', text: '模型说不准是不是奶蛙', reason: null };
   return null;
 }
 

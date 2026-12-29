@@ -23,29 +23,31 @@ async function review(t, data) {
   return { ...desk, api, loaded };
 }
 
-test('本地队列按 20 张翻页，末项不提前加载下一页，搜索、返回和深链接定位到选中图', async t => {
+test('本地队列按 10 张翻页，末项不提前加载下一页，搜索、返回和深链接定位到选中图', async t => {
   const r = await review(t, { pictures: [...pictures('waiting', 42), ...approved] });
   await r.openDesk();
-  assert.equal(r.queuePage().rows.length, 20);
-  await r.openEntry(r.desk.get().list[19]);
-  assert.ok(!r.loaded.includes('inbox/waiting21/image'));
+  assert.equal(r.queuePage().rows.length, 10);
+  await r.openEntry(r.desk.get().list[9]);
+  assert.ok(!r.loaded.includes('inbox/waiting11/image'));
   await r.movePage(1);
-  assert.equal(r.queuePage().start, 20);
-  assert.equal(r.desk.get().shown.digest, 'waiting21');
+  assert.equal(r.queuePage().start, 10);
+  assert.equal(r.desk.get().shown.digest, 'waiting11');
   await r.switchTab('accepted');
   assert.equal(r.queuePage().total, 43);
   await r.movePage(1);
   await r.movePage(1);
+  await r.movePage(1);
+  await r.movePage(1);
   assert.equal(r.queuePage().rows.length, 3);
   await r.switchTab('waiting');
-  assert.equal(r.queuePage().start, 20);
+  assert.equal(r.queuePage().start, 10);
   await r.searchFor('42.png');
   assert.equal(r.queuePage().start, 0);
   assert.equal(r.desk.get().shown.digest, 'waiting42');
   await r.openDesk('accepted42');
   assert.equal(r.queuePage().start, 40);
   await r.movePage(-1);
-  assert.equal(r.queuePage().start, 20);
+  assert.equal(r.queuePage().start, 30);
 });
 
 test('仅在打开已通过和翻页时请求对应页，方向键跨页，切走后忽略迟到的响应', async t => {
@@ -55,20 +57,20 @@ test('仅在打开已通过和翻页时请求对应页，方向键跨页，切�
   t.mock.method(r.api, 'acceptedPage', async (page) => {
     requests.push(page);
     if (page === 2) return late.promise;
-    return { pictures: approved.slice(page * 20, page * 20 + 20), offset: page * 20, total: 43, accepted_total: 43 };
+    return { pictures: approved.slice(page * 10, page * 10 + 10), offset: page * 10, total: 43, accepted_total: 43 };
   });
   await r.openDesk();
   assert.deepEqual(requests, []);
   await r.switchTab('accepted');
   assert.deepEqual(requests, [0]);
-  await r.openEntry(approved[19]);
+  await r.openEntry(approved[9]);
   assert.deepEqual(requests, [0]);
   await r.walk(1);
   assert.deepEqual(requests, [0, 1]);
-  assert.equal(r.desk.get().shown.digest, 'accepted21');
+  assert.equal(r.desk.get().shown.digest, 'accepted11');
   const pending = r.movePage(1);
   await r.switchTab('waiting');
-  late.resolve({ pictures: approved.slice(40), offset: 40, total: 43, accepted_total: 43 });
+  late.resolve({ pictures: approved.slice(20, 30), offset: 20, total: 43, accepted_total: 43 });
   await pending;
   assert.equal(r.desk.get().shown.digest, 'waiting1');
   assert.equal(r.queuePage().total, 2);
@@ -80,7 +82,7 @@ test('翻页失败后重试原来要看的页', async t => {
   t.mock.method(r.api, 'acceptedPage', async page => {
     requests.push(page);
     if (requests.length === 2) throw new Error('暂时离线');
-    return { pictures: approved.slice(page * 20, page * 20 + 20), offset: page * 20, total: 43, accepted_total: 43 };
+    return { pictures: approved.slice(page * 10, page * 10 + 10), offset: page * 10, total: 43, accepted_total: 43 };
   });
   await r.openDesk();
   await r.switchTab('accepted');
@@ -88,5 +90,5 @@ test('翻页失败后重试原来要看的页', async t => {
   assert.equal(r.desk.get().pageProblem.message, '暂时离线');
   await r.desk.get().pageProblem.retry();
   assert.deepEqual(requests, [0, 1, 1]);
-  assert.equal(r.desk.get().shown.digest, 'accepted21');
+  assert.equal(r.desk.get().shown.digest, 'accepted11');
 });

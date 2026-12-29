@@ -51,10 +51,27 @@ def test_backup_rejects_colliding_keys(tmp_path):
         verify(tmp_path)
 
 
-def test_missing_postgres_utility():
+def test_missing_postgres_utility(tmp_path, monkeypatch):
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
     with patch("scripts.backup.shutil.which", return_value=None):
         with pytest.raises(ValueError, match="pg_dump.*PATH"):
             utility("pg_dump", None)
+
+
+@pytest.mark.parametrize("tool", ["pg_dump", "pg_restore"])
+def test_windows_postgres_tools_without_path(tmp_path, monkeypatch, tool):
+    from scripts import backup
+    monkeypatch.setattr(backup.sys, "platform", "win32")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    for version in ("9", "17", "18", "old"):
+        folder = tmp_path / "PostgreSQL" / version / "bin"
+        folder.mkdir(parents=True)
+        if version != "18":
+            (folder / (tool + ".exe")).touch(mode=0o755)
+    with patch("scripts.backup.shutil.which", return_value=None):
+        assert backup.postgres_tool(tool) == str(tmp_path / "PostgreSQL/17/bin" / (tool + ".exe"))
+    with patch("scripts.backup.shutil.which", return_value="custom"):
+        assert backup.postgres_tool(tool) == "custom"
 
 
 def make_backup(folder):

@@ -29,6 +29,7 @@ import {
   takeFiles,
   walk,
 } from '../features/review/desk';
+import { DraftButton } from '../features/backup/DraftDialog';
 import { useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
@@ -107,6 +108,7 @@ function ReviewDesk() {
           <PressButton className="button button-quiet button-small" onPress={pickFolder}>
             选文件夹
           </PressButton>
+          <DraftButton />
         </div>
       </div>
 

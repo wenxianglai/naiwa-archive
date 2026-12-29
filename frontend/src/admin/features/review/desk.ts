@@ -26,7 +26,7 @@ export interface StageImages {
   readonly other?: HTMLImageElement;
 }
 
-export const PAGE_SIZE = 20;
+export const PAGE_SIZE = 10;
 
 interface Desk {
   /** 待审、退回和旧后台返回的已通过记录。图片只加载当前页。 */
@@ -657,4 +657,10 @@ async function undoBatch(batch: Batch, before?: string): Promise<void> {
       isProblem: true,
     });
   }
+}
+
+/** 导入后沿用当前搜索和筛选条件，草稿可能让图片加入或离开列表。 */
+export async function refreshAfterDrafts(entries: readonly Entry[]) {
+  update({ entries });
+  await draw(wanted);
 }

@@ -127,7 +127,7 @@ test('识别为非奶蛙或不确定只提示，均保留在待审核', async (t
   assert.equal(r.doubtAbout(r.current().shown).reason, '不是奶蛙');
   await r.move('b');
   await r.tick(150);
-  assert.equal(r.doubtAbout(r.current().shown).note, '模型说不准');
+  assert.equal(r.doubtAbout(r.current().shown).note, '');
   assert.deepEqual(r.current().entries.map(({ state }) => state), ['waiting', 'waiting']);
   assert.deepEqual(r.requests.map(({ path }) => path), ['inbox/a/analyze', 'inbox/b/analyze']);
 });
