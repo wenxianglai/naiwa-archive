@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 62" preserveAspectRatio="none">
+  <!-- 红、绿分别控制横向和纵向取样。中部不偏移，边缘向内取样。 -->
+  <defs>
+    <linearGradient id="x">
+      <stop stop-color="#ff0000"/>
+      <stop offset=".012" stop-color="#800000"/>
+      <stop offset=".988" stop-color="#800000"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+    <linearGradient id="y" x2="0" y2="1">
+      <stop stop-color="#00ff00"/>
+      <stop offset=".06" stop-color="#009e00"/>
+      <stop offset=".16" stop-color="#008000"/>
+      <stop offset=".84" stop-color="#008000"/>
+      <stop offset=".94" stop-color="#006200"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+  </defs>
+  <rect width="1120" height="62" fill="url(#x)"/>
+  <rect width="1120" height="62" fill="url(#y)" style="mix-blend-mode:screen"/>
+</svg>

@@ -15,7 +15,7 @@ import httpx
 from PIL import Image
 
 from admin.downloads import source_records, static_png
-from admin.inbox import _fingerprint, _scan
+from admin.inbox import PICTURE_SUFFIXES, _scan, file_digests
 from app.database import PROJECT, storage_root
 from app.services.ingest import decode
 from scripts import crawl_store as store
@@ -205,10 +205,10 @@ def discover(db, feeds, budget, progress, excluded=frozenset()):
 
 def library(root, inbox):
     files = {d: entry.path for d, entry in _scan(inbox).items()}
-    for path in (root / "original").glob("*"):
-        if path.suffix.lower() in (".png", ".jpg", ".jpeg") and not path.is_symlink() and path.is_file():
-            digest = _fingerprint(path, path.stat())[0]
-            files.setdefault(digest, path)
+    originals = (path for path in (root / "original").glob("*")
+                 if path.suffix.lower() in PICTURE_SUFFIXES and not path.is_symlink() and path.is_file())
+    for path, digest in file_digests(originals):
+        files.setdefault(digest, path)
     known = set(files)
     urls = {}
     for digest, record in source_records(inbox):

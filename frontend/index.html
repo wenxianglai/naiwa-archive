@@ -16,5 +16,15 @@
 <body>
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
+  <script>
+    // 加载首页脚本时就开始解码第一圈照片。滚动不用等待解码结束。
+    if (location.pathname === '/' || location.pathname === '/index.html') {
+      for (let i = 1; i <= 10; i++) {
+        const photo = new Image();
+        photo.src = '/images/ring-classic-' + i + '.webp';
+        photo.decode?.().catch(() => {});
+      }
+    }
+  </script>
 </body>
 </html>

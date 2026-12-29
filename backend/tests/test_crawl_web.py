@@ -360,6 +360,19 @@ def test_visual_match_tolerates_sparse_resampling_artifacts_only():
     assert refs.match(1143, 2048, bytes(changed)) is None
 
 
+def test_crawl_retries_unreadable_original_before_deduplicating(tmp_path):
+    root = tmp_path / "media"
+    original = root / "original/1.png"
+    original.parent.mkdir(parents=True)
+    raw = _picture(1)
+    original.write_bytes(raw)
+    with patch("pathlib.Path.read_bytes", side_effect=PermissionError), pytest.raises(PermissionError):
+        crawl.library(root, tmp_path / "inbox")
+    files, known, _ = crawl.library(root, tmp_path / "inbox")
+    digest = hashlib.sha256(raw).hexdigest()
+    assert digest in known and files[digest] == original
+
+
 def test_incremental_retries_and_dedup(tmp_path):
     root = tmp_path / "media"
     inbox = tmp_path / "inbox"

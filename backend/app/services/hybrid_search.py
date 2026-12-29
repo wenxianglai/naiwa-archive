@@ -9,6 +9,7 @@ from threading import Lock, Timer
 from time import monotonic
 from unicodedata import normalize
 
+from app.database import PROJECT, setting
 from app.services.finder import Finder, MOST, SPARE, hashes
 
 log = logging.getLogger("uvicorn.error")
@@ -130,3 +131,16 @@ def local_finder(index: Path, python: str):
     except (OSError, ValueError, ImportError, KeyError, TypeError, AttributeError) as exc:
         log.warning("无法加载本地搜索词表，使用普通搜索：%s", type(exc).__name__)
         return Finder()
+
+
+def configured_finder(*, demo: bool = False, local: bool = True) -> Finder | HybridFinder:
+    finder = Finder(setting("NAIWA_SEARCH_URL"))
+    # 注入的测试库和 Mock 不加载开发机的本地索引。
+    if not finder.url and local:
+        models = setting("NAIWA_SEARCH_MODELS") or (".naiwa-search" if demo else "")
+        if models:
+            index = PROJECT / Path(models).expanduser() / "review" / ("demo.pt" if demo else "search_index.pt")
+            if index.with_suffix(".json").is_file():
+                python = setting("NAIWA_SEARCH_PYTHON") or setting("NAIWA_DEV_PYTHON") or "python"
+                return local_finder(index, python)
+    return finder

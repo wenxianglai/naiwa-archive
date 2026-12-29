@@ -4,7 +4,7 @@ import { openPage } from './page.mjs'
 
 async function review(t, pictures = [waiting, suggested]) {
   const page = await openPage(t)
-  globalThis.document = { createElement: () => ({}), querySelectorAll: () => [] }
+  globalThis.document = { createElement: () => ({}), querySelector: () => null, querySelectorAll: () => [] }
   t.after(() => { delete globalThis.document })
   window.clearTimeout = clearTimeout
   const { api } = await page.load('admin/data/api.ts')
@@ -24,6 +24,7 @@ async function review(t, pictures = [waiting, suggested]) {
     else delete globalThis.localStorage
   })
   return {
+    load: page.load,
     ...await page.load('admin/features/review/batch.ts'),
     ...await page.load('admin/features/review/filters.ts'),
     ...await page.load('admin/features/review/opinion.ts'),
@@ -36,6 +37,50 @@ async function review(t, pictures = [waiting, suggested]) {
 
 const waiting = { digest: 'one', name: '不发奶龙从我做起.jpg', state: 'waiting' }
 const suggested = { ...waiting, digest: 'two', model: { tag: ['艺术'], series: '世界名画' } }
+
+test('模型说不准时在待审队列提示，保留人工复核且不预选退回原因', async t => {
+  const { remarkOn, doubtAbout, isIn } = await review(t)
+  const entry = { ...waiting, model: { answer: 'unsure', tag: [], series: null } }
+  assert.equal(remarkOn(entry), '模型说不准')
+  assert.equal(doubtAbout(entry).reason, null)
+  assert.ok(isIn('rest', entry))
+  assert.ok(!isIn('clear', entry))
+})
+
+test('审核队列每页 20 张，选图、搜索、切换标签和深链接都定位到对应页', async t => {
+  const pictures = Array.from({ length: 43 }, (_, i) => ({
+    ...waiting, digest: String(i + 1), name: (i + 1) + '.png',
+  }))
+  const { load } = await review(t, [...pictures, { ...waiting, digest: 'done', state: 'accepted', meme: 1 }])
+  const loaded = []
+  globalThis.Image = class {
+    set src(url) { loaded.push(url) }
+    async decode() {}
+  }
+  t.after(() => { delete globalThis.Image })
+  const r = await load('admin/features/review/desk.ts')
+  await r.openDesk()
+  assert.deepEqual(r.queuePage().rows, pictures.slice(0, 20))
+  await r.openEntry(pictures[19])
+  assert.ok(!loaded.includes('inbox/21/image'))
+  await r.walk(1)
+  assert.equal(r.queuePage().start, 20)
+  assert.equal(r.desk.get().shown.digest, '21')
+  await r.switchTab('accepted')
+  assert.equal(r.queuePage().total, 1)
+  await r.switchTab('waiting')
+  assert.equal(r.queuePage().start, 20)
+  await r.movePage(1)
+  assert.deepEqual(r.queuePage().rows, pictures.slice(40))
+  await r.movePage(1)
+  assert.equal(r.desk.get().shown.digest, '41')
+  await r.searchFor('42.png')
+  assert.deepEqual(r.queuePage().rows, [pictures[41]])
+  await r.openDesk('42')
+  assert.equal(r.queuePage().start, 40)
+  await r.movePage(-1)
+  assert.equal(r.desk.get().shown.digest, '21')
+})
 
 test('清单草稿写入失败时不把私人文件名送入队列，其他文件仍可加入', async t => {
   const { api, prepareBatch, addToInbox, storage, readDraft } = await review(t)

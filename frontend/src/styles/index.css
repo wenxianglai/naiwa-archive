@@ -1,10 +1,24 @@
+/* 首页首屏要测量标题和分类名，避免网络字体在收拢途中替换字形、触发重排。 */
+@font-face {
+  font-family: LandingNoto;
+  src: local("Noto Sans SC"), local("NotoSansSC-Regular");
+  font-weight: 100 900;
+  font-display: optional;
+}
+
+/* 点链接和按键时，页面平滑地滚过去 */
 html:has(.page-landing) {
   scroll-behavior: smooth;
 }
 
+/* 开场到分类由 useHeroTransition 处理停靠，放大后整页随意滚动 */
+html:has(.page-landing[data-zoomed="false"]:not(.free-scroll):not(.paging-scroll)) {
+  scroll-snap-type: y mandatory;
+}
+
 .page-landing {
 /* 首页的样式。颜色、重置和 .label-lg 这些文字样式在 base.css 里。
-   顺序和页面一样：顶栏、开场、分类、导览、结尾。竖屏和手机的样式在后面。 */
+   顺序和页面一样：顶栏、开场、分类、导览、合影。竖屏和手机的样式在后面。 */
 
 
 
@@ -15,6 +29,8 @@ img {
 }
 
 &.stage {
+  font-family: TencentSans, LandingNoto, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --selection: 360ms cubic-bezier(.2, 0, 0, 1);
   /* 页面宽度和屏幕高度的百分之一。和 vw、vh 不同，它们不算滚动条，手机的地址栏收起时也不变。
      旧浏览器没有 cqw 和 svh，才用 vw 和 vh */
   --vw: 1vw;
@@ -22,13 +38,84 @@ img {
   /* 两边的留白。横着拿手机时避开刘海 */
   --left: max(24px, env(safe-area-inset-left));
   --right: max(24px, env(safe-area-inset-right));
+  /* 手机的地址栏收起以后，屏幕会变高，这是多出来的高度。没有地址栏时是 0 */
+  --bar: calc(100vh - 100 * var(--vh));
+  --scene-height: calc(100 * var(--vh) + var(--bar));
+  /* 每一节的底部留给箭头的高度：箭头高 48，上面空 8，下面空 16 */
+  --foot: 72px;
   position: relative;
   display: flex;
   flex-direction: column;
+  margin: 0 calc(-1 * env(safe-area-inset-right)) 0 calc(-1 * env(safe-area-inset-left)); /* 图可以飞到刘海旁边 */
   container-type: inline-size;
-  /* clip 不会产生滚动容器，分类和手机上底部的按钮才能一直停在屏幕上 */
+  /* clip 不会产生滚动容器，顶栏和手机上底部的按钮才能一直停在屏幕上 */
   overflow: clip;
   background-color: #FFFFFF; /* 开场的标题要和它混色，不能省 */
+}
+
+/* 两个锚点保留真实的页面位置。两层画面在同一段滚动范围内吸顶，
+   浏览器滚动时不必等脚本把画面移回原位。 */
+.scene-anchor {
+  position: relative;
+  height: var(--scene-height);
+}
+
+#hero {
+  margin-bottom: var(--intro-extra, 0px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  &[data-zoomed="false"] {
+    --intro-extra: 75vh;
+
+    .scene-anchor {
+      pointer-events: none;
+    }
+
+    .scene-track {
+      position: absolute;
+      inset-inline: 0;
+      height: calc(2 * var(--scene-height) + var(--intro-extra));
+    }
+
+    #hero .scene-track { top: 0; }
+    #albums .scene-track { bottom: 0; }
+
+    .hero,
+    .albums {
+      position: sticky;
+      top: 0;
+      pointer-events: auto;
+    }
+
+    &:not(.gathering):not(.past-hero) .albums,
+    &:not(.gathering).past-hero .hero {
+      visibility: hidden;
+    }
+
+    /* 开场的白底挡住圆环，提前绘制照片切片。按钮仍然隐藏，不能抢焦点。 */
+    &:not(.gathering):not(.past-hero) {
+      .hero { z-index: 1; }
+
+      .albums .slice {
+        visibility: visible;
+        pointer-events: none;
+      }
+    }
+
+    &.gathering .albums {
+      pointer-events: none;
+    }
+  }
+}
+
+/* 从开场起滑时，让手机的惯性滚动最多走到分类。松手停稳后恢复后两节。 */
+&.swiping-intro {
+  max-height: calc(2 * var(--scene-height) + var(--intro-extra, 0px));
+
+  > * {
+    flex-shrink: 0;
+  }
 }
 
 @supports (width: 1cqw) {
@@ -46,9 +133,30 @@ img {
 /* 旧浏览器没有 clip，由开场和分类各自裁掉超出屏幕的部分 */
 @supports not (overflow: clip) {
   .hero,
-  .pin {
+  .albums {
     overflow: hidden;
   }
+}
+
+/* ---------- 四节：开场、分类、导览、合影 ----------
+   开场和分类之间可以停在弧线。后面的滚轮翻页由 useSectionScroll.ts 处理。
+   合影由 .end、.enter 和 .lineup 三块拼成，从 .end 开始。
+
+   内容按地址栏还在的时候摆，一直看得全。--bar 那一段在底部空着，地址栏收起以后，下一节才不会露出来 */
+
+.scene-anchor,
+.tour,
+.end {
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.hero,
+.albums,
+.tour {
+  position: relative;
+  height: var(--scene-height);
+  border-bottom: var(--bar) solid transparent;
 }
 
 /* ---------- 几处共用的样式 ---------- */
@@ -68,13 +176,94 @@ img {
   letter-spacing: -.03em;
   font-weight: 900;
   white-space: nowrap;
-  transition: color 200ms ease-out;
+  transition: color var(--selection);
 }
 
-/* 用键盘走到一个名称或者播放按钮时，给顶栏留出位置。顶栏高 82px */
-.picker-names button,
-.tour button {
-  scroll-margin-top: 90px;
+.pill,
+.next {
+  transition: scale 200ms var(--press-ease), background-color var(--control-fade), border-color var(--control-fade);
+}
+
+.top-logo:is(:active, [data-press]) img,
+.picker-names button:is(:active, [data-press]) > :last-child,
+.step button:is(:active, [data-press]) .name,
+.picked-card:is(:active, [data-press]) .picked-photo img {
+  opacity: .72;
+}
+
+.skip:is(:active, [data-press]) {
+  background-color: rgb(29 29 31 / 8%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .top-logo img,
+  .picker-names button > :last-child,
+  .play span {
+    transition: scale 200ms var(--press-ease), opacity 120ms ease-out;
+  }
+
+  .play path {
+    transition: opacity 120ms ease-out;
+  }
+
+  .step .name {
+    transition: color var(--selection), scale 200ms var(--press-ease), opacity 120ms ease-out;
+  }
+
+  .skip {
+    transition: background-color 120ms ease-out;
+  }
+
+  .top-logo:is(:active, [data-press]) img,
+  .play:is(:active, [data-press]) span {
+    scale: .9;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  .picker-names button:is(:active, [data-press]) > :last-child,
+  :is(.pill, .next):is(:active, [data-press]) {
+    scale: .97;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  .step button:is(:active, [data-press]) .name {
+    scale: .97;
+    transition: color var(--selection), scale 120ms ease-out, opacity 120ms ease-out;
+  }
+
+  /* 用键盘跳进隐藏的链接时，焦点框要立即可见。 */
+  .hero-login:focus-visible {
+    transition-duration: 0s, 0s, 200ms, 160ms;
+  }
+
+  .hero-login:is(:active, [data-press]) {
+    scale: .97;
+    transition-duration: 220ms, 220ms, 120ms, 120ms;
+  }
+}
+
+/* 开场、分类和导览底部的箭头，点一下去下一节。它的位置留在各节的 --foot 里，背后不放别的东西 */
+.next {
+  position: absolute;
+  right: 0;
+  bottom: 16px;
+  left: 0;
+  display: flex;
+  width: 48px;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, .78);
+}
+
+.next .icon {
+  width: 28px;
+  height: 28px;
 }
 
 /* 名称旁边的刻度。长短和颜色由脚本给 */
@@ -83,9 +272,9 @@ img {
   height: 1px;
   background-color: var(--color);
   transition:
-    width 480ms cubic-bezier(.2, 0, 0, 1),
-    height 480ms cubic-bezier(.2, 0, 0, 1),
-    background-color 480ms ease-out;
+    width var(--selection),
+    height var(--selection),
+    background-color var(--selection);
 }
 
 .pill {
@@ -102,6 +291,13 @@ img {
   white-space: nowrap;
 }
 
+/* 进入档案馆：黑底白字 */
+.pill.solid {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: #FFFFFF;
+}
+
 /* ---------- 顶栏 ---------- */
 
 /* 一直停在屏幕顶部，自己不占位置，页面从它背后经过 */
@@ -114,57 +310,159 @@ img {
   pointer-events: none; /* 四周的空白处，点到的是背后的页面 */
 }
 
+.top > svg {
+  position: absolute;
+}
+
 .top-bar {
+  --glass-shadow: 0 1px 1px rgb(20 20 40 / 3%), 0 1px 3px rgb(20 20 40 / 6%);
+  position: relative;
+  z-index: 0;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 24px;
-  padding: 8px 10px 8px 16px;
-  border: 1px solid var(--line-soft);
+  gap: 16px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid rgb(255 255 255 / 55%);
   border-radius: 9999px;
-  background-color: rgba(255, 255, 255, .78);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  background-color: rgb(255 255 255 / 32%);
+  background-image: radial-gradient(ellipse 130px 56px at 102px 50%, rgb(255 255 255 / 62%) 30%, transparent);
+  /* 各节共用同一层阴影，避免在圆环合拢时重新绘制整条顶栏。 */
+  box-shadow: 0 1px 2px rgb(20 20 50 / 4%), 0 4px 10px -2px rgb(20 20 50 / 16%);
+  transition: background-color 300ms;
   pointer-events: auto;
 }
 
+/* 模糊和折射分层，避免浏览器不支持 SVG 背景滤镜时一起丢掉模糊。 */
+.top-bar::before,
+.top-bar::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.top-bar::before {
+  -webkit-backdrop-filter: blur(5px) saturate(140%);
+  backdrop-filter: blur(5px) saturate(140%);
+}
+
+.top-bar::after {
+  backdrop-filter: url("#landing-glass");
+}
+
+&:not([data-current="hero"]) .top-bar {
+  background-color: rgb(255 255 255 / 42%);
+}
+
+/* 照片收拢和导览翻页时不逐帧重绘顶栏背后的模糊和折射。 */
+&:is(.gathering, [data-current="albums"], :has(> .tour.paging)) .top-bar {
+  background-color: rgb(255 255 255 / 94%);
+  transition: none;
+
+  &::before,
+  &::after {
+    content: none;
+  }
+}
+
 .top-logo {
+  display: flex;
+  align-items: center;
   justify-self: start;
+  gap: 10px;
   border-radius: 9999px;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .top-logo img {
   width: 44px;
   height: 44px;
+  padding: 3px;
+  border-radius: 50%;
+  background-color: rgb(255 255 255 / 70%);
+  box-shadow: var(--glass-shadow);
   object-fit: contain;
 }
 
 .top nav {
-  display: flex;
-  gap: 32px;
+  --gap: 2px;
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: var(--gap);
 }
 
-.top nav a {
-  padding: 12px 4px;
-  border-radius: 8px;
+/* 高亮与第一列等宽，每次移动一列加一个间距。 */
+.top .nav-highlight {
+  position: absolute;
+  grid-column: 1 / 2;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: rgb(255 255 255 / 86%);
+  box-shadow: 0 1px 3px rgb(20 20 40 / 13%), inset 0 1px 0 white;
+  translate: calc(var(--active) * (100% + var(--gap)));
+  pointer-events: none;
 }
 
 .top .pill {
-  min-width: 110px;
   height: 44px;
-  justify-self: end;
   font-size: 14px;
+}
+
+.top nav .pill {
+  position: relative;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+}
+
+/* 现在在哪一节 */
+.top nav [aria-current] {
+  font-weight: 700;
+}
+
+.top .solid {
+  min-width: 110px;
+  justify-self: end;
+  padding: 0 18px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 28%), var(--glass-shadow);
+}
+
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .top-bar::before,
+  .top-bar::after {
+    content: none;
+  }
+
+  .top .top-bar {
+    background: white;
+    border-color: var(--line);
+  }
 }
 
 /* ---------- 开场 ---------- */
 
 .hero {
-  position: relative;
+  /* 飞过的奶蛙有多宽。屏幕越大，图越大 */
+  --flyer: calc(.105 * (100 * var(--vw) + 100 * var(--vh)));
+  background: white;
   display: flex;
-  min-height: 880px;
   align-items: center;
   justify-content: center;
-  padding: 82px 0 20px; /* 上面让开顶栏 */
+  border-bottom: 0; /* 图要一直飞到屏幕的底边，这里只把箭头往上挪 */
+  overflow: clip;
+}
+
+.hero .next {
+  margin-bottom: var(--bar);
 }
 
 .title {
@@ -204,7 +502,7 @@ img {
   opacity: 0;
   transform: translateY(-6px);
   pointer-events: none;
-  transition: opacity 220ms ease-out, transform 220ms cubic-bezier(.2, .9, .25, 1);
+  transition: opacity 220ms ease-out, transform 220ms cubic-bezier(.2, 0, 0, 1), scale 200ms var(--press-ease), background-color 120ms ease-out;
 }
 
 /* 填上标题和按钮之间的空隙，鼠标移过去的路上，按钮不会消失 */
@@ -217,145 +515,175 @@ img {
   content: '';
 }
 
-.title:hover .hero-login,
+@media (hover: hover) and (pointer: fine) {
+  .title:hover .hero-login {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
 .title:focus-within .hero-login {
   opacity: 1;
   transform: none;
   pointer-events: auto;
 }
 
-/* 每只奶蛙在哪里。--x 和 --y 是中心的位置，--width 是宽度，都是开场画面的百分之几。
-   --depth 越大离得越近，鼠标移动时挪得越多。--order 是第几个出场，从 0 数起 */
-.float-1  { --x: 2.5;  --y: 20;   --width: 16.72; --depth: 1.2; --order: 0; }
-.float-2  { --x: 25.5; --y: 21;   --width: 12.34; --depth: .6;  --order: 1; }
-.float-3  { --x: 42.5; --y: 25.5; --width: 14.22; --depth: .9;  --order: 2; }
-.float-4  { --x: 56.5; --y: 17;   --width: 10.94; --depth: .4;  --order: 3; }
-.float-5  { --x: 72;   --y: 23.5; --width: 15.31; --depth: .8;  --order: 4; }
-.float-6  { --x: 95;   --y: 16.5; --width: 17.66; --depth: 1.3; --order: 5; }
-.float-7  { --x: 16.5; --y: 46;   --width: 10.47; --depth: .6;  --order: 6; }
-.float-8  { --x: 8;    --y: 70;   --width: 13.75; --depth: 1;   --order: 7; }
-.float-9  { --x: 34;   --y: 73;   --width: 9.69;  --depth: .4;  --order: 8; }
-.float-10 { --x: 61.5; --y: 73;   --width: 10;    --depth: .4;  --order: 9; }
-.float-11 { --x: 84.5; --y: 51;   --width: 13.91; --depth: .9;  --order: 10; }
-.float-13 { --x: 47.5; --y: 81;   --width: 13.12; --depth: 1.1; --order: 11; }
-.float-15 { --x: 92.5; --y: 79;   --width: 12.34; --depth: 1.2; --order: 12; }
-.float-14 { --x: 75.5; --y: 81;   --width: 12.19; --depth: .8;  --order: 13; }
-.float-12 { --x: 21;   --y: 87;   --width: 10.94; --depth: .7;  --order: 14; }
-.float-16 { --x: 2;    --y: 99;   --width: 13.28; --depth: .9;  --order: 15; }
-
-/* 三层各管一种动作：.float 在鼠标移动时往相反的方向挪，.burst 出场，图片自己一直飘动 */
-.float {
-  /* 离画面中间多远，出场时从中间飞出来 */
-  --from-x: calc((50 - var(--x)) * var(--vw));
-  --from-y: calc((48 - var(--y)) * 8.8px);
+/* 飞过的图。每一张从中间出来，越飞越大，飞出开场的边以后，回到中间再来。
+   往哪边飞（--x、--y）、打开页面时飞到了哪里（--part）和卡片歪多少（--tilt），是 HeroSection.tsx 算的 */
+.flight {
   position: absolute;
-  left: calc(var(--x) * 1%);
-  top: calc(var(--y) * 1%);
-  width: calc(var(--width) * 1%);
-  /* --mouse-x 和 --mouse-y 由脚本写在 .hero 上，从 -1 到 1 */
-  transform: translate(
-    calc(-50% + var(--mouse-x, 0) * var(--depth) * -26px),
-    calc(-50% + var(--mouse-y, 0) * var(--depth) * -20px)
-  );
-  transition: transform 700ms cubic-bezier(.2, 0, 0, 1);
+  inset: 0;
+  /* 图片用 translate 的第三个值排前后，飞得远的在前面 */
+  transform-style: preserve-3d;
+  /* 鼠标移动时整组图转一点，前面的图就比后面的挪得多。--mouse-x 和 --mouse-y 由脚本写在 .hero 上，从 -1 到 1 */
+  transform: rotateY(calc(var(--mouse-x, 0) * 1.6deg)) rotateX(calc(var(--mouse-y, 0) * -1.6deg));
+  transition: transform 280ms ease-out;
+  animation: flight-burst 460ms cubic-bezier(.2, 0, 0, 1);
 }
 
-.burst {
-  animation: burst 1100ms cubic-bezier(.16, 1, .3, 1) calc(var(--order) * 28ms) backwards;
-}
-
-/* 相邻几只飘的方向和快慢都不同 */
-.float img {
-  width: 100%;
+.flyer {
+  position: absolute;
+  inset: 0;
+  width: var(--flyer);
   height: auto;
-  animation: float-a 11s ease-in-out calc(var(--order) * -1.7s) infinite;
+  margin: auto;
+  animation: flight 44s cubic-bezier(.2, .6, .6, 1) calc(var(--part) * -44s) infinite;
 }
 
-.float:nth-child(odd) img {
-  animation-name: float-b;
+.flyer-card {
+  width: calc(.74 * var(--flyer));
+  border-radius: 12% / 9%;
+  rotate: var(--tilt);
 }
 
-.float:nth-child(5n + 2) img {
-  animation-duration: 13s;
-}
+/* 开场动画与收拢复用同一批图层，进入分类后释放。 */
+@media (prefers-reduced-motion: no-preference) {
+  .title h1 {
+    animation: hero-title-in 380ms ease-out;
+  }
 
-.float:nth-child(5n + 3) img {
-  animation-duration: 15s;
-}
+  .hero .next {
+    animation: hero-next-in 320ms 140ms cubic-bezier(.2, 0, 0, 1) both;
+  }
 
-.float:nth-child(5n + 4) img {
-  animation-duration: 17s;
-}
+  &:is([data-current="hero"], .gathering) .flyer {
+    will-change: transform;
+  }
 
-.float:nth-child(5n) img {
-  animation-duration: 19s;
-}
+  &:is([data-current="hero"], .gathering) .title h1 {
+    will-change: transform, opacity;
+  }
 
-
-
-
-
-
-
-/* ---------- 分类 ----------
-   左边选合集，右边是转动的圆环。这一节有好几屏高，.pin 一直停在屏幕上，滚一次换一个合集（useAlbumScroll.ts）。
-
-   .halt 是每个合集的停靠点，从上到下六个。头尾两段各长 --room，中间每段长 --halt-gap。
-   开场里垂下来的奶蛙滚出屏幕以后，第一个才停住，这段是 --lead。过了最后一个就离开这一节 */
-
-.albums {
-  --lead: calc(8 * var(--vw));
-  --room: calc(100 * var(--vh));
-  --halt-gap: calc(100 * var(--vh));
-  position: relative;
-  height: calc(var(--lead) + 2 * var(--room) + 3 * var(--halt-gap) + 100 * var(--vh));
-  scroll-margin-top: calc(-1 * var(--lead));
-}
-
-/* 触摸屏上用力一滑能滚出好几屏，头尾留长一些，来得及拦住 */
-@media (any-pointer: coarse) {
-  .albums {
-    --room: calc(200 * var(--vh));
-    --halt-gap: calc(32 * var(--vh));
+  &.gathering .picker-names .name,
+  &.gathering .picker-ticks {
+    will-change: transform, opacity;
   }
 }
 
-.halt {
-  position: absolute;
-  top: calc(var(--lead) + var(--room) + (var(--order) - 1) * var(--halt-gap));
+/* 离开开场以后，图片停在原地 */
+&:not([data-current="hero"]) .flyer {
+  animation-play-state: paused;
 }
 
-.halt:first-of-type {
-  top: var(--lead);
+&.gathering {
+  .hero {
+    overflow: visible;
+  }
+
+  .flight {
+    transform: none;
+    transform-style: flat;
+    transition: none;
+    pointer-events: none;
+  }
+
+  .flyer {
+    --alpha: 1;
+    animation-play-state: paused;
+    translate: none !important;
+    scale: none !important;
+    rotate: none;
+    opacity: var(--alpha) !important;
+  }
+
+  /* 与圆环切片的 12px 圆角比例一致（196×262），过渡圆角避免交接处跳变。 */
+  .flyer-card {
+    border-radius: 6.12% / 4.58%;
+    transition: border-radius 240ms ease-out;
+  }
+
+  .hero .next {
+    z-index: 2;
+  }
+
+  .albums .next {
+    visibility: hidden;
+  }
+
+  .ring-box,
+  .picker {
+    pointer-events: none;
+  }
+
+  .spin {
+    animation-play-state: paused;
+  }
+
+  .title .hero-login {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* 从“查看分类”往回滚时，背景随登录卡片一起恢复清晰。 */
+  .ring[data-look="blurred"] {
+    filter: blur(calc(5px * var(--controls)));
+    opacity: calc(1 - .5 * var(--controls));
+    transition: none;
+  }
+
+  .picker {
+    z-index: 1;
+  }
+
+  .picker .arrow {
+    transition: none;
+  }
+
+  /* 卡片和图片不需要继承每帧变化的控件透明度和折叠进度。 */
+  .dial {
+    --controls: 1;
+    --fold: 1;
+  }
+
+  /* 中片保持平面，左右两片由 useHeroTransition 计算弯曲角度。 */
+  .slice {
+    transform: none;
+  }
 }
 
-.halt:last-of-type {
-  top: auto;
-  bottom: calc(100 * var(--vh));
-}
-
-/* 正好铺满一屏。--px 是设计稿里的一个像素：设计稿上，左右两边一共宽 1208，高 732，
+/* ---------- 分类 ----------
+   左边选合集，右边是转动的圆环。--px 是设计稿里的一个像素：设计稿上，左右两边一共宽 1208，高 732，
    屏幕放不下时，名称和圆环一起按比例缩小 */
-.pin {
+
+.albums {
+  --album-motion: 320ms cubic-bezier(.25, .38, .24, 1);
   --side: clamp(24px, 5 * var(--vw), 96px);
   --gap: clamp(24px, 4 * var(--vw), 80px);
-  --below: min(48px, 5 * var(--vh));
   --px: min(
     1px,
     (100 * var(--vw) - 2 * var(--side) - var(--gap)) / 1208,
-    (100 * var(--vh) - 96px - var(--below)) / 732
+    (100 * var(--vh) - 96px - var(--foot)) / 732
   );
-  position: sticky;
-  top: 0;
   display: flex;
-  height: calc(100 * var(--vh));
   align-items: center;
   justify-content: space-between;
   gap: var(--gap);
-  padding: 96px max(var(--side), var(--right)) var(--below) max(var(--side), var(--left)); /* 上面让开顶栏 */
+  padding: 96px max(var(--side), var(--right)) var(--foot) max(var(--side), var(--left)); /* 上面让开顶栏，下面让开箭头 */
 }
 
 .picker {
+  --selection: var(--album-motion);
   position: relative;
   display: flex;
   flex-shrink: 0;
@@ -363,13 +691,27 @@ img {
 }
 
 .picker-ticks {
+  --peak: calc(28px + 14 * var(--px));
+  position: relative;
   display: flex;
-  width: 28px;
+  width: var(--peak);
+  margin-right: calc(28px - var(--peak));
+  overflow: hidden;
+  translate: -9px 0;
   height: calc(732 * var(--px));
   flex-shrink: 0;
   flex-direction: column;
-  justify-content: space-between;
-  padding: calc(7 * var(--px)) 0;
+  justify-content: space-around;
+}
+
+.picker-ticks .tick {
+  width: var(--peak);
+  border-radius: 1px;
+  background-color: #1D1D1F;
+  opacity: .18;
+  transform-origin: left;
+  transform: scaleX(.28);
+  transition: none;
 }
 
 .picker-names {
@@ -380,7 +722,9 @@ img {
 }
 
 .picker-names button {
+  position: relative;
   display: flex;
+  padding-right: 1.04em;
   height: calc(122 * var(--px));
   align-items: center;
   color: var(--color);
@@ -391,10 +735,10 @@ img {
 .arrow {
   width: 0;
   overflow: hidden;
-  transition: width 380ms cubic-bezier(.2, 0, 0, 1);
+  transition: width var(--selection);
 }
 
-[aria-pressed="true"] .arrow {
+[aria-current="step"] .arrow {
   width: 1.04em;
 }
 
@@ -407,16 +751,46 @@ img {
   stroke-width: 3.4;
 }
 
+/* 分类箭头和文字只做位移，避免每一帧重新排版。 */
+.picker-names .arrow {
+  position: absolute;
+  left: 0;
+  width: 1.04em;
+  opacity: 0;
+  translate: -.25em 0;
+  transition: none;
+}
+
+.picker-names [aria-pressed="true"] .arrow {
+  opacity: 1;
+  translate: 0;
+}
+
+.picker-names [aria-pressed="true"] > :last-child {
+  translate: 1.04em 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .picker-names .arrow {
+    transition: translate var(--selection), opacity var(--selection);
+  }
+
+  .picker-names button > :last-child {
+    transition: translate var(--selection), scale 200ms var(--press-ease), opacity 120ms ease-out;
+  }
+}
+
 /* ---------- 圆环 ----------
    十张图片围成一圈。每张竖着切成 --slices 片，沿圆弧拼起来，看上去就是弯的。
-   --slices 要和 AlbumsSection.tsx 里 slices 的数量一致。--radius 是圆环的半径，
+   --slices 要和 AlbumsSection.tsx 里 SLICES 的数量一致。--radius 是圆环的半径，
    --card-width 和 --card-height 是图片的宽和高，单位都是设计稿里的像素 */
 
 .ring-box {
   --radius: 372;
+  --depth: calc(var(--radius) * var(--px));
   --card-width: 196;
   --card-height: 262;
-  --slices: 9;
+  --slices: 3;
   /* 一片有多宽，以及它在圆环上占多大的角度 */
   --slice-width: calc(var(--card-width) / var(--slices) * var(--px));
   --slice-angle: calc(var(--card-width) / var(--slices) / var(--radius) * 1rad);
@@ -430,8 +804,12 @@ img {
   position: absolute;
   inset: 0;
   perspective: calc(1500 * var(--px));
-  touch-action: pan-y; /* 上下滑时滚动页面，左右滑时转圆环 */
   transition: opacity 180ms ease-out;
+}
+
+/* 放大后，横向移动也交还浏览器。 */
+&[data-zoomed="false"] :is(.ring, .spotlight) {
+  touch-action: pan-y pinch-zoom;
 }
 
 /* 前面有登录卡片 */
@@ -462,7 +840,10 @@ img {
   position: absolute;
   top: 50%;
   left: 50%;
-  transform: translateZ(calc(var(--radius) * var(--px) * -1)) rotateX(-11deg) rotateZ(-7deg);
+  transform:
+    translateZ(calc(var(--radius) * var(--px) * var(--fold, 1) * -1))
+    rotateX(calc(-11deg * var(--fold, 1)))
+    rotateZ(calc(-7deg * var(--fold, 1)));
 }
 
 .dial,
@@ -470,20 +851,60 @@ img {
   will-change: transform;
 }
 
-/* 换合集时，data-turn 在 a 和 b 之间来回变。动画换了名字，才会重新播放 */
-.deal {
-  animation: deal-a 1000ms cubic-bezier(.16, 1, .3, 1);
-}
+@media (prefers-reduced-motion: no-preference) {
+  .deal {
+    transform: rotateY(var(--deal-angle));
+    transition: transform var(--album-motion);
+  }
 
-.deal[data-turn="b"] {
-  animation-name: deal-b;
+  &:not(.gathering) .deal[data-phase] .card {
+    transition: transform 220ms cubic-bezier(.22, .26, .14, 1);
+  }
+
+  &:not(.gathering) .deal[data-phase="spread"] .card {
+    transition: transform 110ms cubic-bezier(.33, .2, .42, 1);
+    transform: rotateY(calc(var(--index) * 36deg))
+      translateZ(calc(1.24 * var(--depth)))
+      translateY(calc(var(--lift) * 30 * var(--px))) rotateZ(calc(var(--lift) * 3deg));
+  }
+
+  .slice img:not(:only-child) {
+    transition: transform 150ms var(--delay) cubic-bezier(.28, .36, .2, 1);
+  }
+
+  /* 两层沿同一条路径进退，反向滚动时立即从当前画面折返。 */
+  .slice img:first-child:not(:only-child) {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    transform: translateY(0);
+
+    @starting-style {
+      transform: translateY(calc(var(--direction) * 100%));
+    }
+  }
+
+  .slice img:last-child:not(:only-child) {
+    transform: translateY(calc(var(--direction) * -68%));
+  }
+
+  .deal[data-rewind] .slice img:not(:only-child) {
+    transform: translateY(0);
+  }
+
+  .deal[data-rewind] .slice img:first-child:not(:only-child) {
+    transform: translateY(calc(var(--direction) * 100%));
+  }
 }
 
 .spin {
   animation: spin 46s linear infinite;
 }
 
-.ring[data-look="hidden"] .spin {
+/* 点开了图片，或者不在分类这一节，圆环就停着。所以每次来到分类，正中间都有一张图 */
+.ring[data-look="hidden"] .spin,
+&:not([data-current="albums"]) .spin {
   animation-play-state: paused;
 }
 
@@ -493,12 +914,14 @@ img {
 }
 
 .ring:focus-within .dial {
-  transition: transform 500ms cubic-bezier(.2, 0, 0, 1);
+  transition: transform var(--selection);
 }
 
+/* 与收拢中的照片共用同一个圆心和半径，交接时不把整张照片的位移转交给切片。 */
 .card {
   position: absolute;
-  transform: rotateY(calc(var(--index) * 36deg));
+  transition: none;
+  transform: rotateY(calc(var(--index) * 36deg)) translateZ(var(--depth));
 }
 
 /* 给键盘用的按钮，和图片一样大，正好在图片前面，选到时外面有一圈焦点框 */
@@ -510,12 +933,47 @@ img {
   height: calc(var(--card-height) * var(--px));
   border-radius: 12px;
   outline-offset: 4px;
-  transform: translateZ(calc(var(--radius) * var(--px)));
   pointer-events: none;
 }
 
 .ring:not([data-look="blurred"]) .slice {
   cursor: pointer;
+}
+
+/* 用白色蒙层淡化照片，鼠标进出时无需重新绘制图片，换图时两张照片也能一起淡化。 */
+.slice::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: white;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  &[data-current="albums"]:not(.gathering) .ring:hover .slice::after {
+    will-change: opacity;
+  }
+
+  .ring:not([data-look="blurred"]) .card:hover .slice::after {
+    opacity: .4;
+  }
+}
+
+.ring:not([data-look="blurred"]) .card:is(:active, [data-press]) .slice::after {
+  opacity: .52;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .picked-photo::before,
+  .picked-photo img {
+    transition: opacity var(--control-fade);
+  }
+
+  .card:is(:active, [data-press]) .slice::after {
+    transition: opacity 120ms ease-out;
+  }
 }
 
 /* 每片两边各多出 2px，盖住接缝。整张图片往左挪了 .4px，所以下面的 margin-left 是 1.6px，不是 2px */
@@ -526,12 +984,15 @@ img {
   width: calc(var(--slice-width) + 4px);
   height: calc(var(--card-height) * var(--px));
   overflow: hidden;
+  background-color: #fff;
   transform:
+    translateZ(calc(-1 * var(--depth)))
     rotateY(calc((var(--index) - (var(--slices) - 1) / 2) * var(--slice-angle)))
-    translateZ(calc(var(--radius) * var(--px)));
+    translateZ(var(--depth));
 }
 
 .slice img {
+  pointer-events: none;
   width: calc(var(--card-width) * var(--px));
   max-width: none;
   height: calc(var(--card-height) * var(--px));
@@ -573,7 +1034,7 @@ img {
   justify-content: center;
 }
 
-/* 点图片外面的任何地方都会收起来。.backdrop 铺满整个屏幕 */
+/* 点图片外面的任何地方都会收起来。.backdrop 铺满这一节 */
 .backdrop {
   position: absolute;
   inset: 0;
@@ -585,8 +1046,26 @@ img {
   cursor: pointer;
 }
 
-/* 彩色的边框和外面的光晕是同一个渐变 */
+.in-front-exit,
+.spotlight-exit {
+  pointer-events: none;
+}
+
 .picked-card {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  border-radius: 22px;
+}
+
+.picked-outgoing {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* 彩色的边框和外面的光晕是同一个渐变 */
+.picked-photo {
   --rainbow:
     radial-gradient(circle at 12% 88%, #007BFF 0%, transparent 55%),
     radial-gradient(circle at 32% 62%, #2FC478 0%, transparent 52%),
@@ -594,16 +1073,20 @@ img {
     radial-gradient(circle at 90% 18%, #FF3B30 0%, transparent 60%),
     linear-gradient(135deg, #2EC478 0%, #FF9500 50%, #FF3B30 100%);
   position: relative;
-  max-width: 100%;
+  display: block;
   padding: 3px;
-  border-radius: 22px;
+  border-radius: inherit;
   background: var(--rainbow);
-  will-change: transform, opacity;
-  animation: card-in 220ms cubic-bezier(.2, .9, .25, 1);
-  transition: transform 180ms ease-out;
+  isolation: isolate;
+  pointer-events: none;
 }
 
-.picked-card::before {
+.picked-exit,
+.picked-outgoing {
+  border-radius: 22px;
+}
+
+.picked-photo::before {
   position: absolute;
   z-index: -1;
   inset: -6px;
@@ -612,12 +1095,10 @@ img {
   filter: blur(24px);
   opacity: .82;
   pointer-events: none;
-  will-change: transform, opacity;
-  animation: haze 4.5s ease-in-out infinite;
   content: '';
 }
 
-.picked-card img {
+.picked-photo img {
   max-width: min(calc(380 * var(--px)), 100%);
   max-height: calc(460 * var(--px));
   border-radius: 19px;
@@ -628,13 +1109,17 @@ img {
 
 
 
-.signin {
+.signin,
+.signin-exit {
   display: flex;
   width: 100%;
   max-width: 392px;
   flex-direction: column;
   align-items: center;
-  animation: signin 420ms cubic-bezier(.2, .9, .25, 1.15);
+}
+
+.signin-exit {
+  pointer-events: none;
 }
 
 /* 奶蛙趴在卡片的上边 */
@@ -656,7 +1141,7 @@ img {
   box-shadow: 0 16px 48px rgba(29, 29, 31, .14);
 }
 
-.signin h2 {
+:is(.signin, .signin-exit) h2 {
   font-size: 26px;
   line-height: 1.3;
   letter-spacing: -.4px;
@@ -664,37 +1149,188 @@ img {
   text-align: center;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .picked-card:hover {
+    --preview-scale: 1.02;
+  }
+
+  .picked-card:hover .picked-photo::before {
+    opacity: .96;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .picked-card:focus-visible {
+    --preview-scale: 1.02;
+  }
+
+  .picked-photo {
+    scale: var(--preview-scale, 1);
+  }
+
+  .picked-photo,
+  .signin {
+    transition: opacity 160ms ease-out, translate 300ms var(--overlay-ease), scale 300ms var(--overlay-ease);
+  }
+
+  .signin,
+  .signin-exit {
+    transform-origin: 50% calc(100% - 48px);
+  }
+
+  .signin-frog {
+    transform-origin: center bottom;
+    transition: scale 360ms var(--overlay-ease);
+  }
+
+  .signin-exit {
+    animation: signin-out 220ms cubic-bezier(.3, 0, 1, 1) forwards;
+  }
+
+  .signin-exit .signin-frog {
+    animation: signin-frog-out 200ms cubic-bezier(.3, 0, 1, 1) forwards;
+  }
+
+  .picked-exit {
+    animation: picked-out 180ms cubic-bezier(.3, 0, 1, 1) forwards;
+  }
+
+  .picked-outgoing {
+    animation: picked-slide-out 200ms cubic-bezier(.3, 0, 1, 1) forwards;
+  }
+
+  .picked-card:not([data-swiping]):is(:active, [data-press]) .picked-photo {
+    scale: .97;
+    transition: scale 120ms ease-out;
+  }
+
+  @starting-style {
+    .picked-photo {
+      opacity: .3;
+      translate: var(--offset);
+      scale: .91;
+    }
+
+    .signin {
+      opacity: .25;
+      scale: .94;
+    }
+
+    .signin-frog {
+      scale: .96 .9;
+    }
+  }
+}
 
 
-/* ---------- 导览 ---------- */
+
+/* ---------- 导览 ----------
+   左边是视频，右边是步骤。--px 是设计稿里的一个像素：设计稿上，视频宽 838，步骤宽 400，标题加上步骤高 586。
+   屏幕放不下时，标题和步骤一起按比例缩小，视频占剩下的地方。屏幕不到 600 高就不再缩小，这一节比屏幕高 */
 
 .tour {
+  --side: clamp(24px, 5 * var(--vw), 96px);
+  --gap: clamp(32px, 4 * var(--vw), 72px);
+  --height: max(100 * var(--vh), 600px);
+  --px: min(
+    1px,
+    (100 * var(--vw) - 2 * var(--side) - var(--gap)) / 1238,
+    (var(--height) - 96px - var(--foot)) / 586
+  );
   display: flex;
-  min-height: calc(100 * var(--vh));
+  height: calc(var(--height) + var(--bar));
   flex-direction: column;
   justify-content: center;
-  padding: 96px clamp(24px, 5vw, 96px) 48px;
+  padding: 96px max(var(--side), var(--right)) var(--foot) max(var(--side), var(--left)); /* 上面让开顶栏，下面让开箭头 */
+}
+
+/* 在分类最后一项就准备好视频面板，避免封面第一次进入视口时才分层。 */
+#albums:has(.next[href="#tour"]) + .tour .film,
+.tour.paging .film {
+  will-change: transform;
+}
+
+/* 缩放时复用已绘制的分类和导览内容。 */
+&:has(> .tour.paging) {
+  .in-front {
+    will-change: scale;
+  }
+
+  /* 刻度有独立的裁剪区域，提前分层，避免分类名开始淡出时重新绘制。 */
+  .picker-ticks {
+    will-change: transform;
+  }
+
+  .picker,
+  .ring-box,
+  .tour .big,
+  .tour-row,
+  .end.paging .big span,
+  .end.paging + .enter,
+  .lineup.paging .lineup-row > div {
+    will-change: transform, opacity;
+  }
+
+  .lineup.paging {
+    pointer-events: none;
+  }
+}
+
+.tour .big {
+  font-size: calc(72 * var(--px));
+  /* 缩放淡出到视口边缘时，标题保留自己的白底。 */
+  background-color: #fff;
+}
+
+/* 屏幕很矮时，导览比屏幕高。用键盘走到里面的按钮时，给顶栏留出位置。顶栏高 82px */
+.tour button {
+  scroll-margin-top: 90px;
 }
 
 .tour-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: clamp(32px, 4vw, 72px);
-  margin-top: 48px;
+  justify-content: center;
+  gap: var(--gap);
+  margin-top: calc(24 * var(--px));
 }
 
+/* 视频最高到标题下面剩下的地方。108 是标题的高，加上它和视频之间的空 */
 .film {
   position: relative;
-  flex: 1 1 600px;
+  min-width: 0;
+  max-width: calc((var(--height) - 96px - var(--foot) - 108 * var(--px)) * 1280 / 900);
+  flex: 1;
+}
+
+/* 首次滚向分类时，浏览器就会预绘导览。用渐变托住视频，避免大范围模糊。 */
+@media (min-width: 768px) {
+  .film::before {
+    content: '';
+    position: absolute;
+    inset: 85% -10% -42px;
+    background: radial-gradient(ellipse closest-side, rgb(29 29 31 / 14%), transparent);
+    pointer-events: none;
+  }
 }
 
 .film-box {
   position: relative;
   overflow: hidden;
   border-radius: 28px;
-  box-shadow: 0 20px 60px rgba(29, 29, 31, .14);
+  box-shadow: 0 0 0 1px rgb(29 29 31 / 10%), 0 2px 0 rgb(29 29 31 / 4%);
+}
+
+.film-still:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.film-still:not([hidden]) + video {
+  visibility: hidden;
 }
 
 .film video {
@@ -705,13 +1341,37 @@ img {
   object-fit: cover;
 }
 
-/* 手机上点视频的左边回到上一步，点其他地方去下一步。宽屏上没有这两个按钮，
-   但不能用 display: none，否则转动手机以后，浏览器找不到原来滚到了哪里 */
+.film-wait {
+  --line: rgba(255, 255, 255, .35);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  background-color: rgba(29, 29, 31, .8);
+  color: #FFFFFF;
+  font-size: 14px;
+  white-space: nowrap;
+  pointer-events: none;
+
+  /* FilmWait 已等过 200 毫秒。 */
+  &,
+  .loading-mark {
+    transition-delay: 0s;
+    animation-delay: 0s;
+  }
+}
+
+/* 手机上点视频的左边回到上一步，点其他地方去下一步。宽屏上没有这两个按钮 */
 .skip {
   position: absolute;
   top: 0;
   bottom: 0;
-  visibility: hidden;
+  display: none;
 }
 
 .skip-back {
@@ -761,19 +1421,30 @@ img {
 
 .guide {
   display: flex;
-  flex: 0 1 400px;
-  gap: 28px;
+  width: calc(400 * var(--px));
+  flex: none;
+  gap: calc(20 * var(--px));
 }
 
 /* 视频的进度。高 478 正好是右边七步的总高：当前的一步 118，其他六步各 60 */
 .progress {
   display: flex;
   width: 28px;
-  height: 478px;
+  height: calc(478 * var(--px));
   flex-shrink: 0;
   flex-direction: column;
   justify-content: space-between;
-  padding: 4px 0;
+  padding: calc(4 * var(--px)) 0;
+}
+
+.progress .tick {
+  width: 27px;
+  border-radius: 1px;
+  background-color: #1D1D1F;
+  opacity: .17;
+  transform-origin: left;
+  transform: scaleX(.38);
+  transition: none;
 }
 
 .steps {
@@ -786,42 +1457,31 @@ img {
   list-style: none;
 }
 
-/* 只有当前的一步展开，露出说明 */
+/* 只有当前的一步展开，露出说明。左边多出 6px，名称的焦点框才不会被裁掉 */
 .step {
-  height: 60px;
+  height: calc(60 * var(--px));
+  margin-left: -6px;
+  padding-left: 6px;
   overflow: hidden;
-  transition: height 420ms cubic-bezier(.2, 0, 0, 1);
+  transition: height var(--selection);
 }
 
 .step[data-current="true"] {
-  height: 118px;
+  height: calc(118 * var(--px));
 }
 
 .step button {
   display: flex;
   width: 100%;
-  height: 60px;
+  height: calc(60 * var(--px));
   align-items: center;
-  gap: 16px;
   color: var(--color);
+  font-size: calc(36 * var(--px));
   text-align: left;
 }
 
-.step-number {
-  display: inline-flex;
-  min-width: 46px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid currentColor;
-  border-radius: 9999px;
-  font-size: 15px;
-  line-height: 1;
-  font-weight: 500;
-}
-
 .step .name {
-  font-size: 36px;
+  font-size: calc(36 * var(--px));
 }
 
 /* .step 会裁掉超出它的部分，所以焦点框画在名称外面，不画在按钮外面 */
@@ -832,19 +1492,53 @@ img {
 .step button:focus-visible .name {
   border-radius: 4px;
   outline: 2px solid var(--ink);
-  outline-offset: 4px;
+  outline-offset: calc(4 * var(--px));
 }
 
 .step-text {
   color: #4A4A4F;
-  font-size: 17px;
+  font-size: max(12px, 17 * var(--px));
   line-height: 1.55;
   font-weight: 500;
   text-wrap: pretty;
 }
 
+.step .arrow svg {
+  opacity: 0;
+  transform: translateX(-.28em);
+}
+
+.step[data-current="true"] .arrow svg {
+  opacity: 1;
+  transform: translateX(0);
+}
+
 .step .step-text {
-  padding-left: 62px;
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.step[data-current="true"] .step-text {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .step .arrow svg {
+    transition: opacity var(--selection), transform var(--selection);
+  }
+
+  .step .step-text {
+    transition: opacity 110ms ease-out, transform 140ms ease-out;
+  }
+
+  .step[data-current="true"] .step-text {
+    transition: opacity 220ms 50ms ease-out, transform 260ms 40ms cubic-bezier(.2, 0, 0, 1);
+  }
+
+  .guide > .step-text {
+    animation: step-in 220ms cubic-bezier(.2, 0, 0, 1);
+  }
 }
 
 /* 手机上，说明不在步骤里，而在名称下面这一段 */
@@ -853,11 +1547,16 @@ img {
   visibility: hidden;
 }
 
-/* ---------- 结尾：标题、按钮和合影 ----------
-   三样东西放得进顶栏下面的一屏 */
+/* ---------- 合影：标题、按钮和一排奶蛙 ----------
+   三块加起来正好一屏高：标题在上面的 38% 里靠下，按钮高 48，上面空 4%，其余的都是 .lineup，
+   奶蛙站在屏幕的底边上 */
 
 .end {
-  padding: 96px 24px 0;
+  display: flex;
+  height: calc(38 * var(--vh));
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 24px;
 }
 
 .end .big {
@@ -872,26 +1571,26 @@ img {
 .enter {
   min-width: 160px;
   align-self: center;
-  margin-top: min(32px, 4 * var(--vh));
+  margin-top: calc(4 * var(--vh));
 }
 
 .lineup {
   display: flex;
+  height: calc(58 * var(--vh) - 48px);
+  align-items: flex-end;
   justify-content: center;
-  padding: 0 var(--right) 48px var(--left);
+  padding: 0 var(--right) 0 var(--left);
 }
 
-/* 合影的高度是宽度的 .268 倍，所以屏幕矮的时候要变窄。
-   81.5vh - 194px 是一屏里减去标题、按钮和留白，剩给合影的高度 */
+/* 合影的高度是宽度的 .268 倍，所以屏幕矮的时候要变窄，头顶离按钮至少 4% */
 .lineup-row {
   display: flex;
   width: min(
     100 * var(--vw) - var(--left) - var(--right),
     1360px,
-    (81.5 * var(--vh) - 194px) / .268
+    (54 * var(--vh) - 48px) / .268
   );
   align-items: flex-end;
-  margin-top: min(40px, 4 * var(--vh));
 }
 
 .lineup-row > div {
@@ -907,11 +1606,14 @@ img {
 .lineup-row img {
   width: 100%;
   height: auto;
-  transition: transform 260ms cubic-bezier(.2, .9, .25, 1.3);
+  transform-origin: center bottom;
+  transition: transform 260ms var(--press-ease);
 }
 
-.lineup-row > div:hover img {
-  transform: translateY(-7%);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .lineup-row > div:hover img {
+    transform: translateY(-8%) scale(1.03);
+  }
 }
 
 .lineup-1 { --width: 16.4%; }
@@ -925,32 +1627,80 @@ img {
 
 /* ---------- 鼠标指着时 ---------- */
 
-@media (hover: hover) {
-  .name:hover {
+@media (hover: hover) and (pointer: fine) {
+  .picker-names button {
+    transition-duration: 80ms;
+  }
+
+  .picker-names button:hover {
+    transition-duration: 0s;
+  }
+
+  .picker-names button:hover,
+  .step button:hover .name {
     color: var(--ink);
+  }
+
+  .top-logo:hover:not(:active, [data-press]) img {
+    opacity: .85;
+  }
+
+  .play:hover:not(:active, [data-press]) span {
+    opacity: .85;
+  }
+
+  .signin .pill:hover,
+  .hero-login:hover {
+    background-color: var(--panel);
   }
 
   .ring:hover .spin {
     animation-play-state: paused;
   }
 
-  .picked-card:hover {
-    transform: scale(1.02);
+  .next:hover {
+    background-color: #FFFFFF;
   }
 
-  .picked-card:hover::before {
-    opacity: .96;
+  .top nav .pill:not([aria-current]):hover {
+    background-color: rgb(255 255 255 / 55%);
   }
+
+  .pill.solid:hover {
+    border-color: #38383A;
+    background-color: #38383A;
+  }
+}
+
+.picker-names button:focus-visible,
+.step button:focus-visible .name {
+  color: var(--ink);
+}
+
+.play:is(:active, [data-press]) span {
+  opacity: .65;
+}
+
+.pill:is(:active, [data-press]),
+.next:is(:active, [data-press]),
+.hero-login:is(:active, [data-press]),
+.top nav .pill:not([aria-current]):is(:active, [data-press]),
+.signin .pill:is(:active, [data-press]) {
+  background-color: var(--current);
+}
+
+.pill.solid:is(:active, [data-press]) {
+  background-color: #4A4A4F;
 }
 
 /* ---------- 竖着的屏幕：圆环在上，名称在下 ---------- */
 
 @media (max-aspect-ratio: 4 / 5) {
-  .pin {
+  .albums {
     --px: min(
       1px,
       (100 * var(--vw) - 2 * var(--side)) / 700,
-      (100 * var(--vh) - 96px - var(--below) - var(--gap)) / 1292
+      (100 * var(--vh) - 96px - var(--foot) - var(--gap)) / 1292
     );
     flex-direction: column;
     justify-content: center;
@@ -964,65 +1714,65 @@ img {
     width: 100%;
     flex: none;
   }
+
+  /* 导览也一样，视频在上，步骤在下。设计稿上视频宽 700，从标题到最后一步高 1110 */
+  .tour {
+    --px: min(
+      1px,
+      (100 * var(--vw) - 2 * var(--side)) / 700,
+      (var(--height) - 96px - var(--foot)) / 1110
+    );
+  }
+
+  .tour-row {
+    flex-direction: column;
+    gap: calc(32 * var(--px));
+  }
+
+  .film {
+    width: calc(700 * var(--px));
+    max-width: none;
+    flex: none;
+  }
 }
 
 /* ---------- 手机 ---------- */
 
 @media (max-width: 767px) {
+  /* --edge 是底部的按钮离屏幕的底边多远。按钮高 52，箭头在它上面 8，再往上空 8 */
+  &.stage {
+    --edge: max(16px, env(safe-area-inset-bottom));
+    --foot: calc(var(--edge) + 116px);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-zoomed="false"] {
+      --intro-extra: 55vh;
+    }
+  }
+
   .big {
     font-size: 40px;
+  }
+
+  /* 在底部的按钮上面 */
+  .next {
+    bottom: calc(var(--edge) + 60px);
   }
 
   .top {
     display: none;
   }
 
-  .hero {
-    height: min(100 * var(--vh), 760px);
-    min-height: 560px;
-    padding: 0 12px 56px;
-  }
-
   .title h1 {
-    font-size: calc(17.6 * var(--vw));
+    font-size: min(17.6 * var(--vw), 26 * var(--vh));
   }
 
-  /* 开场的奶蛙。--width 在手机上是像素，屏幕越宽越大 */
-  .float-1  { --x: 3;  --y: 9;    --width: 118; }
-  .float-2  { --x: 67; --y: 25.5; --width: 86; }
-  .float-3  { --x: 47; --y: 66;   --width: 104; }
-  .float-4  { --x: 50; --y: 7;    --width: 92; }
-  .float-5  { --x: 33; --y: 24;   --width: 118; }
-  .float-6  { --x: 93; --y: 15;   --width: 124; }
-  .float-7  { --x: 6;  --y: 33;   --width: 84; }
-  .float-8  { --x: 13; --y: 64;   --width: 106; }
-  .float-9  { --x: 96; --y: 33;   --width: 84; }
-  .float-10 { --x: 27; --y: 82;   --width: 78; }
-  .float-13 { --x: 82; --y: 63;   --width: 116; }
-  .float-15 { --x: 96; --y: 85;   --width: 84; }
-  .float-14 { --x: 65; --y: 83;   --width: 98; }
-
-  .float-11,
-  .float-12,
-  .float-16 {
-    display: none;
-  }
-
-  .float {
-    --from-y: calc((50 - var(--y)) * 7.6px);
-    width: calc(var(--width) * max(1px, .45px + .115 * var(--vw)));
-  }
-
-  /* 分类。--below 给屏幕底部的按钮留出位置 */
+  /* 分类 */
   .albums {
-    --lead: 0px;
-  }
-
-  .pin {
-    --below: calc(68px + max(16px, env(safe-area-inset-bottom)));
-    --px: min(1px, (100 * var(--vw) - 32px) / 640, (100 * var(--vh) - 100px) / 300);
+    --px: min(1px, (100 * var(--vw) - 32px) / 640, (100 * var(--vh) - 16px - var(--foot)) / 300);
     gap: calc(14 * var(--px));
-    padding: 0 16px var(--below);
+    padding: 0 16px var(--foot);
   }
 
   .picker {
@@ -1030,9 +1780,10 @@ img {
   }
 
   .picker-ticks {
-    width: 16px;
+    --peak: calc(16px + 8 * var(--px));
+    margin-right: calc(16px - var(--peak));
+    translate: -6px 0;
     height: calc(276 * var(--px));
-    padding: calc(4 * var(--px)) 0;
   }
 
   .picker-names {
@@ -1042,14 +1793,12 @@ img {
   .picker-names button {
     height: calc(46 * var(--px));
     font-size: calc(38 * var(--px));
-    scroll-margin-bottom: 72px; /* 给屏幕底部的按钮留出位置 */
   }
 
   .ring-box {
     --radius: 232;
     --card-width: 134;
     --card-height: 178;
-    --slices: 7;
     height: calc(292 * var(--px));
   }
 
@@ -1058,12 +1807,13 @@ img {
     perspective: calc(900 * var(--px));
   }
 
-  .picked-card img {
+  .picked-photo img {
     max-width: min(calc(260 * var(--px)), 100%);
     max-height: calc(260 * var(--px));
   }
 
-  .signin {
+  .signin,
+  .signin-exit {
     max-width: 330px;
   }
 
@@ -1077,29 +1827,40 @@ img {
     padding: calc(26 * var(--px)) 20px calc(20 * var(--px));
   }
 
-  .signin h2 {
+  :is(.signin, .signin-exit) h2 {
     font-size: 22px;
   }
 
-  .signin .pill {
+  :is(.signin, .signin-exit) .pill {
     font-size: 15px;
   }
 
-  /* 导览。从上到下是视频、进度和播放按钮、步骤的名称、当前一步的说明 */
+  /* 导览。从上到下是标题、视频、进度和播放按钮、步骤的名称、当前一步的说明。
+     别的高度都是定的，剩下的地方给视频。底部的按钮在这一节让开了，箭头就放在最下面。
+     屏幕不到 540 高（横着拿的手机）就不再缩小，这一节比屏幕高 */
   .tour {
-    display: block;
-    width: 100%;
-    max-width: 480px;
-    min-height: 0;
-    margin: 0 auto;
-    padding: 40px 16px 0;
+    --foot: calc(var(--edge) + 56px);
+    --height: max(100 * var(--vh), 540px);
+    justify-content: flex-start;
+    padding: 20px 16px var(--foot);
+  }
+
+  .tour .big {
+    font-size: 40px;
+  }
+
+  .tour .next {
+    bottom: var(--edge);
   }
 
   .tour-row {
     display: grid;
+    min-height: 0;
+    flex: 1;
     grid-template-columns: minmax(0, 1fr) 34px;
+    grid-template-rows: minmax(0, 1fr);
     gap: 0 8px;
-    margin-top: 24px;
+    margin-top: 16px;
   }
 
   .film,
@@ -1107,18 +1868,23 @@ img {
     display: contents;
   }
 
+  /* 视频的形状不变。地方不够高时，它变窄，留在中间 */
   .film-box {
+    height: 100%;
+    max-height: calc((100 * var(--vw) - 32px) * 680 / 390);
+    aspect-ratio: 390 / 680;
     grid-column: 1 / -1;
+    place-self: center;
     border-radius: 24px;
-    box-shadow: 0 12px 36px rgba(29, 29, 31, .14);
   }
 
   .film video {
-    aspect-ratio: 390 / 680;
+    height: 100%;
+    aspect-ratio: auto;
   }
 
   .skip {
-    visibility: visible;
+    display: block;
   }
 
   .progress {
@@ -1134,7 +1900,9 @@ img {
 
   .progress .tick {
     width: 1px;
-    height: var(--length);
+    height: 18px;
+    transform-origin: bottom;
+    transform: scaleY(.389);
   }
 
   .play {
@@ -1164,7 +1932,6 @@ img {
     margin: 0 -16px;
     padding: 0 calc(100% - 116px) 0 16px;
     overflow: auto hidden;
-    overscroll-behavior-x: contain;
     scroll-padding-left: 16px;
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
@@ -1178,6 +1945,8 @@ img {
   .step[data-current="true"] {
     height: 46px;
     flex-shrink: 0;
+    margin-left: 0;
+    padding-left: 0;
     overflow: visible; /* 名称两边的焦点框不要裁掉 */
     scroll-snap-align: start;
   }
@@ -1195,7 +1964,7 @@ img {
     outline-offset: 1px;
   }
 
-  .step-number,
+  .step .arrow,
   .step .step-text {
     display: none;
   }
@@ -1207,41 +1976,46 @@ img {
     font-size: 16px;
   }
 
+  /* 合影。标题占上面的 40%，按钮高 52，上面空 24 */
   .end {
-    padding: 88px 16px 0;
+    height: calc(40 * var(--vh));
+    padding: 0 16px;
   }
 
   .end .big {
     font-size: min(40px, 8 * var(--vh), (100 * var(--vw) - 32px) / 7.8);
   }
 
-  /* 一直停在屏幕底部，导览经过屏幕中间时让开（LandingPage.tsx 里的 isEnterAside） */
+  /* 一直停在屏幕底部，滚到合影才回到标题下面。导览在屏幕中间时让到屏幕外面，
+     LandingPage.tsx 把屏幕中间是哪一节写在 data-current 上 */
   .enter {
     position: sticky;
     z-index: 10;
-    bottom: max(16px, env(safe-area-inset-bottom));
+    bottom: var(--edge);
     width: min(100% - 32px, 448px);
     height: 52px;
     margin-top: 24px;
-    background-color: rgba(255, 255, 255, .82);
-    -webkit-backdrop-filter: blur(16px);
-    backdrop-filter: blur(16px);
     font-size: 17px;
     line-height: 24px;
-    transition: transform 320ms cubic-bezier(.2, 0, 0, 1);
+    transition: transform 320ms cubic-bezier(.2, 0, 0, 1), scale 200ms var(--press-ease), background-color 120ms ease-out;
   }
 
-  .enter[data-aside="true"] {
-    transform: translateY(140%);
+  .enter:is(:active, [data-press]) {
+    transition-duration: 320ms, 120ms, 120ms;
+  }
+
+  &[data-current="tour"] .enter {
+    transform: translateY(calc(100% + var(--edge) + 8px));
   }
 
   .lineup {
-    padding: 0 16px 32px;
+    height: calc(60 * var(--vh) - 76px);
+    padding: 0 16px;
   }
 
   /* 合影只留五只，换了先后。高度是宽度的 .542 倍 */
   .lineup-row {
-    width: min(100 * var(--vw) - 32px, (77 * var(--vh) - 118px) / .542);
+    width: min(100 * var(--vw) - 32px, (60 * var(--vh) - 100px) / .542);
   }
 
   .lineup-row > div {
@@ -1267,8 +2041,8 @@ img {
 
 /* 竖着拿的手机 */
 @media (max-width: 767px) and (max-aspect-ratio: 4 / 5) {
-  .pin {
-    --px: min(1px, (100 * var(--vh) - 100px) / 600);
+  .albums {
+    --px: min(1px, (100 * var(--vh) - 16px - var(--foot)) / 600);
     align-items: stretch;
   }
 }
@@ -1276,32 +2050,51 @@ img {
 /* ---------- 减少动态效果 ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .burst,
-  .float img,
+  .flight,
+  .title h1,
+  .hero .next,
+  .next .icon,
   .deal,
   .spin,
-  .signin,
-  .picked-card,
-  .picked-card::before {
+  .signin-exit,
+  .signin-exit .signin-frog,
+  .picked-exit,
+  .picked-outgoing,
+  .step-text {
     animation: none !important;
   }
 
-  .float,
+  .top-bar,
+  .pill,
+  .next,
+  .flight,
+  .flyer-card,
   .hero-login,
   .name,
   .arrow,
+  .step .arrow svg,
+  .step .step-text,
   .tick,
   .ring,
+  .ring[data-look],
   .ring:focus-within .dial,
-  .picked-card,
+  .picked-photo,
+  .signin,
+  .signin-frog,
   .step,
   .enter,
   .lineup-row img {
     transition: none;
   }
 
-  .lineup-row > div:hover img {
+  .step[data-current="true"] .step-text {
+    opacity: 1;
     transform: none;
+  }
+
+  /* 飞过的图停在各自的位置上 */
+  .flyer {
+    animation-play-state: paused;
   }
 }
 }
@@ -1312,31 +2105,65 @@ img {
   }
 }
 
-@keyframes burst {
-  from { transform: translate(var(--from-x), var(--from-y)) scale(.25) rotate(-40deg); }
-  to { transform: none; }
+@keyframes hero-title-in {
+  from { opacity: 0; }
 }
 
-@keyframes float-a {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  33% { transform: translate(10px, -14px) rotate(4deg); }
-  66% { transform: translate(-8px, 8px) rotate(-3deg); }
+@keyframes hero-next-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
 }
 
-@keyframes float-b {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  33% { transform: translate(-12px, 10px) rotate(-4deg); }
-  66% { transform: translate(9px, -10px) rotate(3deg); }
+@keyframes signin-out {
+  to {
+    opacity: 0;
+    scale: .95;
+  }
 }
 
-@keyframes deal-a {
-  from { transform: rotateY(110deg) scale(.72); }
-  to { transform: none; }
+@keyframes signin-frog-out {
+  to {
+    scale: .96 .92;
+  }
 }
 
-@keyframes deal-b {
-  from { transform: rotateY(110deg) scale(.72); }
-  to { transform: none; }
+@keyframes picked-out {
+  to {
+    opacity: 0;
+    translate: var(--offset);
+    scale: .92;
+  }
+}
+
+@keyframes picked-slide-out {
+  to {
+    opacity: 0;
+    translate: var(--offset);
+    scale: .96;
+  }
+}
+
+@keyframes flight-burst {
+  from { scale: .9; }
+}
+
+/* 飞到开场的边以后，再飞 .7 张图那么远，图就整个出去了 */
+@keyframes flight {
+  from {
+    opacity: 0;
+    translate: 0 0 0;
+    scale: .3;
+  }
+  5% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    translate: calc(var(--x) * (50 * var(--vw) + .7 * var(--flyer))) calc(var(--y) * (50vh + .7 * var(--flyer))) 480px;
+    scale: 1;
+  }
 }
 
 @keyframes spin {
@@ -1344,17 +2171,9 @@ img {
   to { transform: rotateY(-360deg); }
 }
 
-@keyframes card-in {
-  from { opacity: 0; transform: scale(.92); }
-  to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes haze {
-  0%, 100% { opacity: .72; transform: scale(1.01); }
-  50% { opacity: .95; transform: scale(1.045); }
-}
-
-@keyframes signin {
-  from { transform: translateY(18px) scale(.94); }
-  to { transform: none; }
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
 }

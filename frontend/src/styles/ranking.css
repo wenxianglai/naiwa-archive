@@ -1,56 +1,44 @@
 .page-ranking {
-/* 排行页：前三名的领奖台和第 4 名以后的列表。
+/* 排行页：柔和氛围光下的前三名领奖台画廊卡片，与清爽的双列档案榜单。
    前半部分是宽屏布局，文件末尾是手机布局和“减少动态效果”。 */
-  --ranking-ink: var(--ink);
-  --ranking-muted: var(--muted);
 
-/* 背景亮起时，文字颜色跟着底色柔和过渡，避免灰色字在暖色或深色背景上发灰看不清 */
-&:has(.glow.shown[data-rank="1"]) {
-  --ranking-ink: #2D1B06;
-  --ranking-muted: rgba(69, 39, 9, .78);
-}
-
-&:has(.glow.shown[data-rank="2"]) {
-  --ranking-ink: #0F172A;
-  --ranking-muted: rgba(15, 23, 42, .72);
-}
-
-&:has(.glow.shown[data-rank="3"]) {
-  --ranking-ink: #2A1205;
-  --ranking-muted: rgba(58, 25, 8, .78);
+/* 光晕亮起时略微加深次要文字，保持卡片下方标签与信息清晰易读 */
+&:has(.glow.shown) {
+  --muted: #525257;
 }
 
 @media (min-width: 768px) {
   .content {
-    padding-top: 16px;
+    padding-top: 20px;
   }
 }
 
-/* ---------- 领奖台背后的光效 ----------
-   useRankingGlow.ts 决定什么时候显示、显示第几名的颜色。渐变色是备用的，动画画好以后会盖住它 */
+/* ---------- 领奖台背后的 hazeglow 氛围光 ----------
+   流动光晕绽放在领奖台背后，向上溶入白底顶栏、向下渐隐回纯白画布，保证下方榜单清晰锐利。 */
 
 .glow {
   position: fixed;
   inset: 0;
   opacity: 0;
   pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent 0%, black 10%, black 58%, transparent 94%);
   transition: opacity 320ms ease-out;
 }
 
 .glow.shown {
-  opacity: .65;
+  opacity: .78;
 }
 
 .glow[data-rank="1"] {
-  background-image: linear-gradient(#FFFBEB, #FEF3C7 26%, #FDE047 58%, #F59E0B 86%, #D97706);
+  background-image: radial-gradient(ellipse 56% 42% at 50% 34%, rgba(245, 197, 24, .46), rgba(254, 240, 138, .32) 48%, transparent 100%);
 }
 
 .glow[data-rank="2"] {
-  background-image: linear-gradient(#F8FAFC, #F1F5F9 26%, #CBD5E1 62%, #94A3B8 88%, #64748B);
+  background-image: radial-gradient(ellipse 56% 42% at 32% 36%, rgba(148, 163, 184, .42), rgba(219, 234, 254, .34) 48%, transparent 100%);
 }
 
 .glow[data-rank="3"] {
-  background-image: linear-gradient(#FFF7ED, #FFEDD5 26%, #FDBA74 58%, #EA580C 86%, #B45309);
+  background-image: radial-gradient(ellipse 56% 42% at 68% 36%, rgba(251, 182, 128, .44), rgba(255, 237, 213, .32) 48%, transparent 100%);
 }
 
 .glow canvas {
@@ -65,162 +53,302 @@
   position: relative;
 }
 
-.content > h1 {
-  color: var(--ranking-ink);
-  transition: color 320ms ease-out;
+.ranking-shell {
+  display: flex;
+  width: 100%;
+  max-width: 1120px;
+  flex-direction: column;
+  gap: 32px;
+  margin: 0 auto;
 }
 
-/* ---------- 领奖台：第一名在中间，第二名在左边，第三名在右边 ---------- */
+/* ---------- 顶部标题区 ---------- */
+
+.ranking-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.ranking-head h1 {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 800;
+  letter-spacing: -.025em;
+}
+
+/* ---------- 领奖台：与分类合集和探索图库一致的无框圆角图 + 下方简洁信息 ---------- */
 
 .podium {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  padding-top: 8px;
+  width: 100%;
+  max-width: 960px;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.2fr) minmax(0, .96fr);
+  align-items: end;
+  gap: 24px;
+  margin: 0 auto;
+  padding: 4px 0 8px;
 }
 
-/* .step 是一名：上面是照片，下面是台阶 .block */
 .step {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding-top: 12px;
+  min-width: 0;
 }
 
 .second {
   order: -1;
 }
 
-/* 照片的下半截压在台阶上。链接和照片一样大，色块盖住的部分交给下面的标题链接 */
-.step > a {
-  position: relative;
-  z-index: 1;
-  display: block;
-  width: calc(100% - 24px);
-  max-width: 160px;
-  margin-bottom: -48px;
-}
-
-.step img {
-  width: 100%;
-  aspect-ratio: 1;
-  border: 4px solid #FFFFFF;
-  border-radius: 24px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
-  object-fit: cover;
-}
-
 .block {
   position: relative;
   display: flex;
-  width: 100%;
   flex-direction: column;
+  gap: 10px;
+  border-radius: 20px;
+}
+
+.podium-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  background-color: var(--panel);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+}
+
+/* 浅底奶蛙图在白色画布上保留极细内描边，边缘始终清晰利落。 */
+.podium-frame::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(29, 29, 31, .06);
+  pointer-events: none;
+  content: '';
+}
+
+.podium-photo {
+  display: block;
+  width: 100%;
+}
+
+.podium-image {
+  display: block;
+  width: 100%;
+}
+
+.step img,
+.podium-photo .thumbnail-wait,
+.podium-photo .thumbnail-failed,
+.block .podium-photo.loading-shape {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 0;
+  object-fit: cover;
+  object-position: 50% 50%;
+}
+
+.block-info {
+  display: flex;
   align-items: center;
   gap: 10px;
-  padding: 62px 12px 16px;
-  border-radius: 24px;
+  padding: 0 4px;
+}
+
+.place {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 9999px;
+  font-family: Anton, Inter, sans-serif;
+  font-size: 18px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.first .place {
+  background-color: var(--accent);
+  color: var(--ink);
+}
+
+.second .place {
+  background-color: var(--current);
+  color: var(--ink);
+}
+
+.third .place {
+  background-color: var(--panel);
+  color: var(--muted);
+}
+
+.block-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .block h2 {
   overflow: hidden;
-  max-width: 100%;
-  font-size: 17px;
-  line-height: 24px;
+  font-size: 16px;
+  line-height: 22px;
+  letter-spacing: -.1px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 标题是看得见的链接，整个色块都能点开图片 */
+.first .block h2 {
+  font-size: 17px;
+  line-height: 23px;
+  font-weight: 700;
+}
+
+/* 标题是看得见的链接，整张卡片都能点开图片 */
 .block h2 a::after {
   position: absolute;
   inset: 0;
+  border-radius: 20px;
   content: '';
 }
 
-.place {
-  margin: auto 0;
-  font-family: Anton, Inter, sans-serif;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
+.block-tag,
+.row-tag {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
 }
 
-.block button {
+.row-tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-tag .icon,
+.row-tag .icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: .75;
+}
+
+/* 领奖台与榜单共用的点赞胶囊 */
+.like-pill {
   position: relative;
-  display: flex;
-  min-width: 110px;
-  height: 38px;
+  z-index: 1;
+  display: inline-flex;
+  min-width: 72px;
+  height: 36px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  border: 1px solid #FFFFFF;
+  gap: 5px;
+  padding: 0 13px;
+  border: 1px solid var(--line-soft);
   border-radius: 9999px;
   background-color: #FFFFFF;
+  color: var(--ink);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(29, 29, 31, .04);
 }
 
-.block [aria-pressed="true"] {
+.like-pill .icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.like-pill[aria-pressed="true"] {
   border-color: var(--red);
   background-color: var(--red);
   color: #FFFFFF;
 }
 
-.first > a {
-  max-width: 192px;
+.block .like-pill {
+  min-width: 66px;
+  height: 34px;
+  padding: 0 11px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
 }
 
-.first .block {
-  height: 296px;
-  background-color: var(--accent);
+.loading-badge {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 9999px;
 }
 
-.first .place {
-  font-size: 104px;
+.loading-line {
+  flex: 1;
+  height: 20px;
+  border-radius: 6px;
 }
 
-.second .block {
-  height: 248px;
-  background-color: #E2E5EC;
+.loading-pill {
+  width: 66px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 9999px;
 }
 
-.second .place {
-  font-size: 80px;
+/* ---------- 完整榜单：第 4 名以后 ---------- */
+
+.ranking-board {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line-soft);
 }
 
-.third .block {
-  height: 216px;
-  padding-bottom: 14px;
-  background-color: #E6B48F;
+.board-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.third .place {
-  font-size: 56px;
+.board-range {
+  color: var(--muted);
 }
-
-/* ---------- 列表：第 4 名以后 ---------- */
 
 .rows {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
-  column-gap: 32px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
 }
 
 .row {
   position: relative;
   display: flex;
-  gap: 12px;
-  padding: 16px 0;
+  flex-direction: column;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(29, 29, 31, .04);
 }
 
 .thumb {
   position: relative;
   overflow: hidden;
-  width: 176px;
-  height: 132px;
-  flex-shrink: 0;
-  border-radius: 8px;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 15px 15px 0 0;
+  border-bottom: 1px solid rgba(29, 29, 31, .05);
   background-color: var(--panel);
 }
 
@@ -228,84 +356,92 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 50% 4%;
+  object-position: 50% 20%;
 }
 
 .rank {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background-color: rgba(29, 29, 31, .72);
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  display: grid;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  place-items: center;
+  border-radius: 9999px;
+  background-color: rgba(29, 29, 31, .76);
   color: #FFFFFF;
   font-family: Inter, sans-serif;
-  font-size: 14px;
-  line-height: 18px;
-  font-weight: 600;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
 }
 
-.row-text {
+.row-body {
   display: flex;
-  min-width: 0;
   flex: 1;
   flex-direction: column;
-  justify-content: space-between;
   gap: 8px;
+  padding: 12px 14px 13px;
 }
 
-.row-text h3 {
-  color: var(--ranking-ink);
-  font-size: 17px;
-  line-height: 24px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-  transition: color 320ms ease-out;
+.row-body h3 {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* 标题是看得见的链接，整行都能点开图片 */
-.row-text h3 a::after {
+/* 标题是看得见的链接，整张卡片都能点开图片 */
+.row-body h3 a::after {
   position: absolute;
   inset: 0;
+  border-radius: 16px;
   content: '';
+}
+
+/* 标题会截断长名字，焦点框画在图片外框（领奖台）或整张卡片（榜单）上。 */
+.block h2 a:focus-visible,
+.row-body h3 a:focus-visible {
+  outline: none;
+}
+
+.block:has(h2 a:focus-visible) .podium-frame,
+.row:has(h3 a:focus-visible) {
+  outline-color: #007AFF;
 }
 
 .row-meta {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  color: var(--ranking-muted);
+  margin-top: auto;
+}
+
+.row .like-pill {
+  min-width: 60px;
+  height: 30px;
+  margin-left: auto;
+  padding: 0 10px;
+  border-color: transparent;
+  background-color: var(--panel);
+  box-shadow: none;
   font-size: 13px;
-  line-height: 18px;
-  white-space: nowrap;
-  transition: color 320ms ease-out;
 }
 
-.row-tag {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* 上下负的外边距让按钮有 44px 高、好点中，又不把这一行撑高 */
-.row-meta button {
-  position: relative;
-  display: flex;
-  min-height: 44px;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  margin: -13px -8px -13px auto;
-  padding: 0 8px 0 12px;
-  border-radius: 9999px;
-  font-variant-numeric: tabular-nums;
-  transition: color 320ms ease-out;
-}
-
-.row-meta [aria-pressed="true"] {
-  color: var(--red);
+.row .like-pill[aria-pressed="true"] {
+  border-color: var(--red);
+  background-color: var(--red);
+  color: #FFFFFF;
 }
 
 .more {
@@ -313,114 +449,342 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 16px auto 0;
+  margin: 12px auto 0;
   padding: 12px 24px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ink);
   border-radius: 9999px;
-  background-color: #FFFFFF;
+  background-color: var(--ink);
+  color: #FFFFFF;
 }
 
-.back-top .icon {
-  transform: rotate(180deg);
-}
-
-.block .icon,
-.row .icon,
 .more .icon {
   width: 16px;
   height: 16px;
 }
 
-/* ---------- 手机布局 ----------
-   min() 让窄于 360px 的屏幕按比例缩小，max() 让照片在宽于 480px 时跟着放大 */
+/* ---------- 悬停与按压反馈 ---------- */
+
+@media (hover: hover) and (pointer: fine) {
+  .step:hover .podium-frame {
+    outline-color: #007AFF;
+  }
+
+  .row:hover {
+    outline-color: #007AFF;
+    box-shadow: 0 6px 18px -6px rgba(29, 29, 31, .12);
+  }
+
+  .step:hover img {
+    scale: 1.022;
+  }
+
+  .row:hover .thumb img {
+    scale: 1.03;
+  }
+
+  .like-pill:not([aria-pressed="true"]):hover {
+    border-color: var(--line);
+    background-color: var(--panel);
+  }
+
+  .row .like-pill:not([aria-pressed="true"]):hover {
+    background-color: var(--current);
+  }
+
+  .more:hover {
+    border-color: #38383A;
+    background-color: #38383A;
+  }
+}
+
+.step:has(a:is(:active, [data-press])) .podium-frame {
+  opacity: .88;
+}
+
+.row:has(a:is(:active, [data-press])) .thumb img {
+  opacity: .84;
+}
+
+.like-pill:is(:active, [data-press]),
+.more:is(:active, [data-press]) {
+  opacity: .8;
+}
+
+.like-pill[aria-pressed="true"] .icon {
+  scale: 1.1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 先看冠军，两侧同时跟上。只动照片，名次、整行链接和焦点框留在原处。 */
+  [data-arriving="true"] {
+    .podium-image,
+    .row:nth-child(-n + 12) .thumb {
+      animation: arrive 260ms cubic-bezier(.2, 0, 0, 1) backwards;
+    }
+
+    :is(.second, .third) .podium-image {
+      animation-delay: 18ms;
+    }
+
+    .row:first-child .thumb {
+      animation-delay: 36ms;
+    }
+
+    .row:nth-child(n + 2):nth-child(-n + 12) .thumb {
+      animation-delay: 54ms;
+    }
+  }
+
+  .podium-frame {
+    transition: scale 200ms var(--press-ease), opacity 120ms ease-out, outline-color 180ms ease-out;
+  }
+
+  .step:has(a:is(:active, [data-press])) .podium-frame {
+    scale: .978;
+    transition: scale 120ms ease-out, opacity 120ms ease-out, outline-color 180ms ease-out;
+  }
+
+  .row {
+    transition: outline-color 180ms ease-out, box-shadow 200ms ease-out, transform 200ms var(--press-ease);
+  }
+
+  .step img,
+  .thumb img {
+    transition: scale 220ms var(--press-ease), opacity var(--control-fade);
+  }
+
+  .row:has(a:is(:active, [data-press])) .thumb img {
+    scale: .972;
+    transition: scale 120ms ease-out, opacity 120ms ease-out;
+  }
+
+  .like-pill,
+  .more {
+    transition: opacity var(--control-fade), background-color var(--control-fade), border-color var(--control-fade), color var(--control-fade), scale 200ms var(--press-ease);
+  }
+
+  .like-pill:is(:active, [data-press]) {
+    scale: .95;
+    transition-duration: 120ms;
+  }
+
+  .like-pill .icon {
+    transition: scale 180ms var(--press-ease);
+  }
+
+  .like-pill:is(:active, [data-press]) .icon {
+    scale: .9;
+    transition: scale 120ms ease-out;
+  }
+
+  .more .icon {
+    transition: translate 200ms var(--press-ease);
+  }
+
+  .more:is(:active, [data-press]) .icon {
+    translate: 0 2px;
+    transition: translate 120ms ease-out;
+  }
+}
+
+/* ---------- 中等屏幕：单列榜单与领奖台纵向排布，避免标题截断 ---------- */
+
+@media (max-width: 960px) {
+  .podium {
+    gap: 16px;
+  }
+
+  .block-info {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px;
+  }
+
+  .place {
+    grid-column: 1;
+    grid-row: 1;
+    width: 28px;
+    height: 28px;
+    font-size: 16px;
+  }
+
+  .block .like-pill {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    height: 32px;
+  }
+
+  .block-text {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 1024px) {
+  .rows {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+/* ---------- 手机布局 ---------- */
 
 @media (max-width: 767px) {
+  .ranking-shell {
+    gap: 24px;
+  }
+
+  .ranking-head {
+    gap: 4px 12px;
+  }
+
+  .ranking-head h1 {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
   .podium {
-    gap: 8px;
-    padding-top: 4px;
-  }
-
-  .step {
-    padding-top: 8px;
-  }
-
-  .step > a {
-    width: 100%;
-    max-width: max(88px, 18.3vw);
-    margin-bottom: -24px;
-  }
-
-  .step img {
-    border-width: 3px;
-    border-radius: 20px;
+    max-width: none;
+    grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.18fr) minmax(0, .96fr);
+    gap: 10px;
+    padding: 2px 0 4px;
   }
 
   .block {
+    gap: 8px;
+    border-radius: 14px;
+  }
+
+  .podium-frame {
+    border-radius: 14px;
+  }
+
+  .step img,
+  .podium-photo .thumbnail-wait,
+  .podium-photo .thumbnail-failed,
+  .block .podium-photo.loading-shape {
+    aspect-ratio: 1 / 1;
+    border-radius: 0;
+  }
+
+  .block-info {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 6px;
-    padding: 34px 4px 10px;
-    border-radius: 20px;
+    padding: 0 2px;
+    text-align: center;
   }
 
-  .block h2 {
-    font-size: min(14px, 3.9vw);
-    line-height: 20px;
+  .place {
+    width: 24px;
+    height: 24px;
+    font-size: 14px;
   }
 
-  .block button {
-    min-width: min(90px, 25vw);
-    height: 40px;
+  .block-text {
+    width: 100%;
+    align-items: center;
   }
 
-  /* 看起来还是 40px 高，点的范围有 44px。按钮有 1px 的边框，算进去才够 */
-  .block button::after {
+  .block h2,
+  .first .block h2 {
+    max-width: 100%;
+    font-size: min(13px, 3.4vw);
+    line-height: 18px;
+  }
+
+  .block h2 a::after {
+    border-radius: 14px;
+  }
+
+  .block-tag {
+    display: none;
+  }
+
+  .block .like-pill {
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    padding: 0 6px;
+    border-color: transparent;
+    background-color: var(--panel);
+    box-shadow: none;
+    font-size: 12px;
+  }
+
+  /* 视觉紧凑，点按热区保持至少 44px 高 */
+  .block .like-pill::after {
     position: absolute;
-    inset: -3px 0;
+    inset: -6px 0;
     content: '';
   }
 
-  .first > a {
-    max-width: max(104px, 21.6vw);
+  .ranking-board {
+    gap: 12px;
+    padding-top: 18px;
   }
 
-  .first .block {
-    height: 188px;
-    padding-bottom: 12px;
+  .rows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 
-  .first .place {
-    font-size: 64px;
-  }
-
-  .second .block {
-    height: 168px;
-  }
-
-  .second .place {
-    font-size: 48px;
-  }
-
-  .third .block {
-    height: 152px;
-    padding-bottom: 10px;
-  }
-
-  .third .place {
-    font-size: 36px;
+  .row {
+    border-radius: 14px;
   }
 
   .thumb {
-    width: min(144px, 40vw);
-    height: min(108px, 30vw);
+    border-radius: 13px 13px 0 0;
   }
 
-  .row-text h3 {
-    font-size: 16px;
+  .rank {
+    top: 8px;
+    left: 8px;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+
+  .row-body {
+    gap: 6px;
+    padding: 9px 10px 10px;
+  }
+
+  .row-body h3 {
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .row-body h3 a::after {
+    border-radius: 14px;
+  }
+
+  .row-tag {
+    font-size: 12px;
+  }
+
+  .row .like-pill {
+    min-width: 52px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .row .like-pill::after {
+    position: absolute;
+    inset: -8px -4px;
+    content: '';
   }
 
   .more {
     gap: 4px;
-    margin-top: 12px;
-    padding: 8px 16px;
+    margin-top: 8px;
+    padding: 10px 18px;
   }
 
   /* 看起来还是这么矮，点的范围有 44px 高 */
@@ -435,10 +799,14 @@
 
 @media (prefers-reduced-motion: reduce) {
   .glow,
-  .content > h1,
-  .row-text h3,
-  .row-meta,
-  .row-meta button {
+  .podium-frame,
+  .row,
+  .step img,
+  .thumb img,
+  .like-pill,
+  .like-pill .icon,
+  .more,
+  .more .icon {
     transition: none;
   }
 
