@@ -10,13 +10,20 @@ from admin.inbox import PICTURE_SUFFIXES, REASONS, REJECTED
 from app.services.ingest import reserved_media
 
 # New revisions must first exercise the full round trip with their own schema.
-SUPPORTED_REVISION = "pg_0008"
+SUPPORTED_REVISIONS = ("pg_0008", "pg_0017")
 
 # All identifiers here are fixed by the application, never supplied by a manifest.
 ORDER = {
     "memes": "id", "tags": "id", "series": "id", "meme_tags": "meme_id, tag_id",
     "restore_sources": "sha256", "avatars": "id", "user_likes": "user_id, meme_id",
     "meme_merges": "id", "meme_merge_likes": "merge_id, user_id",
+}
+ORDER_0017 = {
+    **ORDER, "restore_sources": 'sha256 COLLATE "C"',
+    "users": "id", "sessions": 'token_hash COLLATE "C"', "auth_throttles": 'bucket_hash COLLATE "C"',
+    "visitors": 'visitor_hash COLLATE "C"', "visitor_likes": 'visitor_hash COLLATE "C", meme_id',
+    "similar_memes": "meme_id, similar_id", "duplicate_candidates": "id",
+    "comments": "id", "comment_votes": "comment_id, user_id", "notifications": "id", "submissions": "id",
 }
 
 
@@ -52,7 +59,7 @@ def queue(sums: dict[str, str], db: Connection | None) -> dict[str, str]:
     return entries
 
 
-def capture(db: Connection | None, sums: dict[str, str]) -> dict:
+def capture(db: Connection | None, sums: dict[str, str], revision: str | None = None) -> dict:
     """Build the same comparison fields at backup time and inside the isolated target."""
     states = Counter(queue(sums, db).values())
     counts = {state: states[state] for state in ("waiting", "rejected", "accepted")}
@@ -67,9 +74,15 @@ def capture(db: Connection | None, sums: dict[str, str]) -> dict:
         FROM public.memes
     """).one()
     counts.update(published=published, deleted=deleted, merged=merged, likes=likes, legacy_likes=legacy)
-    counts["users"] = db.exec_driver_sql("SELECT count(*) FROM public.users").scalar_one()
+    if revision == "pg_0017":
+        result["version"] = 2
+        order_by = ORDER_0017
+        db.exec_driver_sql("SET LOCAL bytea_output = 'hex'")
+    else:
+        order_by = ORDER
+        counts["users"] = db.exec_driver_sql("SELECT count(*) FROM public.users").scalar_one()
     fingerprints = {}
-    for table, order in ORDER.items():
+    for table, order in order_by.items():
         digest = sha256()
         count = 0
         # Stream in primary-key order. Only aggregate hashes and counts leave this function.
@@ -133,7 +146,10 @@ def check_database(db: Connection, revision: str) -> list[str]:
         errors.append("unvalidated_foreign_key")
 
     # Read the sequence state, never consume or reset an ID.
-    for table in ("memes", "users", "tags", "series", "avatars", "duplicate_candidates", "meme_merges"):
+    tables = ["memes", "users", "tags", "series", "avatars", "duplicate_candidates", "meme_merges"]
+    if revision == "pg_0017":
+        tables.extend(("comments", "notifications", "submissions"))
+    for table in tables:
         seq = db.exec_driver_sql(f"SELECT pg_get_serial_sequence('public.{table}', 'id')").scalar_one()
         if not seq or not re.fullmatch(r"public\.[a-z0-9_]+", seq):
             errors.append("sequence." + table)

@@ -18,13 +18,21 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.database import PROJECT, database_url, setting, storage_root
 from scripts import backup_bundle as bundle
 from scripts.inbox_files import review_lock
-from scripts.verification import SUPPORTED_REVISION, capture
+from scripts.verification import SUPPORTED_REVISIONS, capture
 
 BACKUPS = PROJECT / "storage/backups"
 
 
 def postgres_tool(command):
     binary = shutil.which(command)
+    if not binary and sys.platform == "win32":
+        root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PostgreSQL"
+        if root.is_absolute() and root.is_dir():
+            versions = (p for p in root.iterdir() if p.name.isdecimal())
+            for version in sorted(versions, key=lambda p: int(p.name), reverse=True):
+                candidate = version / "bin" / (command + ".exe")
+                if candidate.is_file():
+                    return str(candidate)
     if not binary and sys.platform == "darwin":
         binary = shutil.which(f"/Library/PostgreSQL/18/bin/{command}")
     if not binary:
@@ -213,7 +221,7 @@ def snapshot(*, preview: bool, inbox_only: bool, output: Path, drafts: Path | No
                         roots, drafts, output, preview=preview, revision=revision, db_size=size,
                         dump=lambda path: utility("pg_dump", url, "-Fc", "-n", "public", "--snapshot", token,
                                                   "-f", str(path)),
-                        baseline=(lambda sums: capture(reader, sums)) if revision == SUPPORTED_REVISION else None,
+                        baseline=(lambda sums: capture(reader, sums, revision)) if revision in SUPPORTED_REVISIONS else None,
                         verify=lambda p: verify(p, check_dump=True, pending=True))
 
         finally:

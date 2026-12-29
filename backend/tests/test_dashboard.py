@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Barrier, Event
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
@@ -452,6 +452,55 @@ class TestInbox(IsolatedAsyncioTestCase):
             self.drop("waiting.jpg", _gradient(False, quality=60))
             assert (await self.queue())["waiting.jpg"]["similar"] == item_id
             assert reads
+
+    async def test_cold_queue_decodes_each_distinct_picture_once(self):
+        from admin import inbox
+        raw = _gradient(False, size=(83, 61))
+        item_id = ingest(raw, Metadata(), self.root, self.engine).id
+        self.drop("a.jpg", raw)
+        self.drop("b.jpg", raw, rejected="重复了")
+        self.drop("c.jpg", _gradient(False, size=(83, 61), quality=65))
+        with patch.object(inbox, "_PICTURES", {}), patch.object(inbox, "inspect_picture", wraps=inbox.inspect_picture) as inspect:
+            queue = await self.queue()
+            assert list(queue) == ["a.jpg", "c.jpg"]
+            assert queue["a.jpg"]["state"] == "accepted"
+            assert queue["c.jpg"]["similar"] == item_id
+            assert (queue["a.jpg"]["width"], queue["a.jpg"]["height"]) == (83, 61)
+            assert inspect.call_count == 2
+            assert await self.queue() == queue
+            assert inspect.call_count == 2
+
+    async def test_parallel_queue_keeps_file_order_and_shares_reads(self):
+        from admin import inbox
+        self.drop("2.png", _picture(2))
+        self.drop("10.png", _picture(10))
+        started = Barrier(2, timeout=10)
+        read = inbox._fingerprint
+
+        def together(path):
+            started.wait()
+            return read(path)
+
+        with patch.object(inbox, "_fingerprint", side_effect=together) as reads:
+            first, second = await asyncio.gather(self.queue(), self.queue())
+        assert list(first) == ["2.png", "10.png"]
+        assert first == second
+        assert reads.call_count == 2
+
+    async def test_queue_retries_unreadable_picture_without_losing_other_entries(self):
+        from admin import inbox
+        first = self.drop("a.png", _picture(1))
+        self.drop("b.png", _picture(2))
+        read = inbox._fingerprint
+
+        def unavailable(path):
+            if path == first:
+                raise PermissionError
+            return read(path)
+
+        with patch.object(inbox, "_fingerprint", unavailable):
+            assert list(await self.queue()) == ["b.png"]
+        assert list(await self.queue()) == ["a.png", "b.png"]
 
     async def test_empty_inbox_does_not_read_replaced_originals(self):
         raw = _picture(1)

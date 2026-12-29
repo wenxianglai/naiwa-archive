@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from io import BytesIO
@@ -14,7 +15,7 @@ from pathlib import Path
 from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from threading import Lock
-from typing import Literal, get_args
+from typing import Literal, TypeVar, get_args
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException
@@ -40,8 +41,13 @@ Reason = Literal["不是奶蛙", "重复了", "太模糊", "带广告", "不合�
 REASONS: tuple[str, ...] = get_args(Reason)
 FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
-# Keyed by (path, size, mtime), so an edited or replaced file is read again.
-_CACHE: dict[tuple[str, int, float], tuple[str, int | None, int, int]] = {}
+Fingerprint = tuple[str, int | None, int, int]
+T = TypeVar("T")
+_CACHE: dict[tuple[str, int, int], Fingerprint | Future[Fingerprint]] = {}
+_CACHE_LOCK = Lock()
+_PICTURES: dict[str, Fingerprint] = {}
+_DECODERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="inbox")
+_LOCKS = [Lock() for _ in range(64)]
 
 
 class Triage(BaseModel):
@@ -117,26 +123,52 @@ def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
     return bits, width, height
 
 
-def _fingerprint(path: Path, stat: os.stat_result) -> tuple[str, int | None, int, int]:
-    """SHA-256 and difference hash, cached by path, size and mtime. Raises OSError if unreadable."""
-    key = (str(path), stat.st_size, stat.st_mtime)
-    cached = _CACHE.get(key)
-    if cached is not None:
-        return cached
+def _fingerprint(path: Path) -> Fingerprint:
     raw = path.read_bytes()
-    value = (hashlib.sha256(raw).hexdigest(), *inspect_picture(raw))
-    _CACHE[key] = value
+    digest = hashlib.sha256(raw).hexdigest()
+    # 同一张图可能同时出现在待审、退回和图库中。只复用解码结果，每个文件仍独立核对内容。
+    with _LOCKS[hash(digest) % len(_LOCKS)]:
+        value = _PICTURES.get(digest)
+        if value is None:
+            value = _PICTURES[digest] = (digest, *inspect_picture(raw))
     return value
 
 
+def _fingerprints(files: list[tuple[Path, os.stat_result, T]]) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
+    # 状态栏和审核页会同时扫描。共享进行中的读取，按原顺序返回以保留审核优先级。
+    pending = []
+    for path, stat, label in files:
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        with _CACHE_LOCK:
+            result = _CACHE.get(key)
+            if result is None:
+                result = _CACHE[key] = _DECODERS.submit(_fingerprint, path)
+        pending.append((key, result))
+    for (path, stat, label), (key, result) in zip(files, pending, strict=True):
+        if isinstance(result, Future):
+            try:
+                value = result.result()
+            except OSError:
+                with _CACHE_LOCK:
+                    if _CACHE.get(key) is result:
+                        del _CACHE[key]
+                continue
+            with _CACHE_LOCK:
+                if _CACHE.get(key) is result:
+                    _CACHE[key] = value
+        else:
+            value = result
+        yield path, stat, label, value
+
+
 def _files(folder: Path) -> Iterator[Entry]:
+    files = []
     for dir_entry, reason in _candidates(folder):
-        try:
-            stat = dir_entry.stat()
-            digest, dhash, width, height = _fingerprint(Path(dir_entry.path), stat)
-        except OSError:
-            continue
-        yield Entry(digest, Path(dir_entry.path), dir_entry.name, stat.st_size, reason, dhash,
+        with suppress(OSError):
+            files.append((Path(dir_entry.path), dir_entry.stat(), reason))
+    for path, stat, reason, picture in _fingerprints(files):
+        digest, dhash, width, height = picture
+        yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
                     width, height, getattr(stat, "st_birthtime", stat.st_mtime))
 
 
@@ -152,17 +184,12 @@ def _scan(folder: Path) -> dict[str, Entry]:
 
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     """(id, dhash) for every shown library picture whose original file can still be read."""
-    pairs = []
+    files = []
     for item in db.scalars(select(Item).where(Item.visible()).options(raiseload("*"))):
         path = root / item.media_key("original")
-        try:
-            stat = path.stat()
-            _, dhash, _, _ = _fingerprint(path, stat)
-        except OSError:
-            continue
-        if dhash is not None:
-            pairs.append((item.id, dhash))
-    return pairs
+        with suppress(OSError):
+            files.append((path, path.stat(), item.id))
+    return [(item_id, picture[1]) for _, _, item_id, picture in _fingerprints(files) if picture[1] is not None]
 
 
 def _library(db: Session, root: Path) -> dict[str, Row]:
@@ -178,12 +205,14 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
     replaced = {row.media_owner_id or row.id for row in rows if row.media_version}
     replaced.update(by_id.keys() - owners)
     if replaced:
+        files = []
         for entry in _listing(root / "original"):
             match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
             if match and (owner := int(match[1])) in replaced:
                 with suppress(OSError):
-                    digest, _, _, _ = _fingerprint(Path(entry.path), entry.stat())
-                    library.setdefault(digest, by_id[owner])
+                    files.append((Path(entry.path), entry.stat(), owner))
+        for _, _, owner, picture in _fingerprints(files):
+            library.setdefault(picture[0], by_id[owner])
     for digest, target_id in db.execute(reserved_media()):
         library[digest] = by_id[target_id]
     return {digest: by_id[row.merged_into_id or row.id] for digest, row in library.items()}
@@ -192,7 +221,7 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
 def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
     if dhash is None or not shown:
         return None
-    distance, item_id = min((bin(dhash ^ item_hash).count("1"), item_id) for item_id, item_hash in shown)
+    distance, item_id = min(((dhash ^ item_hash).bit_count(), item_id) for item_id, item_hash in shown)
     return item_id if distance <= 6 else None
 
 
@@ -238,7 +267,8 @@ def _write(raw: bytes, target: Path, digest: str) -> tuple[Path, os.stat_result]
 def _forget(path: Path):
     # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
     stat = path.stat()
-    _CACHE.pop((str(path), stat.st_size, stat.st_mtime), None)
+    with _CACHE_LOCK:
+        _CACHE.pop((str(path), stat.st_size, stat.st_mtime_ns), None)
 
 
 def _verified(entry: Entry) -> bytes | None:

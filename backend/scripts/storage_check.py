@@ -89,7 +89,7 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         report.errors.append(Finding("dimensions_mismatch", key, f"预期 {expected}，实际 {width}×{height}"))
 
 
-def scan(root: Path, engine: Engine) -> Report:
+def scan(root: Path, engine: Engine, *, custom_avatars: bool = False) -> Report:
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
     check_schema(engine)
@@ -99,10 +99,13 @@ def scan(root: Path, engine: Engine) -> Report:
             db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
         items = db.scalars(select(ArchiveItem).options(raiseload("*")).order_by(ArchiveItem.id)).all()
         avatars = db.scalars(select(Avatar).order_by(Avatar.id)).all()
+        custom = db.connection().exec_driver_sql(
+            "SELECT id, custom_avatar FROM public.users WHERE custom_avatar IS NOT NULL"
+        ).all() if custom_avatars else []
         sources = dict(db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)).tuples().all())
         reserved = reserved_files(db)
 
-    report = Report(originals=len(items), avatars=len(avatars))
+    report = Report(originals=len(items), avatars=len(avatars) + len(custom))
     expected: set[str] = set()
     # Merges can swap the physical files without renaming their historical versions.
     owners = {item.media_owner_id or item.id for item in items}
@@ -111,7 +114,7 @@ def scan(root: Path, engine: Engine) -> Report:
     replaced.update(sources.values())
     folders = ("original", *PREVIEW_SIZES, "avatars")
     blocked = set()
-    for folder in folders:
+    for folder in (*folders, "user_avatars") if custom_avatars else folders:
         directory = root / folder
         if not is_plain_directory(directory, missing_ok=True):
             blocked.add(folder)
@@ -149,6 +152,11 @@ def scan(root: Path, engine: Engine) -> Report:
             check_media(item, historical=True)
     for avatar in avatars:
         check("avatars/" + avatar.filename, "avatar")
+    for user_id, version in custom:
+        if not re.fullmatch(r"[0-9a-f]{32}", version):
+            report.errors.append(Finding("invalid_avatar_version", "user_avatars", "个人头像版本无效"))
+        else:
+            check(f"user_avatars/{user_id}-{version}.png", "avatar")
 
     for folder in folders:
         directory = root / folder

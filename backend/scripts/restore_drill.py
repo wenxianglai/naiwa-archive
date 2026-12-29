@@ -115,9 +115,9 @@ def inspect_target(data: Path, sums: dict[str, str], info: dict, engine: Engine 
         with engine.connect().execution_options(isolation_level="REPEATABLE READ") as db:
             db.exec_driver_sql("SET TRANSACTION READ ONLY")
             errors.extend(verification.check_database(db, info["revision"]))
-            actual = verification.capture(db, sums)
+            actual = verification.capture(db, sums, info["revision"])
             states = verification.queue(sums, db)
-        media = storage_check.scan(data / "media", engine)
+        media = storage_check.scan(data / "media", engine, custom_avatars=info["revision"] == "pg_0017")
         report["media"] = {"originals": media.originals, "previews": media.previews,
                            "avatars": media.avatars, "history": media.history}
         errors.extend(sorted({issue.code for issue in media.errors}))
@@ -152,8 +152,9 @@ def run(folder: Path, name: str, *, restore: bool, trusted: bool = False) -> dic
     sums = backup.verify(folder, check_dump=True, pending=True)
     info = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     full = info["kind"] == "full"
-    if full and info.get("revision") != verification.SUPPORTED_REVISION:
-        raise ValueError(f"此版本的 Full Restore 仅支持 {verification.SUPPORTED_REVISION}，请用匹配的代码版本恢复")
+    if full and info.get("revision") not in verification.SUPPORTED_REVISIONS:
+        supported = "、".join(verification.SUPPORTED_REVISIONS)
+        raise ValueError(f"此版本的 Full Restore 仅支持 {supported}，请用匹配的代码版本恢复")
     if restore and full and not trusted:
         raise ValueError("Full Restore 会执行 dump，仅对本人可信备份显式使用 --trusted")
     receipt = target / "completed.json"
