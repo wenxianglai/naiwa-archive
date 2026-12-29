@@ -109,6 +109,26 @@
   align-items: start;
 }
 
+.queue-column {
+  min-width: 0;
+}
+
+.queue-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.queue-pager .button {
+  min-width: 64px;
+  padding: 0 10px;
+}
+
 /* 队列自己上下滚动，大图和表单不跟着动。行本身借用 base.css 的 .row-button */
 .queue {
   display: flex;

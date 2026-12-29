@@ -14,8 +14,11 @@ import {
   entriesIn,
   filterBy,
   entryWith,
+  movePage,
   openDesk,
   openEntry,
+  PAGE_SIZE,
+  queuePage,
   rejectTwin,
   scrollToRow,
   searchFor,
@@ -48,6 +51,7 @@ export function ReviewPage() {
 
 function ReviewDesk() {
   const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const { rows, start, total } = queuePage();
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
@@ -111,10 +115,21 @@ function ReviewDesk() {
         <Empty />
       ) : (
         <div className="desk" id="desk">
-          <div className="queue" id="queue" role="group" aria-label="审核队列">
-            {list.map((entry) => (
-              <QueueRow key={entry.digest} entry={entry} isOpen={entry.digest === shown?.digest} />
-            ))}
+          <div className="queue-column">
+            <div className="queue" id="queue" key={start} role="group" aria-label="审核队列">
+              {rows.map((entry) => (
+                <QueueRow key={entry.digest} entry={entry} isOpen={entry.digest === shown?.digest} />
+              ))}
+            </div>
+            {total > PAGE_SIZE && (
+              <nav className="queue-pager" aria-label="审核队列翻页">
+                <button type="button" className="button button-quiet button-small" disabled={start === 0}
+                  onClick={() => movePage(-1)}>上一页</button>
+                <span aria-live="polite">第 {count(start / PAGE_SIZE + 1)} / {count(Math.ceil(total / PAGE_SIZE))} 页</span>
+                <button type="button" className="button button-quiet button-small" disabled={start + rows.length >= total}
+                  onClick={() => movePage(1)}>下一页</button>
+              </nav>
+            )}
           </div>
           {shown && (
             <>
@@ -130,7 +145,7 @@ function ReviewDesk() {
   );
 }
 
-// 队列里可能有几百张，只重新画变了的
+// 只重新画当前页里变了的行
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
   const { name, series, tag } = useEntryLabels(entry);
   const fileInfo = entry.state === 'waiting' ? numberedSize(entry) : null;

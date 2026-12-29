@@ -825,6 +825,8 @@ class TestInbox(IsolatedAsyncioTestCase):
         rows = [{"id": accepted, "digest": digests[1], "previous": {"tag": [], "series": None}}]
         assert (await self.admin.post("/batch", json={"action": "trash", "rows": rows})).status_code == 200
         assert await marks() == [(None, None)] * 4
+        taken_down = (await self.queue())["2.png"]
+        assert (taken_down["state"], taken_down["meme"]) == ("accepted", accepted)
 
         uploaded = (await self.inspect_and_import(_noise(5)))["id"]  # It was never in the queue.
         self.answer({"digest": digests[3], "answer": "yes", "copy_of": sha256(_noise(5)).hexdigest()})
