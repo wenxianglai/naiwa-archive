@@ -26,15 +26,17 @@ class TestMockAccount(IsolatedAsyncioTestCase):
             assert (await api.get("me")).status_code == 401
             assert (await api.get("https://localhost/api/v1/me")).status_code == 200
 
-    async def test_https_origins_set_secure_even_behind_proxy(self):
+    async def test_https_origins_require_https_and_secure_cookie(self):
         with patch.dict(os.environ, NAIWA_SECURE_COOKIE="0", NAIWA_ORIGINS="https://archive.example"):
             app = create_fixture_app()
         async with app.router.lifespan_context(app), AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+            transport=ASGITransport(app=app), base_url="https://localhost/api/v1/",
+            headers={"Origin": "https://archive.example"},
         ) as api:
             await signup(api)
-            assert (await api.get("me")).status_code == 401
-            assert (await api.get("https://localhost/api/v1/me")).status_code == 200
+            assert (await api.get("http://localhost/api/v1/me")).status_code == 403
+            assert (await api.get("me")).status_code == 200
+            assert all(cookie.secure for cookie in api.cookies.jar)
             response = await api.post("auth/logout")
             assert "secure" in response.headers["set-cookie"].lower()
 
@@ -93,7 +95,8 @@ class TestContract(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.api.aclose)
 
     async def test_openapi_and_fixtures(self):
-        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1"):
+        with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="",
+                        NAIWA_SECURE_COOKIE="1", NAIWA_ORIGINS="https://archive.example"):
             files = await artifacts()
         for filename, contents in files.items():
             if filename.endswith(".json"):

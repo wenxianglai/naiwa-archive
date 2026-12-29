@@ -19,7 +19,6 @@ from app.models import ArchiveItem, Avatar, MergeLike, User, UserLike, UserSessi
 from app.schemas.accounts import Me, Profile, WithRecovery
 from app.schemas.archive import ErrorCode
 
-COOKIE_PATH = "/api/v1"
 LIFETIME = timedelta(days=30)
 MAX_SESSIONS = 5
 # Public examples for whole-password comparison only. Never used as account credentials.
@@ -129,6 +128,10 @@ def transaction(request: Request, *, write=True):
         yield db
 
 
+def _cookie_path(request: Request) -> str:
+    return request.scope.get("root_path", "").rstrip("/") + "/api/v1"
+
+
 def issue_session(db: Session, user: User, request: Request, response: Response):
     now = datetime.now(timezone.utc)
     user.last_login_at = now
@@ -148,13 +151,13 @@ def issue_session(db: Session, user: User, request: Request, response: Response)
     token = token_urlsafe(32)
     db.add(UserSession(token_hash=digest(token), user_id=user.id, expires_at=now + LIFETIME))
     response.set_cookie(request.app.state.session_cookie, token,
-                        max_age=int(LIFETIME.total_seconds()), path=COOKIE_PATH,
+                        max_age=int(LIFETIME.total_seconds()), path=_cookie_path(request),
                         secure=request.app.state.secure_cookie or request.url.scheme == "https",
                         httponly=True, samesite="lax")
 
 
 def forget_cookie(request: Request, response: Response):
-    response.delete_cookie(request.app.state.session_cookie, path=COOKIE_PATH,
+    response.delete_cookie(request.app.state.session_cookie, path=_cookie_path(request),
                            secure=request.app.state.secure_cookie or request.url.scheme == "https",
                            httponly=True, samesite="lax")
 

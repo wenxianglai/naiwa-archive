@@ -17,6 +17,7 @@ from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check
 from app.services.search import can_suggest, model_input
 
 router = APIRouter(prefix="/api/v1", route_class=PublicRoute, responses={
+    403: {"model": Failure, "description": "请求来源或连接不允许"},
     422: {"model": Failure, "description": "参数错误或游标无效"},
     500: {"model": Failure, "description": "服务异常"},
 })
@@ -28,10 +29,10 @@ READ: Responses = {
 }
 PRIVATE: Responses = {
     401: {"model": Failure, "description": "请先登录"},
-    403: {"model": Failure, "description": "来源不允许"},
 }
 VOTE: Responses = {
     **MISSING, **PRIVATE, **RATE_LIMIT,
+    415: {"model": Failure, "description": "需要 application/json"},
     413: {"model": Failure, "description": "请求体超过 32 KiB"},
     409: {"description": "已合并，请刷新并重新确认", "model": MergeFailure},
 }

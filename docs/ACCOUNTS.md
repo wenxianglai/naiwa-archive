@@ -1,4 +1,4 @@
-# Phase 4.1C · User System 接入与验收
+# Phase 4.1D · User System 接入与验收
 
 [开发计划](PHASE-3.2.md) · [完整清单](API-QUICKSTART.md) · [OpenAPI](openapi.json) · [TypeScript client](../frontend/naiwa.ts)
 
@@ -76,9 +76,10 @@ await api.login(me.data.id, password)
 | 401 | AUTH_REQUIRED | 回到访客状态，按需提示登录 |
 | 401 | INVALID_CREDENTIALS | 检查登录 ID / 密码或当前密码 |
 | 401 | INVALID_RECOVERY | 核对 ID 和最新 Recovery Code |
-| 403 | FORBIDDEN | 检查当前前端 Origin 与后端允许列表 |
+| 403 | FORBIDDEN | 检查 HTTPS、Origin 及本机访问限制 |
 | 404 | NOT_FOUND | 找不到头像时显示默认头像 |
 | 413 | INVALID_ARGUMENT | 请求体超过 32 KiB，缩小请求后再提交 |
+| 415 | INVALID_ARGUMENT | 非空 Body 使用 application/json，勿重复发送 Content-Type |
 | 422 | WEAK_PASSWORD | 提示更换常见密码或纯空白密码，保留当前表单 |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
 | 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
@@ -107,4 +108,4 @@ await api.login(me.data.id, password)
 
 默认放行 localhost 和 127.0.0.1 的 HTTP 3000、5173、8000 端口。自定义前端使用项目根目录 .env 的 NAIWA_ORIGINS，逗号分隔完整 Origin，替换默认列表。写请求检查 Origin。前后端统一主机名或同源代理。Session 有效期为 30 天，数据库只保留随机令牌摘要。请求是 HTTPS 或配置的 Origin 全部使用 HTTPS 时自动启用 Secure，部署时显式设置 NAIWA_SECURE_COOKIE=1。参见 [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
 
-开发期按客户端 IP 和凭据操作分别限速，每个进程每分钟 10 次。多实例上线前需统一限速、验证可信代理及 HTTPS、审查备份保留期、完成 CSRF 和安全测试。Cloudflare 必须透传 Cookie、Set-Cookie 和请求体，不共享缓存账号或点赞状态。旧的匿名写入服务需要同时停用。尚未进行线上部署。
+不同实例共用 [PostgreSQL 限流](SECURITY.md#rate-limits)。全 HTTPS 模式要求每次写入携带一个允许的 Origin，关闭在线 Swagger UI。上线前需验证[代理、Cookie 和浏览器策略](SECURITY.md#browser-security)，并审查备份保留期。Cloudflare 必须透传 Cookie、Set-Cookie 和请求体，不共享缓存账号或点赞状态。旧的匿名写入服务需要同时停用。尚未进行线上部署。

@@ -38,7 +38,8 @@ def _bad_constant(_: str) -> None:
 
 
 def _invalid(status: int = 422) -> JSONResponse:
-    messages = {400: "请求体需要 UTF-8 编码", 413: "请求体不能超过 32 KiB", 422: "请求参数不合法"}
+    messages = {400: "请求体需要 UTF-8 编码", 413: "请求体不能超过 32 KiB",
+                415: "请使用 application/json", 422: "请求参数不合法"}
     return JSONResponse({"error": {"code": "INVALID_ARGUMENT", "message": messages[status]}}, status)
 
 
@@ -90,6 +91,11 @@ class PublicRoute(APIRoute):
             body.extend(chunk)
             if not message.get("more_body", False):
                 break
+        types = Headers(scope=scope).getlist("content-type")
+        if body or self.body_field is not None or types:
+            if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json":
+                await _invalid(415)(scope, receive, send)
+                return
         if body:
             try:
                 payload = json.loads(body.decode("utf-8"), object_pairs_hook=_flat_object,

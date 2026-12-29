@@ -16,12 +16,13 @@ from app.services.rate_limits import CREDENTIALS, PROFILE, REGISTER, check_throt
 
 router = APIRouter(prefix="/api/v1", route_class=PublicRoute, tags=["账号"], responses={
     401: {"model": Failure, "description": "未登录或凭据无效"},
-    403: {"model": Failure, "description": "来源不允许"},
+    403: {"model": Failure, "description": "请求来源或连接不允许"},
     422: {"model": Failure, "description": "参数错误"},
     **RATE_LIMIT,
 })
 BODY_ERRORS: dict[int | str, dict[str, object]] = {
     400: {"model": Failure, "description": "无法解析请求体"},
+    415: {"model": Failure, "description": "需要 application/json"},
     413: {"model": Failure, "description": "请求体超过 32 KiB"},
 }
 

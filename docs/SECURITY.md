@@ -1,4 +1,4 @@
-# Phase 4.1A–C · 公开 API、PostgreSQL 权限和账号安全
+# Phase 4.1A–D · 公开 API、PostgreSQL 权限和账号安全
 
 ## 日常开发
 
@@ -7,7 +7,7 @@
 在 VS Code 的 **Terminal → New Terminal** 中运行以下命令即可检查本机的 Python 和 Frontend 规则。示例使用 macOS。
 
 ```sh
-(cd backend && NAIWA_TEST_POSTGRES=0 ../.venv/bin/python -m pytest -q tests/test_input_limits.py tests/test_accounts.py tests/test_contract.py tests/test_rate_limits.py)
+(cd backend && NAIWA_TEST_POSTGRES=0 ../.venv/bin/python -m pytest -q tests/test_input_limits.py tests/test_accounts.py tests/test_contract.py tests/test_rate_limits.py tests/test_browser_security.py)
 (cd frontend && node --test tests/account.test.mjs)
 ```
 
@@ -48,6 +48,32 @@
 - 同一 PostgreSQL 数据库中的 API 实例用 [ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) 原子计数。各实例应保持系统时间同步。Mock 在自己的临时 SQLite 库内执行相同规则。限流表只保存操作和来源或账号组合的摘要、计数和到期时间。摘要仍可关联，按敏感数据保护。每次放行最多清理 100 条过期记录，空闲期保留至后续请求。计数失败时沿用脱敏数据库错误，不回退到单进程限流。
 - 取 ASGI 的 `request.client.host`，应用不直接解析客户端传入的 Forwarded 或 X-Forwarded-For。部署在反向代理后需按实际拓扑设置可信代理，并确认不同客户端能被区分。校园网等共享出口的用户共用 IP 额度。公网部署前还要在入口限制异常请求和流量。
 - 采用独立数据库角色时，升级后以建表账号重新应用 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。公开角色对限流表仅需 SELECT、INSERT、DELETE 和两个计数相关列的 UPDATE 权限。无需额外 Redis 服务。
+
+<a id="browser-security"></a>
+## Phase 4.1D · API & Browser Security
+
+`NAIWA_ORIGINS` 同时决定允许的网站和运行模式。默认配置适合 VS Code Tasks 和 `bun run dev:all`。本地开发不需要改 .env。若需覆盖默认值，填写浏览器实际发送的完整 Origin。多个值用英文逗号分隔，域名小写，省略默认端口和结尾斜杠。不能使用通配符、null、路径、空项或混合 HTTP 与 HTTPS。
+
+| 行为 | 本机 HTTP | 全 HTTPS |
+| --- | --- | --- |
+| 配置示例 | `http://127.0.0.1:5173,http://127.0.0.1:8000` | `https://archive.example` |
+| 连接 | Host 和连接来源都须为 loopback | ASGI scheme 须为 https，HTTP 直接返回 403，含预检 |
+| POST、PATCH、PUT、DELETE | 校验 Origin。缺失时仅允许 Sec-Fetch-Site 为空缺或单个 same-origin 的请求 | 必须携带一个完全匹配的 Origin，包括退出和点赞 |
+| Swagger UI 和 OpenAPI | 保留 /docs 与 /openapi.json | /docs、/docs/oauth2-redirect 和 /openapi.json 均返回 404 |
+| Session Cookie | HTTP 默认不设 Secure，可用 NAIWA_SECURE_COOKIE=1 强制启用 | 始终设置 Secure |
+| HSTS | 不发送 | max-age 为一年，仅限当前主机 |
+
+- 默认 Origin 包括 localhost 和 127.0.0.1 的 HTTP 3000、5173、8000 端口。使用 Swagger UI 写入时，8000 的 Origin 也要在列表内。开发入口关闭了 Uvicorn 的 proxy headers。Local Admin 在 8765 独立运行，沿用自身校验。
+- Browser 会自动发送 Origin。Frontend 沿用 `credentials: 'include'` 和现有 TypeScript client。账号和点赞的非空 Body 使用 `application/json`，支持 charset 参数。无 Body 的退出和点赞可省略 Content-Type。格式不支持时返回 415。客户端可以读取 Retry-After 和 Content-Disposition。CORS 限制浏览器读取响应，服务器在执行写操作前另行校验 Origin。账号权限仍由 Session 判断。参见 [FastAPI CORS](https://fastapi.tiangolo.com/tutorial/cors/) 和 [OWASP CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
+- 优先通过同一网站代理 API。代理应保留浏览器原始 Origin、Cookie 和 Set-Cookie，按外部实际路径设置 ASGI root_path。例如外部前缀为 `/archive` 时，登录与退出都使用 `Path=/archive/api/v1`。保持 HttpOnly、SameSite=Lax。Origin 放行不会使浏览器自动携带跨站 Cookie。
+- 上线前确认 TLS 终止点、到应用的可信网络路径、scheme 和客户端 IP。由入口覆盖来自客户端的转发头，在 Uvicorn 只信任实际代理，不使用全局通配。不能确认 HTTPS 时应停止上线。参见 [Uvicorn 设置](https://uvicorn.dev/settings/#http)。
+- API 返回 private, no-store、nosniff、禁止嵌入、no-referrer 和 Permissions-Policy。JSON、图片和错误响应使用严格 CSP。本机 Swagger UI 保留脚本加载能力。页面由 Frontend 独立托管时需另行设置页面响应头。参见 [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)。
+
+在 VS Code Terminal 里从项目根目录运行下列隔离测试，使用临时图片和账号。HTTPS、非本机来源和代理前缀由 ASGI 模拟。上线前仍需经真实网关检查 HTTPS、登录、刷新、点赞、退出和 Cookie 清除。
+
+```sh
+(cd backend && NAIWA_TEST_POSTGRES=0 ../.venv/bin/python -m pytest -q tests/test_browser_security.py tests/test_contract.py)
+```
 
 ## 数据访问和事务
 

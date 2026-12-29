@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · Frontend API 清单
 
-**Phase 4.1C · v1.3.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+**Phase 4.1D · v1.3.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
 
 ## 本地联调选哪个后端？
 
@@ -9,6 +9,8 @@
 要复现下文的请求结果，选择 Mock。要验证自己导入的图片或重启后保留的点赞，选择真实图库。切换时，客户端仍然请求 `/api/v1`。
 
 ## 调用前的准备
+
+沿用现有 TypeScript client。自行调用时保留 `credentials: 'include'`，有 Body 时使用 `application/json`。线上仅允许 HTTPS，写入需要浏览器发送匹配的 Origin。403 检查[连接和来源](SECURITY.md#browser-security)，415 检查 Content-Type。在线 Swagger UI 仅在本机开发模式提供。
 
 账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。新密码命中离线 Blocklist 或全为空白时返回 `422 WEAK_PASSWORD`。每个账号最多同时保留 5 个有效 Session。
 

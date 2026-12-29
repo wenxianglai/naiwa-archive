@@ -283,6 +283,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "422": {
             "description": "参数错误或游标无效",
             "content": {
@@ -353,6 +363,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
                 }
               }
             }
@@ -467,6 +487,16 @@
               "Content-Disposition": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
                 }
               }
             }
@@ -599,6 +629,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "422": {
             "description": "参数错误或游标无效",
             "content": {
@@ -675,6 +715,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "422": {
             "description": "参数错误或游标无效",
             "content": {
@@ -735,6 +785,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "422": {
             "description": "参数错误或游标无效",
             "content": {
@@ -772,6 +832,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Facets"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
                 }
               }
             }
@@ -853,6 +923,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "422": {
             "description": "参数错误或游标无效",
             "content": {
@@ -875,16 +955,6 @@
           },
           "401": {
             "description": "请先登录",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Failure"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "来源不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -924,6 +994,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LikeResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
                 }
               }
             }
@@ -968,16 +1048,6 @@
               }
             }
           },
-          "403": {
-            "description": "来源不允许",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Failure"
-                }
-              }
-            }
-          },
           "429": {
             "description": "请求过于频繁",
             "headers": {
@@ -989,6 +1059,16 @@
                 }
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1050,6 +1130,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "422": {
             "description": "参数错误或游标无效",
             "content": {
@@ -1090,16 +1180,6 @@
               }
             }
           },
-          "403": {
-            "description": "来源不允许",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Failure"
-                }
-              }
-            }
-          },
           "429": {
             "description": "请求过于频繁",
             "headers": {
@@ -1111,6 +1191,16 @@
                 }
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1181,7 +1271,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1221,6 +1311,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1281,7 +1381,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1321,6 +1421,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1371,7 +1481,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1411,6 +1521,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1461,7 +1581,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1501,6 +1621,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1561,7 +1691,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1601,6 +1731,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1651,7 +1791,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1729,7 +1869,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1769,6 +1909,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1827,7 +1977,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1867,6 +2017,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -1927,7 +2087,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -1967,6 +2127,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -2027,7 +2197,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -2067,6 +2237,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "需要 application/json",
             "content": {
               "application/json": {
                 "schema": {
@@ -2117,7 +2297,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {
@@ -2199,7 +2379,7 @@
             }
           },
           "403": {
-            "description": "来源不允许",
+            "description": "请求来源或连接不允许",
             "content": {
               "application/json": {
                 "schema": {

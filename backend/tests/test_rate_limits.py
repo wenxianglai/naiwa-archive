@@ -1,5 +1,6 @@
 """Shared public quotas on isolated PostgreSQL and SQLite fixtures."""
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,8 +26,9 @@ class RateLimits(IsolatedAsyncioTestCase):
         self.engine = self.enterContext(store(self.root))
         self.model = Mock(return_value=[])
         self.model.suggest.return_value = []
-        apps = [create_app(self.root, engine=engine)
-                for engine in (self.engine, self.engine.execution_options())]
+        with patch.dict(os.environ, NAIWA_ORIGINS="https://archive.example"):
+            apps = [create_app(self.root, engine=engine)
+                    for engine in (self.engine, self.engine.execution_options())]
         for app in apps:
             await self.enterAsyncContext(app.router.lifespan_context(app))
             app.state.finder = self.model
@@ -34,7 +36,7 @@ class RateLimits(IsolatedAsyncioTestCase):
         async def client(app, host):
             return await self.enterAsyncContext(AsyncClient(
                 transport=ASGITransport(app=app, client=(host, 1234)),
-                base_url="https://localhost/api/v1/",
+                base_url="https://archive.example/api/v1/", headers={"Origin": "https://archive.example"},
             ))
 
         self.first = await client(apps[0], "192.0.2.1")

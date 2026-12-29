@@ -113,7 +113,7 @@ async function serve() {
   if (withWeb) {
     const app = demo ? ['library:create_demo_app', '--factory', '--app-dir', resolve('frontend/demo')]
       : mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
-    services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000')])
+    services.push(['API', python('uvicorn', ...app, '--no-proxy-headers', '--host', host, '--port', '8000')])
     services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
       'frontend', { VITE_NAIWA_DATA: data })])
   }

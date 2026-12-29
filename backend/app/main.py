@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
+from app.api.browser_security import allowed_origins, denied, protect
 from app.services.accounts import AccountError
 from app.api.routes import router
 from app.database import check_runtime_role, check_schema, database, setting, storage_root
@@ -38,7 +39,10 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
             if hasattr(app.state, "temp_storage"):
                 app.state.temp_storage.cleanup()
 
+    origins = allowed_origins()
+    public = all(origin.startswith("https://") for origin in origins)
     app = FastAPI(
+        openapi_url=None if public else "/openapi.json",
         title="奶蛙档案馆 API",
         version="1.3.0",
         description="PostgreSQL 图库。登录后可点赞或管理自己的账号。",
@@ -49,14 +53,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     app.state.engine = engine  # Mock can seed its injected engine before startup.
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
-    default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
-                               for port in (3000, 5173, 8000))
-    origins = {s.strip() for s in setting("NAIWA_ORIGINS", default_origins).split(",") if s.strip()}
-    if "*" in origins or "null" in origins:
-        raise ValueError("NAIWA_ORIGINS 必须是明确的前端来源")
-    # HTTPS may terminate before the request reaches the application.
-    https_only = bool(origins) and all(origin.lower().startswith("https://") for origin in origins)
-    app.state.secure_cookie = https_only or setting("NAIWA_SECURE_COOKIE") == "1"
+    app.state.secure_cookie = public or setting("NAIWA_SECURE_COOKIE") == "1"
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(origins), allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
@@ -64,21 +61,21 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
 
     @app.middleware("http")
-    async def private_responses(request: Request, call_next):
-        if not request.url.path.startswith("/api/v1/"):
-            return await call_next(request)
-        origin = request.headers.get("origin")
-        # Write operations are JSON or non-simple HTTP methods. Reject cross-origin
-        # browser forms even when they omit Content-Type or target login/logout.
-        if request.method not in {"GET", "HEAD", "OPTIONS"} and (
-            (origin is not None and origin not in origins) or
-            (origin is None and request.headers.get("sec-fetch-site") == "cross-site")
-        ):
-            response = failure(403, "FORBIDDEN", "请求来源不允许")
+    async def browser_security(request: Request, call_next):
+        # Run before CORS so even preflight requests must use the correct transport.
+        path = request.scope["path"]
+        prefix = request.scope.get("root_path", "").rstrip("/")
+        if prefix and path.startswith(prefix + "/"):
+            path = path[len(prefix):]
+        if demo and (path == "/admin" or path.startswith("/admin/")):
+            return await call_next(request)  # Mounted Local Admin has its own policy.
+        reason = denied(request, origins, public)
+        if reason:
+            response = failure(403, "FORBIDDEN", reason)
         else:
             response = await call_next(request)
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
+        return protect(response, public_https=public and request.scope["scheme"] == "https",
+                       docs=not public and path in {"/docs", "/docs/oauth2-redirect"})
 
     @app.exception_handler(AccountError)
     async def account_error(request, exc):
@@ -136,7 +133,9 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):
-        return failure(500, "INTERNAL_ERROR", "服务暂时不可用")
+        # Starlette handles uncaught exceptions outside the user middleware stack.
+        return protect(failure(500, "INTERNAL_ERROR", "服务暂时不可用"),
+                       public_https=public and request.scope["scheme"] == "https")
 
     app.include_router(router)
     app.include_router(account_routes)
