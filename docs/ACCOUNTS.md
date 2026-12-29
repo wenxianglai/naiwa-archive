@@ -1,4 +1,4 @@
-# Phase 3.2 · User System 接入与验收
+# Phase 4.1B · User System 接入与验收
 
 [开发计划](PHASE-3.2.md) · [完整清单](API-QUICKSTART.md) · [OpenAPI](openapi.json) · [TypeScript client](../frontend/naiwa.ts)
 
@@ -23,6 +23,7 @@ Base URL 为 `/api/v1`。所有写入参数以 JSON body 提交，fetch 使用 `
 | POST /auth/register | username、password、可选 avatar_id | Recovery，自动登录 |
 | POST /auth/login | user_id、password | Me，建立当前设备 Session |
 | POST /auth/logout | 无 | OK，退出当前设备，可重复 |
+| POST /me/logout-all | 无 | OK，撤销当前账号全部 Session，清除本机 Cookie。无有效 Session 时返回 401 |
 | POST /auth/reset-password | user_id、recovery_code、new_password | Recovery，撤销该账号所有 Session，使用新密码重新登录 |
 | GET /me | 无 | Me |
 | PATCH /me | username 和 avatar_id 至少一项 | Me，省略的字段不变 |
@@ -43,6 +44,9 @@ type Avatars = { data: { id: number; name: string }[] }
 - user_id 为正整数，注册后用响应的 data.id 登录。同名、同头像不代表同一个人。username 去除两端空格后为 2–20 个字符，按 Unicode 码点计数。允许统一汉字（包括扩展区）、〇、英文字母、数字 0–9 和下划线，例如「二〇二六」「𠮷野」。用户角色不能由客户端设置。
 - 用户名展示用只读的 `data.display_name`，例如 `小蛙#2`。注册或编辑只提交原始 `username`，例如 `小蛙`。改名后后缀保持不变。登录仍输入数字 ID。
 - 注册、修改和重置时新密码为 6–128 个字符，包含两端，保留空格和中文。登录和验证当前密码仍接受最长 128 个字符的旧密码，前端不要截断。当前实现通过 Argon2id 储存密码，参见 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
+- 每个账号在成功登录时保留最近签发的 5 个有效 Session，包括本次。同一浏览器再次登录会先撤销原先的 Cookie 对应的 Session。不同浏览器或独立浏览器配置分别计数。同一浏览器中共享 Cookie 的标签页共用一个 Session。
+- 退出当前设备用 `api.logout()`，退出所有设备用 `api.logoutAll()`。后者无需传入用户 ID。旧设备下次访问私有数据时会收到 `401 AUTH_REQUIRED`。用户可在「编辑资料 → 退出登录」中选择。
+- 注册、改密、重置时仅针对完整新密码检查本地常见弱密码列表，也拒绝纯空白。失败不会改动已有密码、Recovery Code 或 Session。重置成功后若浏览器登录的是其他账号，会保留该账号的登录状态。
 - avatar_id 为空时由前端展示默认头像。传 null 清空。只可选官方提供且启用的头像。若清单为空仍可注册。
 - 账号注销后清除 username、avatar_id、密码与找回凭据，撤销所有 Session，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
 - 已有匿名点赞保留总数，旧关系表只保留历史数据，旧访客 Cookie 不参与认证。新账号的已点赞始终从空列表开始。历史访客注册后可以重新以账号点赞。
@@ -75,6 +79,7 @@ await api.login(me.data.id, password)
 | 403 | FORBIDDEN | 检查当前前端 Origin 与后端允许列表 |
 | 404 | NOT_FOUND | 找不到头像时显示默认头像 |
 | 413 | INVALID_ARGUMENT | 请求体超过 32 KiB，缩小请求后再提交 |
+| 422 | WEAK_PASSWORD | 提示更换常见密码或纯空白密码，保留当前表单 |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
 | 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
 | 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待 |
@@ -100,6 +105,6 @@ await api.login(me.data.id, password)
 
 ## 配置及上线边界
 
-默认放行 localhost 和 127.0.0.1 的 HTTP 3000、5173、8000 端口。自定义前端使用项目根目录 .env 的 NAIWA_ORIGINS，逗号分隔完整 Origin，替换默认列表。写请求检查 Origin。前后端统一主机名或同源代理。Session 有效期为 30 天，数据库只保留随机令牌摘要。HTTPS 下启用 Secure，部署时显式设置 NAIWA_SECURE_COOKIE=1。参见 [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
+默认放行 localhost 和 127.0.0.1 的 HTTP 3000、5173、8000 端口。自定义前端使用项目根目录 .env 的 NAIWA_ORIGINS，逗号分隔完整 Origin，替换默认列表。写请求检查 Origin。前后端统一主机名或同源代理。Session 有效期为 30 天，数据库只保留随机令牌摘要。请求是 HTTPS 或配置的 Origin 全部使用 HTTPS 时自动启用 Secure，部署时显式设置 NAIWA_SECURE_COOKIE=1。参见 [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
 
 开发期按客户端 IP 和凭据操作分别限速，每个进程每分钟 10 次。多实例上线前需统一限速、验证可信代理及 HTTPS、审查备份保留期、完成 CSRF 和安全测试。Cloudflare 必须透传 Cookie、Set-Cookie 和请求体，不共享缓存账号或点赞状态。旧的匿名写入服务需要同时停用。尚未进行线上部署。

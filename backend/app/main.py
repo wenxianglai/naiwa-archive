@@ -40,7 +40,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
 
     app = FastAPI(
         title="奶蛙档案馆 API",
-        version="1.2.0",
+        version="1.3.0",
         description="PostgreSQL 图库。登录后可点赞或管理自己的账号。",
         lifespan=lifespan,
         redoc_url=None,
@@ -50,12 +50,14 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     app.state.throttle = Throttle()
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
-    app.state.secure_cookie = setting("NAIWA_SECURE_COOKIE") == "1"
     default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
                                for port in (3000, 5173, 8000))
     origins = {s.strip() for s in setting("NAIWA_ORIGINS", default_origins).split(",") if s.strip()}
     if "*" in origins or "null" in origins:
         raise ValueError("NAIWA_ORIGINS 必须是明确的前端来源")
+    # HTTPS may terminate before the request reaches the application.
+    https_only = bool(origins) and all(origin.lower().startswith("https://") for origin in origins)
+    app.state.secure_cookie = https_only or setting("NAIWA_SECURE_COOKIE") == "1"
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(origins), allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],

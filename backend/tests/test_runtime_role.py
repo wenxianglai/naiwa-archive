@@ -92,6 +92,9 @@ def test_runtime_role(tmp_path, monkeypatch):
                 assert (await api.post("auth/logout")).status_code == 200
                 credentials = {"user_id": who["data"]["id"], "password": PASSWORD}
                 assert (await api.post("auth/login", json=credentials)).status_code == 200
+                assert (await api.post("me/logout-all")).status_code == 200
+                assert (await api.get("me")).status_code == 401
+                assert (await api.post("auth/login", json=credentials)).status_code == 200
                 assert (await api.put("memes/1/like")).status_code == 200
                 assert (await api.request("DELETE", "me", json={"current_password": PASSWORD})).status_code == 200
                 assert (await api.get("me")).status_code == 401

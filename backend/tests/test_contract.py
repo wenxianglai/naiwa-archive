@@ -26,6 +26,18 @@ class TestMockAccount(IsolatedAsyncioTestCase):
             assert (await api.get("me")).status_code == 401
             assert (await api.get("https://localhost/api/v1/me")).status_code == 200
 
+    async def test_https_origins_set_secure_even_behind_proxy(self):
+        with patch.dict(os.environ, NAIWA_SECURE_COOKIE="0", NAIWA_ORIGINS="https://archive.example"):
+            app = create_fixture_app()
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/"
+        ) as api:
+            await signup(api)
+            assert (await api.get("me")).status_code == 401
+            assert (await api.get("https://localhost/api/v1/me")).status_code == 200
+            response = await api.post("auth/logout")
+            assert "secure" in response.headers["set-cookie"].lower()
+
     def test_optional_credentials_and_redacted_errors(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
             assert configured_account() is None
@@ -98,7 +110,8 @@ class TestContract(IsolatedAsyncioTestCase):
         await signup(self.api)
         calls: list[tuple[str, str, dict[str, str | int] | None]] = [
             (path, method, None) for path, handlers in spec["paths"].items()
-            if "/auth/" not in path for method in handlers if "requestBody" not in handlers[method]
+            if "/auth/" not in path and not path.endswith("/logout-all")
+            for method in handlers if "requestBody" not in handlers[method]
         ]
         calls.extend([
             ("/api/v1/auth/register","post",{"username":"同名", "password":PASSWORD}),
@@ -108,6 +121,8 @@ class TestContract(IsolatedAsyncioTestCase):
             ("/api/v1/me/recovery-code","post",{"current_password":PASSWORD}),
             ("/api/v1/me/password","put",{"current_password":PASSWORD,"new_password":NEW}),
             ("/api/v1/auth/reset-password","post",{"user_id":2,"new_password":PASSWORD}),
+            ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
+            ("/api/v1/me/logout-all","post",None),
             ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
             ("/api/v1/me","delete",{"current_password":PASSWORD}),
         ])

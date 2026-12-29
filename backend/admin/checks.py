@@ -147,7 +147,9 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
 
         login = {"user_id": user, "password": password}
         call("login", "POST", "/auth/login", login)
-        call("logout", "POST", "/auth/logout")
+        call("logoutAll", "POST", "/me/logout-all")
+        if visitor.send("POST", "/auth/login", login).code == 200:
+            call("logout", "POST", "/auth/logout")
         if visitor.send("POST", "/auth/login", login).code == 200:
             call("remove", "DELETE", "/me", {"current_password": password})
     except NoAnswer:

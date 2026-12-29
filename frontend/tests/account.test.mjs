@@ -166,3 +166,37 @@ test('注册、修改和重置密码共用 6 到 128 个 Unicode 码点的限制
   assert.equal(checkNewPassword('🐸'.repeat(128)), '')
   assert.ok(checkNewPassword('🐸'.repeat(129)))
 })
+
+test('退出所有设备只发送当前会话，清空资料并取消排队的点赞', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { api } = await page.load('data/api.ts')
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/login')) return member()
+    calls.push([url, options.method, options.credentials, options.body])
+    return Response.json({ ok: true })
+  })
+  await account.logIn(me.data.id, 'test-only')
+  const logout = account.logOutAll()
+  const pending = account.asMember(api.setLiked(1, true))
+  await logout
+  await assert.rejects(pending, { code: 'ACCOUNT_CHANGED' })
+  assert.deepEqual(calls, [['/api/v1/me/logout-all', 'POST', 'include', undefined]])
+  assert.equal(account.getAccount(), null)
+})
+
+test('拒绝常见密码时说明原因，找回另一账号不清空当前资料', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const { explain } = await page.load('data/api.ts')
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.endsWith('/login')) return member()
+    if (url.endsWith('/reset-password')) return Response.json({ recovery_code: 'new' })
+    return Response.json({ error: { code: 'WEAK_PASSWORD' } }, { status: 422 })
+  })
+  await account.logIn(me.data.id, 'test-only')
+  await assert.rejects(account.changePassword('current', 'new'), error => /太常见/.test(explain(error)))
+  await account.resetPassword(me.data.id + 1, 'code', 'new')
+  assert.deepEqual(account.getAccount(), me.data)
+})

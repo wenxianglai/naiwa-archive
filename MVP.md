@@ -4,7 +4,7 @@
 
 项目仓库为 [wenxianglai/naiwa-archive](https://github.com/wenxianglai/naiwa-archive)。后端由项目发起人负责，视觉设计与前端实现由前端伙伴负责。后端采用 Python 3.11、FastAPI、PostgreSQL、SQLAlchemy、Alembic 和 Pillow。服务器与域名尚未选定。
 
-Phase 3.3.1 [API v1.2.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
+Phase 4.1B [API v1.3.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
 
 ## 已确定的需求
 

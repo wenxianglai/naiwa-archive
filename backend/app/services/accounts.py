@@ -23,6 +23,19 @@ from app.schemas.archive import ErrorCode
 
 COOKIE_PATH = "/api/v1"
 LIFETIME = timedelta(days=30)
+MAX_SESSIONS = 5
+# Public examples for whole-password comparison only. Never used as account credentials.
+_COMMON_PASSWORDS = frozenset("""
+    123456 1234567 12345678 123456789 1234567890 123123 123123123 123321
+    654321 7654321 87654321 987654321 0987654321 0123456789 112233 11223344
+    121212 1314520 5201314 520520 88888888 66666666 00000000 11111111
+    password password1 password123 password1234 passw0rd p@ssw0rd p@ssword
+    abcdef abcdefg abcdefgh abc123 abc123456 123abc 123456abc a123456 a12345678
+    qwerty qwertyui qwertyuiop qwerty123 qwe123 qweasd qweasdzxc asdfgh asdfghjkl
+    1q2w3e 1q2w3e4r 1qaz2wsx zaq12wsx zxcvbn zxcvbnm iloveyou letmein
+    admin123 admin123456 administrator welcome welcome1 test123 test123456
+    naiwa123 naiwa123456 naiwaarchive naiwa-archive 奶蛙123456 奶蛙档案馆123
+""".split()) | {digit * length for digit in "0123456789" for length in range(6, 13)}
 _hasher = PasswordHasher(type=Type.ID, memory_cost=19456, time_cost=2, parallelism=1)
 _dummy = _hasher.hash(token_urlsafe(32))
 _hash_slots = BoundedSemaphore(4)
@@ -62,6 +75,14 @@ def digest(secret: str) -> str:
 def hash_password(password: SecretStr) -> str:
     with _hash_slots:
         return _hasher.hash(password.get_secret_value())
+
+
+def hash_new_password(password: SecretStr) -> str:
+    # Never apply the new-password policy to sign-in or to the current password.
+    value = password.get_secret_value()
+    if value.isspace() or value.casefold() in _COMMON_PASSWORDS:
+        raise AccountError(422, "WEAK_PASSWORD", "这个密码太常见，请换一个更难猜的密码")
+    return hash_password(password)
 
 
 def verify_password(user: User | None, password: SecretStr):
@@ -141,6 +162,15 @@ def issue_session(db: Session, user: User, request: Request, response: Response)
     if old:
         db.execute(delete(UserSession).where(UserSession.token_hash == digest(old)))
     db.execute(delete(UserSession).where(UserSession.expires_at <= now))
+    # Registration owns the new row, login locks it FOR UPDATE. Each issuer
+    # sees the previous commit before making room for one fresh session.
+    # Every session has the same lifetime. expires_at preserves subsecond
+    # issuance order even on SQLite where created_at has second precision.
+    surplus = (select(UserSession.token_hash).where(UserSession.user_id == user.id)
+               .order_by(UserSession.expires_at.desc(), UserSession.token_hash.desc())
+               .offset(MAX_SESSIONS - 1))
+    db.execute(delete(UserSession).where(UserSession.token_hash.in_(surplus))
+               .execution_options(synchronize_session=False))
     token = token_urlsafe(32)
     db.add(UserSession(token_hash=digest(token), user_id=user.id, expires_at=now + LIFETIME))
     response.set_cookie(request.app.state.session_cookie, token,
@@ -151,6 +181,7 @@ def issue_session(db: Session, user: User, request: Request, response: Response)
 
 def forget_cookie(request: Request, response: Response):
     response.delete_cookie(request.app.state.session_cookie, path=COOKIE_PATH,
+                           secure=request.app.state.secure_cookie or request.url.scheme == "https",
                            httponly=True, samesite="lax")
 
 

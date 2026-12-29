@@ -3,7 +3,7 @@ import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../naiwa';
 import { Icon } from '../../components/Icon';
-import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile } from '../../data/account';
+import { avatarOf, changePassword, deleteAccount, logOut, logOutAll, renewRecoveryCode, saveProfile } from '../../data/account';
 import { explain, isError } from '../../data/api';
 import { checkNewPassword, checkNickname } from '../auth/authValidation';
 import { PasswordField, TextField } from '../auth/fields';
@@ -56,6 +56,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
 
   function explainProblem(error: unknown): Problems {
     if (isError(error, 'AUTH_REQUIRED')) onLeave('登录已经过期');
+    if (isError(error, 'WEAK_PASSWORD')) return { 'new-password': explain(error) };
     if (isError(error, 'INVALID_AVATAR')) setAvatarsVersion((version) => version + 1);
     return { [isError(error, 'INVALID_CREDENTIALS') ? 'password' : 'other']: explain(error) };
   }
@@ -254,7 +255,18 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
               <p className="hint">再登录时要用 ID {profile.id} 和密码。忘了密码的话，还要有恢复码。</p>
               {problem}
               <button className="button sheet-main" type="submit" aria-disabled={isSending}>
-                {isSending ? '正在退出…' : '退出登录'}
+                {isSending ? '正在退出…' : '仅退出当前设备'}
+              </button>
+              <button
+                className="button sheet-main sheet-danger"
+                type="button"
+                aria-disabled={isSending}
+                onClick={() => void submit({}, async () => {
+                  await logOutAll();
+                  onLeave('已退出所有设备');
+                }, explainProblem)}
+              >
+                退出所有设备
               </button>
             </div>
           )}

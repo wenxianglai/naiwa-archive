@@ -1,8 +1,8 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.2.0 · Phase 3.3.2 E1–E6**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.3.0 · Phase 4.1B**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 22 个操作。本文详述 10 个图库操作，另见 [12 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 公开 API 写请求的 JSON 仅接受单层对象，正文最大 32 KiB。查询字符串编码后最大 16 KiB，重复筛选可用 `tag`、`exclude_tag`，其他参数各传一次。详见 [Input Validation 与数据库权限](SECURITY.md)。
 

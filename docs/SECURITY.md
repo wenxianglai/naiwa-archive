@@ -1,8 +1,8 @@
-# Phase 4.1A · 公开 API 输入和 PostgreSQL 权限
+# Phase 4.1A–B · 公开 API、PostgreSQL 权限和账号安全
 
 ## 日常开发
 
-在 VS Code 打开项目根目录。现有 `bun run dev:all`、本机账号、端口和数据库 Schema 沿用原配置。4.1A 不需要在现有图库执行 SQL、切换账号或运行 Alembic。隔离测试无需启动日常开发服务。
+在 VS Code 打开项目根目录。现有 `bun run dev:all`、本机账号、端口和数据库 Schema 沿用原配置。4.1A 和 4.1B 都不需要在现有图库执行 SQL、切换账号或运行 Alembic。隔离测试无需启动日常开发服务。
 
 在 VS Code 的 **Terminal → New Terminal** 中运行以下命令即可检查本机的 Python 和 Frontend 规则。示例使用 macOS。
 
@@ -18,6 +18,14 @@
 - 查询字符串按 URL 编码后限 16 KiB，保留多次 `tag` 和 `exclude_tag`。搜索长度 80、标签和合集 40、每组筛选最多 10 项、每页最多 50 张、Cursor 最长 256。Tag、Series 和图片名称的共享校验也用于 Local Admin 和导入。单引号、百分号、下划线及中文标点可以作为普通文本输入。
 - Local Admin 的文件上传、批量审核和导入不经过公开 API 的 JSON 限制。后续对接可选头像上传时，要单独定义二进制请求的路由、大小和解码规则，并复测 `/api/v1/me` 的账号规则。
 - 数据库异常对外统一返回 `500 INTERNAL_ERROR`。诊断时只在可信的本机环境查看错误，避免保存密码、恢复码、Cookie 或带参数的 SQL。
+
+## Phase 4.1B · Authentication 与 Session
+
+- 新密码的离线 Blocklist 在 Backend 执行，比较时对完整密码做大小写折叠，拒绝命中值和纯空白。保存和验证仍用原始输入及 Argon2id。现有账号可以使用原密码登录或验证身份。Blocklist 只覆盖少量高频值，不查询外部泄露数据库。参见 [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)。
+- Session 有效期固定 30 天，数据库只保存随机 Token 的摘要。Cookie 使用 HttpOnly、SameSite=Lax 和 Path=/api/v1。HTTPS 请求或全 HTTPS 的 Origin 配置自动设置 Secure。生产环境显式设置 `NAIWA_SECURE_COOKIE=1`，并在代理和应用之间正确传递 HTTPS 信息。
+- 注册或登录时在同一事务中撤销浏览器旧 Session、清理过期记录，并为新 Session 留出名额。并发登录通过账号行锁串行处理。按签发先后保留最多 5 个有效 Session。已有超过 5 个的账号下次成功登录时收敛到上限，无需批量清理。
+- 「退出所有设备」仅根据当前有效 Cookie 确认账号。改密、找回密码、注销账号也会撤销该账号全部 Session。找回密码需要最新 Recovery Code，成功后换发新码。主动换码需验证当前密码。普通改密保留原码。
+- 用两个独立浏览器登录同一临时账号，在一个浏览器里依次选择「编辑资料 → 退出登录 → 退出所有设备」。两边刷新后都应回到访客状态。重新登录后选择「仅退出当前设备」，另一个已登录的浏览器应保持在线。完整调用见 [账号文档](ACCOUNTS.md)。
 
 ## 数据访问和事务
 

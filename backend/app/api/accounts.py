@@ -30,7 +30,7 @@ def register(body: Register, request: Request, response: Response) -> WithRecove
     with auth.transaction(request, throttle=True) as db:
         auth.validate_avatar(db, body.avatar_id)
         user = User(username=body.username, avatar_id=body.avatar_id,
-                    password_hash=auth.hash_password(body.password))
+                    password_hash=auth.hash_new_password(body.password))
         db.add(user)
         db.flush()
         auth.issue_session(db, user, request, response)
@@ -56,12 +56,24 @@ def logout(request: Request, response: Response) -> Success:
         return Success()
 
 
+@router.post("/me/logout-all", summary="退出当前账号的所有设备，包括本机", responses=BODY_ERRORS)
+def logout_all(request: Request, response: Response) -> Success:
+    with auth.transaction(request) as db:
+        user = auth.current(db, request, write=True)
+        auth.revoke_all(db, user)
+        auth.forget_cookie(request, response)
+        return Success()
+
+
 @router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备", responses=BODY_ERRORS)
-def reset(body: ResetPassword, request: Request) -> WithRecovery:
+def reset(body: ResetPassword, request: Request, response: Response) -> WithRecovery:
     with auth.transaction(request, throttle=True) as db:
         user = auth.get_user(db, body.user_id)
         auth.verify_recovery(user, body.recovery_code)
-        user.password_hash = auth.hash_password(body.new_password)
+        user.password_hash = auth.hash_new_password(body.new_password)
+        # Recovery may be performed from a browser signed in to another account.
+        if auth.current(db, request, required=False) is user:
+            auth.forget_cookie(request, response)
         auth.revoke_all(db, user)
         return auth.rotate_recovery(user)
 
@@ -89,7 +101,7 @@ def change(body: ChangePassword, request: Request, response: Response) -> Succes
     with auth.transaction(request, throttle=True) as db:
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
-        user.password_hash = auth.hash_password(body.new_password)
+        user.password_hash = auth.hash_new_password(body.new_password)
         auth.revoke_all(db, user)
         auth.forget_cookie(request, response)
         return Success()
