@@ -104,6 +104,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 - `pairs` 的键是图片编号的十进制字符串，值是相似图片的编号数组。每对只返回一个方向，客户端应双向检查。
 - `matched` 是从主缓存或恢复文件取得可用特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- 两份文件都缺失时，真实图库会在后台重建恢复文件。此时若 `total > 0` 且 `matched === 0`，网站先显示预览排布，每 30 秒复查一次。
 - 示例图库和 Mock 均不读取真实特征。[Mock 响应](mock/explore-neighbors.json)的编号表为空，两项计数均为零。
 
 ### GET /memes

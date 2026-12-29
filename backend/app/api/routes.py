@@ -75,6 +75,8 @@ def explore_neighbors(request: Request) -> ExploreNeighbors:
     state = request.app.state
     if state.explore_index is None:
         return ExploreNeighbors(pairs={}, total=0, matched=0)
+    if state.explore_rebuild is not None:
+        state.explore_rebuild.ensure(state.root)
     pairs, total, matched = state.explore_index.get(state.engine, state.root)
     return ExploreNeighbors(pairs=pairs, total=total, matched=matched)
 

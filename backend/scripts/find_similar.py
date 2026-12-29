@@ -92,13 +92,30 @@ def run(models: Path, looks: Path) -> int:
     return 1 if unreadable else 0
 
 
-def rebuild_explore(models: Path) -> int:
+def rebuild_explore(models: Path, *, if_missing: bool = False) -> int:
     """用原图独立重建探索页特征，保留审核缓存和相关图片排行。"""
-    from app.services.explore_neighbors import _features, explore_paths
+    from app.services.explore_neighbors import explore_paths
 
     cache, recovery = explore_paths()
     if recovery.resolve() == cache.resolve():
         raise ValueError("探索页恢复文件不能与审核缓存共用路径")
+    recovery.parent.mkdir(parents=True, exist_ok=True)
+    # 多个 API 进程同时启动时只做一轮推理。进程退出后 SQLite 自动释放写锁。
+    with closing(sqlite3.connect(recovery.with_suffix(".lock.db"), timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if if_missing and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
+                return 0
+            raise
+        if if_missing and (cache.exists() or recovery.exists()):
+            return 0
+        return _extract_explore(models, cache, recovery, if_missing)
+
+
+def _extract_explore(models: Path, cache: Path, recovery: Path, if_missing: bool) -> int:
+    from app.services.explore_neighbors import _features
+
     root = storage_root()
     engine = database()
     try:
@@ -111,10 +128,13 @@ def rebuild_explore(models: Path) -> int:
         engine.dispose()
     if not online:
         raise ValueError("没有在架图片，保留原恢复文件")
-    recovery.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=recovery.parent) as temp:
         path = Path(temp) / "features.db"
         model = open_model(models, path)
+        if if_missing:
+            import torch  # type: ignore[import-not-found]
+
+            torch.set_num_threads(1)
         if look_at(online, root, model):
             raise ValueError("部分原图无法读取，保留原恢复文件")
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
@@ -123,7 +143,15 @@ def rebuild_explore(models: Path) -> int:
         groups, retry = _features(path, visible)
         if retry or not any(len(group) == len(online) for group in groups.values()):
             raise ValueError("特征不完整，保留原恢复文件")
-        path.replace(recovery)
+        if if_missing:
+            if cache.exists():
+                return 0
+            try:
+                os.link(path, recovery)
+            except FileExistsError:
+                return 0
+        else:
+            path.replace(recovery)
     print(f"已重建 {len(online)} 张在架图片的探索页特征")
     return 0
 
@@ -135,14 +163,17 @@ def main() -> int:
     parser.add_argument("--looks", type=Path, default=PROJECT / "inbox" / ".similar.db",
                         help="记住每张图片长什么样的文件，默认是 inbox/.similar.db")
     parser.add_argument("--explore-only", action="store_true", help="只从在架原图重建探索页恢复文件，不写图库和审核缓存")
+    parser.add_argument("--if-missing", action="store_true", help="仅在两份特征文件都缺失时重建探索页")
     args = parser.parse_args()
+    if args.if_missing and not args.explore_only:
+        parser.error("--if-missing 必须与 --explore-only 一起使用")
     if not (args.models / "model" / "similar.pt").is_file():
         print(f"{args.models} 里没有模型。先运行：\n"
               f'git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model "{args.models}"', file=sys.stderr)
         return 2
     try:
         if args.explore_only:
-            return rebuild_explore(args.models)
+            return rebuild_explore(args.models, if_missing=args.if_missing)
         return run(args.models, args.looks)
     except KeyboardInterrupt:
         message = "取消重建，保留原恢复文件" if args.explore_only else "停下了。看过的都记住了，再运行一次会接着看"

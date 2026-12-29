@@ -9,10 +9,7 @@ const mode = import.meta.env.MODE;
 const enabled = data !== 'mock' && data !== 'demo' && mode !== 'mock' && mode !== 'demo';
 
 let previous: Neighbors | null = null;
-async function load(): Promise<Neighbors> {
-  const { pairs } = await api.exploreNeighbors();
-  return new Map(Object.entries(pairs).map(([id, ids]) => [Number(id), new Set(ids)]));
-}
+const RECHECK_MS = 30_000;
 
 /** null 表示等待首次排版，undefined 表示沿用接口顺序。 */
 export function useExploreNeighbors(explore: boolean) {
@@ -25,14 +22,24 @@ export function useExploreNeighbors(explore: boolean) {
       return;
     }
     let cancelled = false;
-    queueMicrotask(async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function load() {
       if (cancelled) return;
-      const pairs = await load().catch(() => new Map<number, ReadonlySet<number>>());
+      const data = await api.exploreNeighbors().catch(() => null);
       if (cancelled) return;
-      previous = pairs;
-      setIndex(pairs);
-    });
-    return () => { cancelled = true; };
+      const waiting = data ? data.total > 0 && data.matched === 0 : timer !== undefined;
+      // 首次先用预览图排版。重建期间不重复换位，拿到模型特征后再更新。
+      if (timer === undefined || !waiting) {
+        previous = new Map(Object.entries(data?.pairs ?? {}).map(([id, ids]) => [Number(id), new Set(ids)]));
+        setIndex(previous);
+      }
+      if (waiting) timer = setTimeout(load, RECHECK_MS);
+    }
+    queueMicrotask(load);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [active]);
   return active ? index : undefined;
 }

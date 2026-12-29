@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { act } from 'react'
 import { createServer } from 'vite'
 import { openPage } from './page.mjs'
 
@@ -69,4 +70,39 @@ test('上次离开前发出的请求不能替代这次进图库的请求', async
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(requests, 2)
   assert.deepEqual(current(), new Map([[9, new Set([5])]]))
+})
+
+test('重建期间保留预览排布，特征生成后自动更新并停止请求', async t => {
+  const show = await gallery(t, 'production')
+  const replies = [
+    Response.json({ pairs: { 2: [1] }, total: 3, matched: 0 }),
+    new Response(null, { status: 503 }),
+    Response.json({ pairs: { 3: [2] }, total: 3, matched: 3 }),
+  ]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => replies.shift())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const current = await show(true)
+  const provisional = current()
+  assert.deepEqual(provisional, new Map([[2, new Set([1])]]))
+  await act(async () => t.mock.timers.tick(30_000))
+  assert.equal(current(), provisional)
+  await act(async () => t.mock.timers.tick(30_000))
+  assert.deepEqual(current(), new Map([[3, new Set([2])]]))
+  await act(async () => t.mock.timers.tick(30_000))
+  assert.equal(fetch.mock.callCount(), 3)
+})
+
+test('离开探索页或进入空图库后不再轮询', async t => {
+  const show = await gallery(t, 'production')
+  let total = 3
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ pairs: {}, total, matched: 0 }))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await show(true)
+  await show(false)
+  await act(async () => t.mock.timers.tick(30_000))
+  assert.equal(fetch.mock.callCount(), 1)
+  total = 0
+  await show(true)
+  await act(async () => t.mock.timers.tick(30_000))
+  assert.equal(fetch.mock.callCount(), 2)
 })

@@ -1,0 +1,62 @@
+"""在独立进程里补建探索页特征，推理期间不占用 API 工作线程或数据库连接。"""
+import logging
+import os
+from pathlib import Path
+import subprocess
+from threading import Lock, Thread
+from time import monotonic
+
+from app.database import PROJECT, setting
+
+log = logging.getLogger(__name__)
+RETRY_SECONDS = 300
+
+
+def model_directory() -> Path:
+    local = PROJECT / ".naiwa-explore"
+    default = local if local.is_dir() else PROJECT.parent / "naiwa-yolo-model"
+    models = setting("NAIWA_EXPLORE_MODELS") or setting("NAIWA_YOLO_MODELS") or str(default)
+    return PROJECT / Path(models).expanduser()
+
+
+class ExploreRebuild:
+    def __init__(self, cache: Path, recovery: Path):
+        self.cache = cache
+        self.recovery = recovery
+        self._lock = Lock()
+        self._running = False
+        self._retry_at = 0.0
+
+    def ensure(self, root: Path) -> None:
+        with self._lock:
+            if self._running or monotonic() < self._retry_at or self.cache.exists() or self.recovery.exists():
+                return
+            self._running = True
+            Thread(target=self._run, args=(root,), daemon=True, name="explore-rebuild").start()
+
+    def _run(self, root: Path) -> None:
+        try:
+            models = model_directory()
+            for name in ("scripts/similar.py", "model/gallery.json", "model/similar.pt"):
+                if not (models / name).is_file():
+                    log.warning("探索页缺少模型文件 %s，请检查 NAIWA_EXPLORE_MODELS", models / name)
+                    return
+            python = setting("NAIWA_EXPLORE_PYTHON")
+            runner = [python, "-X", "utf8"] if python else ["uv", "run", "--python", "3.12"]
+            script = PROJECT / "backend/scripts/find_similar.py"
+            env = {**os.environ, "PYTHONUTF8": "1", "YOLO_OFFLINE": "true",
+                   "NAIWA_STORAGE": str(root), "NAIWA_EXPLORE_CACHE": str(self.cache),
+                   "NAIWA_EXPLORE_RECOVERY_DIR": str(self.recovery.parent)}
+            for name in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+                env.pop(name, None)
+            env["PGOPTIONS"] = env.get("PGOPTIONS", "") + " -c default_transaction_read_only=on"
+            subprocess.run([*runner, str(script), "--models", str(models), "--explore-only", "--if-missing"],
+                           cwd=PROJECT, env=env, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.CalledProcessError):
+            log.exception("探索页自动重建失败，稍后重试")
+        finally:
+            with self._lock:
+                self._running = False
+                if not self.recovery.exists() and not self.cache.exists():
+                    self._retry_at = monotonic() + RETRY_SECONDS

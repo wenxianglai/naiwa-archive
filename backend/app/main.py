@@ -18,6 +18,7 @@ from app.database import check_runtime_role, check_schema, database, setting, st
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.explore_neighbors import ExploreIndex, explore_paths
+from app.services.explore_rebuild import ExploreRebuild
 from app.services.hybrid_search import HybridFinder, configured_finder
 
 
@@ -42,6 +43,8 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
                 raise ValueError("NAIWA_REQUIRE_RUNTIME_ROLE 只能填 0 或 1")
             if require_role == "1":
                 check_runtime_role(app.state.engine)
+            if app.state.explore_rebuild is not None:
+                app.state.explore_rebuild.ensure(app.state.root)
             stop = asyncio.Event()
             worker = asyncio.create_task(maintain_avatars(app.state.root, app.state.engine, stop))
             try:
@@ -68,7 +71,9 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
-    app.state.explore_index = None if demo or engine is not None else ExploreIndex(*explore_paths())
+    paths = None if demo or engine is not None else explore_paths()
+    app.state.explore_index = ExploreIndex(*paths) if paths else None
+    app.state.explore_rebuild = ExploreRebuild(*paths) if paths else None
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
     app.state.allow_custom_avatar = setting("NAIWA_ALLOW_CUSTOM_AVATAR") == "1"

@@ -5,6 +5,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 from struct import pack
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
@@ -101,19 +102,29 @@ def test_a_run_compares_the_pictures_on_display(library):
     assert len(library.model.looked_at) == 5
 
 
-@pytest.mark.parametrize("fault", [None, "missing", "wrong_digest", "invalid_vector"])
+@pytest.mark.parametrize("fault", [None, "missing", "wrong_digest", "invalid_vector", "automatic", "late_snapshot", "late_cache"])
 def test_explore_only_publishes_complete_features_without_writing_rankings(library, tmp_path, monkeypatch, fault):
     backup = tmp_path / "explore-features.db"
-    backup.write_bytes(b"previous snapshot")
+    primary = tmp_path / "absent.db"
     monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
-    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(tmp_path / "absent.db"))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
     monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only"])
+    automatic = fault in ("automatic", "late_snapshot", "late_cache")
+    if automatic:
+        sys.argv.append("--if-missing")
+        monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
+    else:
+        backup.write_bytes(b"previous snapshot")
 
     def model(models, path):
         class Features:
             def add(self, original, digest):
                 if fault == "missing":
                     raise OSError()
+                if fault == "late_snapshot":
+                    backup.write_bytes(b"newer snapshot")
+                if fault == "late_cache":
+                    primary.write_bytes(b"restored")
                 data = b"bad" if fault == "invalid_vector" else pack("ff", 1, 0)
                 with closing(sqlite3.connect(path)) as db:
                     db.execute("CREATE TABLE IF NOT EXISTS pictures (name TEXT, id TEXT, version TEXT, theme BLOB)")
@@ -123,14 +134,35 @@ def test_explore_only_publishes_complete_features_without_writing_rankings(libra
         return Features()
 
     monkeypatch.setattr(find_similar, "open_model", model)
-    assert find_similar.main() == (2 if fault else 0)
+    assert find_similar.main() == (2 if fault and not automatic else 0)
     assert library.stored() == {}
-    assert not (tmp_path / "absent.db").exists()
-    if fault:
+    if fault == "late_cache":
+        assert primary.read_bytes() == b"restored"
+        assert not backup.exists()
+        return
+    assert not primary.exists()
+    if fault == "late_snapshot":
+        assert backup.read_bytes() == b"newer snapshot"
+    elif fault and not automatic:
         assert backup.read_bytes() == b"previous snapshot"
     else:
         with closing(sqlite3.connect(backup)) as db:
             assert db.execute("SELECT COUNT(*) FROM pictures").fetchone() == (5,)
+
+
+def test_concurrent_startup_and_existing_files_skip_extraction(library, tmp_path, monkeypatch):
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    primary = tmp_path / "primary.db"
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only", "--if-missing"])
+    with closing(sqlite3.connect(tmp_path / "explore-features.lock.db")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        assert find_similar.main() == 0
+    for path in (primary, tmp_path / "explore-features.db"):
+        path.touch()
+        assert find_similar.main() == 0
+        path.unlink()
+    assert not library.model.looked_at
 
 
 def test_a_picture_that_was_replaced_during_a_run_is_left_out(library, monkeypatch):
