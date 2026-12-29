@@ -6,42 +6,115 @@
   width: 168px;
 }
 
-.tools .search {
-  flex: 1 1 180px;
-  margin-left: auto;
-}
-
-/* 导入和批量整理入口 */
 .tools {
   flex-wrap: wrap;
 }
 
-@media (max-width: 540px) {
-  .tools .search,
-  .intake-buttons {
-    width: 100%;
-    max-width: none;
-  }
-
-  .intake-buttons .button {
-    flex: 1;
-    min-width: 0;
-    padding: 0 6px;
-  }
-
-  .tabs {
-    max-width: 100%;
-    overflow-x: auto;
-  }
+.tools .search {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin-left: auto;
 }
+
+/* 导入和批量整理入口 */
 .intake-buttons {
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 
 #empty-intake {
   width: 100%;
   max-width: 360px;
+}
+
+.dialog-download .dialog-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.dialog-download fieldset .muted {
+  margin: 8px 0 16px;
+  font-size: 13px;
+}
+
+.download-limit,
+.dialog-download li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.download-limit .input {
+  width: 96px;
+}
+
+.download-limit select.input {
+  width: auto;
+}
+
+.download-limit .button {
+  min-width: 0;
+  padding: 0 12px;
+}
+
+.download-limit [role="status"] {
+  font-size: 13px;
+  text-align: center;
+}
+
+.download-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.download-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  appearance: auto;
+}
+
+.dialog-download fieldset > label + label {
+  margin-top: 10px;
+}
+
+.dialog-download ul {
+  max-height: 32vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog-download li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.dialog-download li .number {
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dialog-download .crawl-status {
+  margin: 12px 0;
+  font-size: 13px;
+}
+
+.dialog-download .download-choice img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.dialog-download .download-choice small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
 }
 
 /* 模型看过以后分成的组，和右边的“一起通过” */
@@ -345,6 +418,30 @@
 }
 
 @media (max-width: 860px) {
+  .tools .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .tools .tabs button {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .tools .search {
+    max-width: none;
+  }
+
+  .intake-buttons {
+    flex: 1 1 360px;
+    flex-wrap: wrap;
+  }
+
+  .intake-buttons .button {
+    flex: 1 0 auto;
+    padding: 0 6px;
+  }
+
   .desk {
     grid-template-columns: 1fr;
     gap: 16px;

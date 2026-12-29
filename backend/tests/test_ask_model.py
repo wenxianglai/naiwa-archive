@@ -1,6 +1,8 @@
 """scripts/ask_model.py without the models: what it does with the files and with the answers."""
 import json
 import sys
+from io import BytesIO
+from threading import Event
 
 import pytest
 
@@ -135,3 +137,163 @@ def test_a_picture_that_somebody_moves_meanwhile_gets_no_answer(inbox, ask):
     assert waiting(inbox) == ["fog", "frog"]
     elsewhere.rename(inbox / "cat.jpg")
     assert ask("1", cat="yes", fog="yes") == ["cat", "fog"]
+
+
+@pytest.fixture()
+def worker(tmp_path, inbox, monkeypatch):
+    models, library = tmp_path / "models", tmp_path / "library"
+    (models / "model").mkdir(parents=True)
+    (library / "original").mkdir(parents=True)
+    for name in ask_model.MODELS:
+        (models / "model" / name).write_text("1")
+    seen = []
+
+    def load(folder, cache, indexed):
+        assert folder == models and cache == inbox / ".similar.db"
+        print("加载进度")
+        seen.append("load")
+
+        def remember(digest, path):
+            assert ask_model.digest_of(path) == digest
+            seen.append(path.name)
+
+        def review(digest, path, known):
+            assert digest not in known
+            seen.append(f"ask {path.name}")
+            if path.stem == "changed":
+                path.write_bytes(b"changed")
+            if path.stem == "failed":
+                raise ValueError(str(path))
+            return {"answer": "no", "score": 0.01, "tag": ["奶蛙"], "series": "经典原图",
+                    "copy_of": next((key for key in known if key in indexed), None)}
+
+        return remember, review
+
+    monkeypatch.setattr(ask_model, "load", load)
+    return models, inbox, library, seen
+
+
+def request_for(path):
+    return {"path": str(path), "digest": ask_model.digest_of(path)}
+
+
+def test_serve_only_replies_without_returning_or_publishing(worker, capsys):
+    models, inbox, library, seen = worker
+    path = inbox / "中文名.png"
+    path.write_bytes(b"picture")
+    requests = [request_for(path), request_for(inbox / "cat.jpg")]
+    source = BytesIO(b"bad json\n" + b"".join((json.dumps(row, ensure_ascii=False) + "\n").encode() for row in requests))
+    output = BytesIO()
+    assert ask_model.serve(models, inbox, library, source, output) == 0
+    bad, first, second = map(json.loads, output.getvalue().splitlines())
+    assert bad == {"error": "审核请求格式不正确"}
+    assert first["digest"] == requests[0]["digest"]
+    assert first["model"] == first["version"] == ask_model.version_of(models)
+    assert first["tag"] == ["奶蛙"] and first["series"] == "经典原图"
+    assert first["copy_of"] in {ask_model.digest_of(p) for p in inbox.glob("*.jpg")}
+    assert first["answer"] == second["answer"] == "no"
+    assert second["digest"] == requests[1]["digest"]
+    assert seen.count("load") == 1
+    assert "加载进度" in capsys.readouterr().err
+    assert not (inbox / ask_model.RESULTS).exists()
+    assert path.read_bytes() == b"picture" and waiting(inbox) == ["cat", "fog", "frog"]
+    assert not (inbox / "退回").exists() and not list((library / "original").iterdir())
+
+
+def test_serve_does_not_wait_for_entire_index_and_ignores_removed_candidates(worker):
+    models, inbox, library, seen = worker
+    reviewer = ask_model.Reviewer(models, inbox, library)
+    request = request_for(inbox / "cat.jpg")
+    originals = library / "original"
+    for i in range(8):
+        (originals / f"{i}.jpg").write_bytes(str(i).encode())
+    first = reviewer.review(request)
+    assert first["indexing"] and first["copy_of"] in {ask_model.digest_of(p) for p in originals.iterdir()}
+    assert len(seen) < 8
+    while reviewer.pending:
+        reviewer.index_one()
+    assert not reviewer.review(request)["indexing"]
+    assert {"fog.jpg", "frog.jpg"}.issubset(seen)
+    for path in originals.iterdir():
+        path.unlink()
+    assert reviewer.review(request)["copy_of"] in {ask_model.digest_of(inbox / f"{stem}.jpg") for stem in ("frog", "fog")}
+    (originals / "9.jpg").write_bytes(b"cat")
+    assert "error" in reviewer.review(request)
+
+
+def test_serve_checks_content_and_rejects_outside_paths(worker):
+    models, inbox, library, seen = worker
+    reviewer = ask_model.Reviewer(models, inbox, library)
+    path = inbox / "changed.jpg"
+    path.write_bytes(b"before")
+    request = request_for(path)
+    outside = inbox.parent / "outside.jpg"
+    outside.write_bytes(b"outside")
+    assert "error" in reviewer.review(request_for(outside))
+    assert "error" in reviewer.review({**request, "digest": "0" * 64})
+    assert seen == ["load"]
+    assert "error" in reviewer.review(request)
+    assert path.read_bytes() == b"changed"
+
+
+def test_serve_error_does_not_leak_paths_or_break_next_request(worker):
+    models, inbox, library, _ = worker
+    path = inbox / "failed.jpg"
+    path.write_bytes(b"failed")
+    source = BytesIO((json.dumps(request_for(path)) + "\n" + json.dumps(request_for(inbox / "cat.jpg")) + "\n").encode())
+    output = BytesIO()
+    ask_model.serve(models, inbox, library, source, output)
+    failure, success = map(json.loads, output.getvalue().splitlines())
+    assert failure == {"error": "模型推理失败，请稍后重试"}
+    assert success["answer"] == "no"
+
+
+def test_serve_indexes_remaining_pictures_while_waiting_for_input(worker, monkeypatch):
+    models, inbox, library, _ = worker
+    for i in range(6):
+        (inbox / f"other-{i}.jpg").write_bytes(str(i).encode())
+    output = BytesIO()
+    ready = Event()
+    index_one = ask_model.Reviewer.index_one
+
+    def track(reviewer):
+        index_one(reviewer)
+        if not reviewer.pending:
+            ready.set()
+
+    monkeypatch.setattr(ask_model.Reviewer, "index_one", track)
+    line = (json.dumps(request_for(inbox / "cat.jpg")) + "\n").encode()
+
+    class Input(BytesIO):
+        def __iter__(self):
+            yield line
+            ready.wait(timeout=5)
+            yield line
+
+    ask_model.serve(models, inbox, library, Input(), output)
+    first, final = map(json.loads, output.getvalue().splitlines())
+    assert first["indexing"] is True and final["indexing"] is False
+    assert first["digest"] == final["digest"]
+
+
+def test_serve_loads_before_waiting_on_next_request(worker):
+    models, inbox, library, seen = worker
+    line = (json.dumps(request_for(inbox / "cat.jpg")) + "\n").encode()
+    loaded = []
+
+    class Input(BytesIO):
+        def __iter__(self):
+            yield line
+            loaded.append("ask cat.jpg" in seen)
+
+    assert ask_model.serve(models, inbox, library, Input(), BytesIO()) == 0
+    assert loaded == [True]
+
+
+def test_prepare_never_scans_inbox(monkeypatch, inbox):
+    monkeypatch.setattr(sys, "argv", ["ask_model.py", "--prepare", "--inbox", str(inbox)])
+    calls = []
+    monkeypatch.setattr(ask_model, "load", lambda models, cache: calls.append(cache))
+    assert ask_model.main() == 0
+    assert len(calls) == 1 and calls[0].parent != inbox
+    assert not (inbox / ask_model.RESULTS).exists()

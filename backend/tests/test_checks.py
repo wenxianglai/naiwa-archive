@@ -73,6 +73,8 @@ class TestCalls(TestCase):
     def test_the_answers_of_the_account_round_carry_the_names_of_the_page(self):
         class Website(checks.Visitor):
             def send(self, method, path, body=None):
+                if path == "/avatars":
+                    return Answer(code=200, ms=1, body={"data": [], "allow_custom_avatar": True})
                 return Answer(code=200, ms=1, body={
                     "data": {"id": 1, "username": "测试", "avatar_id": None},
                     "recovery_code": "", "sent": f"{method} {path}",
@@ -273,6 +275,7 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         self.engine = self.enterContext(store(self.root))
         self.picture = ingest(placeholder(1, "original")[0], Metadata(), self.root, self.engine).id
         public_app = create_public(self.root, engine=self.engine)
+        public_app.state.allow_custom_avatar = False
         public_app.mount("/admin", create_admin(self.root, engine=self.engine, inbox=tmp / "inbox"))
         base = await self.enterAsyncContext(live_server(public_app))
         self.client = await self.enterAsyncContext(AsyncClient(base_url=base, timeout=30))  # a busy computer needs more than 5 seconds
@@ -290,7 +293,7 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         assert response.status_code == 200
         answers = response.json()
         assert set(answers) == {"register", "like", "likes", "unlike", "me", "edit", "recovery",
-                                "password", "reset", "login", "logout", "remove"}
+                                "password", "reset", "login", "logout", "logoutAll", "remove"}
         assert all(answer["code"] == 200 for answer in answers.values())
         assert (await self.client.get("/admin/users")).json() == []
         with Session(self.engine) as db:
@@ -313,10 +316,19 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         private = (await self.client.get("/admin/checks/call", params={"path": "/me"})).json()
         assert private["code"] == 401
 
-    async def test_a_round_that_hits_the_login_limit_says_so_and_leaves_no_account(self):
+    async def test_login_limit_before_logout_all(self):
+        await self.check_login_limit_and_cleanup(prior_logins=10)
+
+    async def test_login_limit_before_logout(self):
+        await self.check_login_limit_and_cleanup(prior_logins=9)
+
+    async def test_login_limit_before_removal(self):
+        await self.check_login_limit_and_cleanup(prior_logins=8)
+
+    async def check_login_limit_and_cleanup(self, prior_logins):
         if self.engine.dialect.name != "sqlite":
             self.skipTest("Only the demo library tests the accounts")
-        for _ in range(10):
+        for _ in range(prior_logins):
             await self.client.post("/api/v1/auth/login", json={"user_id": 1, "password": PASSWORD})
         response = await self.client.post("/admin/checks/account", params={"picture": self.picture},
                                           headers=ADMIN_HEADER)

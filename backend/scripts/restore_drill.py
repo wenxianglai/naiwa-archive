@@ -117,7 +117,7 @@ def inspect_target(data: Path, sums: dict[str, str], info: dict, engine: Engine 
             errors.extend(verification.check_database(db, info["revision"]))
             actual = verification.capture(db, sums, info["revision"])
             states = verification.queue(sums, db)
-        media = storage_check.scan(data / "media", engine, custom_avatars=info["revision"] == "pg_0017")
+        media = storage_check.scan(data / "media", engine, restore_revision=info["revision"])
         report["media"] = {"originals": media.originals, "previews": media.previews,
                            "avatars": media.avatars, "history": media.history}
         errors.extend(sorted({issue.code for issue in media.errors}))

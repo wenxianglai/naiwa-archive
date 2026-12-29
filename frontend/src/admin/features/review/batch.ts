@@ -100,7 +100,8 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
         problem ||= '水印检测未完成或图片待修复，请到审核页复核';
         return;
       }
-      if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin)) {
+      if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin ||
+        Boolean(entry.indexing) !== Boolean(row.entry.indexing))) {
         problem ||= '重复提示已变化，请重新预览';
         return;
       }

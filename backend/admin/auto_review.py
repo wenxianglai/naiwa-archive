@@ -1,160 +1,131 @@
-"""后台和命令行共用的轻量扫描。只追加角色建议，不修改图片、草稿或审核状态。"""
-from collections import Counter
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
-import json
+"""后台补齐待审图片的模型建议，不改变审核状态。"""
+from hashlib import sha256
 import logging
-import os
 from pathlib import Path
-import subprocess
-from threading import Event, Thread, Timer
+from stat import S_ISREG
+from threading import Event, Thread
 
-from sqlalchemy import select
+from pydantic import ValidationError
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from admin.analysis import Analyzer
 from admin.inbox import Entry, _files, _library, _verified
-from admin.opinions import LIGHT_ANSWERS, Opinion, completed_answers
-from app.database import PROJECT, begin_request
-from app.light_models import light_python
-from app.models import ArchiveItem
-from app.services.ingest import matches_image
-from scripts.ask_model import light_version, pictures_in
+from admin.opinions import ANSWERS, Opinion, save_opinion
+from app.database import begin_request
 from scripts.inbox_files import review_lock
 
 log = logging.getLogger("uvicorn.error")
 INTERVAL = 15
 BACKOFF = 60
-SCRIPT = PROJECT / "backend/scripts/ask_model.py"
+BATCH_SIZE = 8
+
+
+def _complete(inbox: Path, version: str, digest: str | None = None) -> set[str]:
+    path = inbox / ANSWERS
+    if path.is_symlink():
+        raise OSError("审核缓存不能是符号链接")
+    if not path.is_file():
+        return set()
+    key = digest.encode() if digest else None
+    done = set()
+    with path.open("rb") as rows:
+        for raw in rows:
+            if not raw.strip() or (key and key not in raw):
+                continue
+            try:
+                row = Opinion.model_validate_json(raw)
+            except ValidationError:
+                continue
+            # 以最后一条有效记录为准，未核验版本的旧建议和失败结果需重试。
+            if not row.indexing and row.review_version == version:
+                done.add(row.digest)
+            else:
+                done.discard(row.digest)
+    return done
 
 
 class AutoReview:
-    def __init__(self, root: Path, inbox: Path, models: Path, engine: Engine | None = None):
-        self.root, self.inbox, self.models = root, inbox.resolve(), models.resolve()
-        self.engine = engine
+    def __init__(self, root: Path, inbox: Path, engine: Engine, analyzer: Analyzer):
+        self.root, self.inbox = root, inbox
+        self.engine, self.analyzer = engine, analyzer
+        self.marker = root / "crawl/auto-review.enabled"
+        self.model = root / "crawl/review.json"
         self.stop = Event()
         self.worker: Thread | None = None
-        self.process: subprocess.Popen[str] | None = None
         self.cursor = ""
 
+    def _enabled(self) -> bool:
+        try:
+            return S_ISREG(self.marker.lstat().st_mode) and self.model.is_file()
+        except OSError:
+            return False
+
     def start(self):
-        self.worker = Thread(target=self._run, name="light-review", daemon=True)
+        if not self._enabled():
+            return
+        self.worker = Thread(target=self._run, daemon=True)
         self.worker.start()
 
     def close(self):
         self.stop.set()
-        child = self.process
-        if child:
-            child.kill()
         if self.worker:
             self.worker.join(timeout=4)
 
     def _run(self):
-        while not self.stop.is_set():
+        while not self.stop.is_set() and self._enabled():
             try:
-                delay = INTERVAL if self._poll() else BACKOFF
+                delay = self._poll()
             except Exception:
-                if self.stop.is_set():
-                    return
-                log.warning("轻量扫描暂时中断，稍后重试", exc_info=True)
+                log.warning("后台识别暂时中断，稍后重试", exc_info=True)
                 delay = BACKOFF
             self.stop.wait(delay)
 
-    def _pending(self, done: Collection[str] = ()) -> dict[str, Entry]:
-        pending: dict[str, Entry] = {}
-        for entry in _files(self.inbox, pending_only=True):
-            if self.stop.is_set():
-                return {}
-            if entry.digest not in done:
-                pending.setdefault(entry.digest, entry)
-        if not pending:
-            return {}
-        accepted: Collection[str]
-        if self.engine is None:
-            # 独立脚本沿用 --library 目录，不连接运行中的数据库。
-            accepted = pictures_in(self.root / "original").keys()
-        else:
-            with Session(self.engine) as db:
-                begin_request(db, write=False)
-                accepted = _library(db, self.root).keys()
-        return {key: entry for key, entry in pending.items() if key not in accepted}
-
     def _waiting(self, entry: Entry) -> bool:
-        if self.stop.is_set() or _verified(entry) is None:
+        if self.stop.is_set() or not self._enabled() or _verified(entry) is None:
             return False
-        if self.engine is None:
-            return True
         with Session(self.engine) as db:
             begin_request(db, write=False)
-            return db.scalar(select(ArchiveItem.id).where(matches_image(entry.digest)).limit(1)) is None
+            return entry.digest not in _library(db, self.root)
 
-    @contextmanager
-    def _detector(self) -> Iterator[subprocess.Popen[str]]:
-        env = os.environ.copy()
-        for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
-            env.pop(key, None)
-        with subprocess.Popen(
-            [light_python(self.models), "-X", "utf8", str(SCRIPT), "--light", "--serve",
-             "--models", str(self.models), "--inbox", str(self.inbox)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8", env=env,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        ) as child:
-            self.process = child
-            try:
-                yield child
-            finally:
-                child.kill()
-                self.process = None
+    def _poll(self) -> int:
+        version = sha256(self.model.read_bytes()).hexdigest()
+        done = _complete(self.inbox, version)
+        pending: dict[str, Entry] = {}
+        for entry in _files(self.inbox):
+            if self.stop.is_set():
+                return INTERVAL
+            if entry.reason is None and entry.digest not in done:
+                pending.setdefault(entry.digest, entry)
+        if not pending:
+            return INTERVAL
+        with Session(self.engine) as db:
+            begin_request(db, write=False)
+            for digest in _library(db, self.root):
+                pending.pop(digest, None)
 
-    def _ask(self, child: subprocess.Popen[str], entry: Entry) -> Opinion | None:
-        assert child.stdin and child.stdout
-        deadline = Timer(240, child.kill)
-        deadline.daemon = True
-        deadline.start()
-        try:
-            print(json.dumps([entry.digest, entry.name]), file=child.stdin, flush=True)
-            line = child.stdout.readline(65536)
-        finally:
-            deadline.cancel()
-        if not line:
-            raise OSError("轻量推理进程已退出")
-        return None if line.strip() == "null" else Opinion.model_validate_json(line)
-
-    def _poll(self) -> bool:
-        version = light_version(self.models)
-        cache = self.inbox / LIGHT_ANSWERS
-        if cache.is_symlink():
-            raise OSError("审核缓存不能是符号链接")
-        pending = self._pending(completed_answers(self.inbox, version))
-        if not pending or self.stop.is_set():
-            return True
-        complete = True
-        with self._detector() as child:
-            # 若某张图让推理进程退出，下轮从下一张继续。
-            for digest in sorted(pending, key=lambda key: (key <= self.cursor, key)):
-                self.cursor = digest
-                entry = pending[digest]
-                if self.stop.is_set() or light_version(self.models) != version:
-                    return False
-                if not self._waiting(entry):
-                    continue
-                row = self._ask(child, entry)
-                if not row or row.digest != digest or row.review_version != version:
-                    complete = False
-                    continue
-                with review_lock(self.inbox):
-                    if self.stop.is_set() or light_version(self.models) != version or cache.is_symlink():
-                        return False
-                    if not self._waiting(entry) or digest in completed_answers(self.inbox, version, digest):
-                        continue
-                    with cache.open("ab") as output:
-                        output.write(b"\n" + row.model_dump_json(exclude_unset=True).encode() + b"\n")
-        return complete
-
-    def scan_once(self) -> int:
-        complete = self._poll()
-        answers = completed_answers(self.inbox, light_version(self.models))
-        counts = Counter(answers.get(key) for key in self._pending())
-        print(f"是奶蛙 {counts['yes']} 张，说不准 {counts['unsure']} 张，不是奶蛙 {counts['no']} 张，"
-              f"未完成 {counts[None]} 张。所有图片仍需人工审核。")
-        return 0 if complete else 1
+        # 每轮限量，按摘要轮转，索引未完成或单图失败都不会堵住后面的图。
+        order = sorted(pending, key=lambda key: (key <= self.cursor, key))
+        for digest in order[:BATCH_SIZE]:
+            self.cursor = digest
+            entry = pending[digest]
+            if not self._waiting(entry):
+                continue
+            while not self.stop.is_set() and self._enabled():
+                result = self.analyzer.request(digest, entry.path, background=True)
+                if result["status"] != "pending":
+                    break
+                self.stop.wait(0.25)
+            else:
+                return INTERVAL
+            if result["status"] != "ready":
+                return BACKOFF
+            row = result["row"]
+            if row.get("digest") != digest or row.get("review_version") != version:
+                return BACKOFF
+            with review_lock(self.inbox):
+                if sha256(self.model.read_bytes()).hexdigest() != version:
+                    return INTERVAL
+                if self._waiting(entry) and digest not in _complete(self.inbox, version, digest):
+                    save_opinion(self.inbox, row)
+        return INTERVAL

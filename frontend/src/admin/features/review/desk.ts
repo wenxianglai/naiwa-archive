@@ -2,9 +2,9 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Entry, EntryState, InboxScan, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, InboxScan, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
-import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
+import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
 import { waiting } from '../../data/status';
@@ -12,8 +12,8 @@ import { codeOf, count, mention } from '../../format';
 import type { LabelField, LabelForm } from '../../labels';
 import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
-import type { Batch } from './intake';
-import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
+import type { Batch, ChooseLarger, FileBatch } from './intake';
+import { addToInbox, describeBatch, downloadPictures, prepareBatch, takeBack } from './intake';
 import { filterEntries, reviewDefaults, type Filters } from './filters';
 import type { Group } from './opinion';
 import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
@@ -26,6 +26,7 @@ interface Desk {
   /** inbox/ 里的所有图片，三个标签页的都在里面 */
   readonly entries: readonly Entry[];
   readonly folder: string;
+  readonly light?: boolean;
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
@@ -41,6 +42,8 @@ interface Desk {
   readonly images: readonly HTMLImageElement[];
   /** 画面上这张图片的名称、合集和标签 */
   readonly form: LabelForm;
+  /** 不用异步建议覆盖手动修改。 */
+  readonly edited: boolean;
   /** 换了图片，或者别的地方改了草稿，就加一。编辑控件看到它变了，就从头来过 */
   readonly formNumber: number;
   /** 换上来以前，正在写上一张的哪一格 */
@@ -63,6 +66,7 @@ const NEW_DESK: Desk = {
   list: [],
   images: [],
   form: formOf({ name: null, tag: [], series: null }),
+  edited: false,
   formNumber: 0,
   wasWriting: null,
   isAsking: false,
@@ -144,7 +148,7 @@ function neighborOf({ digest }: Entry): Entry | undefined {
 export async function readInbox(): Promise<void> {
   const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
-  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder });
+  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder, light: inbox.light });
 }
 
 /** 快照只更新模型判断。读快照时可能已重载队列，或正在等另一张图解码。 */
@@ -245,14 +249,14 @@ export async function openEntry(entry?: Entry): Promise<void> {
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
 
   // 还是这一张，只是和它很像的那张变了：正在写的和选好的原因都留着
-  const { shown: before, pinned } = desk.get();
+  const { shown: before, pinned, edited } = desk.get();
   const isNew = entry?.digest !== before?.digest || entry?.state !== before?.state;
   const labels = formFor(entry);
   update({
     shown: entry,
     images: loading,
     ...(isNew && pinned && { pinned: undefined, list: batchEntries() }),
-    ...((isNew || !labels.wasWriting) && labels),
+    ...((isNew || (!edited && !labels.wasWriting)) && labels),
     ...(isNew && { isAsking: false, reason: usualReason(entry), problem: '' }),
   });
   if (!entry) return;
@@ -274,6 +278,7 @@ export async function walk(step: 1 | -1): Promise<void> {
 function formFor(entry?: Entry) {
   return {
     form: entry ? formOf(labelsFor(entry)) : NEW_DESK.form,
+    edited: false,
     formNumber: desk.get().formNumber + 1,
     wasWriting: focusedField(),
   };
@@ -281,9 +286,50 @@ function formFor(entry?: Entry) {
 
 /** 每改一下就存成草稿 */
 export function changeForm(form: LabelForm): void {
-  update({ form });
+  update({ form, edited: true });
   const shown = desk.get().shown!;
   keepDraft(shown.digest, labelsIn(form), suggestionFor(shown)); // 模型选的都去掉了，也要记住，不然它们又会回来
+}
+
+/** 只更新正在看的待审图。保留手写的内容、输入焦点和选好的退回原因。 */
+export async function applyAnalysis(digest: string, result: Analysis, signal: AbortSignal): Promise<void> {
+  // 逐张推理返回最近的图片。若它已在重复组里，沿用队列选出的对照图，避免两张互指。
+  const match = result.twin ? entryWith(result.twin) : undefined;
+  const representative = match?.state === 'waiting' ? match.twin ?? match.digest : null;
+  const other = representative && entryWith(representative);
+  if (!result.similar && other && other.state === 'waiting' && other.digest !== digest) {
+    await imageAt(waitingImageOf(other.digest), other.name).decode().catch(() => {});
+  }
+  if (signal.aborted) return;
+  const shown = readyEntry();
+  const { entries, list, group, tab, edited, accepting, form } = desk.get();
+  if (shown?.digest !== digest || shown.state !== 'waiting' || tab !== 'waiting' || accepting.has(digest)) return;
+  const current = entryWith(digest);
+  if (current?.state !== 'waiting') return;
+  const similar = result.similar === undefined ? current.similar : result.similar ?? match?.similar ?? null;
+  const twin = result.twin === undefined ? current.twin : representative;
+  const checked: Entry = {
+    ...current,
+    model: result.model ?? current.model,
+    indexing: result.indexing ?? current.indexing,
+    similar,
+    twin: !similar && twin && twin !== digest && entryWith(twin)?.state === 'waiting' ? twin : null,
+  };
+  const replace = (entry: Entry) => (entry.digest === digest ? checked : entry);
+  const saved = readDraft(digest);
+  // 等结果时清空的输入原来和空表单相同，没有草稿。现在要记住，切回来也不能再填。
+  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form), suggestionFor(checked));
+  // 新建议让这张图离开当前组时，仍在原图上继续审核。
+  const regroup = !isIn(group, checked);
+  update({
+    entries: entries.map(replace),
+    shown: checked,
+    images: loadImages(checked),
+    list: list.map(replace),
+    ...(regroup && { group: 'all' }),
+    ...(result.model && !edited && !saved && { form: formOf(suggestionFor(checked)) }),
+  });
+  if (regroup) update({ list: listShown() });
 }
 
 // 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的
@@ -499,17 +545,36 @@ export async function takeFiles(selection: FileSelection): Promise<void> {
   await enqueue(async () => addBatch(await prepareBatch(selection)));
 }
 
-/** 加一批文件，再打开新来的第一张 */
-async function addBatch(batch: Batch): Promise<void> {
+export function takeDownloads(items: readonly DownloadItem[], choose: ChooseLarger): Promise<void> {
+  dismiss();
+  return enqueue(async () => {
+    const before = wanted;
+    const batch = await downloadPictures(items, choose);
+    await showBatch(batch, before);
+  });
+}
+
+async function addBatch(batch: FileBatch): Promise<void> {
   const before = wanted;
   try {
     await addToInbox(batch);
-    await readInbox();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => addBatch(batch)) };
     const text = `${describeBatch(batch)}。${error.message}`;
     afterMessage(() => tell(text, { buttons: [goOn], isProblem: true }));
+    return;
+  }
+  await showBatch(batch, before);
+}
+
+async function showBatch(batch: Batch, before?: string): Promise<void> {
+  try {
+    await readInbox();
+  } catch (error) {
+    const retry = { label: '刷新队列', action: () => enqueue(() => showBatch(batch, before)) };
+    const text = `${describeBatch(batch)}。队列还没刷新。${(error as Error).message}`;
+    afterMessage(() => tell(text, { buttons: [retry], isProblem: true }));
     return;
   }
 
@@ -522,23 +587,29 @@ async function addBatch(batch: Batch): Promise<void> {
   keepFocus(OPEN_ROW);
 
   const undo = { label: '撤销', action: () => undoBatch(batch, before) };
-  const buttons = batch.pictures.some(({ added }) => added) ? [undo] : [];
+  const buttons = batch.pictures.some(({ added, draft }) => added || draft) ? [undo] : [];
   afterMessage(() => tell(describeBatch(batch), { buttons, isProblem: batch.refused.length > 0 }));
 }
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
-  const number = await takeBack(batch);
+  const { removed, restored, retry } = await takeBack(batch);
   await readInbox();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest)).length;
-  const text = `从队列里拿走了 ${count(number)} 张`;
-  if (left === 0) say(text);
+  const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest));
+  const blocked = left.filter(({ digest }) => retry.includes(digest)).length;
+  const kept = left.length - blocked;
+  const text = [
+    added.length && `从队列里拿走了 ${count(removed)} 张`,
+    restored && `已撤销 ${count(restored)} 条清单标注`,
+    kept && `已保留 ${count(kept)} 张无法确认属于本批的图片`,
+  ].filter(Boolean).join('，') || '标注已更改，保留了当前内容';
+  if (!blocked) say(text);
   else {
-    tell(`${text}，还有 ${count(left)} 张没有拿走。可以再试一次，或者从 inbox 文件夹里删除`, {
+    tell(`${text}，还有 ${count(blocked)} 张暂时无法移除，请检查文件占用和权限后重试`, {
       buttons: [{ label: '再试一次', action: () => undoBatch(batch, before) }],
       isProblem: true,
     });

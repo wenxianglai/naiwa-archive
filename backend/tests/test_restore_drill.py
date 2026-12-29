@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from admin.merges import Manual, ManualCommit, merge
 from admin.server import create_app
-from app.database import database, database_url
+from app.database import check_schema, database, database_url
 from app.models import ArchiveItem, User, UserLike
 from app.services.ingest import Metadata, _store_approved as ingest
 from scripts import backup, backup_bundle as bundle, restore_drill as drill
@@ -138,7 +138,7 @@ def test_draft_import_in_separate_process(project):
 
 
 @pytest.fixture()
-def local_postgres(project, monkeypatch):
+def local_postgres(project, monkeypatch, request):
     """Use an independent cluster, never create databases in the developer's cluster."""
     if os.name != "posix" or os.getenv("NAIWA_TEST_POSTGRES") != "1":
         pytest.skip("private PostgreSQL cluster requires POSIX and NAIWA_TEST_POSTGRES=1")
@@ -163,10 +163,51 @@ def local_postgres(project, monkeypatch):
             engine = database()
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
                 conn.exec_driver_sql("CREATE DATABASE naiwa_restore_example")
-            command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+            config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+            command.upgrade(config, getattr(request, "param", "head"))
             yield engine
         finally:
             subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
+
+
+@pytest.mark.parametrize("local_postgres", ["pg_0008"], indirect=True)
+def test_full_restore_pg_0008(project, local_postgres):
+    with pytest.raises(RuntimeError, match="Migrate Database"):
+        check_schema(local_postgres)
+    folder = save(project, full=True)
+    baseline = json.loads((folder / "manifest.json").read_bytes())["verification"]
+    assert baseline["version"] == 1 and "auth_throttles" not in baseline["counts"]
+    result = drill.run(folder, TARGET, restore=True, trusted=True)
+    assert not result["errors"] and result["revision"] == "pg_0008"
+    assert drill.run(folder, TARGET, restore=False) == result
+
+
+@pytest.mark.parametrize("local_postgres", ["pg_0009"], indirect=True)
+def test_full_restore_pg_0009(project, local_postgres):
+    with local_postgres.begin() as db:
+        db.exec_driver_sql("INSERT INTO auth_throttles (bucket_hash, attempts, expires_at) "
+                           "VALUES (repeat('b', 64), 2, now() + interval '1 minute')")
+    folder = save(project, full=True)
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    baseline = manifest["verification"]
+    assert baseline["version"] == 2 and len(baseline["fingerprints"]) == 16
+    assert {"users", "sessions", "auth_throttles"} <= baseline["fingerprints"].keys()
+    result = drill.run(folder, TARGET, restore=True, trusted=True)
+    assert result["revision"] == "pg_0009" and not result["errors"]
+    assert result["counts"]["auth_throttles"] == 1
+    assert "b" * 64 not in json.dumps([manifest, result])
+    assert drill.run(folder, TARGET, restore=False) == result
+    target = create_engine(database_url().set(database=TARGET))
+    try:
+        with target.begin() as db:
+            db.exec_driver_sql("UPDATE auth_throttles SET attempts = 3")
+        errors = drill.run(folder, TARGET, restore=False)["errors"]
+        assert errors == ["fingerprints.auth_throttles"]
+        with target.begin() as db:
+            db.exec_driver_sql("DELETE FROM auth_throttles")
+        assert "counts.auth_throttles" in drill.run(folder, TARGET, restore=False)["errors"]
+    finally:
+        target.dispose()
 
 
 def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres):
@@ -179,16 +220,20 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
     revision = merge(media, source, options)["revision"]
     merge(media, source, ManualCommit(**options.model_dump(exclude_unset=True), revision=revision, operation_id="example"))
     with Session(source) as db, db.begin():
-        db.add(User(username="private", password_hash="secret"))
+        db.add(User(username="private", login_name="private", password_hash="secret", custom_avatar="a" * 32))
         db.flush()
         db.add(UserLike(user_id=1, meme_id=1))
         db.get_one(ArchiveItem, 1).likes = 1
         db.get_one(ArchiveItem, 3).deleted_at = datetime.now(timezone.utc)
+    avatar = media / "user_avatars" / ("1-" + "a" * 32 + ".png")
+    avatar.parent.mkdir()
+    avatar.write_bytes(sample((256, 256)))
     folder = save(project, full=True)
     with pytest.raises(ValueError, match="trusted"):
         drill.run(folder, TARGET, restore=True)
     result = drill.run(folder, TARGET, restore=True, trusted=True)
     assert result["errors"] == [] and result["media"]["history"] == 1
+    assert result["media"]["avatars"] == 1
     assert result["counts"]["users"] == result["counts"]["likes"] == 1
     assert result["counts"]["published"] == result["counts"]["merged"] == result["counts"]["deleted"] == 1
     assert "private" not in json.dumps(result) and "secret" not in json.dumps(result)
@@ -200,28 +245,28 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
         conn.exec_driver_sql("SELECT setval('memes_id_seq', 1, false)")
         conn.exec_driver_sql("UPDATE tags SET name='different' WHERE id=1")
         conn.exec_driver_sql("UPDATE memes SET likes=2 WHERE id=1")
+        conn.exec_driver_sql("UPDATE users SET login_name='changed' WHERE id=1")
     errors = drill.run(folder, TARGET, restore=False)["errors"]
-    assert {"sequence.memes", "fingerprints.tags", "likes"} <= set(errors)
+    assert {"sequence.memes", "fingerprints.tags", "fingerprints.users", "likes"} <= set(errors)
     with source.connect() as conn:
         assert conn.exec_driver_sql("SELECT likes FROM memes WHERE id=1").scalar_one() == 1
     target.dispose()
     source.dispose()
 
 
+@pytest.mark.parametrize("local_postgres", ["pg_0011"], indirect=True)
 def test_full_restore_pg_0017(project, local_postgres):
-    # 本分支的迁移停在 pg_0008，只在临时数据库补充新版核对所需的表。
+    # 在 pg_0011 临时库中补齐 pg_0017 的核对字段。
     with local_postgres.begin() as db:
-        db.exec_driver_sql("ALTER TABLE users ADD COLUMN custom_avatar varchar(64)")
         db.exec_driver_sql("INSERT INTO users (username, password_hash, custom_avatar) "
                            "VALUES ('private', 'private', repeat('a', 32))")
-        db.exec_driver_sql("CREATE TABLE auth_throttles (bucket_hash text PRIMARY KEY, attempts int)")
         db.exec_driver_sql("CREATE TABLE comment_votes (comment_id int, user_id int, choice int, "
                            "PRIMARY KEY(comment_id, user_id))")
         for table in ("submissions", "comments", "notifications"):
             db.exec_driver_sql(f"CREATE TABLE {table} (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, body text)")
             db.exec_driver_sql(f"INSERT INTO {table} (body) VALUES ('private')")
         db.exec_driver_sql("INSERT INTO comment_votes VALUES (1, 1, 1)")
-        db.exec_driver_sql("INSERT INTO auth_throttles VALUES ('private', 2)")
+        db.exec_driver_sql("INSERT INTO auth_throttles (bucket_hash, attempts, expires_at) VALUES ('private', 2, now())")
         db.exec_driver_sql("UPDATE alembic_version SET version_num='pg_0017'")
     avatar = project / "media/user_avatars" / ("1-" + "a" * 32 + ".png")
     avatar.parent.mkdir()

@@ -31,6 +31,16 @@
 
 首次克隆时先按 [README](../README.md) 安装 Python 依赖。本机已有 PostgreSQL 在 5432 运行时，Setup task 提示输入安装时设置的 `postgres` 密码。输入不回显。工具创建 `naiwa_app` 和 `naiwa_archive`，把自动生成的项目密码保存在根目录 `.env`。它不保存管理员密码，不重置现有 Role，不覆盖已有配置。已有其他配置时可参照 [.env.example](../.env.example) 手动填写主机、端口、库名、账号和密码。环境变量优先，修改后重启相关 task。不要分享或提交 `.env`。
 
+### Phase 4.1C 升级
+
+在 VS Code 停止服务，先执行 `bun run db:backup`，确认备份成功后依次执行 `bun run db:migrate`、`bun run db:status`。目标为 `pg_0011`。启用 Runtime Role 的环境需重新执行 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。
+
+### 从旧版 `pg_0007` 升级
+
+部分本地账号库的版本号是 `pg_0007`，同一 schema 下已有登录限流表 `auth_throttles`，但缺少查重表 `duplicate_candidates`。如果你的库符合这三个条件，先按第 7 节备份，再运行 **Naiwa: Migrate Database**。无需手动改版本号或删除限流表。
+
+`pg_0008` 会先补建查重表，再创建引用它的合并记录表。`pg_0009` 会保留已有的限流记录。升级完成后，按第 3 节检查版本号是否为 `pg_0011`。
+
 ## 3. 在 pgAdmin 4 添加项目连接
 
 1. 用 Spotlight 搜索 **pgAdmin 4**，或 Finder 打开 Applications → PostgreSQL 18 → pgAdmin 4。若提示设置 pgAdmin Master Password，它用于 pgAdmin 本身，与连接项目的密码用途不同。
@@ -56,7 +66,7 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL AND merged_into_id IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0008` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0011` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 

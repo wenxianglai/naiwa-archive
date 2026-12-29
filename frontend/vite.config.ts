@@ -1,8 +1,16 @@
+import { Agent } from 'node:http';
 import { defineConfig } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const BACKEND = 'http://127.0.0.1:8000';
+
+// 快速滚动时复用到 API 的连接，避免每张缩略图都占用新的本地端口。
+const api: ProxyOptions = {
+  target: BACKEND,
+  changeOrigin: true,
+  agent: new Agent({ keepAlive: true, maxSockets: 12, maxFreeSockets: 6, timeout: 4000 }),
+};
 
 /** 后台的接口和图片。后端没有在运行时就断开连接，页面才知道是连不上 */
 const admin: ProxyOptions = {
@@ -16,7 +24,7 @@ const admin: ProxyOptions = {
 
 // 页面请求自己网址下的 /api/v1，由 Vite 转给后端。所以浏览器只和一个网址打交道，登录的 Cookie 才有用。
 // /admin/ 是后台的页面，由 Vite 给，它下面的其余地址都转给后端
-const proxy = { '/api/v1': BACKEND, '^/admin(?!/(index\\.html)?(\\?|$))': admin };
+const proxy = { '/api/v1': api, '^/admin(?!/(index\\.html)?(\\?|$))': admin };
 
 /**
  * 后台的安全规则写在 backend/admin/server.py 里，这里用差不多一样的，不然有的东西在这里好好的，打包以后就不见了，

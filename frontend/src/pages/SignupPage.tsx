@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import type { LoginErrand } from '../components/LoginPrompt';
 import { signUp, useAccount } from '../data/account';
-import { explain } from '../data/api';
+import { explain, isError } from '../data/api';
 import { likeAfterLogin } from '../data/pictures';
-import { checkNewPassword, checkNickname, enterScreen } from '../features/auth/authValidation';
+import { checkLoginName, checkNewPassword, enterScreen, newPasswordHint } from '../features/auth/authValidation';
 import { PasswordField, TextField } from '../features/auth/fields';
 import { FrogCrowd, type FrogCrowdHandle } from '../features/auth/FrogCrowd';
-import { passwordStrength } from '../features/auth/passwordStrength';
+import type { RecoveryDetails } from '../features/auth/recoveryText';
 import { RecoveryCard } from '../features/auth/RecoveryCard';
 import { useAuthForm } from '../features/auth/useAuthForm';
 
@@ -25,115 +25,89 @@ export function SignupPage() {
     {},
     () => frogsRef.current?.shakeHeads(),
   );
-  const [recoveryCode, setRecoveryCode] = useState('');
-  const isDone = recoveryCode !== '';
-  const strength = passwordStrength(valueOf('password'));
+  const [backup, setBackup] = useState<RecoveryDetails | null>(null);
 
   useEffect(() => {
     document.title = '奶蛙档案馆 — 注册';
   }, []);
 
   useEffect(() => {
-    if (!isDone) return;
+    if (!backup) return;
     forgetSecrets();
     enterScreen();
     frogsRef.current?.lookAgain();
-  }, [isDone]);
+  }, [backup]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const username = valueOf('nickname').trim();
+    const loginName = valueOf('login-name').trim();
     const password = valueOf('password');
     void submit(
-      { nickname: checkNickname(username), password: checkNewPassword(password) },
+      { 'login-name': checkLoginName(loginName), password: checkNewPassword(password) },
       async () => {
-        setRecoveryCode(await signUp({ username, password }));
+        setBackup(await signUp({ login_name: loginName, username: loginName, password }));
         if (errand?.like !== undefined) void likeAfterLogin(errand.like);
       },
-      (error) => ({ password: explain(error) }),
+      (error) => isError(error, 'LOGIN_NAME_TAKEN') ? { 'login-name': explain(error) } : { password: explain(error) },
     );
   }
 
   // 已经登录的人不用再注册。刚注册好时先把恢复码给他看
-  if (account && !isDone && !isSending) return <Navigate to="/profile" replace />;
+  if (!isSending && account && account.id !== backup?.userId) return <Navigate to="/profile" replace />;
+
+  if (backup && !account) return <Navigate to="/login" replace />;
 
   return (
     <main
       ref={stageRef}
       className="stage page-auth"
       data-form={true}
-      data-welcome={isDone}
+      data-welcome={!!backup}
       data-peek={isPasswordShown}
     >
       <FrogCrowd ref={frogsRef} stageRef={stageRef} />
 
-      <form className="middle" noValidate onSubmit={handleSubmit}>
-        {/* key 不同，React 才会为欢迎语换上新的元素，它才会弹出来 */}
-        {!isDone ? (
-          <div key="form" className="fields pop">
-            <h1 className="big" tabIndex={-1}>
-              注册
-            </h1>
+      <div className="middle">
+        {!backup ? (
+          <form className="fields" data-screen="signup" noValidate onSubmit={handleSubmit}>
+            <header className="auth-heading">
+              <h1 className="big" tabIndex={-1}>注册</h1>
+              <p>已有账号？<Link to="/login" state={errand && { ...errand, steps: errand.steps + 1 }}>去登录</Link></p>
+            </header>
 
             <TextField
-              {...field('nickname')}
-              label="昵称"
-              autoComplete="nickname"
-              placeholder="奶蛙该怎么称呼你?"
+              {...field('login-name')}
+              label="登录用户名"
+              autoComplete="username"
+              placeholder="输入 2 到 20 个字"
+              hint="不能重名，英文不分大小写，注册后不能改。昵称默认与它相同，可随时修改。"
             />
             <PasswordField
               {...passwordField()}
-              label="密码"
+              label="设置密码"
               autoComplete="new-password"
-              placeholder="设个密码，6 到 15 位"
-            >
-              {/* 外面这层一直都在，读屏软件才会念出里面后来出现的文字 */}
-              <div aria-live="polite">
-                {strength && (
-                  <div className="strength" data-level={strength.level}>
-                    <div className="strength-bars" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </div>
-                    <p className="strength-tip">{strength.tip}</p>
-                  </div>
-                )}
-              </div>
-            </PasswordField>
+              placeholder="设置密码"
+              hint={newPasswordHint(valueOf('password'))}
+            />
 
-            <button className="pill" type="submit" aria-disabled={isSending}>
-              {isSending ? '正在注册…' : '注册'}
+            <button className="pill solid" type="submit" aria-disabled={isSending} aria-busy={isSending}>
+              {isSending ? '正在注册…' : '注册并登录'}
             </button>
-
-            <div className="links body-md">
-              <Link to="/login" state={errand && { ...errand, steps: errand.steps + 1 }}>
-                已有账号？去登录
-              </Link>
-            </div>
-          </div>
+          </form>
         ) : (
-          <div key="hello" className="fields pop">
-            <h1 className="big" tabIndex={-1}>
-              欢迎，奶家人
-            </h1>
-            {account && <RecoveryCard userId={account.id} code={recoveryCode} />}
+          <div className="fields">
+            <header className="auth-heading">
+              <h1 className="big" tabIndex={-1}>注册成功</h1>
+              <p>你已登录，请保存好恢复码。</p>
+            </header>
+            <RecoveryCard
+              {...backup}
+              continueLabel={errand ? '回去接着看' : '去我的主页'}
+              onContinue={() => errand ? navigate(-errand.steps) : navigate('/profile', { replace: true })}
+            />
           </div>
         )}
-
-        {/* 填表单时里面是空的，但手机上仍要在底部留出位置 */}
-        <div className="enter">
-          {isDone && (
-            <button
-              className="pill"
-              type="button"
-              onClick={() => (errand ? navigate(-errand.steps) : navigate('/profile'))}
-            >
-              {errand ? '存好了，回去接着看' : '存好了，去我的主页'}
-            </button>
-          )}
-        </div>
-      </form>
+      </div>
     </main>
   );
 }

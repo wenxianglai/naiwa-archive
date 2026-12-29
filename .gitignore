@@ -33,3 +33,4 @@ naiwa-preview-*.json
 /.naiwa-search/
 /.naiwa-duplicates/
 /.naiwa-light/
+/frontend/src/data/explore-neighbors.generated.json

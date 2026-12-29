@@ -148,20 +148,20 @@ test('后台已收图但回包丢失时重试保留清单中的空名称和标�
       received = operation
       throw new NoConnection()
     }
-    return { digest: file.name, added: Boolean(received && received === operation), state: 'waiting' }
+    return { digest: file.name, added: Boolean(received && received === operation), state: 'waiting', undo_token: '凭据' }
   })
   const upload = await readyUpload(t, load, [file, manifest])
   assert.ok((await upload.send()).lost)
   const retry = await upload.send()
   assert.deepEqual(readDraft(file.name), labels)
-  assert.deepEqual(retry.uploaded, [file.name])
+  assert.deepEqual(retry.uploaded, new Map([[file.name, '凭据']]))
 })
 
 test('图片页编辑的草稿保存失败时暂停送审，重试后保留修改', async t => {
   const { api, load, storage, readDraft, replaceDraft } = await review(t)
   const file = new File([Uint8Array.of(255, 216, 255)], 'a.jpg')
   replaceDraft(file.name, { name: '旧名', tag: [], series: null })
-  const send = t.mock.method(api, 'addToInbox', async () => ({ digest: file.name, added: true, state: 'waiting' }))
+  const send = t.mock.method(api, 'addToInbox', async () => ({ digest: file.name, added: true, state: 'waiting', undo_token: '凭据' }))
   const upload = await readyUpload(t, load, [file])
   const save = storage.setItem
   storage.setItem = () => { throw new Error('QuotaExceededError') }
@@ -169,7 +169,7 @@ test('图片页编辑的草稿保存失败时暂停送审，重试后保留修�
   assert.equal((await upload.send()).failed, 1)
   assert.equal(send.mock.callCount(), 0)
   storage.setItem = save
-  assert.deepEqual((await upload.send()).uploaded, [file.name])
+  assert.deepEqual((await upload.send()).uploaded, new Map([[file.name, '凭据']]))
   assert.equal(readDraft(file.name).name, '新名')
 })
 
@@ -244,13 +244,34 @@ test('清单明确留空时不公开文件名，省略名称才用文件名，�
   const batch = await prepareBatch({
     files: [...files, new File([JSON.stringify(manifest)], 'manifest.json')], folders: 0,
   })
-  t.mock.method(api, 'addToInbox', async file => ({ digest: file.name, state: 'waiting', added: true }))
-  t.mock.method(api, 'undoAdd', async removed => ({ removed }))
+  t.mock.method(api, 'addToInbox', async file => ({
+    digest: file.name, state: 'waiting', added: true, undo_token: '凭据' + file.name,
+  }))
+  t.mock.method(globalThis, 'fetch', async (_, request) => Response.json({ removed: JSON.parse(request.body).digests }))
   await addToInbox(batch)
   const titles = files.map(({ name }) => labelsFor({ ...waiting, name, digest: name }).name)
   assert.deepEqual(titles, [null, '0002 春天', '大笑'])
   await takeBack(batch)
   for (const { name } of files) assert.equal(readDraft(name), null)
+})
+
+test('撤销时保留已重新加入和缺少凭据的草稿，只回退本次移除的图片', async t => {
+  const { takeBack, readDraft, replaceDraft } = await review(t)
+  const after = { name: '大笑', tag: [], series: null }
+  const pictures = ['重加', '缺失', '本次'].map(digest => {
+    replaceDraft(digest, after)
+    return { ...waiting, digest, added: true, undo_token: digest === '缺失' ? undefined : '凭据' + digest,
+      draft: { before: null, after } }
+  })
+  pictures.push({ ...pictures[0], added: false, undo_token: undefined })
+  const undo = t.mock.method(globalThis, 'fetch', async () => Response.json({ removed: ['本次'] }))
+  assert.deepEqual(await takeBack({ pictures }), { removed: 1, restored: 1, retry: [] })
+  assert.deepEqual(JSON.parse(undo.mock.calls[0].arguments[1].body), {
+    digests: ['重加', '本次'], undo_tokens: { 重加: '凭据重加', 本次: '凭据本次' },
+  })
+  assert.deepEqual(readDraft('重加'), after)
+  assert.deepEqual(readDraft('缺失'), after)
+  assert.equal(readDraft('本次'), null)
 })
 
 test('批量保存会跳过另一窗口已通过、已退回或移走的图片', async t => {

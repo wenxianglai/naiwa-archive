@@ -17,7 +17,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.database import PROJECT, begin_request, check_schema, database
 from admin import category_merge, checks, dashboard, duplicates, merges, restore, search_debug
 from admin import inbox as inbox_routes
+from admin.analysis import Analyzer
 from admin.auto_review import AutoReview
+from admin.light_review import LightReview
 from admin.manage import describe, routes as manage_routes
 from app.light_models import light_models
 from app.services.labels import set_labels
@@ -49,18 +51,23 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     duplicate_jobs = duplicates.Jobs(root, engine)
     models = light_models()
-    scanner = AutoReview(root, inbox, models, engine) if models else None
+    if models:
+        analyzer = None
+        auto_review: LightReview | AutoReview = LightReview(root, inbox, models, engine)
+    else:
+        analyzer = Analyzer(root, inbox)
+        auto_review = AutoReview(root, inbox, engine, analyzer)
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             check_schema(engine)
-            if scanner:
-                scanner.start()
+            auto_review.start()
             yield
         finally:
-            if scanner:
-                scanner.close()
+            auto_review.close()
+            if analyzer:
+                analyzer.close()
             duplicate_jobs.close()
             engine.dispose()
 
@@ -95,7 +102,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine))
-    app.include_router(inbox_routes.routes(root, engine, inbox, models=models))
+    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer, models=models))
 
     @app.get("/library")
     def library():

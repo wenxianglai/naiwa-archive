@@ -1,5 +1,6 @@
 // 现在登录的账号。登录以后，浏览器带着一个页面读不到的 Cookie，所以打开网站时要问一次接口：现在是谁
-import { ApiError, type Profile, type Registration, type UpdateProfile } from '../../naiwa';
+import { useEffect, useState } from 'react';
+import { ApiError, type AvatarList, type LoginAccount, type Profile, type Registration, type UpdateProfile } from '../../naiwa';
 import { api, isError } from './api';
 import { createStore, storageKey } from './store';
 
@@ -7,11 +8,12 @@ import { createStore, storageKey } from './store';
 export type Account = Profile | null | undefined;
 
 // 上次的账号存在浏览器里，打开网站时先显示它，不用等接口。它只用来显示，能做什么由 Cookie 决定。
-// 退出以后只留下 ID，登录时不用再想自己是几号。密码和恢复码不能存在这里
+// 退出后只保留登录账号，密码和恢复码不写入浏览器存储。
 const ACCOUNT_KEY = storageKey('naiwa-account');
 interface Remembered {
   readonly profile?: Profile | null;
-  readonly lastId?: number | null;
+  readonly lastId?: number;
+  readonly lastLogin?: LoginAccount | null;
 }
 
 function readRemembered(): Remembered {
@@ -36,8 +38,10 @@ let latestCheck = 0;
 export const getAccount = account.get;
 export const useAccount = account.use;
 
-/** 这台设备上次登录的 ID */
-export const lastUserId = (): number | null => readRemembered().lastId ?? null;
+export function lastLogin(): LoginAccount | null {
+  const saved = readRemembered();
+  return saved.lastLogin ?? saved.lastId ?? null;
+}
 
 const switchListeners = new Set<() => void>();
 /** 换了账号、退出或者登录过期时调用。前一个人点过哪些赞，这时都要丢掉 */
@@ -45,11 +49,11 @@ export function onAccountSwitch(listener: () => void): void {
   switchListeners.add(listener);
 }
 
-function setAccount(next: Profile | null, lastId = next?.id ?? lastUserId()): void {
+function setAccount(next: Profile | null, login: LoginAccount | null = next?.login_name ?? next?.id ?? lastLogin()): void {
   accountVersion += 1;
   const before = account.get();
   const isSwitch = before !== undefined && before?.id !== next?.id;
-  remember({ profile: next, lastId });
+  remember({ profile: next, lastLogin: login });
   if (isSwitch) {
     api.discardPendingMemberWrites();
     for (const listener of switchListeners) listener();
@@ -101,15 +105,14 @@ export function asMember<Result>(request: Promise<Result>): Promise<Result> {
   return sessionRequest(request, true);
 }
 
-export async function logIn(id: number, password: string): Promise<void> {
-  setAccount((await sessionRequest(api.login(id, password))).data);
+export async function logIn(account: LoginAccount, password: string): Promise<void> {
+  setAccount((await sessionRequest(api.login(account, password))).data);
 }
 
-/** 注册以后就是登录的。返回恢复码，接口只给这一次 */
-export async function signUp(fields: Registration): Promise<string> {
+export async function signUp(fields: Registration) {
   const { data, recovery_code: recoveryCode } = await sessionRequest(api.register(fields));
   setAccount(data);
-  return recoveryCode;
+  return { userId: data.id, loginName: data.login_name, code: recoveryCode };
 }
 
 export async function logOut(): Promise<void> {
@@ -117,8 +120,38 @@ export async function logOut(): Promise<void> {
   setAccount(null);
 }
 
+export async function logOutAll(): Promise<void> {
+  await asMember(api.logoutAll());
+  setAccount(null);
+}
+
 export async function saveProfile(fields: UpdateProfile): Promise<void> {
   setAccount((await asMember(api.updateProfile(fields))).data);
+}
+
+export function useAvatarChoices(open: boolean) {
+  const [choices, setChoices] = useState<AvatarList | null>();
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    setChoices(undefined);
+    if (!open) return;
+    let current = true;
+    api.avatars().then(
+      (list) => { if (current) setChoices(list); },
+      () => { if (current) setChoices(null); },
+    );
+    return () => { current = false; };
+  }, [open, version]);
+
+  return {
+    avatars: choices === null ? null : choices?.data,
+    allowCustomAvatar: choices?.allow_custom_avatar === true,
+    reload: () => setVersion((now) => now + 1),
+  };
+}
+
+export async function uploadAvatar(file: Blob | Uint8Array): Promise<void> {
+  setAccount((await asMember(api.uploadAvatar(file))).data);
 }
 
 /** 改好以后，所有设备都要用新密码重新登录，这一台也是 */
@@ -133,10 +166,11 @@ export async function renewRecoveryCode(password: string): Promise<string> {
 }
 
 /** 用恢复码换密码，返回新的恢复码。所有设备都要重新登录 */
-export async function resetPassword(id: number, recoveryCode: string, password: string): Promise<string> {
-  const { recovery_code: nextCode } = await sessionRequest(api.resetPassword(id, recoveryCode, password));
-  setAccount(null, id);
-  return nextCode;
+export async function resetPassword(identity: LoginAccount, recoveryCode: string, password: string) {
+  const { data, recovery_code: code } = await sessionRequest(api.resetPassword(identity, recoveryCode, password));
+  const current = account.get();
+  if (!current || current.id === data.id) setAccount(null, data.login_name ?? data.id);
+  return { userId: data.id, loginName: data.login_name, code };
 }
 
 /** 注销以后，这个 ID 不能再登录 */
@@ -146,7 +180,8 @@ export async function deleteAccount(password: string): Promise<void> {
 }
 
 /** 没有选头像时，用一个空的 */
-export function avatarOf(profile?: Pick<Profile, 'avatar_id'> | null): string {
+export function avatarOf(profile?: Pick<Profile, 'avatar_id' | 'custom_avatar'> | null): string {
+  if (profile?.custom_avatar) return api.myAvatarImage(profile.custom_avatar);
   return profile?.avatar_id ? api.avatarImage(profile.avatar_id) : '/images/avatar-empty.svg';
 }
 

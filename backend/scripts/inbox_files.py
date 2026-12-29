@@ -23,6 +23,14 @@ def review_lock(inbox: Path):
         yield
 
 
+def move_exclusive(source: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        source.rename(target)
+    else:
+        os.link(source, target, follow_symlinks=False)
+        source.unlink()
+
+
 def move_without_overwrite(source: Path, target: Path, digest: str) -> Path:
     """由文件系统判定重名，避免检查完名字后又有别的文件写入。"""
     longer = f"{target.stem}-{digest[:8]}"
@@ -31,13 +39,10 @@ def move_without_overwrite(source: Path, target: Path, digest: str) -> Path:
         stem = target.stem if not attempt else longer if attempt == 1 else f"{longer}-{attempt}"
         dest = target.with_stem(stem)
         try:
-            if sys.platform == "win32":
-                return source.rename(dest)
-            os.link(source, dest, follow_symlinks=False)
+            move_exclusive(source, dest)
         except FileExistsError:
             attempt += 1
             continue
-        source.unlink()
         return dest
 
 

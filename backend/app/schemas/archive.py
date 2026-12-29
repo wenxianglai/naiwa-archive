@@ -1,11 +1,20 @@
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+
+def valid_text(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("无效字符")
+    return value
+
 
 Id = Annotated[int, Field(ge=1)]
 Count = Annotated[int, Field(ge=0)]
-Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40), AfterValidator(valid_text)]
+SearchText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80),
+                       AfterValidator(valid_text)]
 Size = Literal["320", "640", "original"]
 
 
@@ -40,10 +49,10 @@ LikeBound = Annotated[int, Field(ge=0, le=2**31 - 1)]
 
 
 class SearchQuery(PageQuery):
-    q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
+    q: SearchText | None = Field(
         None, description="编号或名称、标签、系列。text 和 hybrid 支持多词 AND、全角及 NW 编号"
     )
-    ask: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
+    ask: SearchText | None = Field(
         None, description="模型查询原文。legacy 模型优先，hybrid 默认使用 q，text 不调用模型"
     )
     tag: list[Label] = Field(default_factory=list, max_length=10, description="多次传 tag，默认全部匹配")
@@ -70,8 +79,6 @@ class SearchQuery(PageQuery):
             raise ValueError("点赞数范围无效")
         if self.added_after and self.added_before and self.added_after > self.added_before:
             raise ValueError("日期范围无效")
-        if any("\x00" in text for text in (self.q or "", self.ask or "", self.series or "", *self.tag, *self.exclude_tag)):
-            raise ValueError("无效字符")
         return self
 
     @property
@@ -103,7 +110,7 @@ class Facets(Contract):
 
 class SuggestQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] = Field(
+    q: SearchText = Field(
         description="搜索框里现在的文字。可以是没打完的词、拼音或拼音首字母"
     )
 
@@ -124,7 +131,7 @@ class LikeResult(Contract):
 
 ErrorCode = Literal["NOT_FOUND", "INVALID_ARGUMENT", "INVALID_CURSOR", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR",
                     "AUTH_REQUIRED", "INVALID_CREDENTIALS", "INVALID_RECOVERY", "INVALID_AVATAR",
-                    "FORBIDDEN", "RATE_LIMITED"]
+                    "FORBIDDEN", "RATE_LIMITED", "LOGIN_NAME_TAKEN", "WEAK_PASSWORD"]
 
 
 class Error(Contract):

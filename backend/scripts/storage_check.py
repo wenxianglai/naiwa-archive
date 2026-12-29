@@ -89,10 +89,11 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         report.errors.append(Finding("dimensions_mismatch", key, f"预期 {expected}，实际 {width}×{height}"))
 
 
-def scan(root: Path, engine: Engine, *, custom_avatars: bool = False) -> Report:
+def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> Report:
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
-    check_schema(engine)
+    check_schema(engine, restore_revision=restore_revision)
+    custom_avatars = restore_revision in ("pg_0011", "pg_0017")
     with Session(engine) as db:
         begin_request(db, write=False)
         if engine.dialect.name == "postgresql":

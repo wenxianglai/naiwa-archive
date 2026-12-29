@@ -10,7 +10,7 @@ from admin.inbox import PICTURE_SUFFIXES, REASONS, REJECTED
 from app.services.ingest import reserved_media
 
 # New revisions must first exercise the full round trip with their own schema.
-SUPPORTED_REVISIONS = ("pg_0008", "pg_0017")
+SUPPORTED_REVISIONS = ("pg_0008", "pg_0009", "pg_0011", "pg_0017")
 
 # All identifiers here are fixed by the application, never supplied by a manifest.
 ORDER = {
@@ -18,11 +18,14 @@ ORDER = {
     "restore_sources": "sha256", "avatars": "id", "user_likes": "user_id, meme_id",
     "meme_merges": "id", "meme_merge_likes": "merge_id, user_id",
 }
-ORDER_0017 = {
+ORDER_0009 = {
     **ORDER, "restore_sources": 'sha256 COLLATE "C"',
     "users": "id", "sessions": 'token_hash COLLATE "C"', "auth_throttles": 'bucket_hash COLLATE "C"',
     "visitors": 'visitor_hash COLLATE "C"', "visitor_likes": 'visitor_hash COLLATE "C", meme_id',
     "similar_memes": "meme_id, similar_id", "duplicate_candidates": "id",
+}
+ORDER_0017 = {
+    **ORDER_0009,
     "comments": "id", "comment_votes": "comment_id, user_id", "notifications": "id", "submissions": "id",
 }
 
@@ -74,9 +77,9 @@ def capture(db: Connection | None, sums: dict[str, str], revision: str | None = 
         FROM public.memes
     """).one()
     counts.update(published=published, deleted=deleted, merged=merged, likes=likes, legacy_likes=legacy)
-    if revision == "pg_0017":
+    if revision in ("pg_0009", "pg_0011", "pg_0017"):
         result["version"] = 2
-        order_by = ORDER_0017
+        order_by = ORDER_0017 if revision == "pg_0017" else ORDER_0009
         db.exec_driver_sql("SET LOCAL bytea_output = 'hex'")
     else:
         order_by = ORDER

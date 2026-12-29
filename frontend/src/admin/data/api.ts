@@ -77,10 +77,20 @@ export interface InboxScan {
   readonly answers: Readonly<Record<string, Opinion['answer']>>;
 }
 
+export interface Analysis {
+  readonly status: 'ready' | 'pending' | 'unavailable';
+  readonly model?: Opinion | null;
+  readonly similar?: number | null;
+  readonly twin?: string | null;
+  readonly indexing?: boolean;
+  readonly message?: string;
+}
+
 /** inbox/ 里的一张图片 */
 export interface Entry {
   readonly digest: string;
   readonly name: string;
+  readonly source_title?: string;
   readonly bytes: number;
   readonly state: EntryState;
   readonly width?: number;
@@ -99,6 +109,8 @@ export interface Entry {
   /** 模型还没有看过，或者已经通过了，就没有 */
   readonly model: Opinion | null;
   readonly draft?: Partial<Labels>;
+  /** 模型已有建议，仍在比对其余图片。 */
+  readonly indexing?: boolean;
   readonly restore_issues?: readonly RestoreIssue[];
 }
 
@@ -107,9 +119,42 @@ export interface AddedEntry {
   readonly digest: string;
   readonly state: EntryState;
   readonly added: boolean;
+  /** 只有本次新加入的图片才有撤销凭据 */
+  readonly undo_token?: string;
   /** 馆里已经有的，才有编号和有没有下架 */
   readonly meme?: number;
   readonly deleted?: boolean;
+}
+
+export interface CrawlStatus {
+  readonly running: boolean;
+  readonly message: string;
+  readonly ready: number;
+  readonly pending: number;
+  readonly failed: number;
+  readonly duplicate: number;
+  readonly small: number;
+  readonly unsupported: number;
+  readonly issue: string;
+}
+
+export interface LargerCandidate {
+  readonly state: 'larger';
+  readonly width: number;
+  readonly height: number;
+  readonly existing: { digest: string; width: number; height: number };
+}
+
+export interface DownloadItem {
+  readonly web?: boolean;
+  readonly credit?: string;
+  readonly width: number;
+  readonly height: number;
+  readonly related: boolean;
+  readonly page: string;
+  readonly token: string;
+  readonly title: string;
+  readonly bytes: number;
 }
 
 export interface Day {
@@ -302,8 +347,10 @@ export const api = {
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
 
+  analyze: (digest: string, signal: AbortSignal) =>
+    request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
   /** 等审核、已通过和已退回的图片 */
-  inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
+  inbox: () => request<{ folder: string; pictures: Entry[]; light?: boolean }>('inbox'),
   inboxScan: (signal: AbortSignal) => request<InboxScan>('inbox/scan', { signal, cache: 'no-store' }),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),
   startRestore: (digests: readonly string[]) =>
@@ -315,12 +362,28 @@ export const api = {
     if (operationId) params.set('operation_id', operationId);
     return request<AddedEntry>(`inbox?${params}`, raw('POST', file));
   },
-  /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
-  undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
+  crawlStatus: () => request<CrawlStatus>('inbox/crawl'),
+  setCrawling: (start: boolean, newSites: boolean) => request<CrawlStatus>(
+    start ? 'inbox/crawl' + (newSites ? '?new_sites=true' : '') : 'inbox/crawl/stop', json('POST', {}),
+  ),
+  previewDownloads: (query: {
+    source: string; limit: number; min_short_edge: number; include_collections: boolean;
+    catalog: string; offset: number;
+  }) => request<{ items: readonly DownloadItem[]; total: number; warnings?: readonly string[] }>(
+    'inbox/download/preview', json('POST', query),
+  ),
+  downloadToInbox: (token: string, choice?: { decision: 'keep' | 'skip'; existing: string }) =>
+    request<AddedEntry | LargerCandidate>('inbox/download', json('POST', { token, ...choice })),
+  /** 只拿走本批新加入且仍在待审的文件 */
+  undoAdd: (tokens: ReadonlyMap<string, string>) =>
+    request<{ removed: string[]; retry?: string[] }>('inbox/undo', json('POST', {
+      digests: [...tokens.keys()], undo_tokens: Object.fromEntries(tokens),
+    })),
   accept(entry: Entry, labels: Labels, review: 'bulk' | { restored?: string }) {
     const params = new URLSearchParams();
     if (review === 'bulk') {
       params.set('bulk', 'true');
+      if (entry.indexing) params.set('expected_indexing', 'true');
       if (entry.similar != null) params.set('expected_similar', String(entry.similar));
       if (entry.twin) params.set('expected_twin', entry.twin);
     } else if (review.restored) params.set('restored', review.restored);
@@ -375,5 +438,6 @@ export const api = {
 export const imageOf = (id: number, size: 320 | 640 | 'original' = 320, digest = '') =>
   `library/${id}/image?size=${size}${digest && `&v=${digest}`}`;
 export const waitingImageOf = (digest: string) => `inbox/${digest}/image`;
+export const crawlThumbnail = (token: string) => `inbox/download/${token}/thumbnail`;
 export const restoredImageOf = (digest: string, restored: string) => `restored/${digest}/${restored}`;
 export const avatarOf = (id: number) => `avatars/${id}/image`;

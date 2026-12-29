@@ -1,6 +1,6 @@
 import type { Entry, Names } from '../../data/api';
 import { editedAt } from '../../data/drafts';
-import { labelsFor, reviewName } from './opinion';
+import { labelsFor, suggestionFor } from './opinion';
 
 export const states = {
   all: '全部状态', untagged: '未添加标签', tagged: '已添加标签', loose: '未设置合集',
@@ -81,7 +81,7 @@ export function filterEntries(entries: readonly Entry[], filters: Filters, query
       case 'tagged': return !!tag.length;
       case 'grouped': return !!series;
       case 'loose': return !series;
-      case 'original': return name === reviewName(entry.name);
+      case 'original': return name === suggestionFor(entry).name;
       case 'duplicate': return duplicate(entry);
       case 'edited': return editedAt(entry.digest) > 0;
       default: return true;

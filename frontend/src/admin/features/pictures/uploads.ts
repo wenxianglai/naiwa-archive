@@ -3,6 +3,7 @@
 import { createStore } from '../../../data/store';
 import type { Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
+import type { Draft } from '../../data/drafts';
 import { editedAt, readDraft, readStoredDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
@@ -87,12 +88,12 @@ const withLabels = (labels: Labels) => ({
 
 let nextKey = 1;
 
-const newRow = (file: File, labels: Labels = { name: null, tag: [], series: null }): UploadRow => ({
+const newRow = (file: File, labels: Draft = { tag: [], series: null }): UploadRow => ({
   key: nextKey++,
   operationId: crypto.randomUUID(),
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
-  ...withLabels(labels),
+  ...withLabels({ ...labels, name: labels.name ?? null }),
   newSeries: null,
   isEdited: false,
   digest: '',
@@ -160,7 +161,8 @@ function createUpload() {
       const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
       if (row.isEdited) saveEdit(row, digest);
       else if (draft?.series) addSeries(draft.series);
-      change(key, { digest, state: 'ready', ...(draft && !row.isEdited && withLabels(draft)) });
+      const saved = draft && !row.isEdited && withLabels(draft);
+      change(key, { digest, state: 'ready', ...saved });
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       change(key, { state: 'locked', problem: (error as Error).message });
@@ -198,7 +200,7 @@ function createUpload() {
     void attempt(() => checkAll(added));
   }
 
-  /** 送审一行。成功时返回图片摘要，这一行就不见了。连不上后台时，这一行什么也不改 */
+  /** 送审一行。成功时返回送审凭据，这一行就不见了。连不上后台时，这一行什么也不改 */
   async function sendRow(key: number) {
     if (!find(key)!.digest) await check(find(key)!);
     const row = find(key);
@@ -233,7 +235,7 @@ function createUpload() {
         return null;
       }
       remove(key);
-      return result.digest;
+      return result;
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       change(key, { problem: (error as Error).message });
@@ -246,7 +248,7 @@ function createUpload() {
   /** 一起送审。返回送审好的，还有几张没有，和做到一半连不上后台时的错误 */
   async function send() {
     const sending = state.get().rows.filter((row) => row.state === 'ready');
-    const uploaded: string[] = [];
+    const uploaded = new Map<string, string>();
     let lost: NoConnection | undefined;
     dismiss();
     state.set({ ...state.get(), isSending: true });
@@ -254,7 +256,7 @@ function createUpload() {
       await doEach(sending, '正在送审', async ({ key }) => {
         if (!find(key)) return; // 还没有轮到它，就被移除了
         const picture = await sendRow(key);
-        if (picture) uploaded.push(picture);
+        if (picture?.undo_token) uploaded.set(picture.digest, picture.undo_token);
       });
     } catch (error) {
       if (!(error instanceof NoConnection)) throw error;

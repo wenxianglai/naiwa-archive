@@ -37,20 +37,20 @@ function UploadDialog({ upload }: { upload: Upload }) {
     if (upload.state.get().rows.length === 0) dialogRef.current?.close();
     // 送审时把弹窗关掉了，就看不到哪些没有收下，所以再打开它
     if (failed > 0) showUpload(upload);
-    if (uploaded.length > 0 && !lost) await readStatus();
+    if (uploaded.size > 0 && !lost) await readStatus();
     if (lost) {
-      const text = `送审了 ${count(uploaded.length)} 张，还有 ${count(failed)} 张没有。${lost.message}`;
+      const text = `送审了 ${count(uploaded.size)} 张，还有 ${count(failed)} 张没有。${lost.message}`;
       afterMessage(() => tell(text, { isProblem: true }));
-    } else if (uploaded.length === 0) {
+    } else if (uploaded.size === 0) {
       afterMessage(() => tell(`${count(failed)} 张图片没有送审，原因写在图片下面`, { isProblem: true }));
     } else {
       const rest = failed > 0 ? `，${count(failed)} 张没有成功` : '';
       const undo = async () => {
         const { removed } = await api.undoAdd(uploaded);
         await readStatus();
-        if (removed.length !== uploaded.length) tell(`已撤回 ${count(removed.length)} 张，其余图片的状态已改变`);
+        if (removed.length !== uploaded.size) tell(`已撤回 ${count(removed.length)} 张，其余图片的状态已改变`);
       };
-      afterMessage(() => say(`${count(uploaded.length)} 张图片已送审${rest}，请到审核页检测水印并确认通过`, undo));
+      afterMessage(() => say(`${count(uploaded.size)} 张图片已送审${rest}，请到审核页检测水印并确认通过`, undo));
     }
   }
 

@@ -1,19 +1,24 @@
-"""轻量模型在独立进程中给出建议，审核数据只放在临时目录。"""
+"""临时图库和假模型验证后台任务，不连接真实图库。"""
+from contextlib import contextmanager
 from hashlib import sha256
 import json
-import sys
-from time import monotonic, sleep
+from threading import Event
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from admin.auto_review import AutoReview
-from admin.opinions import ANSWERS, LIGHT_ANSWERS
+from admin.analysis import Analyzer
+from admin.auto_review import AutoReview, BACKOFF, INTERVAL
+from admin.inbox import count_waiting
+from admin.opinions import ANSWERS, save_opinion
 from admin.server import create_app
-from app.services.ingest import Metadata, _store_approved
-from scripts import ask_model
+from app.services.ingest import Metadata, _store_approved as ingest
+from scripts.inbox_files import review_lock
 from tests.stores import store
+
+VERSION = sha256(b"{}").hexdigest()
 
 
 def photo(path, color):
@@ -21,116 +26,163 @@ def photo(path, color):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def ready(digest, path, *, background):
+    assert background
+    row = dict(digest=digest, review_version=VERSION, answer="no", tag=["变身"],
+               series="形态变体", indexing=False)
+    return dict(status="ready", row=row, indexing=False)
+
+
 @pytest.fixture
-def job(tmp_path, monkeypatch):
-    inbox, root, models = tmp_path / "inbox", tmp_path / "library", tmp_path / "light"
+def job(tmp_path):
+    inbox, root = tmp_path / "inbox", tmp_path / "library"
     inbox.mkdir()
-    student = models / "model/student"
-    student.mkdir(parents=True)
-    (student / "detect.onnx").write_bytes(b"weights")
-    (student / "detect.json").write_bytes(b"{}")
-    (models / "scripts").mkdir()
-    (models / "scripts/student_detect.py").write_text("""
-class Checker:
-    def check(self, path):
-        if path.stem == "bad":
-            raise ValueError
-        return {"answer": {"red": "yes", "green": "unsure"}.get(path.stem, "no"), "score": 0.5}
-""", encoding="utf8")
-    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(models))
     with store(root) as engine:
-        yield AutoReview(root, inbox, models, engine)
+        (root / "crawl").mkdir(parents=True)
+        (root / "crawl/review.json").write_bytes(b"{}")
+        analyzer = Mock(spec=Analyzer)
+        analyzer.request.side_effect = ready
+        worker = AutoReview(root, inbox, engine, analyzer)
+        worker.marker.touch()
+        try:
+            yield worker
+        finally:
+            worker.close()
 
 
-def test_background_scan_only_advises_on_pending_files(job):
+def test_start_needs_model_and_regular_marker(job):
+    job.marker.unlink()
+    job.start()
+    assert job.worker is None
+    job.marker.mkdir()
+    job.start()
+    assert job.worker is None
+    job.marker.rmdir()
+    job.marker.touch()
+    (job.root / "crawl/review.json").unlink()
+    job.start()
+    assert job.worker is None
+
+
+def test_lifespan_starts_immediately_and_stops_during_pending(job, monkeypatch):
+    photo(job.inbox / "新图.png", "red")
+    called = Event()
+
+    def pending(self, digest, path, *, background):
+        if background:
+            called.set()
+        return {"status": "pending"}
+
+    monkeypatch.setattr(Analyzer, "request", pending)
+    app = create_app(job.root, inbox=job.inbox, engine=job.engine)
+    with TestClient(app):
+        assert called.wait(3)
+    assert not (job.inbox / ANSWERS).exists()
+
+
+def test_only_waiting_images_without_completed_opinion(job):
     inbox = job.inbox
     rejected = inbox / "退回/不是奶蛙"
     rejected.mkdir(parents=True)
-    photo(rejected / "earlier.png", "purple")
-    Image.linear_gradient("L").transpose(Image.Transpose.ROTATE_270).save(inbox / "accepted.png")
-    _store_approved((inbox / "accepted.png").read_bytes(), Metadata(), job.root, job.engine)
-    red = photo(inbox / "red.png", "red")
-    green = photo(inbox / "green.png", "green")
-    blue = photo(inbox / "蓝色.png", "blue")
-    photo(inbox / "蓝色副本.png", "blue")
-    draft = inbox / f".drafts/{blue}.json"
-    draft.parent.mkdir()
-    draft.write_bytes(b'{"name":"original"}')
-    (inbox / ANSWERS).write_text(json.dumps(dict(digest=red, answer="no")) + "\n"
-                                 + json.dumps(dict(digest=blue, answer="yes", copy_of=red)))
-    before = {p: p.read_bytes() for p in inbox.rglob("*") if p.is_file()}
-    app = create_app(job.root, engine=job.engine, inbox=inbox)
-    with TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Naiwa-Admin": "1"}) as client:
-        until = monotonic() + 10
-        while len((scan := client.get("/inbox/scan").json())["answers"]) < 3 and monotonic() < until:
-            sleep(.05)
-        assert scan == {"version": ask_model.light_version(job.models),
-                        "answers": {red: "yes", green: "unsure", blue: "no"}}
-        pictures = {p["digest"]: p for p in client.get("/inbox").json()["pictures"]}
-        assert {key for key, p in pictures.items() if p["state"] == "waiting"} == {red, green, blue}
-        assert pictures[blue]["model"] == {"answer": "no", "tag": [], "series": None}
-        assert pictures[blue]["twin"] == red
-        assert pictures[blue]["draft"] == {"name": "original"}
-        assert client.post(f"/inbox/{red}/accept", json={}).status_code == 409
-        assert len(client.get("/library").json()["items"]) == 1
-    assert all(p.read_bytes() == raw for p, raw in before.items())
-    assert len([line for line in (inbox / LIGHT_ANSWERS).read_bytes().splitlines() if line]) == 3
+    photo(rejected / "a.png", "blue")
+    photo(inbox / "b.png", "red")
+    ingest((inbox / "b.png").read_bytes(), Metadata(), job.root, job.engine)
+    old = photo(inbox / "c.png", "green")
+    save_opinion(inbox, dict(digest=old, answer="yes"))
+    stale = photo(inbox / "d.png", "yellow")
+    save_opinion(inbox, dict(digest=stale, answer="yes", review_version="old"))
+    fresh = photo(inbox / "e.png", "pink")
+    photo(inbox / "副本.png", "pink")
+    failed = photo(inbox / "f.png", "orange")
+    save_opinion(inbox, dict(digest=failed, answer="yes", review_version=VERSION))
+    save_opinion(inbox, dict(digest=failed, answer="unsure"))
+    before = {p: p.read_bytes() for p in inbox.rglob("*.png")}
+    job._poll()
+    job._poll()
+    assert [call.args[0] for call in job.analyzer.request.call_args_list] == sorted([fresh, stale, old, failed])
+    rows = [json.loads(line) for line in (inbox / ANSWERS).read_bytes().splitlines() if line]
+    assert len(rows) == 8
+    assert all(row["answer"] == "no" and row["tag"] == ["变身"] for row in rows[-4:])
+    assert count_waiting(inbox, job.engine, job.root) == 4
+    assert {p: p.read_bytes() for p in inbox.rglob("*.png")} == before
 
 
-def test_cli_resumes_light_cache_and_rescans_on_change(job, monkeypatch):
-    digest = photo(job.inbox / "blue.png", "blue")
-    cache = job.inbox / LIGHT_ANSWERS
-    version = ask_model.light_version(job.models)
-    cache.write_bytes(json.dumps(dict(digest=digest, answer="yes", review_version="old")).encode() + b'\n{"')
-    monkeypatch.setattr(sys, "argv", ["ask_model.py", "--light", "--inbox", str(job.inbox),
-                                    "--library", str(job.root)])
-    assert ask_model.main() == 0
-    saved = cache.read_bytes()
-    assert json.loads(saved.splitlines()[-1])["review_version"] == version
-    assert ask_model.main() == 0
-    assert cache.read_bytes() == saved
-    config = job.models / "model/student/detect.json"
-    config.write_bytes(b'{"change":1}')
-    app = create_app(job.root, engine=job.engine, inbox=job.inbox)
-    client = TestClient(app, base_url="http://127.0.0.1:8765")
-    try:
-        assert client.get("/inbox/scan").json()["answers"] == {}
-        assert client.get("/inbox").json()["pictures"][0]["model"] is None
-        assert ask_model.main() == 0
-        assert client.get("/inbox/scan").json()["answers"] == {digest: "no"}
-        config.unlink()
-        assert client.get("/inbox/scan").json() == {"version": None, "answers": {}, "unavailable": True}
-        assert client.get("/inbox").json()["pictures"][0]["state"] == "waiting"
-    finally:
-        client.close()
+@pytest.fixture
+def client(job):
+    job.marker.unlink()
+    app = create_app(job.root, inbox=job.inbox, engine=job.engine)
+    with TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Naiwa-Admin": "1"}) as http:
+        yield http
 
 
-@pytest.mark.parametrize("change", ["replace", "accept", "revise", "stop"])
-def test_changes_during_inference_discard_result(job, monkeypatch, change):
-    photo(job.inbox / "red.png", "red")
-    ask = job._ask
+def test_listing_masks_only_stale_decisions(job, client):
+    a = photo(job.inbox / "a.png", "green")
+    b = photo(job.inbox / "b.png", "pink")
+    c = photo(job.inbox / "c.png", "orange")
+    save_opinion(job.inbox, dict(digest=a, answer="yes", review_version=VERSION))
+    save_opinion(job.inbox, dict(digest=b, answer="yes", review_version="old",
+                                 tag=["变身"], series="形态变体", copy_of=a))
+    save_opinion(job.inbox, dict(digest=c, answer="no"))
+    pictures = {p["digest"]: p for p in client.get("/inbox").json()["pictures"]}
+    assert pictures[a]["model"]["answer"] == "yes"
+    assert pictures[b]["model"] == dict(answer="unsure", tag=["变身"], series="形态变体")
+    assert pictures[b]["twin"] == a
+    assert pictures[c]["model"]["answer"] == "unsure"
+    job.model.unlink()
+    assert [p["model"]["answer"] for p in client.get("/inbox").json()["pictures"]] == ["yes", "yes", "no"]
 
-    def changed(child, entry):
-        row = ask(child, entry)
-        assert row and row.answer == "yes"
+
+def test_foreground_rechecks_version_before_saving(job, client, monkeypatch):
+    digest = photo(job.inbox / "a.png", "green")
+
+    @contextmanager
+    def changed(inbox):
+        with review_lock(inbox):
+            job.model.write_bytes(b'{"revision":2}')
+            yield
+
+    result = dict(status="ready", row=dict(digest=digest, answer="yes", review_version=VERSION),
+                  model=dict(answer="yes"), indexing=False)
+    monkeypatch.setattr(Analyzer, "request", Mock(return_value=result))
+    monkeypatch.setattr("admin.inbox.review_lock", changed)
+    assert client.post(f"/inbox/{digest}/analyze").json() == {"status": "pending"}
+    assert not (job.inbox / ANSWERS).exists()
+
+
+@pytest.mark.parametrize("change", ["replace", "accept", "foreground", "model"])
+def test_changed_during_inference(job, change):
+    digest = photo(job.inbox / "a.png", "red")
+
+    def request(key, path, *, background):
         if change == "replace":
-            photo(entry.path, "green")
+            photo(path, "blue")
         elif change == "accept":
-            _store_approved(entry.path.read_bytes(), Metadata(), job.root, job.engine)
-        elif change == "revise":
-            (job.models / "model/student/detect.onnx").write_bytes(b"new weights")
+            ingest(path.read_bytes(), Metadata(), job.root, job.engine)
+        elif change == "model":
+            job.model.write_bytes(b'{"revision":2}')
         else:
-            job.close()
-        return row
+            save_opinion(job.inbox, dict(digest=digest, answer="yes", review_version=VERSION))
+        return ready(key, path, background=background)
 
-    monkeypatch.setattr(job, "_ask", changed)
-    job.scan_once()
-    assert not (job.inbox / LIGHT_ANSWERS).exists()
+    job.analyzer.request.side_effect = request
+    job._poll()
+    cache = job.inbox / ANSWERS
+    if change == "foreground":
+        assert json.loads(cache.read_bytes())["answer"] == "yes"
+    else:
+        assert not cache.exists()
 
 
-def test_bad_image_does_not_block_other_suggestions(job):
-    photo(job.inbox / "bad.png", "red")
-    digest = photo(job.inbox / "green.png", "green")
-    assert job.scan_once() == 1
-    row = json.loads((job.inbox / LIGHT_ANSWERS).read_bytes())
-    assert row["digest"] == digest and row["answer"] == "unsure"
+def test_retry_rotates_past_failures_and_unfinished_index(job):
+    digests = sorted(photo(job.inbox / f"{c}.png", c) for c in ("red", "green"))
+    partial = ready(digests[1], None, background=True)
+    partial["indexing"] = partial["row"]["indexing"] = True
+    job.analyzer.request.side_effect = [
+        {"status": "unavailable"}, partial, ready(digests[0], None, background=True),
+        ready(digests[1], None, background=True),
+    ]
+    assert job._poll() == BACKOFF
+    assert job._poll() == INTERVAL
+    job._poll()
+    job._poll()
+    assert [call.args[0] for call in job.analyzer.request.call_args_list] == digests * 2

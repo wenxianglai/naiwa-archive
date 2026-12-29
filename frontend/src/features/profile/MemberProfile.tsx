@@ -43,7 +43,7 @@ export function MemberProfile({ profile, searchText, onEdit }: MemberProfileProp
         </button>
         <div className="who-text">
           <h1>{profile.display_name}</h1>
-          <p className="who-id body-md">用户 ID 是 {profile.id}，登录时要用</p>
+          <p className="who-id label-md">{profile.login_name ? '登录用户名 ' + profile.login_name : '用户 ID ' + profile.id}</p>
         </div>
         <button
           className="button edit-open label-lg"

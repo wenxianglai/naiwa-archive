@@ -11,12 +11,16 @@ import json
 import os
 import sys
 import time
-from collections import Counter
+from collections import Counter, deque
 from contextlib import redirect_stdout, suppress
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
+from queue import Empty, Queue
+from tempfile import TemporaryDirectory
+from threading import Thread
+from typing import BinaryIO
 
 PROJECT = Path(__file__).resolve().parents[2]
 RESULTS = ".model.jsonl"  # admin/opinions.py reads it
@@ -101,7 +105,7 @@ def rows_in(results: Path) -> dict[str, dict]:
     return rows
 
 
-def load(models: Path, looks: Path):
+def load(models: Path, looks: Path, indexed: set[str] | None = None):
     """Opens the four models. The first function remembers what a library picture looks like. The second one asks about
     a new picture, and compares it with the ones in `known`, by digest."""
     os.environ.setdefault("YOLO_OFFLINE", "true")  # Without it, ultralytics reports how it is used.
@@ -128,28 +132,163 @@ def load(models: Path, looks: Path):
     collector = collect.Collector(tagger=tagger)
     similar = Similar(db=looks, device=tagger.device)
     similar.checker = checker
+    if indexed is not None:
+        names, ids, _, _ = similar.load()
+        indexed.update(name for name, pid in zip(names, ids) if name == pid)
 
     def remember(digest: str, path: Path) -> None:
+        checker.check.cache_clear()  # 同名文件可能已换成另一张图。
         with suppress(ValueError):  # The file can't be opened.
             similar.add(path, digest)
 
     def copy_of(digest: str, known) -> str | None:
         """The known picture that is the same one, for example saved again, cropped or as a screenshot."""
-        names, _, _, looks = similar.load()
+        names, ids, _, looks = similar.load()
         scores = dict(zip(names, looks @ looks[names.index(digest)]))
-        same = [name for name in names if name in known and scores[name] >= similar.same]
+        same = [name for name, pid in zip(names, ids)
+                if name == pid and name != digest and name in known and scores[name] >= similar.same
+                and (indexed is None or digest_of(known[name]) == name)]
         return max(same, key=scores.__getitem__, default=None)
 
-    def ask(digest: str, path: Path, known) -> dict:
+    @lru_cache(maxsize=128)
+    def classify(digest: str, path: Path) -> dict:
+        checker.check.cache_clear()
         seen = checker.check(path)
         answer = {"answer": seen["answer"], "score": seen["score"]}
         if seen["score"] is None:
             return answer
-        remember(digest, path)
-        return {**answer, "copy_of": copy_of(digest, known), "tag": tagger.tag(path)["tag"],
-                "series": collector.collect(path)["title"]}
+        similar.add(path, digest)
+        row = {**answer, "tag": tagger.tag(path)["tag"], "series": collector.collect(path)["title"]}
+        if indexed is not None and digest_of(path) != digest:
+            raise ValueError("推理期间图片已改变")
+        return row
+
+    def ask(digest: str, path: Path, known) -> dict:
+        answer = classify(digest, path)
+        if answer["score"] is None:
+            return answer
+        return {**answer, "copy_of": copy_of(digest, known)}
 
     return remember, ask
+
+
+class Reviewer:
+    """推理和后台建索引共用一份模型，按顺序使用，查重只考虑仍在两个目录中的图片。"""
+
+    def __init__(self, models: Path, inbox: Path, library: Path):
+        self.version = version_of(models)
+        self.inbox = inbox.resolve()
+        self.originals = library / "original"
+        self.indexed: set[str] = set()
+        if (inbox / LOOKS).is_symlink() or self.originals.is_symlink():
+            raise ValueError("图片索引或原图目录不能是符号链接")
+        self.remember, self.ask = load(models, inbox / LOOKS, self.indexed)
+        self.pending: deque[tuple[str, Path]] = deque()
+
+    @staticmethod
+    @lru_cache(maxsize=16384)
+    def fingerprint(path: Path, size: int, modified: int) -> str | None:
+        return digest_of(path)
+
+    def pictures(self, folder: Path) -> dict[str, Path]:
+        pictures = {}
+        if folder.is_dir():
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    path = Path(entry.path)
+                    if path.name.startswith(".") or path.suffix.lower() not in SUFFIXES:
+                        continue
+                    with suppress(FileNotFoundError):
+                        if entry.is_file(follow_symlinks=False):
+                            stat = entry.stat()
+                            if digest := self.fingerprint(path, stat.st_size, stat.st_mtime_ns):
+                                pictures[digest] = path
+        return pictures
+
+    def index_one(self) -> None:
+        digest, path = self.pending.popleft()
+        if not path.is_symlink() and digest_of(path) == digest:
+            try:
+                self.remember(digest, path)
+            except OSError:
+                return  # 图片被移走了，下个请求会重新检查两个目录。
+            if digest_of(path) == digest:
+                self.indexed.add(digest)
+
+    def review(self, request) -> dict:
+        if not isinstance(request, dict) or not isinstance(request.get("path"), str):
+            return {"error": "审核请求格式不正确"}
+        path, digest = Path(request["path"]), request.get("digest")
+        if (not isinstance(digest, str) or not path.is_absolute() or path.parent.resolve() != self.inbox
+                or path.name.startswith(".") or path.suffix.lower() not in SUFFIXES or path.is_symlink()
+                or digest_of(path) != digest):
+            return {"error": "待审图片不存在或内容已改变"}
+        known = self.pictures(self.originals)
+        if digest in known:
+            return {"error": "该图片已在图库中"}
+        known.update(self.pictures(self.inbox))
+        known.pop(digest, None)
+        self.pending = deque((key, file) for key, file in known.items() if key not in self.indexed)
+        # 小目录一次完成，大目录先返回分类、标签和合集。其余特征在等请求时逐张补齐。
+        for _ in range(min(3, len(self.pending))):
+            self.index_one()
+        answer = self.ask(digest, path, known)
+        if path.is_symlink() or digest_of(path) != digest:
+            return {"error": "待审图片不存在或内容已改变"}
+        if answer.get("score") is None:
+            return {"error": "模型无法读取这张图片"}
+        self.indexed.add(digest)
+        return {"digest": digest, "model": self.version, "version": self.version,
+                "indexing": bool(self.pending), **answer}
+
+
+def serve(models: Path, inbox: Path, library: Path, source: BinaryIO, output: BinaryIO) -> int:
+    """一行请求对应一行答复。模型可能打印加载进度，标准输出只保留 UTF-8 JSON。"""
+    requests: Queue[bytes | None] = Queue()
+    lines = iter(source)
+
+    def read_requests() -> None:
+        try:
+            for line in lines:
+                requests.put(line)
+        finally:
+            requests.put(None)
+
+    with redirect_stdout(sys.stderr):
+        # Windows 下另一线程阻塞读取 stdin 时，首次导入模型的原生库可能卡住。
+        # 先同步处理首次推理，只有需要在空闲时补建索引才并发等候输入。
+        reading = False
+        reviewer = None
+        while True:
+            if not reading and reviewer and reviewer.pending:
+                Thread(target=read_requests, daemon=True).start()
+                reading = True
+            try:
+                line = requests.get(block=not (reviewer and reviewer.pending)) if reading else next(lines, None)
+            except Empty:
+                assert reviewer is not None
+                try:
+                    reviewer.index_one()
+                except Exception as exc:
+                    print(f"相似索引更新失败：{type(exc).__name__}", file=sys.stderr)
+                    reviewer.pending.clear()  # 下次请求再试，先等候前台审核。
+                continue
+            if line is None:
+                return 0
+            try:
+                request = json.loads(line)
+            except ValueError:
+                result = {"error": "审核请求格式不正确"}
+            else:
+                try:
+                    if reviewer is None:
+                        reviewer = Reviewer(models, inbox, library)
+                    result = reviewer.review(request)
+                except Exception as exc:
+                    print(f"审核推理失败：{type(exc).__name__}", file=sys.stderr)
+                    result = {"error": "模型加载失败，请检查模型文件和运行环境" if reviewer is None else "模型推理失败，请稍后重试"}
+            output.write((json.dumps(result, ensure_ascii=False) + "\n").encode("utf-8"))
+            output.flush()
 
 
 def with_progress(pictures: dict[str, Path], text: str):
@@ -182,31 +321,40 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="为待审图片生成模型建议，不更改审核状态")
     parser.add_argument("--models", type=Path, help="模型文件夹，使用轻量版时请同时指定 --light")
     parser.add_argument("--light", action="store_true", help="只用轻量版识别奶蛙，结果写入 inbox/.model.light.jsonl")
-    parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--inbox", type=Path, default=PROJECT / "inbox", help="图片的文件夹，默认是项目里的 inbox/")
     parser.add_argument("--library", type=Path, default=PROJECT / "storage" / "postgres",
                         help="图库的文件夹，就是 .env 里的 NAIWA_STORAGE，默认是 storage/postgres。用来找馆里已经有的图片")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--serve", action="store_true", help="逐行读写审核建议，不移动图片，也不写入审核意见")
+    mode.add_argument("--prepare", action="store_true", help="准备审核模型，不扫描图库或移动任何图片")
     args = parser.parse_args()
-    if args.serve:
-        if not args.light or not args.models:
+    if args.serve and args.light:
+        if not args.models:
             parser.error("--serve 需要 --light 和 --models")
         return serve_light(args.models.resolve(), args.inbox.resolve())
-    if args.light or (__package__ and not args.models):
+    if args.light or (__package__ and not args.models and not args.serve and not args.prepare):
         if not __package__:
             sys.path.insert(0, str(PROJECT / "backend"))
-        from admin.auto_review import AutoReview
+        from admin.light_review import LightReview
         from app.light_models import light_models
 
         models = args.models or light_models()
         if models:
             try:
-                return AutoReview(args.library, args.inbox, models).scan_once()
+                return LightReview(args.library, args.inbox, models).scan_once()
             except (OSError, ValueError) as exc:
                 print(f"无法完成轻量扫描，请检查模型和目录。{exc}", file=sys.stderr)
                 return 1
         if args.light:
             parser.error("请先安装轻量模型，或用 --models 指定模型文件夹")
     args.models = args.models or PROJECT.parent / "naiwa-yolo-model"
+    if args.prepare:
+        with TemporaryDirectory() as folder:
+            load(args.models.resolve(), Path(folder) / LOOKS)
+        print("审核模型已就绪")
+        return 0
+    if args.serve:
+        return serve(args.models, args.inbox, args.library, sys.stdin.buffer, sys.stdout.buffer)
     try:
         version = version_of(args.models)
     except FileNotFoundError:

@@ -31,13 +31,21 @@ npm run dev
 
 打开[奶蛙档案馆首页](http://127.0.0.1:5173/)。本地访问时统一使用 `127.0.0.1`，因为 `localhost` 和它不共享登录状态。用完后在两个终端分别按 `Ctrl+C`。
 
-也可在根目录用 Bun 1.4 或更新版本启动。运行 `bun run dev` 或 `bun run dev:demo` 会打开示例图库和网站，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。按[本机混合搜索指南](docs/SEARCH.md)生成示例索引后，可以试试拼音“haol”或搜索“我要累死了”。
+也可在根目录用 Bun 1.4 或更新版本启动。`bun run dev` 默认打开示例图库和网站，开启下文的自动启动后会连接真实图库。随时可以用 `bun run dev:demo` 打开示例图库，`bun run dev:mock` 使用固定的 24 张测试图片。三种图库的登录状态相互独立。按[本机混合搜索指南](docs/SEARCH.md)生成示例索引后，可以试试拼音“haol”或搜索“我要累死了”。
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 
 首次审核前请[安装轻量推理环境](docs/ADMIN.md#light)。管理端在后台识别待审图片并将存疑项排在前面。水印检测与管理员确认仍是发布的必要步骤。
 
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0008` 后重启服务。
+**Windows 本机数据库自动启动（可选）**　如果已在项目的 `storage/pg-local/data` 初始化独立实例，PostgreSQL 安装在 Windows 默认目录中，可在根目录的 `.env.local` 加入 `NAIWA_PG_AUTOSTART=1`。确认 `.env` 中的 `NAIWA_DB_HOST=127.0.0.1` 和 `NAIWA_DB_PORT` 与数据库配置一致，实例只监听该回环地址。系统服务和远程数据库无需开启此项。
+
+开启后，`bun run dev`、`bun run dev:real` 和 `bun run dev:all` 会复用已有实例，或等数据库启动后再打开真实图库。**修改会永久保存。** 按 Ctrl+C 后数据库继续运行。启动失败时查看 `storage/pg-local/` 下的 `startup.log` 和 `server.log`。脚本不会创建数据库或执行迁移。
+
+在 WSL 里共用这份 Windows 图库时，再在 `.env.local` 加入 `NAIWA_WSL_WINDOWS_DB=1`，确认能运行 `node.exe`。前端和 API 在 Linux 运行，通过当前用户的临时套接字连接 Windows 本机数据库，无需开放新端口。可用 `NAIWA_WSL_NODE` 指定 Linux 版 Node.js 24 的绝对路径。备份和迁移请在 Windows 中执行。
+
+注册时，登录用户名也是初始昵称。登录用户名唯一，设置后不能修改。昵称可以重名，改昵称不影响登录。新密码为 6 到 128 个字符，旧密码仍可登录。默认只提供官方头像。如需开放上传，在根目录 `.env` 中设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API。详见[账号配置与测试](docs/ACCOUNTS.md)。
+
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0011` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt
@@ -47,6 +55,20 @@ bun run db:status
 ```
 
 专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
+
+## 启动后看到 401 或 404
+
+**`"GET /api/v1/me HTTP/1.1" 401 Unauthorized`**
+
+网站会查询当前登录的账号。未登录时，接口返回 `401` 和 `AUTH_REQUIRED`，页面会按访客模式显示，可以继续浏览。如果刚登录仍看到这条记录，确认登录和浏览时都用 `127.0.0.1`，没有混用 `localhost`，再检查登录是否已过期。
+
+**`"GET /admin HTTP/1.1" 404 Not Found`**
+
+真实图库的后台是独立服务。访问网站或 API 的 `/admin` 会返回 `404`。
+
+- **真实图库已在运行时**，在项目根目录另开终端，运行 `bun run admin`，等后台就绪后打开 [本机后台（127.0.0.1:8765）](http://127.0.0.1:8765/)。
+- **要一起启动网站、API 和本机后台**，运行 `bun run dev:all`。如果网站和 API 已在运行，先在原终端按 `Ctrl+C` 停止它们，以免端口冲突。
+- **使用示例图库时**，运行 `bun run dev:demo`，打开 [http://127.0.0.1:5173/admin/](http://127.0.0.1:5173/admin/)，注意末尾的斜杠。这里的修改会在重启后还原。
 
 ## 找到并保存第一张奶蛙
 
@@ -95,10 +117,13 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
 4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
 
+`bun run admin` 和 `bun run dev:all` 都不会自动启动[跨站采集](docs/DOWNLOAD.md#跨站采集高清图)。在 **审核 → 爬虫 → 跨站采集** 点击 **采集一轮** 才会开始。采集结果只存入候选缓存，不会自动加入待审或发布。
+
 ## 按任务查文档
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
+| 从奶蛙 Hub 下载原图 | [批量下载原图](docs/DOWNLOAD.md) |
 | 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
 | 检查真实图库和备份 | [Storage Integrity Check 和 Backup Verification](docs/ADMIN.md#integrity) · `bun run storage:check` · `bun run backup:verify` |
