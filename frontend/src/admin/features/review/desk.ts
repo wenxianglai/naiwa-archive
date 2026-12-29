@@ -12,7 +12,7 @@ import { codeOf, count, mention } from '../../format';
 import type { LabelField, LabelForm } from '../../labels';
 import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
-import type { Batch, FileBatch } from './intake';
+import type { Batch, ChooseLarger, FileBatch } from './intake';
 import { addToInbox, describeBatch, downloadPictures, prepareBatch, takeBack } from './intake';
 import { defaults, filterEntries, type Filters } from './filters';
 import type { Group } from './opinion';
@@ -258,6 +258,7 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
   const checked: Entry = {
     ...current,
     model: result.model ?? current.model,
+    indexing: result.indexing ?? current.indexing,
     similar,
     twin: !similar && twin && twin !== digest && entryWith(twin)?.state === 'waiting' ? twin : null,
   };
@@ -491,11 +492,11 @@ export async function takeFiles(selection: FileSelection): Promise<void> {
   await enqueue(async () => addBatch(await prepareBatch(selection)));
 }
 
-export function takeDownloads(items: readonly DownloadItem[]): Promise<void> {
+export function takeDownloads(items: readonly DownloadItem[], choose: ChooseLarger): Promise<void> {
   dismiss();
   return enqueue(async () => {
     const before = wanted;
-    const batch = await downloadPictures(items);
+    const batch = await downloadPictures(items, choose);
     await showBatch(batch, before);
   });
 }
@@ -539,20 +540,23 @@ async function showBatch(batch: Batch, before?: string): Promise<void> {
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
-  const { removed, restored } = await takeBack(batch);
+  const { removed, restored, retry } = await takeBack(batch);
   await readInbox();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest)).length;
+  const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest));
+  const blocked = left.filter(({ digest }) => retry.includes(digest)).length;
+  const kept = left.length - blocked;
   const text = [
     added.length && `从队列里拿走了 ${count(removed)} 张`,
     restored && `已撤销 ${count(restored)} 条清单标注`,
+    kept && `已保留 ${count(kept)} 张无法确认属于本批的图片`,
   ].filter(Boolean).join('，') || '标注已更改，保留了当前内容';
-  if (left === 0) say(text);
+  if (!blocked) say(text);
   else {
-    tell(`${text}，还有 ${count(left)} 张没有拿走。可以再试一次，或者从 inbox 文件夹里删除`, {
+    tell(`${text}，还有 ${count(blocked)} 张暂时无法移除，请检查文件占用和权限后重试`, {
       buttons: [{ label: '再试一次', action: () => undoBatch(batch, before) }],
       isProblem: true,
     });

@@ -102,6 +102,8 @@ export interface Entry {
   readonly twin: string | null;
   /** 模型还没有看过，或者已经通过了，就没有 */
   readonly model: Opinion | null;
+  /** 模型已有建议，仍在比对其余图片。 */
+  readonly indexing?: boolean;
   readonly restore_issues?: readonly RestoreIssue[];
 }
 
@@ -110,6 +112,8 @@ export interface AddedEntry {
   readonly digest: string;
   readonly state: EntryState;
   readonly added: boolean;
+  /** 只有本次新加入的图片才有撤销凭据 */
+  readonly undo_token?: string;
   /** 馆里已经有的，才有编号和有没有下架 */
   readonly meme?: number;
   readonly deleted?: boolean;
@@ -125,6 +129,13 @@ export interface CrawlStatus {
   readonly small: number;
   readonly unsupported: number;
   readonly issue: string;
+}
+
+export interface LargerCandidate {
+  readonly state: 'larger';
+  readonly width: number;
+  readonly height: number;
+  readonly existing: { digest: string; width: number; height: number };
 }
 
 export interface DownloadItem {
@@ -352,14 +363,21 @@ export const api = {
   previewDownloads: (query: {
     source: string; limit: number; min_short_edge: number; include_collections: boolean;
     catalog: string; offset: number;
-  }) => request<{ items: readonly DownloadItem[]; total: number }>('inbox/download/preview', json('POST', query)),
-  downloadToInbox: (token: string) => request<AddedEntry>('inbox/download', json('POST', { token })),
-  /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
-  undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
+  }) => request<{ items: readonly DownloadItem[]; total: number; warnings?: readonly string[] }>(
+    'inbox/download/preview', json('POST', query),
+  ),
+  downloadToInbox: (token: string, choice?: { decision: 'keep' | 'skip'; existing: string }) =>
+    request<AddedEntry | LargerCandidate>('inbox/download', json('POST', { token, ...choice })),
+  /** 只拿走本批新加入且仍在待审的文件 */
+  undoAdd: (tokens: ReadonlyMap<string, string>) =>
+    request<{ removed: string[]; retry?: string[] }>('inbox/undo', json('POST', {
+      digests: [...tokens.keys()], undo_tokens: Object.fromEntries(tokens),
+    })),
   accept(entry: Entry, labels: Labels, review: 'bulk' | { restored?: string }) {
     const params = new URLSearchParams();
     if (review === 'bulk') {
       params.set('bulk', 'true');
+      if (entry.indexing) params.set('expected_indexing', 'true');
       if (entry.similar != null) params.set('expected_similar', String(entry.similar));
       if (entry.twin) params.set('expected_twin', entry.twin);
     } else if (review.restored) params.set('restored', review.restored);

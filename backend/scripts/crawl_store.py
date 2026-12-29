@@ -45,6 +45,8 @@ def open_store(folder: Path):
             PRIMARY KEY(scope,url));
         CREATE TABLE IF NOT EXISTS matches (
             digest TEXT PRIMARY KEY, existing TEXT);
+        CREATE TABLE IF NOT EXISTS dismissed (
+            digest TEXT PRIMARY KEY, existing TEXT);
         CREATE TABLE IF NOT EXISTS repositories (
             name TEXT PRIMARY KEY, pushed TEXT, checked INTEGER);
         CREATE TABLE IF NOT EXISTS cursors (
@@ -84,18 +86,20 @@ def site(url):
         return ""
 
 
-def queued(db, limit, min_edge, excluded=frozenset(), *, vision=False, retry_vision=False):
+def queued(db, limit, min_edge, excluded=frozenset(), *, vision=False, retry_vision=False, retry_duplicates=False):
     # 新发现优先，每个来源轮流取一张。降低尺寸门槛后重试之前跳过的图片。
     db.create_function("new_site", 2, lambda url, page: site(page) not in excluded and site(url) not in excluded)
     return db.execute("""
         SELECT *, row_number() OVER (PARTITION BY source ORDER BY checked, rowid) AS turn
         FROM links WHERE CASE
           WHEN :retry THEN :vision AND status IN ('视觉隔离','识别失败') AND min(width,height)>=:edge
+          WHEN :duplicates THEN status='重复' AND checked>0 AND digest IS NULL
           ELSE status='待抓取' OR (status='尺寸不足' AND min(width,height)>=:edge)
             OR (checked < :cutoff AND (status='失败' OR (:vision AND status='识别失败')))
         END AND (:all_sites OR new_site(url,page))
         ORDER BY turn,checked,rowid LIMIT :budget
-    """, dict(vision=vision, retry=retry_vision, edge=min_edge, cutoff=int(time.time()) - 3600,
+    """, dict(vision=vision, retry=retry_vision, duplicates=retry_duplicates,
+              edge=min_edge, cutoff=int(time.time()) - 3600,
               all_sites=not excluded, budget=limit)).fetchall()
 
 
@@ -130,11 +134,22 @@ class Similar:
     def add(self, digest, width, height, pixels):
         self.refs[digest] = (width, height, hash_bits(pixels), pixels)
 
+    def size(self, digest):
+        return self.refs[digest][:2]
+
+    def larger(self, digest, width, height):
+        w, h = self.size(digest)
+        return width > w and height > h
+
     def match(self, width, height, pixels):
         image = Image.frombytes("RGBA", (32, 32), pixels)
+        best = None
+        largest = 0
         for variant in (image, ImageOps.mirror(image)):
             bits = hash_bits(variant.tobytes())
             for digest, (w, h, key, data) in self.refs.items():
+                if w * h <= largest:
+                    continue
                 if abs(w * height - width * h) > .015 * width * h or (key ^ bits).bit_count() > 8:
                     continue
                 diff = ImageChops.difference(variant, Image.frombytes("RGBA", (32, 32), data))
@@ -142,8 +157,9 @@ class Similar:
                 # 重采样和轻水印可能留下极少数峰值，仅在全图平均误差很低时容忍。
                 peak, total = max(delta), sum(delta)
                 if (peak <= 25 and total <= 4096 * 3) or (peak <= 32 and total <= 4096):
-                    return digest
-        return None
+                    # 同时有缩略图和原图时，按较大的一张判断是否还值得保留。
+                    best, largest = digest, w * h
+        return best
 
     def index(self, db, files, progress=lambda: None):
         cached = {r["digest"]: r for r in db.execute("SELECT * FROM signatures")}
@@ -181,11 +197,27 @@ class Similar:
         flush()
 
 
+def dismissed(folder, known):
+    if not known or not (folder / DB).is_file():
+        return set()
+    try:
+        with closing(open_store(folder)) as db:
+            return {digest for digest, ref in db.execute("SELECT * FROM dismissed") if ref in known}
+    except (OSError, sqlite3.Error):
+        # 本地缓存故障由跨站图源报告，其他图源仍可预览。
+        return set()
+
+
 def candidates(folder, search, known):
     if not (folder / DB).is_file() or search.mood or search.tag or search.series not in ("", "奶蛙", "naiwa"):
         return
     with closing(open_store(folder)) as db:
-        matched = {digest for digest, ref in db.execute("SELECT * FROM matches") if ref in known}
+        # 旧版缓存可能曾把更大的图片自动标为重复，让它重新参与选择。
+        matched = {digest for digest, ref in db.execute("""
+            SELECT m.digest, m.existing FROM matches m
+            JOIN signatures a ON a.digest=m.digest JOIN signatures b ON b.digest=m.existing
+            WHERE a.width<=b.width OR a.height<=b.height
+        """) if ref in known}
         rows = db.execute("""SELECT l.*, length(p.image) AS size FROM links l
                               JOIN pictures p ON p.digest=l.digest
                               WHERE status='候选' ORDER BY l.rowid""")

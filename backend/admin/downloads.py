@@ -34,6 +34,8 @@ class Preview(BaseModel):
 class Download(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str
+    decision: Literal["keep", "skip"] | None = None
+    existing: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
 
 
 @dataclass
@@ -86,13 +88,47 @@ def static_png(raw: bytes) -> bytes:
                 return output.getvalue()
 
 
-def _candidates(fetch, search, catalog, folder, known):
-    if search.source or catalog in ("hub", "all"):
-        yield from naiwahub.select(fetch, search)
-    if not search.source and catalog in ("wallpapers", "all"):
-        yield from wallpapers.select(search)
-    if not search.source and catalog in ("web", "all"):
-        yield from crawl_store.candidates(folder, search, known)
+@contextmanager
+def _source_errors():
+    try:
+        yield
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"来源站返回 {exc.response.status_code}，请稍后重试") from exc
+    except OSError as exc:
+        raise HTTPException(503, "暂时无法读取本地图片或索引") from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "暂时无法读取跨站候选，请稍后重试") from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise HTTPException(502, "无法访问奶蛙 Hub 或原件仓库，请检查网络") from exc
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+        raise HTTPException(502, "无法读取图源的原件索引") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _ranked(items, expand, known, min_short_edge):
+    direct = Search(query="奶龙")
+    candidates = []
+    for item in items:
+        asset = item.asset
+        if isinstance(item, crawl_store.Cached) and expand:
+            continue
+        digest = asset["sha256"]
+        if asset["frames"] != 1 or digest in known:
+            continue
+        related = expand and not naiwahub.matches(asset, direct)
+        if related and not asset["stableID"].startswith(("gh-nailong-memes-", "ghn-nailongnaiwa-")):
+            continue
+        width, height = dimensions(item)
+        if min(width, height) < min_short_edge:
+            continue
+        size = asset["bytes"]
+        if (type(size) is not int or not 0 < size <= 25 * 1024**2
+                or not re.fullmatch("[a-f0-9]{64}", digest)
+                or not isinstance(item.title, str) or len(json.dumps(asset)) > 65536):
+            raise HTTPException(502, "原件索引中的大小、校验值或标题异常")
+        candidates.append((related, -min(width, height), -width * height, item))
+    return candidates
 
 
 class Downloads:
@@ -109,16 +145,6 @@ class Downloads:
             fetch.next_request = self.next_request
             try:
                 yield fetch
-            except httpx.HTTPStatusError as exc:
-                raise HTTPException(502, f"来源站返回 {exc.response.status_code}，请稍后重试") from exc
-            except sqlite3.Error as exc:
-                raise HTTPException(503, "暂时无法读取跨站候选，请稍后重试") from exc
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                raise HTTPException(502, "无法访问奶蛙 Hub 或原件仓库，请检查网络") from exc
-            except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
-                raise HTTPException(502, "无法读取奶蛙 Hub 的原件索引") from exc
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
             finally:
                 self.next_request = fetch.next_request
 
@@ -132,29 +158,28 @@ class Downloads:
         expand = request.include_collections and "奶龙" in terms
         if expand:
             search.query = " ".join(term for term in terms if term != "奶龙")
-        direct = Search(query="奶龙")
+        catalog = "hub" if search.source else request.catalog
         candidates = []
         items: list[dict[str, object]] = []
+        failures = []
         with self._network() as fetch:
-            for item in _candidates(fetch, search, request.catalog, self.folder, known):
-                asset = item.asset
-                if isinstance(item, crawl_store.Cached) and expand:
+            sources = {
+                "hub": ("奶蛙 Hub", lambda: naiwahub.select(fetch, search)),
+                "wallpapers": ("奶蛙壁纸库", lambda: wallpapers.select(search)),
+                "web": ("跨站采集", lambda: crawl_store.candidates(self.folder, search, known)),
+            }
+            for key, (name, select) in sources.items():
+                if catalog not in ("all", key):
                     continue
-                digest = asset["sha256"]
-                if asset["frames"] != 1 or digest in known:
-                    continue
-                related = expand and not naiwahub.matches(asset, direct)
-                if related and not asset["stableID"].startswith(("gh-nailong-memes-", "ghn-nailongnaiwa-")):
-                    continue
-                width, height = dimensions(item)
-                if min(width, height) < request.min_short_edge:
-                    continue
-                size = asset["bytes"]
-                if (type(size) is not int or not 0 < size <= 25 * 1024**2
-                        or not re.fullmatch("[a-f0-9]{64}", digest)
-                        or not isinstance(item.title, str) or len(json.dumps(asset)) > 65536):
-                    raise HTTPException(502, "原件索引中的大小、校验值或标题异常")
-                candidates.append((related, -min(width, height), -width * height, item))
+                try:
+                    with _source_errors():
+                        candidates.extend(_ranked(select(), expand, known, request.min_short_edge))
+                except HTTPException:
+                    if catalog != "all":
+                        raise
+                    failures.append(f"“{name}”暂不可用，本次未包含该图源。")
+            if len(failures) == len(sources):
+                raise HTTPException(502, "所有图源暂不可用，请稍后重试")
             total = 0
             for related, _, _, item in sorted(candidates, key=lambda row: row[:3]):
                 digest = item.asset["sha256"]
@@ -173,10 +198,10 @@ class Downloads:
                               "width": width, "height": height, "related": related, "page": item.page})
                 if isinstance(item, crawl_store.Cached):
                     items[-1].update(web=True, credit=(item.asset or {}).get("credit", ""))
-        return {"items": items, "total": total}
+        return {"items": items, "total": total, "warnings": failures}
 
     def download(self, token: str, *, cached_only=False) -> tuple[Candidate, bytes, str]:
-        with self._network() as fetch:
+        with self._network() as fetch, _source_errors():
             item = self.pending.get(token)
             if item is None:
                 raise HTTPException(409, "预览已失效，请重新预览")

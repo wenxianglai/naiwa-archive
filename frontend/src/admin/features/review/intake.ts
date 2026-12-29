@@ -1,4 +1,4 @@
-import type { AddedEntry, DownloadItem, EntryState } from '../../data/api';
+import type { AddedEntry, DownloadItem, EntryState, LargerCandidate } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
 import { readStoredDraft, replaceDraft } from '../../data/drafts';
@@ -74,12 +74,21 @@ export async function addToInbox(batch: FileBatch): Promise<void> {
   });
 }
 
+export type ChooseLarger = (item: DownloadItem, match: LargerCandidate) => Promise<'keep' | 'skip' | null>;
+
 /** 下载遇错就停，把成功的部分交给审核台。 */
-export async function downloadPictures(items: readonly DownloadItem[]): Promise<Batch> {
+export async function downloadPictures(items: readonly DownloadItem[], choose: ChooseLarger): Promise<Batch> {
   const pictures: AddedEntry[] = [];
   try {
-    await doEach(items, '正在下载', async ({ token }) => {
-      pictures.push(await api.downloadToInbox(token));
+    await doEach(items, '正在下载', async item => {
+      let result = await api.downloadToInbox(item.token);
+      if (result.state === 'larger') {
+        const decision = await choose(item, result);
+        if (!decision) throw new Error('未选择是否保留大图，已停止本批下载');
+        result = await api.downloadToInbox(item.token, { decision, existing: result.existing.digest });
+        if (result.state === 'larger') throw new Error('相似图片已变化，请重新预览');
+      }
+      pictures.push(result);
     });
   } catch (error) {
     const name = items[pictures.length].title;
@@ -90,14 +99,21 @@ export async function downloadPictures(items: readonly DownloadItem[]): Promise<
 }
 
 export async function takeBack(batch: Batch) {
-  const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const removed = new Set(added.length ? (await api.undoAdd(added)).removed : []);
+  const added = batch.pictures.filter((picture) => picture.added);
+  const tokens = new Map<string, string>();
+  for (const { digest, undo_token } of added) {
+    if (undo_token) tokens.set(digest, undo_token);
+  }
+  const result = tokens.size ? await api.undoAdd(tokens) : { removed: [] };
+  const removed = new Set(result.removed);
+  // 同批的重复图片共用草稿，未能移除时也要保留后续补写的标注。
+  const kept = new Set(added.map(({ digest }) => digest).filter((digest) => !removed.has(digest)));
   let restored = 0;
-  for (const { digest, draft, added: isNew } of [...batch.pictures].reverse()) {
-    if (!draft || (isNew && !removed.has(digest))) continue;
+  for (const { digest, draft } of [...batch.pictures].reverse()) {
+    if (!draft || kept.has(digest)) continue;
     if (restoreDraft(digest, draft)) restored += 1;
   }
-  return { removed: removed.size, restored };
+  return { removed: removed.size, restored, retry: result.retry ?? [] };
 }
 
 /** 把一批文件的结果说成一句话，没有的就不说 */

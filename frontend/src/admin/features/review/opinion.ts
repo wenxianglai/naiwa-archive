@@ -35,7 +35,7 @@ export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
   if (entry.restore_issues?.length) return group === 'restore';
-  const clear = entry.model?.answer === 'yes' && !doubtAbout(entry);
+  const clear = entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
 }
 
@@ -88,5 +88,5 @@ export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
   const action = entry.restore_issues && restoreAction(entry.restore_issues);
-  return [action, doubtAbout(entry)?.note].filter(Boolean).join(' · ');
+  return [action, doubtAbout(entry)?.note, entry.indexing && '查重中'].filter(Boolean).join(' · ');
 }

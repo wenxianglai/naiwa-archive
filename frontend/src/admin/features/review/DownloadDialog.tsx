@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
-import type { CrawlStatus, DownloadItem } from '../../data/api';
+import type { CrawlStatus, DownloadItem, LargerCandidate } from '../../data/api';
 import { api, crawlThumbnail } from '../../data/api';
 import { count, weightOf } from '../../format';
+import { dismiss, message } from '../../messages';
 import { takeDownloads } from './desk';
+import type { ChooseLarger } from './intake';
 
 export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState('');
+  const [warnings, setWarnings] = useState<readonly string[]>([]);
+  const [choice, setChoice] = useState<{ title: string; match: LargerCandidate }>();
+  const pending = useRef<((answer: 'keep' | 'skip' | null) => void) | null>(null);
+  useEffect(() => () => pending.current?.(null), []);
   const [items, setItems] = useState<readonly DownloadItem[]>([]);
   const [expandable, setExpandable] = useState(false);
   const [web, setWeb] = useState(false);
@@ -55,6 +61,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
 
   function clearPreview() {
     setItems([]);
+    setWarnings([]);
     setProblem('');
   }
 
@@ -67,6 +74,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       return;
     }
     setProblem('');
+    setWarnings([]);
     setReading(true);
     try {
       const limit = Number(data.get('limit'));
@@ -76,6 +84,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       });
       setRange({ total: result.total, offset, limit });
       setItems(result.items);
+      setWarnings(result.warnings ?? []);
       dialogRef.current?.querySelector('ul')?.scrollTo(0, 0);
       setSelected(result.items.filter(item => !item.related && !item.web).map(item => item.token));
       if (!result.items.length) setProblem('没有符合条件的新图片。试试降低短边要求或更换关键词。');
@@ -86,9 +95,26 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
     }
   }
 
-  function download() {
-    dialogRef.current?.close();
-    return takeDownloads(chosen);
+  const choose: ChooseLarger = ({ title }, match) => new Promise(resolve => {
+    if (!dialogRef.current?.open) return resolve(null);
+    if (message.get()?.isProgress) dismiss();
+    pending.current = resolve;
+    setChoice({ title, match });
+  });
+
+  function answer(decision: 'keep' | 'skip') {
+    pending.current?.(decision);
+    pending.current = null;
+    setChoice(undefined);
+  }
+
+  async function download() {
+    setReading(true);
+    try {
+      await takeDownloads(chosen, choose);
+    } finally {
+      dialogRef.current?.close();
+    }
   }
 
   return (
@@ -100,9 +126,20 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div className="dialog-head">
-        <h2 id="download-title">爬虫</h2>
+        <h2 id="download-title">{choice ? '发现更大的相似图' : '爬虫'}</h2>
         <CloseButton />
       </div>
+      {choice ? (
+        <div className="dialog-body" role="status">
+          <p>{choice.title} · {choice.match.width}×{choice.match.height}</p>
+          <p>已有相似图 {choice.match.existing.width}×{choice.match.existing.height}。
+            保留会把大图另加到待审核，原图不变。跳过后，只要原图还在，就不再推荐这张大图。</p>
+          <div className="dialog-foot">
+            <PressButton className="button button-quiet" onPress={() => answer('skip')}>跳过大图</PressButton>
+            <PressButton className="button" onPress={() => answer('keep')}>保留大图</PressButton>
+          </div>
+        </div>
+      ) : (
       <form className="dialog-body" onSubmit={event => {
         event.preventDefault();
         if (!items.length) void preview(event.currentTarget);
@@ -172,6 +209,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
             <input className="input number" name="limit" type="number" min="1" max="100" defaultValue="10" required />
           </label>
         </fieldset>
+        {warnings.map(warning => <p key={warning} className="muted" role="status">{warning}</p>)}
         {problem && <p className="problem" role="alert">{problem}</p>}
         {items.length > 0 && (
           <>
@@ -224,6 +262,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
           )}
         </div>
       </form>
+      )}
     </Dialog>
   );
 }

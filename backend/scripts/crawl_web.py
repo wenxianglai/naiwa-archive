@@ -271,7 +271,7 @@ def collect_one(db, web, row, known, similar, min_edge, classifier=None):
         store.finish(db, url, "不支持", "GIF")
         return
     if digest in known or digest in similar.refs:
-        store.finish(db, url, "重复", digest)
+        store.finish(db, url, "重复", digest, digest)
         return
     try:
         fmt, size, pixels, stored = validated(raw)
@@ -282,8 +282,8 @@ def collect_one(db, web, row, known, similar, min_edge, classifier=None):
         store.finish(db, url, "尺寸不足", size=size)
         return
     match = stored if stored in known else similar.match(*size, pixels)
-    if match:
-        store.finish(db, url, "重复", match)
+    if match and (match == stored or not similar.larger(match, *size)):
+        store.finish(db, url, "重复", match, digest, size, fmt)
         return
     if classifier is not None:
         try:
@@ -305,7 +305,7 @@ def collect_one(db, web, row, known, similar, min_edge, classifier=None):
 
 
 def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset(),
-            *, classifier=None, retry_vision=False):
+            *, classifier=None, retry_vision=False, retry_duplicates=False):
     web.progress("正在比对图库和待审核图片")
     files, known, urls = library(root, inbox)
     # 用户撤销待审图片后，曾与它重复的链接应重新参与采集。
@@ -316,7 +316,8 @@ def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset(
         db.executemany("UPDATE links SET status='待抓取', checked=0, reason='' WHERE url=?", missing)
         db.executemany("""UPDATE links SET status='重复',reason=?
                           WHERE url=? AND status IN ('待抓取','失败')""", [(d, u) for u, d in urls.items()])
-    rows = store.queued(db, limit, min_edge, excluded, vision=classifier is not None, retry_vision=retry_vision)
+    rows = store.queued(db, limit, min_edge, excluded, vision=classifier is not None,
+                        retry_vision=retry_vision, retry_duplicates=retry_duplicates)
     if not rows:
         return
     similar = store.Similar()
@@ -334,7 +335,8 @@ def collect(db, web, root, inbox, limit, min_edge, cache_mb, excluded=frozenset(
             with db:
                 collect_one(db, web, row, known, similar, min_edge, classifier)
                 used += db.execute("""SELECT coalesce(length(image),0) FROM links
-                                   LEFT JOIN pictures USING(digest) WHERE url=?""", (row["url"],)).fetchone()[0]
+                                   LEFT JOIN pictures ON pictures.digest=links.digest AND links.status='候选'
+                                   WHERE url=?""", (row["url"],)).fetchone()[0]
         except ERRORS as exc:
             with db:
                 # 隔离链接重试时遇到网络错误，保留原状态，避免未加载模型时自动放行。
@@ -377,7 +379,7 @@ def run(args, progress=lambda message="": None):
                 failures = discover(db, feeds(args, web, db, excluded), args.discover, progress, excluded)
             if args.limit:
                 collect(db, web, args.storage, args.inbox, args.limit, args.min_edge, args.cache_mb, excluded,
-                        classifier=classifier, retry_vision=args.retry_vision)
+                        classifier=classifier, retry_vision=args.retry_vision, retry_duplicates=args.retry_duplicates)
         print(store.report(db), flush=True)
         return failures
 
@@ -400,11 +402,17 @@ def parse_args(argv=None):
     vision = parser.add_mutually_exclusive_group()
     vision.add_argument("--vision-model", type=Path, help="指定视觉模型，默认自动读取媒体根目录的 crawl/naiwa-vision.json")
     vision.add_argument("--no-vision", action="store_true", help="本轮停用奶蛙识别，保留隔离记录")
-    parser.add_argument("--retry-vision", action="store_true", help="仅重新下载并识别隔离或识别失败的链接，需要模型")
+    retry = parser.add_mutually_exclusive_group()
+    retry.add_argument("--retry-vision", action="store_true", help="仅重新下载并识别隔离或识别失败的链接，需要模型")
+    retry.add_argument("--retry-duplicates", action="store_true", help="仅复查旧版未记录原件摘要的重复链接")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--report", action="store_true", help="仅输出累计统计和错误原因")
     modes.add_argument("--resume", action="store_true", help="仅处理已发现的链接")
     args = parser.parse_args(argv)
+    if args.retry_duplicates:
+        if args.report or args.new_sites or not args.limit:
+            parser.error("复查旧重复链接需要允许历史来源和下载原图")
+        args.resume = True
     if args.retry_vision:
         if args.no_vision or args.report or args.new_sites or not args.limit:
             parser.error("重新识别需要启用视觉模型、允许历史来源和下载原图")

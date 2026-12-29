@@ -9,7 +9,7 @@ import os
 import re
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
@@ -21,7 +21,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import Response
 from PIL import Image, ImageOps
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, raiseload
@@ -69,6 +69,10 @@ class Rejection:
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     digests: list[str]
+
+
+class UndoAdd(Selection):
+    undo_tokens: dict[str, str] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -237,6 +241,7 @@ class Added:
     path: Path
     image: os.stat_result
     source: os.stat_result | None
+    token: str = field(default_factory=lambda: uuid4().hex)
 
     def remove_source(self, digest: str):
         if self.source:
@@ -361,7 +366,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             restore.add_reports(root, pictures)
             return {"folder": str(inbox), "pictures": pictures}
 
-    def save(name: str, raw: bytes, digest: str, source: Candidate | None = None):
+    def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
+             request: Download | None = None):
         with validated_image():
             extension, picture = decode(raw)
             actual = picture.size
@@ -383,7 +389,22 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 with closing(crawl_store.open_store(downloads.folder)) as cache, validated_image():
                     similar.index(cache, files)
                     match = similar.match(*crawl_store.sample(raw))
-                    if match:
+                    larger = match and similar.larger(match, *actual)
+                    if request and request.decision:
+                        if (not larger or request.existing != match
+                                or hashlib.sha256(files[match].read_bytes()).hexdigest() != match):
+                            raise HTTPException(409, "相似图片已变化，请重新预览")
+                        if request.decision == "skip":
+                            with cache:
+                                cache.execute("INSERT OR REPLACE INTO dismissed VALUES(?,?)",
+                                              (source.asset["sha256"], match))
+                            digest = match
+                    elif larger:
+                        width, height = similar.size(match)
+                        return {"state": "larger", "added": False, "digest": digest,
+                                "width": actual[0], "height": actual[1],
+                                "existing": {"digest": match, "width": width, "height": height}}
+                    elif match:
                         if isinstance(source, crawl_store.Cached):
                             with cache:
                                 cache.execute("INSERT OR REPLACE INTO matches VALUES(?,?)",
@@ -397,7 +418,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
             added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
-            return {"digest": digest, "state": "waiting", "added": True}
+            return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
 
     @router.post("/inbox")
     def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
@@ -410,10 +431,13 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
         originals = {record["original_sha256"] for digest, record in source_records(inbox)
                      if digest in known and isinstance(record.get("original_sha256"), str)}
         known.update(originals)
+        known.update(crawl_store.dismissed(downloads.folder, known))
         return downloads.preview(request, known)
 
     @router.post("/inbox/download")
     def download(request: Download):
+        if (request.decision is None) != (request.existing is None):
+            raise HTTPException(422, "请同时提供处理方式和相似图片摘要")
         item, raw, digest = downloads.download(request.token)
         if item.asset and item.asset["format"] == "webp":
             with validated_image():
@@ -422,7 +446,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
         name = digest
         if isinstance(item, crawl_store.Cached):
             name = item.title + (".png" if raw.startswith(b"\x89PNG") else ".jpg")
-        return save(name, raw, digest, item)
+        return save(name, raw, digest, item, request)
 
     @router.get("/inbox/download/{token}/thumbnail")
     def thumbnail(token: str):
@@ -435,14 +459,17 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 return Response(buf.getvalue(), media_type="image/png")
 
     @router.post("/inbox/undo")
-    def undo(change: Selection):
-        """Deletes copies that `add` made. A file that came here another way stays, and so does a decided one."""
+    def undo(change: UndoAdd):
+        """只撤销本次加入且仍在待审的文件。同一张图重新加入后，旧请求失效。"""
         removed = []
+        retry = []
         with changing(), Session(engine) as db:
             begin_request(db, write=False)
             accepted = _library(db, root).keys()
             for digest in (added.keys() & change.digests) - accepted:
                 uploaded = added[digest]
+                if change.undo_tokens.get(digest) != uploaded.token:
+                    continue
                 try:
                     _forget(uploaded.path)
                     with checked_file(uploaded.path, digest) as staged:
@@ -453,9 +480,11 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                     uploaded.remove_source(digest)
                     del added[digest]
                     removed.append(digest)
+                except PermissionError:
+                    retry.append(digest)
                 except OSError:
-                    continue  # Moved to 退回, or in use by another program.
-        return {"removed": removed}
+                    continue
+        return {"removed": removed, "retry": retry} if retry else {"removed": removed}
 
     @router.post("/inbox/restore-jobs")
     def start_restore(selection: Selection):
@@ -479,7 +508,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             raise HTTPException(404, "找不到这张图片")
         return Response(raw, media_type=_media_type(entry.path))
 
-    def waiting_image(digest: str, expected: tuple[int | None, str | None] | None = None) -> bytes:
+    def waiting_image(digest: str, expected: tuple[int | None, str | None, bool] | None = None) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
         entries = _scan(inbox)
         entry = entries.get(digest)
@@ -499,7 +528,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                            for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
                            if not item.reason and item.digest not in library]
                 add_opinions(waiting, inbox, originals, root=root)
-                if (view["similar"], view["twin"]) != expected:
+                if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
         raw = _verified(entry)
         if raw is None:
@@ -550,9 +579,11 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/{digest}/accept")
     def accept(digest: str, metadata: Metadata, restored: str | None = None, bulk: bool = False,
-               expected_similar: int | None = None, expected_twin: str | None = None):
+               expected_similar: int | None = None, expected_twin: str | None = None,
+               expected_indexing: bool = False):
         with changing():
-            raw = waiting_image(digest, (expected_similar, expected_twin) if bulk else None)
+            expected = (expected_similar, expected_twin, expected_indexing) if bulk else None
+            raw = waiting_image(digest, expected)
             if bulk:
                 jobs.check_bulk(digest)
             with validated_image():

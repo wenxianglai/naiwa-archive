@@ -97,6 +97,7 @@ def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *, 
         if view["state"] == "accepted":
             continue
         if match:
+            view["indexing"] = match.indexing
             view["model"] = match.model_dump(include={"answer", "tag", "series"})
             if version is not None and (not version or match.review_version != version):
                 view["model"]["answer"] = "unsure"
