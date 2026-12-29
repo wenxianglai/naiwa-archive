@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
 import { useNames } from '../data/categories';
+import { useExploreNeighbors } from '../data/exploreNeighbors';
 import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
@@ -146,6 +147,7 @@ export function ExplorePage() {
     });
   }
 
+  const neighbors = useExploreNeighbors(list.source.text === '');
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
   const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()
     && planSearch(text, names)[0].search.ask !== undefined;
@@ -164,7 +166,7 @@ export function ExplorePage() {
       <div>
         <div role="status">{result && <p className="search-status title-md">{result}</p>}</div>
 
-        <PictureWall list={list} label="奶蛙画廊">
+        <PictureWall list={list} neighbors={neighbors} label="奶蛙画廊">
           {(picture, image) => (
             <>
               <button
