@@ -10,7 +10,7 @@ from PIL import Image
 from admin.downloads import Search
 from scripts import wallpapers
 from scripts.naiwahub import BASE, INDEX
-from tests.test_dashboard import _AdminCase, _picture
+from tests.test_dashboard import _AdminCase, _picture, _undo_body
 from tests.test_download_images import asset, image_bytes
 
 DOWNLOAD = "/inbox/download"
@@ -62,7 +62,8 @@ class TestDownloads(_AdminCase):
         result = await self.admin.post(DOWNLOAD, json={"token": item["token"]})
         digest = self.item["sha256"]
         assert self.requests[-1] == (self.url, 2)
-        assert result.json() == {"state": "waiting", "digest": digest, "added": True}
+        assert result.json() == {"state": "waiting", "digest": digest, "added": True,
+                                 "undo_token": result.json()["undo_token"]}
         assert (self.inbox / f"{digest}.png").read_bytes() == self.raw
         source = json.loads((self.inbox / ".sources" / f"{digest}.json").read_text(encoding="utf-8"))
         assert source["title"] == "奶蛙大笑" and source["url"] == self.url
@@ -155,7 +156,7 @@ class TestDownloads(_AdminCase):
         record = json.loads((self.inbox / ".sources" / f"{digest}.json").read_text(encoding="utf-8"))
         assert record["original_sha256"] == original["sha256"] and record["sha256"] == digest
         assert len(await self.preview()) == 1
-        await self.admin.post("/inbox/undo", json={"digests": [digest]})
+        await self.admin.post("/inbox/undo", json=_undo_body(saved.json()))
         assert len(await self.preview()) == 2
 
     async def test_disguised_animation_is_not_imported(self):
@@ -190,7 +191,7 @@ class TestDownloads(_AdminCase):
         saved = await self.admin.post(DOWNLOAD, json={"token": latest[0]["token"]})
         digest = self.assets[0]["sha256"]
         assert saved.json()["added"]
-        assert (await self.admin.post("/inbox/undo", json={"digests": [digest]})).json() == {"removed": [digest]}
+        assert (await self.admin.post("/inbox/undo", json=_undo_body(saved.json()))).json() == {"removed": [digest]}
         assert not (self.inbox / ".sources" / f"{digest}.json").exists()
         assert not (self.inbox / f"{digest}.png").exists()
 
@@ -201,8 +202,9 @@ class TestDownloads(_AdminCase):
         original = {"sha256": digest, "title": "原来的标题"}
         info.write_text(json.dumps(original), encoding="utf-8")
         item, = await self.preview()
-        assert (await self.admin.post(DOWNLOAD, json={"token": item["token"]})).json()["added"]
-        assert (await self.admin.post("/inbox/undo", json={"digests": [digest]})).json()["removed"] == [digest]
+        saved = (await self.admin.post(DOWNLOAD, json={"token": item["token"]})).json()
+        assert saved["added"]
+        assert (await self.admin.post("/inbox/undo", json=_undo_body(saved))).json()["removed"] == [digest]
         assert json.loads(info.read_text(encoding="utf-8")) == original
 
     async def test_reject_corrupt_downloads_redirects_and_failures(self):

@@ -12,7 +12,7 @@ const picture = (digest) => ({
 // 用真的审核台和请求封装，只替换图片、浏览器存储和后台。
 async function review(t, answer, first = picture('a')) {
   const page = await openPage(t);
-  globalThis.document = { querySelector: () => null, createElement: () => ({}) };
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => [], createElement: () => ({}) };
   globalThis.Image = class {
     async decode() {}
   };
@@ -32,15 +32,17 @@ async function review(t, answer, first = picture('a')) {
     requests.push({ path, ...options });
     return Response.json(await answer(requests.length));
   });
-  const { desk, openDesk, openEntry, entryWith, changeForm } = await page.load('admin/features/review/desk.ts');
+  const { desk, openDesk, openEntry, entryWith, changeForm, acceptTogether } = await page.load('admin/features/review/desk.ts');
   const { useAnalysis } = await page.load('admin/features/review/useAnalysis.ts');
   const { labelsIn } = await page.load('admin/labels.ts');
-  const { isIn, doubtAbout } = await page.load('admin/features/review/opinion.ts');
+  const { isIn, doubtAbout, remarkOn } = await page.load('admin/features/review/opinion.ts');
   t.mock.timers.enable({ apis: ['setTimeout'] });
   Object.assign(window, { setTimeout, clearTimeout });
   return {
-    requests, saved, isIn, doubtAbout,
+    requests, saved, isIn, doubtAbout, remarkOn,
+    load: page.load,
     current: desk.get,
+    together: (entries) => act(() => acceptTogether(entries)),
     labels: () => labelsIn(desk.get().form),
     start: async () => {
       await openDesk();
@@ -54,7 +56,8 @@ async function review(t, answer, first = picture('a')) {
 }
 
 test('只识别当前图，等待后填入合集和标签，索引完成后从队列重复图换成馆藏对照', async (t) => {
-  const replies = [{ status: 'pending' }, { ...ready, indexing: true }, { ...ready, similar: 12, twin: null }];
+  const replies = [{ status: 'pending' }, { ...ready, indexing: true },
+    { ...ready, similar: 12, twin: null, indexing: false }];
   const r = await review(t, (n) => replies[n - 1]);
   const notice = await r.start();
   assert.equal(r.labels().name, 'a');
@@ -73,6 +76,7 @@ test('只识别当前图，等待后填入合集和标签，索引完成后从�
   assert.equal(notice(), '');
   assert.equal(r.current().shown.similar, 12);
   assert.equal(r.current().shown.twin, null);
+  assert.equal(r.isIn('clear', r.current().shown), false);
   assert.equal(r.current().form.tags.text, '在写');
   await r.tick(30_000);
   assert.equal(r.requests.length, 3);
@@ -82,6 +86,43 @@ test('只识别当前图，等待后填入合集和标签，索引完成后从�
     assert.equal(request.headers['X-Naiwa-Admin'], '1');
     assert.equal(request.body, undefined);
   }
+});
+
+test('查重中即使没有重复提示也要留在队列，查完后才能一起通过', async (t) => {
+  const r = await review(t, (n) => ({ status: 'ready', model, indexing: n === 1 }));
+  await r.start();
+  await r.tick(150);
+  const { shown, entries } = r.current();
+  assert.equal(r.isIn('clear', shown), false);
+  assert.equal(r.isIn('rest', entries[0]), true);
+  assert.match(r.remarkOn(shown), /查重/);
+  await r.tick(15_000);
+  assert.equal(r.current().shown.indexing, false);
+  assert.equal(r.isIn('clear', r.current().shown), true);
+});
+
+test('一起通过提交前重新读取队列，跳过打开弹窗后才开始查重的图片', async (t) => {
+  const first = { ...picture('a'), model, indexing: false };
+  const r = await review(t, () => ({ status: 'imported', id: 1 }), first);
+  await r.start();
+  const chosen = r.current().list.filter((entry) => r.isIn('clear', entry));
+  assert.equal(chosen.length, 1);
+  first.indexing = true;
+  await r.together(chosen);
+  assert.deepEqual(r.requests, []);
+});
+
+test('手选批量通过要先预览查重提示，一起通过不能代为确认', async (t) => {
+  const first = { ...picture('a'), model, indexing: true };
+  const r = await review(t, () => ({ status: 'imported', id: 1 }), first);
+  const { preview, decidePlan } = await r.load('admin/features/review/batch.ts');
+  const { acceptRound } = await r.load('admin/features/review/together.ts');
+  await acceptRound({ left: [first], accepted: [], refused: [] }, () => true);
+  const stale = preview([{ ...first, indexing: false }]);
+  assert.equal((await decidePlan(stale, null)).changed, 0);
+  assert.deepEqual(r.requests, []);
+  assert.equal((await decidePlan(preview([first]), null)).changed, 1);
+  assert.equal(r.requests[0].path, 'inbox/a/accept?bulk=true&expected_indexing=true');
 });
 
 test('完整草稿和手动清空的输入都优先于迟到的建议', async (t) => {

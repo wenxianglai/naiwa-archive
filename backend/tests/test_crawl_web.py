@@ -14,7 +14,7 @@ from scripts import crawl_store as store
 from scripts import crawl_web as crawl
 from scripts import public_web, web_sources
 from scripts.web_sources import Album, Link
-from tests.test_dashboard import _AdminCase, _gradient, _picture
+from tests.test_dashboard import _AdminCase, _gradient, _picture, _undo_body
 from tests.test_download_images import image_bytes
 
 
@@ -534,8 +534,18 @@ class TestWebAdmin(_AdminCase):
             assert (self.inbox / "奶蛙 1.png").is_file()
             assert not await self.preview()
             assert not (await self.admin.get("/library")).json()["items"]
-            await self.admin.post("/inbox/undo", json={"digests": [result["digest"]]})
-            assert len(await self.preview()) == 1
+            undo = _undo_body(result)
+            await self.admin.post("/inbox/undo", json=undo)
+            next_item, = await self.preview()
+            latest = (await self.admin.post("/inbox/download", json={"token": next_item["token"]})).json()
+            assert latest["digest"] == result["digest"]
+            source = self.inbox / ".sources" / f"{result['digest']}.json"
+            metadata = source.read_bytes()
+            assert (await self.admin.post("/inbox/undo", json=undo)).json() == {"removed": []}
+            assert (self.inbox / "奶蛙 1.png").is_file() and source.read_bytes() == metadata
+            removed = await self.admin.post("/inbox/undo", json=_undo_body(latest))
+            assert removed.json() == {"removed": [result["digest"]]}
+            assert not source.exists() and not (self.inbox / "奶蛙 1.png").exists()
 
     async def test_cached_file_verified_and_race_rechecked(self):
         self.stage(_picture(2))
