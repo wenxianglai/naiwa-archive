@@ -99,7 +99,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 无参数，公开只读。探索页打开时请求一次。返回当前图库的相似图片编号对，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
 
 - `pairs` 的键是图片编号的十进制字符串，值是相似图片的编号数组。每对只返回一个方向，客户端应双向检查。
-- `matched` 是有可用模型特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- `matched` 是从主缓存或恢复文件取得可用特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
 - 示例图库和 Mock 均不读取真实特征。[Mock 响应](mock/explore-neighbors.json)的编号表为空，两项计数均为零。
 
 ### GET /memes

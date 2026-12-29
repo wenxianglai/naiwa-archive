@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from struct import pack
 
+import pytest
 from PIL import Image
 from sqlalchemy.orm import Session
 
@@ -23,6 +24,61 @@ def populate(cache, rows):
         db.execute("CREATE TABLE pictures (name TEXT, version TEXT, theme BLOB)")
         db.executemany("INSERT INTO pictures VALUES (?, ?, ?)", rows)
         db.commit()
+
+
+@pytest.mark.parametrize("state", ["absent", "broken", "partial", "mixed", "invalid"])
+def test_recover_complete_model_after_restart_without_changing_primary(tmp_path, state):
+    primary, backup = tmp_path / "features.db", tmp_path / "snapshot" / "recovery.db"
+    unit = pack("ff", 1, 0)
+    rows = [("1", "v1", unit), ("2", "v1", unit), ("3", "v1", pack("ff", 0, 1))]
+    populate(primary, rows)
+    with store(tmp_path) as engine:
+        gallery(engine, 3)
+        expected = ({2: [1]}, 3, 3)
+        assert ExploreIndex(primary, backup).get(engine, tmp_path) == expected
+        saved = backup.read_bytes()
+        primary.unlink()
+        if state == "broken":
+            primary.write_bytes(b"broken")
+        elif state == "partial":
+            populate(primary, rows[1:])
+        elif state == "mixed":
+            populate(primary, [("1", "v2", unit), *rows[1:]])
+        elif state == "invalid":
+            populate(primary, [("1", "v1", b"invalid"), *rows[1:]])
+        before = primary.read_bytes() if primary.exists() else None
+        assert ExploreIndex(primary, backup).get(engine, tmp_path) == expected
+        assert (primary.read_bytes() if primary.exists() else None) == before
+        assert backup.read_bytes() == saved
+
+
+def test_snapshot_tracks_content_not_reused_ids_and_refreshes_live(tmp_path):
+    primary, backup = tmp_path / "features.db", tmp_path / "recovery.db"
+    unit = pack("ff", 1, 0)
+    index = ExploreIndex(primary, backup)
+    with store(tmp_path) as engine:
+        gallery(engine, 2)
+        assert index.get(engine, tmp_path) == ({}, 2, 0)
+        populate(backup, [("1", "v1", unit), ("2", "v1", unit)])
+        assert index.get(engine, tmp_path) == ({2: [1]}, 2, 2)
+        with Session(engine) as db, db.begin():
+            db.get_one(ArchiveItem, 2).sha256 = "new"
+        assert index.get(engine, tmp_path) == ({}, 2, 1)
+        populate(primary, [("1", "v2", unit), ("new", "v2", pack("ff", 0, 1))])
+        assert index.get(engine, tmp_path) == ({}, 2, 2)
+        primary.unlink()
+        assert ExploreIndex(primary, backup).get(engine, tmp_path) == ({}, 2, 2)
+
+
+def test_cannot_publish_snapshot_still_serves_complete_index(tmp_path):
+    primary = tmp_path / "features.db"
+    populate(primary, [(str(i), "v1", pack("ff", 1, 0)) for i in [1, 2]])
+    before = primary.read_bytes()
+    with store(tmp_path) as engine:
+        gallery(engine, 2)
+        for backup in (primary, primary / "recovery.db"):
+            assert ExploreIndex(primary, backup).get(engine, tmp_path) == ({2: [1]}, 2, 2)
+    assert primary.read_bytes() == before
 
 
 def test_only_current_visible_pictures_even_when_ids_are_reused(tmp_path):

@@ -1,8 +1,10 @@
 """按文件大小模拟模型打分，测试环境无需安装 PyTorch。"""
-from pathlib import Path
 import re
 import sqlite3
 import sys
+from contextlib import closing
+from pathlib import Path
+from struct import pack
 
 import pytest
 from sqlalchemy import func, select
@@ -97,6 +99,38 @@ def test_a_run_compares_the_pictures_on_display(library):
     assert find_similar.main() == 0
     assert library.stored() == expected(1, 2, 3, 4, 5)
     assert len(library.model.looked_at) == 5
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "wrong_digest", "invalid_vector"])
+def test_explore_only_publishes_complete_features_without_writing_rankings(library, tmp_path, monkeypatch, fault):
+    backup = tmp_path / "explore-features.db"
+    backup.write_bytes(b"previous snapshot")
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(tmp_path / "absent.db"))
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only"])
+
+    def model(models, path):
+        class Features:
+            def add(self, original, digest):
+                if fault == "missing":
+                    raise OSError()
+                data = b"bad" if fault == "invalid_vector" else pack("ff", 1, 0)
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute("CREATE TABLE IF NOT EXISTS pictures (name TEXT, id TEXT, version TEXT, theme BLOB)")
+                    db.execute("INSERT INTO pictures VALUES (?, ?, 'v1', ?)",
+                               (digest, "other" if fault == "wrong_digest" else digest, data))
+                    db.commit()
+        return Features()
+
+    monkeypatch.setattr(find_similar, "open_model", model)
+    assert find_similar.main() == (2 if fault else 0)
+    assert library.stored() == {}
+    assert not (tmp_path / "absent.db").exists()
+    if fault:
+        assert backup.read_bytes() == b"previous snapshot"
+    else:
+        with closing(sqlite3.connect(backup)) as db:
+            assert db.execute("SELECT COUNT(*) FROM pictures").fetchone() == (5,)
 
 
 def test_a_picture_that_was_replaced_during_a_run_is_left_out(library, monkeypatch):

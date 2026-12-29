@@ -1,8 +1,10 @@
+import logging
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 
 import numpy as np
@@ -11,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, raiseload
 
-from app.database import begin_api_request
+from app.database import PROJECT, begin_api_request, setting
 from app.models import ArchiveItem
 
 Gallery = dict[str, tuple[int, Path]]
@@ -21,6 +23,11 @@ Stamp = tuple[int, int, int] | None
 Result = tuple[dict[int, list[int]], int, int]
 THEME_THRESHOLD = 0.60
 PREVIEW_RMS_LIMIT = 0.05
+
+
+def explore_paths() -> tuple[Path, Path]:
+    return (PROJECT / setting("NAIWA_EXPLORE_CACHE", "inbox/.similar.db"),
+            PROJECT / setting("NAIWA_EXPLORE_RECOVERY_DIR", ".cache") / "explore-features.db")
 
 
 def _stamp(path: Path) -> Stamp:
@@ -46,8 +53,37 @@ def _features(cache: Path, visible: Gallery) -> tuple[FeatureGroups, bool]:
                     groups[version, vector.size][visible[name][0]] = vector
     except sqlite3.Error as error:
         # 写锁释放时文件时间可能没变，下一次请求需重试。
-        return groups, getattr(error, "sqlite_errorcode", None) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+        return defaultdict(dict), getattr(error, "sqlite_errorcode", None) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
     return groups, False
+
+
+def _save_snapshot(path: Path, visible: Gallery, groups: FeatureGroups) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    names = {i: digest for digest, (i, _) in visible.items()}
+    with TemporaryDirectory(dir=path.parent) as folder:
+        target = Path(folder) / "features.db"
+        with closing(sqlite3.connect(target)) as db:
+            db.execute("CREATE TABLE pictures (name TEXT, version TEXT, theme BLOB)")
+            db.executemany("INSERT INTO pictures VALUES (?, ?, ?)", (
+                (names[i], version, vector.tobytes())
+                for (version, _), vectors in groups.items() for i, vector in vectors.items()
+            ))
+            db.commit()
+        target.replace(path)
+
+
+def _same_features(a: FeatureGroups, b: FeatureGroups) -> bool:
+    if a.keys() != b.keys():
+        return False
+    for key, vectors in a.items():
+        other = b[key]
+        if vectors.keys() != other.keys() or any(not np.array_equal(t, other[i]) for i, t in vectors.items()):
+            return False
+    return True
+
+
+def _complete(groups: FeatureGroups, visible: Gallery) -> bool:
+    return any(len(group) == len(visible) for group in groups.values())
 
 
 def _preview(path: Path) -> np.ndarray | None:
@@ -86,12 +122,31 @@ def _pairs(features: Vectors, *, previews: bool = False) -> Iterator[tuple[int, 
 
 
 class ExploreIndex:
-    def __init__(self, cache: Path):
+    def __init__(self, cache: Path, recovery: Path | None = None):
         self.cache = cache.absolute()
+        self.recovery = recovery if recovery and recovery.resolve() != cache.resolve() else None
         self._lock = Lock()
-        self._key: tuple[Gallery, Stamp, Stamp] | None = None
+        self._key: tuple[Gallery, Stamp, Stamp, Stamp] | None = None
         self._result: Result = ({}, 0, 0)
         self._previews: dict[tuple[str, Path], np.ndarray] = {}
+
+    def _load(self, visible: Gallery, backup: Stamp) -> tuple[FeatureGroups, bool]:
+        groups, retry = _features(self.cache, visible)
+        if not self.recovery or not visible:
+            return groups, retry
+        saved, busy = _features(self.recovery, visible) if backup else ({}, False)
+        if _complete(groups, visible):
+            if not busy and not _same_features(groups, saved):
+                try:
+                    _save_snapshot(self.recovery, visible, groups)
+                except (OSError, sqlite3.Error):
+                    logging.getLogger(__name__).warning("无法保存探索页恢复文件", exc_info=True)
+        else:
+            # 只有同一模型覆盖全库时才更新副本。混用版本时仍需保留原来的跨组关系。
+            for model, vectors in saved.items():
+                for i, vector in vectors.items():
+                    groups[model].setdefault(i, vector)
+        return groups, retry or busy
 
     def get(self, engine: Engine, root: Path) -> Result:
         with self._lock:
@@ -100,9 +155,10 @@ class ExploreIndex:
                 items = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*")))
                 visible = {item.sha256: (item.id, root / item.media_key("320")) for item in items}
 
-            key = visible, _stamp(self.cache), _stamp(Path(f"{self.cache}-wal"))
+            backup = _stamp(self.recovery) if self.recovery else None
+            key = visible, _stamp(self.cache), _stamp(Path(f"{self.cache}-wal")), backup
             if key != self._key:
-                groups, retry = _features(self.cache, visible)
+                groups, retry = self._load(visible, backup)
                 self._result, missing = self._build(visible, groups)
                 self._key = None if retry or missing else key
             return self._result
@@ -118,7 +174,7 @@ class ExploreIndex:
 
         matched = len(models)
         missing = False
-        if len(visible) > 1 and not any(len(group) == len(visible) for group in groups.values()):
+        if len(visible) > 1 and not _complete(groups, visible):
             previews, samples = {}, {}
             for digest, (i, path) in visible.items():
                 key = digest, path

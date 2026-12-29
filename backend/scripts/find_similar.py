@@ -10,7 +10,10 @@ import argparse
 import os
 import sqlite3
 import sys
+from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT / "backend"))
@@ -19,7 +22,7 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, raiseload
 
-from app.database import check_schema, database, storage_root
+from app.database import begin_api_request, check_schema, database, storage_root
 from app.models import ArchiveItem, SimilarMeme
 from app.services.ingest import lock_writes
 
@@ -33,7 +36,7 @@ def open_model(models: Path, looks: Path):
     return Similar(db=looks, device="cpu")
 
 
-def look_at(pictures: list[ArchiveItem], root: Path, similar) -> list[int]:
+def look_at(pictures: Sequence[ArchiveItem], root: Path, similar) -> list[int]:
     """缓存新图的特征，返回无法读取的图片编号。"""
     unreadable = []
     for number, picture in enumerate(pictures, 1):
@@ -89,24 +92,64 @@ def run(models: Path, looks: Path) -> int:
     return 1 if unreadable else 0
 
 
+def rebuild_explore(models: Path) -> int:
+    """用原图独立重建探索页特征，保留审核缓存和相关图片排行。"""
+    from app.services.explore_neighbors import _features, explore_paths
+
+    cache, recovery = explore_paths()
+    if recovery.resolve() == cache.resolve():
+        raise ValueError("探索页恢复文件不能与审核缓存共用路径")
+    root = storage_root()
+    engine = database()
+    try:
+        check_schema(engine)
+        with Session(engine) as db:
+            begin_api_request(db, write=False)
+            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))).all()
+            visible = {p.sha256: (p.id, root / p.media_key("original")) for p in online}
+    finally:
+        engine.dispose()
+    if not online:
+        raise ValueError("没有在架图片，保留原恢复文件")
+    recovery.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=recovery.parent) as temp:
+        path = Path(temp) / "features.db"
+        model = open_model(models, path)
+        if look_at(online, root, model):
+            raise ValueError("部分原图无法读取，保留原恢复文件")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT 1 FROM pictures WHERE id IS NOT name LIMIT 1").fetchone() is not None:
+                raise ValueError("原图内容与图库摘要不符，保留原恢复文件")
+        groups, retry = _features(path, visible)
+        if retry or not any(len(group) == len(online) for group in groups.values()):
+            raise ValueError("特征不完整，保留原恢复文件")
+        path.replace(recovery)
+    print(f"已重建 {len(online)} 张在架图片的探索页特征")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="找出每张图片最像的图片，给网站的相关奶蛙用。上线一批新图片，或者替换过图片以后运行一次")
     parser.add_argument("--models", type=Path, default=PROJECT.parent / "naiwa-yolo-model",
                         help="naiwa-yolo-model 的文件夹，默认在项目文件夹的旁边")
     parser.add_argument("--looks", type=Path, default=PROJECT / "inbox" / ".similar.db",
                         help="记住每张图片长什么样的文件，默认是 inbox/.similar.db")
+    parser.add_argument("--explore-only", action="store_true", help="只从在架原图重建探索页恢复文件，不写图库和审核缓存")
     args = parser.parse_args()
     if not (args.models / "model" / "similar.pt").is_file():
         print(f"{args.models} 里没有模型。先运行：\n"
               f'git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model "{args.models}"', file=sys.stderr)
         return 2
     try:
+        if args.explore_only:
+            return rebuild_explore(args.models)
         return run(args.models, args.looks)
     except KeyboardInterrupt:
-        print("\n停下了。看过的都记住了，再运行一次会接着看", file=sys.stderr)
+        message = "取消重建，保留原恢复文件" if args.explore_only else "停下了。看过的都记住了，再运行一次会接着看"
+        print(f"\n{message}", file=sys.stderr)
         return 130
     except sqlite3.Error as exc:
-        print(f"{args.looks}: {exc}", file=sys.stderr)
+        print(f"数据库错误：{exc}", file=sys.stderr)
         return 2
     except (OSError, ValueError, RuntimeError, SQLAlchemyError, ImportError) as exc:
         print(str(exc), file=sys.stderr)
