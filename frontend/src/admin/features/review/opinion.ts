@@ -81,7 +81,6 @@ export function useEntryLabels(entry: Entry): Labels {
   return useDraft(entry.digest, defaults.name) ?? defaults;
 }
 
-/** 兼容旧版模型退回的图片，方便人工复核 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';
 
 /** 队列里最要紧的一句：编号、为什么退回，或者为什么要自己看。都没有就是 '' */

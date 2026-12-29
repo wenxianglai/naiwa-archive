@@ -3,7 +3,7 @@
 import { createStore } from '../../../data/store';
 import type { Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { readDraft, replaceDraft } from '../../data/drafts';
+import { editedAt, readDraft, readStoredDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
 import { names } from '../../data/library';
@@ -16,6 +16,8 @@ const CHECKED_TOGETHER = 4;
 /** 一个文件 */
 export interface UploadRow {
   readonly key: number;
+  /** 回包丢失时，重试沿用同一次送审的标识 */
+  readonly operationId: string;
   readonly file: File;
   readonly url: string;
   /** manifest.json 或者草稿里的名称、合集和标签 */
@@ -87,6 +89,7 @@ let nextKey = 1;
 
 const newRow = (file: File, labels: Labels = { name: null, tag: [], series: null }): UploadRow => ({
   key: nextKey++,
+  operationId: crypto.randomUUID(),
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
   ...withLabels(labels),
@@ -106,6 +109,9 @@ function createUpload() {
     isSending: false,
   });
   const find = (key: number) => state.get().rows.find((row) => row.key === key);
+  // 断网重试时，仍要认得本行临时写入的草稿。编辑保存失败时，记住当时的旧值。
+  const staged = new Map<number, number>();
+  const unsaved = new Map<number, string>();
 
   function addSeries(...added: string[]) {
     const { series } = state.get();
@@ -116,14 +122,22 @@ function createUpload() {
     state.set({ ...state.get(), rows: rows.map((row) => (row.key === key ? { ...row, ...next } : row)) });
   }
   function remove(key: number) {
+    staged.delete(key);
+    unsaved.delete(key);
     state.set({ ...state.get(), rows: state.get().rows.filter((row) => row.key !== key) });
+  }
+
+  function saveEdit(row: UploadRow, digest: string) {
+    staged.delete(row.key);
+    if (replaceDraft(digest, labelsIn(row))) unsaved.delete(row.key);
+    else unsaved.set(row.key, JSON.stringify(readStoredDraft(digest)));
   }
 
   /** 用户在这一行里写了什么。每改一下就存成草稿，关掉窗口再选这个文件时还在 */
   function edit(key: number, next: Partial<UploadRow>) {
     change(key, { ...next, isEdited: true });
     const row = find(key);
-    if (row?.digest) replaceDraft(row.digest, labelsIn(row));
+    if (row?.digest) saveEdit(row, row.digest);
   }
   /** 新合集写完了。什么都没有写，就是没有合集 */
   function finishSeries(key: number) {
@@ -144,7 +158,7 @@ function createUpload() {
       const row = find(key);
       if (!row) return; // 已经移除了
       const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
-      if (row.isEdited) replaceDraft(digest, labelsIn(row));
+      if (row.isEdited) saveEdit(row, digest);
       else if (draft?.series) addSeries(draft.series);
       change(key, { digest, state: 'ready', ...(draft && !row.isEdited && withLabels(draft)) });
     } catch (error) {
@@ -192,10 +206,25 @@ function createUpload() {
     const labels = labelsIn(row);
     change(key, { isSending: true });
     try {
-      if (!replaceDraft(row.digest, labels)) throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
-      const result = await api.addToInbox(row.file);
+      const draft = readStoredDraft(row.digest);
+      const previous = unsaved.get(key);
+      if (previous !== undefined && previous !== JSON.stringify(draft)) {
+        throw new Error('草稿已在别处修改，请核对后重新编辑');
+      }
+      if (previous !== undefined || draft?.name === undefined) {
+        const next = draft && !row.isEdited ? { ...draft, name: labels.name } : labels;
+        if (!replaceDraft(row.digest, next)) throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
+        unsaved.delete(key);
+        if (!draft && !row.isEdited) staged.set(key, editedAt(row.digest));
+      }
+      const result = await api.addToInbox(row.file, row.operationId);
       if (result.digest !== row.digest) throw new Error('文件已改变，请到审核页核对图片');
       if (!result.added) {
+        const stagedAt = staged.get(key);
+        if (stagedAt !== undefined && stagedAt === editedAt(row.digest) &&
+            JSON.stringify(labels) === JSON.stringify(readStoredDraft(row.digest))) {
+          takeAwayDraft(row.digest);
+        }
         if (result.meme != null) {
           change(key, { state: 'locked', known: { id: result.meme, deleted: result.deleted } });
         } else {

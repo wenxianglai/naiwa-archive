@@ -303,7 +303,11 @@ export const api = {
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),
   stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
-  addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
+  addToInbox(file: File, operationId?: string) {
+    const params = new URLSearchParams({ name: file.name });
+    if (operationId) params.set('operation_id', operationId);
+    return request<AddedEntry>(`inbox?${params}`, raw('POST', file));
+  },
   /** 拿走 addToInbox 刚放进去的文件。已经通过或退回的，和自己放进 inbox/ 的，都不会动。返回拿走了哪些 */
   undoAdd: (digests: readonly string[]) => request<{ removed: string[] }>('inbox/undo', json('POST', { digests })),
   accept(entry: Entry, labels: Labels, review: 'bulk' | { restored?: string }) {

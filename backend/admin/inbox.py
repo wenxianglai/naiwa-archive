@@ -18,7 +18,7 @@ from threading import Lock
 from typing import Literal, TypeVar, get_args
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
@@ -324,7 +324,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
     moving = Lock()
-    added: dict[str, tuple[Path, os.stat_result]] = {}
+    added: dict[str, tuple[Path, os.stat_result, str | None]] = {}
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
 
@@ -362,7 +362,8 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             return {"folder": str(inbox), "pictures": pictures}
 
     @router.post("/inbox")
-    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
+    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream"),
+            operation_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,80}$")):
         with validated_image():
             extension, picture = decode(raw)
             picture.close()
@@ -374,8 +375,14 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                 return {"digest": digest, "state": "accepted", "added": False,
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
-                return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = save_pending(inbox, name, raw, digest, extension)
+                retry = False
+                if entry.reason is None and operation_id and digest in added:
+                    path, uploaded, previous = added[digest]
+                    with suppress(OSError):
+                        retry = (previous == operation_id and path == entry.path
+                                 and os.path.samestat(uploaded, path.stat()))
+                return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": retry}
+            added[digest] = (*save_pending(inbox, name, raw, digest, extension), operation_id)
             return {"digest": digest, "state": "waiting", "added": True}
 
     @router.post("/inbox/undo")
@@ -386,7 +393,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             begin_request(db, write=False)
             accepted = _library(db, root).keys()
             for digest in (added.keys() & change.digests) - accepted:
-                path, uploaded = added[digest]
+                path, uploaded, _ = added[digest]
                 try:
                     _forget(path)
                     with checked_file(path, digest) as staged:

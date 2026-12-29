@@ -95,7 +95,6 @@ function UploadDialog({ upload }: { upload: Upload }) {
           ))}
         </div>
         <div className="dialog-foot">
-          {/* 都检查完了才能送审 */}
           <PressButton className="button" disabled={checking > 0 || ready === 0} onPress={send}>
             {checking > 0
               ? `正在检查 ${rows.length - checking} / ${rows.length}`
