@@ -88,7 +88,7 @@ def routes(root: Path, engine: Engine):
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
             raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
         if change.action == "restore":
-            from admin.restore import check_new_file
+            from admin.restore import check_original
 
             with Session(engine) as db:
                 originals = [(row.sha256, root / row.media_key("original")) for row in
@@ -98,13 +98,7 @@ def routes(root: Path, engine: Engine):
             if len(originals) != len(previous):
                 raise HTTPException(409, "档案已改变，请刷新后重试")
             for digest, path in originals:
-                try:
-                    raw = path.read_bytes()
-                except OSError as exc:
-                    raise HTTPException(409, "无法读取待上架的原图") from exc
-                if sha256(raw).hexdigest() != digest:
-                    raise HTTPException(409, "原图已改变，请刷新后重试")
-                check_new_file(root, raw)
+                check_original(root, path, digest)
         with Session(engine) as db, db.begin():
             lock_writes(db)
             items = db.scalars(select(Item).where(Item.id.in_(previous)).order_by(Item.id)

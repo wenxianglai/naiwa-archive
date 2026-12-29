@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from admin import merge_state as changes
 from admin.manage import to_iso
+from admin.restore import check_original, require_scan
 from app.database import begin_request
 from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike
 from app.services.ingest import Metadata, lock_writes
@@ -193,18 +194,13 @@ def revert_metadata(current: dict, snapshot: dict, change: Undo) -> tuple[dict, 
 
 def undo(root: Path, engine: Engine, merge_id: int, change: Undo) -> dict:
     digest = fingerprint("undo", merge_id, change.model_dump())
-    with Session(engine) as db, db.begin():
-        if isinstance(change, Write):
-            lock_writes(db)
-            if previous := replay(db, change, digest, undo=True):
-                return previous
-        else:
-            begin_request(db, write=False)
+
+    def prepare(db: Session, *, write: bool):
         row = record(db, merge_id)
         if row.undone_at is not None or latest(db, row.target_id) != merge_id:
             raise HTTPException(409, "只能撤销该主图最近一次尚未撤销的合并")
         ids = [row.target_id, row.source_id]
-        rows = load_pair(db, ids, write=isinstance(change, Write))
+        rows = load_pair(db, ids, write=write)
         target, source = rows[row.target_id], rows[row.source_id]
         if target.merged_into_id or source.merged_into_id != target.id or changes.votes(db, source):
             raise HTTPException(409, "档案关系已经改变")
@@ -219,9 +215,30 @@ def undo(root: Path, engine: Engine, merge_id: int, change: Undo) -> dict:
         preview = {"current": current, "target": a, "source": b, "conflicts": conflicts,
                    "can_undo": not conflicts}
         preview["revision"] = fingerprint(merge_id, change.resolve, preview, hidden, va, vb)
-        if not isinstance(change, Write):
-            return preview
+        return preview, row, target, source, va, vb
+
+    with Session(engine) as db, db.begin():
+        begin_request(db, write=False)
+        if isinstance(change, Write) and (previous := replay(db, change, digest, undo=True)):
+            return previous
+        preview = prepare(db, write=False)[0]
+    if not isinstance(change, Write):
+        return preview
+    require_revision(change, preview)
+    relisted = [changes.media_item(preview[key]["media"]) for key in ("target", "source")
+                if preview[key]["media"]["sha256"] != preview["current"]["media"]["sha256"]]
+    for item in relisted:
+        check_original(root, root / item.media_key("original"), item.sha256)
+
+    with Session(engine) as db, db.begin():
+        lock_writes(db)
+        if previous := replay(db, change, digest, undo=True):
+            return previous
+        preview, row, target, source, va, vb = prepare(db, write=True)
         require_revision(change, preview)
+        for item in relisted:
+            require_scan(root, item.sha256)
+        a, b = preview["target"], preview["source"]
         changes.apply_pair(db, target, source, a, b, va, vb, undo=True)
         db.execute(delete(MergeLike).where(MergeLike.merge_id == merge_id))
         row.undo_operation_id, row.undo_hash = change.operation_id, digest

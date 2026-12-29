@@ -216,7 +216,6 @@ def try_import() -> dict[str, bool]:
 
 
 def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
-    """The milliseconds of each of the STEPS. `_store_approved` takes the same steps, and a test compares what both store."""
     ticks = [perf_counter()]
 
     def done():

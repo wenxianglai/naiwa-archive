@@ -82,6 +82,16 @@ def check_new_file(root: Path, raw: bytes) -> None:
     require_scan(root, sha256(raw).hexdigest())
 
 
+def check_original(root: Path, path: Path, digest: str) -> None:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise HTTPException(409, "无法读取待上架的原图") from exc
+    if sha256(raw).hexdigest() != digest:
+        raise HTTPException(409, "原图已改变，请刷新后重试")
+    check_new_file(root, raw)
+
+
 def add_reports(root: Path, pictures: list[dict]) -> None:
     folder = _report_folder(root)
     if folder is None:
