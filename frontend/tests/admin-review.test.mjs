@@ -101,6 +101,78 @@ test('清单草稿写入失败时不把私人文件名送入队列，其他文�
   assert.deepEqual(readDraft(name, '私人备注'), { name: null, tag: ['早期草稿'], series: null })
 })
 
+async function readyUpload(t, load, files) {
+  const { startUpload, openUploads } = await load('admin/features/pictures/uploads.ts')
+  startUpload({ files, folders: 0 })
+  const [upload] = openUploads.get()
+  const count = files.filter(file => file.name !== 'manifest.json').length
+  await t.waitFor(() => assert.equal(upload.state.get().rows.filter(row => row.state === 'ready').length, count))
+  return upload
+}
+
+test('图片页重复送审时保留队列标注和审核页的新草稿', async t => {
+  const { api, load, labelsFor, replaceDraft } = await review(t)
+  const draft = { name: '脚本标注', tag: ['开心'], series: null }
+  const edited = { name: '人工修改', tag: [], series: '合集' }
+  const files = ['a.jpg', 'b.jpg'].map(name => new File([Uint8Array.of(255, 216, 255)], name))
+  t.mock.method(api, 'addToInbox', async file => ({ digest: file.name, added: false, state: 'waiting' }))
+  const upload = await readyUpload(t, load, files)
+  replaceDraft('b.jpg', edited)
+  const result = await upload.send()
+  assert.equal(result.failed, 2)
+  assert.deepEqual(labelsFor({ ...waiting, digest: 'a.jpg', draft }), draft)
+  assert.deepEqual(labelsFor({ ...waiting, digest: 'b.jpg', draft }), edited)
+})
+
+test('断线后重试重复送审不会留下空草稿', async t => {
+  const { api, load, readDraft } = await review(t)
+  const { NoConnection } = await load('admin/data/api.ts')
+  const file = new File([Uint8Array.of(255, 216, 255)], 'a.jpg')
+  const send = t.mock.method(api, 'addToInbox', async () => ({ digest: file.name, added: false, state: 'waiting' }))
+  send.mock.mockImplementationOnce(async () => { throw new NoConnection() })
+  const upload = await readyUpload(t, load, [file])
+  assert.ok((await upload.send()).lost)
+  assert.equal((await upload.send()).failed, 1)
+  assert.equal(readDraft(file.name), null)
+})
+
+test('后台已收图但回包丢失时重试保留清单中的空名称和标签', async t => {
+  const { api, load, readDraft } = await review(t)
+  const { NoConnection } = await load('admin/data/api.ts')
+  const file = new File([Uint8Array.of(255, 216, 255)], '私人备注.jpg')
+  const labels = { name: null, tag: ['开心'], series: null }
+  const manifest = new File([JSON.stringify({ [file.name]: labels })], 'manifest.json')
+  let received = null
+  t.mock.method(api, 'addToInbox', async (_, operation) => {
+    if (received === null) {
+      received = operation
+      throw new NoConnection()
+    }
+    return { digest: file.name, added: Boolean(received && received === operation), state: 'waiting' }
+  })
+  const upload = await readyUpload(t, load, [file, manifest])
+  assert.ok((await upload.send()).lost)
+  const retry = await upload.send()
+  assert.deepEqual(readDraft(file.name), labels)
+  assert.deepEqual(retry.uploaded, [file.name])
+})
+
+test('图片页编辑的草稿保存失败时暂停送审，重试后保留修改', async t => {
+  const { api, load, storage, readDraft, replaceDraft } = await review(t)
+  const file = new File([Uint8Array.of(255, 216, 255)], 'a.jpg')
+  replaceDraft(file.name, { name: '旧名', tag: [], series: null })
+  const send = t.mock.method(api, 'addToInbox', async () => ({ digest: file.name, added: true, state: 'waiting' }))
+  const upload = await readyUpload(t, load, [file])
+  const save = storage.setItem
+  storage.setItem = () => { throw new Error('QuotaExceededError') }
+  upload.edit(upload.state.get().rows[0].key, { name: '新名' })
+  assert.equal((await upload.send()).failed, 1)
+  assert.equal(send.mock.callCount(), 0)
+  storage.setItem = save
+  assert.deepEqual((await upload.send()).uploaded, [file.name])
+  assert.equal(readDraft(file.name).name, '新名')
+})
+
 test('单张审核要求水印检测，脚本送审的标注仍可编辑', async t => {
   const { canApproveOriginal, labelsFor, replaceDraft } = await review(t)
   assert.equal(canApproveOriginal({ ...waiting, restore_issues: undefined }), false)

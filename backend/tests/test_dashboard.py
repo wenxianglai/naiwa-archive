@@ -647,6 +647,24 @@ class TestInbox(IsolatedAsyncioTestCase):
         [entry] = (await self.admin.get("/inbox")).json()["pictures"]
         assert (entry["digest"], entry["state"]) == (digest, "waiting")
 
+    async def test_upload_retry_recognizes_only_the_same_waiting_copy(self):
+        raw = _picture(1)
+
+        async def send(operation):
+            response = await self.admin.post("/inbox", params={"name": "私人备注.png", "operation_id": operation},
+                                             content=raw, headers={"Content-Type": "application/octet-stream"})
+            assert response.status_code == 200
+            return response.json()["added"]
+
+        assert await send("a")
+        assert await send("a")
+        assert not await send("b")
+        [path] = self.inbox.glob("*.png")
+        other = self.inbox / "other.tmp"
+        other.write_bytes(raw)
+        other.replace(path)
+        assert not await send("a")
+
     async def test_adding_a_decided_picture_writes_nothing(self):
         accepted, rejected = _picture(1), _picture(2)
         await self.inspect_and_import(accepted)
