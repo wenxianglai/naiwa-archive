@@ -147,6 +147,8 @@ def destination(output: Path, sources: list[Path]) -> Path:
         raise ValueError("备份目标需要绝对路径")
     nearest = output
     while not os.path.lexists(nearest):
+        if nearest == nearest.parent:
+            raise ValueError(f"备份目标磁盘不可用，请确认已挂载：{nearest}")
         nearest = nearest.parent
     check_root(nearest)
     for source in sources:

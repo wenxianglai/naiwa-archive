@@ -7,6 +7,7 @@ import re
 from sqlalchemy.engine import Connection
 
 from admin.inbox import PICTURE_SUFFIXES, REASONS, REJECTED
+from app.services.ingest import reserved_media
 
 # New revisions must first exercise the full round trip with their own schema.
 SUPPORTED_REVISION = "pg_0008"
@@ -25,6 +26,7 @@ def queue(sums: dict[str, str], db: Connection | None) -> dict[str, str]:
     if db is not None:
         accepted.update(db.exec_driver_sql("SELECT sha256 FROM public.memes UNION "
                                            "SELECT sha256 FROM public.restore_sources").scalars())
+        accepted.update(db.execute(reserved_media()).scalars())
         replaced = set(db.exec_driver_sql("""
             SELECT coalesce(media_owner_id, id) FROM public.memes WHERE media_version IS NOT NULL
             UNION (SELECT id FROM public.memes EXCEPT SELECT coalesce(media_owner_id, id) FROM public.memes)

@@ -181,6 +181,7 @@ def snapshot(*, preview: bool, inbox_only: bool, output: Path, drafts: Path | No
     configured = PROJECT / Path(setting("NAIWA_STORAGE", "storage/postgres")).expanduser()
     if output.resolve().is_relative_to(configured.resolve()):
         raise ValueError("备份目录不能位于媒体目录内")
+    bundle.destination(output, [inbox] if inbox_only else [inbox, configured])
     if not preview and os.path.lexists(inbox / ".review.lock"):
         bundle.Source.read(inbox / ".review.lock")
     # Match Admin lock order. Preview must not create a lock file.

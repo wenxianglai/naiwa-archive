@@ -136,7 +136,7 @@ def test_reject_low_space_and_overlapping_paths(project, monkeypatch):
 def test_offline_volume_fails_before_locking(project, monkeypatch, inbox_only):
     output = project / "offline" / "backup"
     exists = os.path.lexists
-    visited = set()
+    visited: set[Path] = set()
 
     def offline(path):
         if path == output or (visited and path in output.parents):

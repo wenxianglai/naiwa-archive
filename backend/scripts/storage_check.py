@@ -15,6 +15,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, raiseload
 
+from admin.merge_state import reserved_files
 from app.database import begin_request, check_schema, database, storage_root
 from app.models import ArchiveItem, Avatar, RestoreSource
 from app.services.ingest import PREVIEW_SIZES, decode
@@ -99,6 +100,7 @@ def scan(root: Path, engine: Engine) -> Report:
         items = db.scalars(select(ArchiveItem).options(raiseload("*")).order_by(ArchiveItem.id)).all()
         avatars = db.scalars(select(Avatar).order_by(Avatar.id)).all()
         sources = dict(db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)).tuples().all())
+        reserved = reserved_files(db)
 
     report = Report(originals=len(items), avatars=len(avatars))
     expected: set[str] = set()
@@ -124,18 +126,30 @@ def scan(root: Path, engine: Engine) -> Report:
         if folder not in blocked:
             inspect_image(root, key, kind, report, item)
 
-    for item in items:
+    def check_media(item: ArchiveItem, *, historical: bool) -> None:
         original = item.media_key("original")
         check(original, "original", item)
+        if sources.get(item.sha256) == (item.media_owner_id or item.id):
+            del sources[item.sha256]
+        if historical:
+            report.history += 1
         for size in PREVIEW_SIZES:
             key = item.media_key(size)
             if key != original:
-                report.previews += 1
+                if historical:
+                    report.history += 1
+                else:
+                    report.previews += 1
                 check(key, "preview", item)
+
+    for item in items:
+        check_media(item, historical=False)
+    for item in reserved:
+        if item.media_key("original") not in expected:
+            check_media(item, historical=True)
     for avatar in avatars:
         check("avatars/" + avatar.filename, "avatar")
 
-    # A replacement keeps its old original and previews. Only Restore records the old digest.
     for folder in folders:
         directory = root / folder
         if folder in blocked or not directory.exists():

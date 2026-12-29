@@ -18,16 +18,21 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class DefaultName(Strict):
+    mode: Literal["default"]
+
+
 class Annotation(Strict):
-    name: Label | None
+    name: Label | DefaultName | None
     tag: list[Label]
     series: Label | None
 
     @model_validator(mode="after")
     def check_text(self):
         for text in (self.name, self.series, *self.tag):
-            if text and ("\x00" in text or text.startswith(("/", "\\", "~/"))
-                         or text[1:3] in (":\\", ":/")):
+            if not isinstance(text, str):
+                continue
+            if "\x00" in text or text.startswith(("/", "\\", "~/")) or text[1:3] in (":\\", ":/"):
                 raise ValueError("标注中含有路径或无效字符")
         self.tag = sorted(set(self.tag))
         return self
@@ -55,6 +60,8 @@ class Picture(Strict):
             raise ValueError("Inbox 记录不能引用图库历史")
         if self.id and self.metadata is None:
             raise ValueError("缺少已收录图片的标注")
+        if self.state != "waiting" and self.metadata and isinstance(self.metadata.name, DefaultName):
+            raise ValueError("只有待审草稿可以沿用默认名称")
         if self.issue is None and not (self.width and self.height):
             raise ValueError("缺少原图尺寸")
         return self
@@ -168,8 +175,9 @@ def compare(base: Catalog, incoming: Catalog) -> dict:
             if match.state != p.state:
                 flags.add("state")
             if p.metadata and match.metadata:
+                original_fields = match.metadata.model_dump()
                 for key, value in p.metadata.model_dump().items():
-                    original = getattr(match.metadata, key)
+                    original = original_fields[key]
                     if original != value:
                         differences[key] = {"base": original, "incoming": value}
                 if differences:

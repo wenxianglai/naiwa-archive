@@ -17,12 +17,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, defer
 
 from admin import inbox
+from admin.merge_state import reserved_files
 from app.database import PROJECT, begin_request, database, storage_root
 from app.models import ArchiveItem, RestoreSource
-from app.services.ingest import reserved_media
 from scripts.backup import project_path
 from scripts.backup_bundle import Draft, Source, check_root, checksum, read_drafts
-from scripts.migration_preview import LABELS, Annotation, Catalog, Issue, Picture, SourceName, compare
+from scripts.migration_preview import LABELS, Annotation, Catalog, DefaultName, Issue, Picture, SourceName, compare
 
 OUTPUT = PROJECT / "storage/migrations"
 LIMIT = 64 * 1024 * 1024
@@ -46,15 +46,21 @@ def library(engine: Engine, root: Path) -> list[Picture]:
             defer(ArchiveItem.likes), defer(ArchiveItem.legacy_likes)
         ).order_by(ArchiveItem.id)).all()
         known: dict[int, set[str]] = defaultdict(set)
-        for query in (select(RestoreSource.sha256, RestoreSource.meme_id), reserved_media()):
-            for digest, owner in db.execute(query):
-                known[owner].add(digest)
+        for digest, owner in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
+            known[owner].add(digest)
+        for item in reserved_files(db):
+            known[item.id].add(item.sha256)
 
-    # File ownership can change during a merge. Do not infer ownership from the display ID.
     current = {r.media_key("original") for r in rows}
-    owners = {r.media_owner_id or r.id for r in rows}
+    live: dict[int, set[str]] = defaultdict(set)
+    unversioned: set[int] = set()
+    for row in rows:
+        owner = row.media_owner_id or row.id
+        live[owner].add(row.sha256)
+        if not row.media_version:
+            unversioned.add(owner)
     changed = {r.media_owner_id or r.id for r in rows if r.media_version}
-    changed.update({r.id for r in rows} - owners)
+    changed.update({r.id for r in rows} - live.keys())
     previous: dict[int, set[str]] = defaultdict(set)
     folder = root / "original"
     if os.path.lexists(root):
@@ -88,8 +94,8 @@ def library(engine: Engine, root: Path) -> list[Picture]:
                 signal, _, _ = inbox.inspect_picture(raw)
                 if signal is None:
                     issue = "invalid"
-        expected = known[r.id] - {r.sha256}
-        history = (previous[r.id] | expected) - {r.sha256}
+        expected = known[r.id] - live[r.id]
+        history = (previous[r.id] | known[r.id]) - live[r.id]
         result.append(Picture(
             id=r.id, sha256=r.sha256,
             state="merged" if r.merged_into_id else "deleted" if r.deleted_at else "published",
@@ -97,7 +103,8 @@ def library(engine: Engine, root: Path) -> list[Picture]:
             width=r.width, height=r.height, dhash=f"{signal:016x}" if signal is not None else None,
             issue=issue, merged_into=r.merged_into_id, media_owner=r.media_owner_id,
             previous=sorted(history),
-            incomplete_history=bool(expected - previous[r.id] or (r.id in changed and not history)),
+            incomplete_history=bool(expected - previous[r.id] or
+                                    (r.id not in unversioned and not history)),
         ))
     return result
 
@@ -123,9 +130,13 @@ def add_queue(items: list[Picture], folder: Path, drafts: dict[str, Draft]) -> N
             seen.add(digest)
             signal, width, height = inbox.inspect_picture(raw)
             draft = drafts.get(digest) if directory == folder else None
+            metadata = None
+            if draft:
+                name = draft.name if "name" in draft.model_fields_set else DefaultName(mode="default")
+                metadata = Annotation(name=name, tag=draft.tag, series=draft.series)
             items.append(Picture(
                 id=None, sha256=digest, state="waiting" if directory == folder else "rejected",
-                metadata=Annotation(name=draft.name, tag=draft.tag, series=draft.series) if draft else None,
+                metadata=metadata,
                 width=width, height=height, dhash=f"{signal:016x}" if signal is not None else None,
                 issue="invalid" if signal is None else None,
             ))

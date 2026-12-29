@@ -224,6 +224,17 @@ class TestMerges(IsolatedAsyncioTestCase):
         assert ("missing_preview", "320/2.png") in errors
         assert ("hash_mismatch", "original/2.png") in errors
 
+    async def test_two_live_versions_do_not_hide_a_missing_original(self):
+        response = await self.local.put("/library/1/image", content=sample((401, 120)), headers={
+            "Content-Type": "application/octet-stream", "X-Previous-Digest": sha256(self.images[0]).hexdigest()})
+        assert response.status_code == 200
+        await self.replace_borrowed_image()
+        intact = migration.export(self.engine, self.root, "intact")
+        assert not intact.items[0].incomplete_history
+        (self.root / "original/1.png").unlink()
+        damaged = migration.export(self.engine, self.root, "damaged")
+        assert [item.id for item in damaged.items if item.incomplete_history] == [1]
+
     async def test_replacement_does_not_release_original_or_get_overwritten(self):
         result = await self.run_action()
         replacement = sample((510, 120))
