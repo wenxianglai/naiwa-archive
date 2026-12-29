@@ -35,7 +35,9 @@ def wait_for(condition, seconds=25):
 def check(mode, ports):
     assert not any(map(listening, PORTS)), "Close existing dev servers first"
     with tempfile.TemporaryFile() as log:
-        p = subprocess.Popen(["bun", "run", mode], cwd=ROOT, start_new_session=True,
+        # 验证新用户的默认示例模式，不受本机 .env.local 的自动启动设置影响。
+        env = {**os.environ, "NAIWA_PG_AUTOSTART": "0"} if mode == "dev" else None
+        p = subprocess.Popen(["bun", "run", mode], cwd=ROOT, env=env, start_new_session=True,
                              stdout=log, stderr=log)
         try:
             def started():
