@@ -56,9 +56,7 @@ class Checker:
         for index in indices:
             image = np.asarray(open_picture(path, index))
             data = letterbox(image, self.config["size"], self.config["square"])
-            edges, logits, value = run(self.name, data)
-            if not all(np.isfinite(v).all() for v in (edges, logits, value)):
-                raise ValueError("模型输出无效")
+            _, logits, value = run(self.name, data)
             # 审核只需要最高分。检测框去重总会保留分数最高的框。
             peak = float(sigmoid(logits.astype(np.float32)).max())
             if peak > 0.01:

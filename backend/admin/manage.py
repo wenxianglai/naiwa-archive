@@ -88,7 +88,7 @@ def routes(root: Path, engine: Engine):
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
             raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
         if change.action == "restore":
-            from admin.restore import check_original
+            from admin.restore import check_original, require_scan
 
             with Session(engine) as db:
                 originals = [(row.sha256, root / row.media_key("original")) for row in
@@ -111,6 +111,8 @@ def routes(root: Path, engine: Engine):
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
                     raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
+                if change.action == "restore":
+                    require_scan(root, row.sha256)
             now = datetime.now(timezone.utc)
             if change.action == "edit":
                 labels = resolve(db, Tag, list(set(change.add)))

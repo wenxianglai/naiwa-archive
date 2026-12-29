@@ -24,7 +24,11 @@ def net(name):
 
 def run(name, data):
     session = net(name)
-    return session.run(None, {session.get_inputs()[0].name: data})
+    outputs = session.run(None, {session.get_inputs()[0].name: data})
+    # 水印掩码先校验再二值化，避免把 NaN 当成没有水印。
+    if not all(np.isfinite(output).all() for output in outputs):
+        raise ValueError(f"{name} 模型输出无效")
+    return outputs
 
 
 def sigmoid(x):

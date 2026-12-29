@@ -197,6 +197,24 @@ class TestManage(IsolatedAsyncioTestCase):
             assert (await self.admin.post("/batch", json={**body, "action": "restore"})).status_code == 409
             assert len(await self.items("trash")) == 2
 
+    async def test_relist_rechecks_first_report_after_scanning_last_image(self):
+        from admin.restore import check_original
+
+        rows = self.rows[:2]
+        assert (await self.admin.post("/batch", json={"rows": rows, "action": "trash"})).is_success
+        checked = []
+
+        def changed_review(root, path, digest):
+            check_original(root, path, digest)
+            checked.append(digest)
+            if len(checked) == 2:
+                record_scan(root, checked[0], ["watermark"])
+
+        with patch("admin.restore.check_original", side_effect=changed_review):
+            result = await self.admin.post("/batch", json={"rows": rows, "action": "restore"})
+        assert result.status_code == 409
+        assert len(await self.items("trash")) == 2
+
     async def test_trash_and_restore(self):
         await self.api.put("memes/1/like")
         body = dict(action="trash",rows=self.rows[:1])
