@@ -318,5 +318,5 @@ class Accounts(IsolatedAsyncioTestCase):
         assert r.status_code == 403
         responses = [await self.a.post("auth/login",json={"user_id":i,"password":NEW}) for i in range(1,12)]
         assert responses[0].json() == responses[1].json()
-        assert responses[-1].status_code == 429 and responses[-1].headers["retry-after"] == "60"
+        assert responses[-1].status_code == 429 and 1 <= int(responses[-1].headers["retry-after"]) <= 60
         assert "no-store" in responses[-1].headers["cache-control"]

@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
-from app.services.accounts import AccountError, Throttle
+from app.services.accounts import AccountError
 from app.api.routes import router
 from app.database import check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
@@ -47,7 +47,6 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
-    app.state.throttle = Throttle()
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
     default_origins = ",".join(f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")
@@ -83,10 +82,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
 
     @app.exception_handler(AccountError)
     async def account_error(request, exc):
-        response = failure(exc.status, exc.code, exc.message)
-        if exc.status == 429:
-            response.headers["Retry-After"] = "60"
-        return response
+        return failure(exc.status, exc.code, exc.message)
 
     def failure(status: int, code: ErrorCode, message: str) -> JSONResponse:
         body = Failure(error=Error(code=code, message=message))

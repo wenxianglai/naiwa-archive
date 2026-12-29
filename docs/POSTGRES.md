@@ -31,6 +31,10 @@
 
 首次克隆时先按 [README](../README.md) 安装 Python 依赖。本机已有 PostgreSQL 在 5432 运行时，Setup task 提示输入安装时设置的 `postgres` 密码。输入不回显。工具创建 `naiwa_app` 和 `naiwa_archive`，把自动生成的项目密码保存在根目录 `.env`。它不保存管理员密码，不重置现有 Role，不覆盖已有配置。已有其他配置时可参照 [.env.example](../.env.example) 手动填写主机、端口、库名、账号和密码。环境变量优先，修改后重启相关 task。不要分享或提交 `.env`。
 
+### Phase 4.1C 升级
+
+使用原有图库前先在 VS Code 停止运行中的网站和后台。依次运行 `bun run db:backup`、`bun run db:migrate`、`bun run db:status`，每一步成功后再继续。确认版本为 `pg_0009`，再运行 `bun run dev:all`。从 `pg_0008` 升级会新增共享限流表 `auth_throttles` 和过期时间索引，账号、图片、点赞和 Session 不变。已开启独立 Runtime Role 的部署还需更新[权限](SECURITY.md#rate-limits)。
+
 ## 3. 在 pgAdmin 4 添加项目连接
 
 1. 用 Spotlight 搜索 **pgAdmin 4**，或 Finder 打开 Applications → PostgreSQL 18 → pgAdmin 4。若提示设置 pgAdmin Master Password，它用于 pgAdmin 本身，与连接项目的密码用途不同。
@@ -56,7 +60,7 @@ SELECT version_num FROM public.alembic_version;
 SELECT count(*) AS total FROM public.memes WHERE deleted_at IS NULL AND merged_into_id IS NULL;
 ```
 
-分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0008` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
+分别运行三句。应依次看到 `naiwa_archive / naiwa_app / public`、`pg_0009` 和当前数量。若第一句显示 database 为 `postgres`，从正确的 database 重新打开 Query Tool。
 
 ## 4. 亲自导入一张真实图片
 

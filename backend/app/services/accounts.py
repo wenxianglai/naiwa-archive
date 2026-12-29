@@ -1,11 +1,9 @@
 """Private account state. No anonymous visitor token is accepted as a session."""
-from collections import OrderedDict, deque
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
-from threading import BoundedSemaphore, Lock
-from time import monotonic
+from threading import BoundedSemaphore
 from typing import Literal, overload
 
 from argon2 import PasswordHasher
@@ -44,28 +42,6 @@ _hash_slots = BoundedSemaphore(4)
 class AccountError(Exception):
     def __init__(self, status: int, code: ErrorCode, message: str):
         self.status, self.code, self.message = status, code, message
-
-
-class Throttle:
-    """Bounded single-process limiter for local development, keyed by peer and operation."""
-    def __init__(self):
-        self.lock = Lock()
-        self.buckets = OrderedDict()
-
-    def check(self, request: Request):
-        peer = request.client.host if request.client else "local"
-        key = peer, request.method, request.url.path
-        with self.lock:
-            now = monotonic()
-            attempts = self.buckets.setdefault(key, deque())
-            self.buckets.move_to_end(key)
-            while attempts and attempts[0] <= now - 60:
-                attempts.popleft()
-            if len(attempts) >= 10:
-                raise AccountError(429, "RATE_LIMITED", "请求过于频繁，请稍后重试")
-            attempts.append(now)
-            if len(self.buckets) > 4096:
-                self.buckets.popitem(last=False)
 
 
 def digest(secret: str) -> str:
@@ -147,9 +123,7 @@ def current(db: Session, request: Request, *, write: bool = False, required: boo
 
 
 @contextmanager
-def transaction(request: Request, *, write=True, throttle=False):
-    if throttle:
-        request.app.state.throttle.check(request)
+def transaction(request: Request, *, write=True):
     with Session(request.app.state.engine) as db, db.begin():
         begin_api_request(db, write=write)
         yield db

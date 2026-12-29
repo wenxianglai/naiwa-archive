@@ -7,6 +7,14 @@ from starlette.datastructures import Headers, QueryParams
 from starlette.responses import JSONResponse
 from starlette.types import Message, Receive, Scope, Send
 
+from app.schemas.archive import Failure
+
+RATE_LIMIT: dict[int | str, dict[str, object]] = {
+    429: {"model": Failure, "description": "请求过于频繁", "headers": {
+        "Retry-After": {"description": "建议等待的秒数", "schema": {"type": "integer", "minimum": 1}},
+    }},
+}
+
 MAX_BODY = 32 * 1024
 MAX_QUERY = 16 * 1024
 

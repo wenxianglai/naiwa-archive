@@ -302,6 +302,25 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -491,6 +510,25 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -649,6 +687,25 @@
           },
           "500": {
             "description": "服务异常",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -921,6 +978,25 @@
               }
             }
           },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "413": {
             "description": "请求体超过 32 KiB",
             "content": {
@@ -1024,6 +1100,25 @@
               }
             }
           },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "413": {
             "description": "请求体超过 32 KiB",
             "content": {
@@ -1107,6 +1202,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1198,6 +1302,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1279,6 +1392,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1360,6 +1482,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1451,6 +1582,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1532,6 +1672,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1601,6 +1750,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1690,6 +1848,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1781,6 +1948,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1872,6 +2048,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1953,6 +2138,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2026,6 +2220,15 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

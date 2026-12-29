@@ -6,13 +6,14 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.api.input_limits import PublicRoute
+from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
     Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
 )
 from app.services.archive import Archive
+from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
 from app.services.search import can_suggest, model_input
 
 router = APIRouter(prefix="/api/v1", route_class=PublicRoute, responses={
@@ -30,7 +31,7 @@ PRIVATE: Responses = {
     403: {"model": Failure, "description": "来源不允许"},
 }
 VOTE: Responses = {
-    **MISSING, **PRIVATE,
+    **MISSING, **PRIVATE, **RATE_LIMIT,
     413: {"model": Failure, "description": "请求体超过 32 KiB"},
     409: {"description": "已合并，请刷新并重新确认", "model": MergeFailure},
 }
@@ -41,9 +42,11 @@ ItemId = Annotated[int, Path(gt=0, description="收录编号")]
 # a connection or SQLite write lock while waiting for another worker.
 @contextmanager
 def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
+    write = request.method in {"PUT", "DELETE"}
+    if write:
+        check_throttle(request, VOTES, operation="votes")
     state = request.app.state
     with Session(state.engine) as db, db.begin():
-        write = request.method in {"PUT", "DELETE"}
         begin_api_request(db, write=write)
         if write:
             coordinate_votes(db)
@@ -51,8 +54,10 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
         yield Archive(db, state.root, user.id if user else None)
 
 
-@router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"])
+@router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"], responses=RATE_LIMIT)
 def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> MemePage:
+    if query.q or query.ask:
+        check_throttle(request, SEARCH)
     # Preserve the v1 OpenAPI default and distinguish an explicit newest from omission.
     if query.mode != "legacy" and (query.q or query.ask) and "sort" not in request.query_params:
         query.sort = "relevance"
@@ -73,12 +78,14 @@ binary = {"schema": {"type": "string", "format": "binary"}}
 
 
 @router.get("/memes/{id}/image", summary="图片文件", tags=["档案"], response_class=Response, responses={
-    **READ,
+    **READ, **RATE_LIMIT,
     200: {"description": "原图或等比预览，超小原图直接返回",
           "content": {"image/png": binary, "image/jpeg": binary},
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
 def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
+    if size == "original" or download:
+        check_throttle(request, ORIGINAL)
     with transaction(request, write=False) as db:
         path, ext = Archive(db, request.app.state.root, user_id=None).image(id, size)
     mime = "image/jpeg" if ext == "jpg" else "image/png"
@@ -94,10 +101,11 @@ def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) 
         return store.related(id, query)
 
 
-@router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"])
+@router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"], responses=RATE_LIMIT)
 def suggestions(query: Annotated[SuggestQuery, Query()], request: Request) -> Suggestions:
     if not can_suggest(query.q):
         return Suggestions(data=[])
+    check_throttle(request, SUGGESTIONS)
     likely = request.app.state.finder.suggest(query.q)
     with archive(request) as store:
         return store.suggestions(query.q, likely)

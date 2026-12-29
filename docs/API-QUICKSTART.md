@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · Frontend API 清单
 
-**Phase 4.1B · v1.3.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
+**Phase 4.1C · v1.3.0**　[完整说明与示例](API.md) · [OpenAPI 3.1](openapi.json) · [TypeScript client](../frontend/naiwa.ts) · [Mock JSON](mock/all.json)
 
 ## 本地联调选哪个后端？
 
@@ -16,6 +16,7 @@
 
 - 本地 Base URL 为 `http://127.0.0.1:8000/api/v1`，同源代理用 `/api/v1`。本机 [Swagger UI](http://127.0.0.1:8000/docs) 可试请求。线上地址待部署。
 - 共 22 个操作。下列 10 个图库操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
+- 账号操作、点赞、搜索、搜索提示和原图下载可能返回 `429 RATE_LIMITED`。用 `ApiError.retryAfter` 读取等待秒数。不要自动重发写入。详见[额度表](SECURITY.md#rate-limits)。
 - 页面统一写「已点赞」。使用账号 Session。点赞、取消及已点赞列表未登录返回 401 AUTH_REQUIRED。投稿尚未开放。
 
 | Method | Path | 参数 | 用途与返回 |

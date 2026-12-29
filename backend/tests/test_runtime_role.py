@@ -66,6 +66,11 @@ def test_runtime_role(tmp_path, monkeypatch):
                 check_runtime_role(engine)
         script(owner, "02_runtime_grants.sql")
         check_runtime_role(runtime)
+        with owner.begin() as conn:
+            conn.exec_driver_sql("REVOKE UPDATE (attempts) ON public.auth_throttles FROM naiwa_runtime")
+        with pytest.raises(RuntimeError, match="naiwa_runtime"):
+            check_runtime_role(runtime)
+        script(owner, "02_runtime_grants.sql")
         with runtime.connect() as conn:
             assert conn.exec_driver_sql("""
                 SELECT NOT has_schema_privilege('public', 'CREATE')
@@ -73,6 +78,8 @@ def test_runtime_role(tmp_path, monkeypatch):
                    AND NOT has_column_privilege('public.users', 'role', 'UPDATE')
                    AND NOT has_column_privilege('public.memes', 'name', 'UPDATE')
                    AND NOT has_table_privilege('public.tags', 'UPDATE, DELETE, INSERT')
+                   AND NOT has_table_privilege('public.auth_throttles', 'TRUNCATE')
+                   AND NOT has_column_privilege('public.auth_throttles', 'bucket_hash', 'UPDATE')
                    AND NOT has_table_privilege('public.alembic_version', 'UPDATE, INSERT, DELETE')
             """).scalar_one()
 

@@ -1,6 +1,6 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.3.0 · Phase 4.1B**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.3.0 · Phase 4.1C**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
 共 22 个操作。本文详述 10 个图库操作，另见 [12 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
@@ -317,6 +317,7 @@ await api.setLiked(1, false)
 | 413 | `INVALID_ARGUMENT` | 请求正文超过 32 KiB | 缩小请求后再提交 |
 | 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |
 | 422 | `INVALID_CURSOR` | 游标过期或筛选条件变化 | 从第一页重取 |
+| 429 | `RATE_LIMITED` | 超过[对应操作的额度](SECURITY.md#rate-limits) | 读取 `Retry-After` 秒数，暂停请求，不自动重发写入 |
 | 500 | `INTERNAL_ERROR` | 服务异常 | 保留已加载内容并提供重试 |
 
 网络中断、跨域被拒或网关返回非 JSON 时可能拿不到上述结构。示例客户端将应用错误包装为 `ApiError`，非 JSON 响应使用客户端代码 `HTTP_ERROR`，连接失败则抛出原始网络异常。

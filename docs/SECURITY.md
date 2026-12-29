@@ -1,13 +1,13 @@
-# Phase 4.1A–B · 公开 API、PostgreSQL 权限和账号安全
+# Phase 4.1A–C · 公开 API、PostgreSQL 权限和账号安全
 
 ## 日常开发
 
-在 VS Code 打开项目根目录。现有 `bun run dev:all`、本机账号、端口和数据库 Schema 沿用原配置。4.1A 和 4.1B 都不需要在现有图库执行 SQL、切换账号或运行 Alembic。隔离测试无需启动日常开发服务。
+在 VS Code 打开项目根目录。本机账号和端口不变。Phase 4.1C 使用 `pg_0009`，真实图库须先[备份并升级](POSTGRES.md#phase-41c-升级)，再启动 `bun run dev:all`。隔离测试无需启动日常开发服务。
 
 在 VS Code 的 **Terminal → New Terminal** 中运行以下命令即可检查本机的 Python 和 Frontend 规则。示例使用 macOS。
 
 ```sh
-(cd backend && NAIWA_TEST_POSTGRES=0 ../.venv/bin/python -m pytest -q tests/test_input_limits.py tests/test_accounts.py tests/test_contract.py)
+(cd backend && NAIWA_TEST_POSTGRES=0 ../.venv/bin/python -m pytest -q tests/test_input_limits.py tests/test_accounts.py tests/test_contract.py tests/test_rate_limits.py)
 (cd frontend && node --test tests/account.test.mjs)
 ```
 
@@ -27,6 +27,28 @@
 - 「退出所有设备」仅根据当前有效 Cookie 确认账号。改密、找回密码、注销账号也会撤销该账号全部 Session。找回密码需要最新 Recovery Code，成功后换发新码。主动换码需验证当前密码。普通改密保留原码。
 - 用两个独立浏览器登录同一临时账号，在一个浏览器里依次选择「编辑资料 → 退出登录 → 退出所有设备」。两边刷新后都应回到访客状态。重新登录后选择「仅退出当前设备」，另一个已登录的浏览器应保持在线。完整调用见 [账号文档](ACCOUNTS.md)。
 
+<a id="rate-limits"></a>
+## Phase 4.1C · Rate Limiting 与 Anti-Abuse
+
+每组额度从首次计数开始，窗口固定 60 秒。下列数字是开发期默认值，尚未按公网流量校准。每组分别计数，两个维度都有限制时，任一维度达到上限即拒绝后续请求。规则定义见 [rate_limits.py](../backend/app/services/rate_limits.py)。
+
+| 操作 | 每个来源 IP | 每个账号 |
+| --- | ---: | ---: |
+| 注册 | 10 | — |
+| 登录、凭恢复码重置密码，各自独立 | 10 | 10 |
+| 改密、换恢复码、注销账号，各自独立 | 10 | 10 |
+| 编辑资料 | 120 | 30 |
+| 点赞与取消点赞，共用额度，跨图片 | 240 | 60 |
+| 带 q 或 ask 的搜索，含翻页 | 60 | — |
+| 有效搜索提示 | 120 | — |
+| 原图或显式下载，共用额度，跨图片 | 120 | — |
+
+- 公开 API 通过参数和来源校验后才进入计数。登录和重置按提交的 User ID 计数，其他涉及账号的操作由有效 Session 确定账号。所有设备共享账号额度。退出本机和退出所有设备单独可用。无关键词浏览、普通 320 / 640 预览和本机 Admin 操作不占表中额度。
+- 计数使用独立事务，登录失败、凭据无效和业务回滚都不会撤销已计入的请求。先检查来源，再检查账号。来源已达上限时不创建新的账号计数。被拒绝的维度不会延长窗口。收到 `429 RATE_LIMITED` 时按 `Retry-After` 给出的整数秒等待，过期后可重试。不要循环重发。可参考 [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585#section-4) 和 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)。
+- 同一 PostgreSQL 数据库中的 API 实例用 [ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) 原子计数。各实例应保持系统时间同步。Mock 在自己的临时 SQLite 库内执行相同规则。限流表只保存操作和来源或账号组合的摘要、计数和到期时间。摘要仍可关联，按敏感数据保护。每次放行最多清理 100 条过期记录，空闲期保留至后续请求。计数失败时沿用脱敏数据库错误，不回退到单进程限流。
+- 取 ASGI 的 `request.client.host`，应用不直接解析客户端传入的 Forwarded 或 X-Forwarded-For。部署在反向代理后需按实际拓扑设置可信代理，并确认不同客户端能被区分。校园网等共享出口的用户共用 IP 额度。公网部署前还要在入口限制异常请求和流量。
+- 采用独立数据库角色时，升级后以建表账号重新应用 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。公开角色对限流表仅需 SELECT、INSERT、DELETE 和两个计数相关列的 UPDATE 权限。无需额外 Redis 服务。
+
 ## 数据访问和事务
 
 用户输入作为 SQLAlchemy 绑定值，排序只使用约定枚举对应的列。不要将请求中的列名、方向或文本拼进 SQL。搜索和标签的回归测试会检查数据库收到的语句与实际匹配结果。参见 [OWASP SQL Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)。
@@ -35,7 +57,7 @@
 
 ## 可选的独立部署配置
 
-下列脚本为全新专用 PostgreSQL 环境提供 `pg_0008` 权限模板。它们不在应用启动或 Migration 中自动执行。角色名在整个 PostgreSQL 实例内共享。已有同名角色或已由其他账号建表的数据库需先核对对象所有权，避免混用。云服务提供的授权范围在部署阶段单独确认。
+下列脚本为全新专用 PostgreSQL 环境提供 `pg_0009` 权限模板。它们不在应用启动或 Migration 中自动执行。角色名在整个 PostgreSQL 实例内共享。已有同名角色或已由其他账号建表的数据库需先核对对象所有权，避免混用。云服务提供的授权范围在部署阶段单独确认。
 
 1. 在全新的专用测试库，用有建角色及 Schema 授权权限的维护账号执行 [01_roles.sql](../backend/sql/01_roles.sql)。脚本创建两个无预设密码的登录角色，并收回 PUBLIC 在 public Schema 上的建表权限。用受保护的方式分别设置密码，不提交到仓库。若数据库默认禁止 CONNECT，由数据库管理员单独授予这两个角色连接此库的权限。
 2. 在独立的 Migration 环境为 `NAIWA_DB_USER` 和 `NAIWA_DB_PASSWORD` 设置 `naiwa_migration` 及其凭据，运行 `bun run db:migrate`。再以建表账号执行 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。后续 Schema 变化要单独复查权限。

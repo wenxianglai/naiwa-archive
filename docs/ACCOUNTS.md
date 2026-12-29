@@ -1,4 +1,4 @@
-# Phase 4.1B · User System 接入与验收
+# Phase 4.1C · User System 接入与验收
 
 [开发计划](PHASE-3.2.md) · [完整清单](API-QUICKSTART.md) · [OpenAPI](openapi.json) · [TypeScript client](../frontend/naiwa.ts)
 
@@ -82,7 +82,7 @@ await api.login(me.data.id, password)
 | 422 | WEAK_PASSWORD | 提示更换常见密码或纯空白密码，保留当前表单 |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
 | 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
-| 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待 |
+| 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待。见[限流规则](SECURITY.md#rate-limits) |
 
 <a id="mock-account"></a>
 ## 本机 Mock 账号
@@ -101,7 +101,7 @@ await api.login(me.data.id, password)
 2. 打开 [Swagger UI](http://127.0.0.1:8000/docs)。GET /avatars 选一张头像。POST /auth/register 输入 username、password 和 avatar_id。保存返回的 ID、Code。GET /me 应显示相同 ID。
 3. 点赞两次同一张图片，POST /auth/logout 后 GET /me/likes 应返回 401。用另一个浏览器登录同一 ID，检查已点赞。再注册同名同头像的新用户，检查两个 ID 和列表独立。
 4. 用一次 Recovery Code 重置密码，检查旧 Code 失效、旧 Session 失效，使用新密码重新登录。仅在 Mock 测试注销。也可以在项目根目录运行 `node frontend/smoke.mjs` 对 Mock 自动验收。
-5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0008。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
+5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0009。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
 
 ## 配置及上线边界
 

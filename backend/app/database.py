@@ -110,6 +110,11 @@ def check_runtime_role(engine: Engine) -> None:
                AND has_column_privilege('public.memes', 'likes', 'UPDATE')
                AND has_column_privilege('public.users', 'username', 'INSERT')
                AND has_table_privilege('public.sessions', 'INSERT')
+               AND has_table_privilege('public.auth_throttles', 'SELECT')
+               AND has_table_privilege('public.auth_throttles', 'INSERT')
+               AND has_table_privilege('public.auth_throttles', 'DELETE')
+               AND has_column_privilege('public.auth_throttles', 'attempts', 'UPDATE')
+               AND has_column_privilege('public.auth_throttles', 'expires_at', 'UPDATE')
                AND has_table_privilege('public.user_likes', 'INSERT')
             FROM pg_roles WHERE rolname = current_user
         """).scalar_one()
