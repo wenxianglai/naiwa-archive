@@ -23,6 +23,7 @@ from app.database import database, database_url
 from app.models import ArchiveItem, User, UserLike
 from app.services.ingest import Metadata, _store_approved as ingest
 from scripts import backup, backup_bundle as bundle, restore_drill as drill
+from tests.stores import record_scan
 from tests.test_ingest import sample
 
 TARGET = "naiwa_restore_example"
@@ -267,9 +268,11 @@ def test_full_restore_blocks_missing_merge_original(project, local_postgres):
                                               operation_id="borrow"))
 
     async def replace():
+        replacement = sample((510, 120))
+        record_scan(media, sha256(replacement).hexdigest())
         app = create_app(media, engine=local_postgres, inbox=project / "inbox")
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8765") as client:
-            response = await client.put("/library/1/image", content=sample((510, 120)), headers={
+            response = await client.put("/library/1/image", content=replacement, headers={
                 "X-Naiwa-Admin": "1", "Content-Type": "application/octet-stream", "X-Previous-Digest": digest})
             assert response.status_code == 200
 
