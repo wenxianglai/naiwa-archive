@@ -1,0 +1,75 @@
+/* 网站和管理端共用。只延迟提示，数据一到就显示。 */
+.loading-shape {
+  background-color: #E5E5EA;
+}
+
+.loading-mark {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  vertical-align: -2px;
+  pointer-events: none;
+}
+
+/* 按钮上的短线往返移动，不表示已完成的比例。 */
+button[aria-busy="true"] {
+  position: relative;
+  cursor: progress;
+}
+
+button[aria-busy="true"]::after {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: min(28%, 32px);
+  height: 2px;
+  border-radius: 2px;
+  background-color: currentColor;
+  opacity: .7;
+  translate: -50% 0;
+  pointer-events: none;
+  content: '';
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-label,
+  .loading-shape,
+  .loading-mark,
+  button[aria-busy="true"]::after {
+    transition: opacity 160ms ease-out 200ms;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  /* 长列表里有许多屏外的懒加载图片，缩略图只在等待和到达时淡入。 */
+  .loading-shape:not(.thumbnail-wait) {
+    animation: loading-pulse 1s ease-in-out 360ms 4 alternate;
+  }
+
+  .loading-mark {
+    animation: loading-turn 900ms linear 200ms infinite;
+  }
+
+  button[aria-busy="true"]::after {
+    animation: loading-sweep 800ms ease-in-out 200ms infinite alternate;
+  }
+}
+
+@keyframes loading-pulse {
+  to { opacity: .52; }
+}
+
+@keyframes loading-turn {
+  to { rotate: 1turn; }
+}
+
+@keyframes loading-sweep {
+  from { translate: -115% 0; }
+  to { translate: 15% 0; }
+}
