@@ -7,8 +7,9 @@ export type Neighbors = ReadonlyMap<number, ReadonlySet<number>>;
 // 只在真实图库打开无搜索词的探索页时，才加载本地生成的编号表。
 const files = import.meta.glob<Pairs>('./explore-neighbors.generated.json', { import: 'default' });
 const load = files['./explore-neighbors.generated.json'];
-const mode = import.meta.env.VITE_NAIWA_DATA;
-const enabled = mode !== 'mock' && mode !== 'demo' && !!load;
+const data = import.meta.env.VITE_NAIWA_DATA;
+const mode = import.meta.env.MODE;
+const enabled = !!load && data !== 'mock' && data !== 'demo' && mode !== 'mock' && mode !== 'demo';
 const index = createStore<Neighbors | null>(null);
 let loading = false;
 

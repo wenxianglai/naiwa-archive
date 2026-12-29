@@ -50,14 +50,21 @@ function similar(a: SpacingItem, b: SpacingItem) {
   return a.near.has(b.id) || b.near.has(a.id);
 }
 
-// 末页拉平后，左右两列的图片可能重新产生重叠，须按最终矩形复核。
-function alignedWithoutNeighbors(items: readonly SpacingItem[], columns: WallColumns) {
+interface VerticalRange {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+// 拉平不改变同列顺序，只需复核相邻列的最终矩形。
+function hasNoNewSideNeighbors(
+  items: readonly SpacingItem[],
+  columns: WallColumns,
+  previousRanges: readonly VerticalRange[],
+) {
   const { places } = arrangeWall(items, columns, { count: 0, ids: [], columns: [] }, true);
   const stacks: number[][] = Array.from({ length: columns.count }, () => []);
   for (const [i, place] of places.entries()) {
     const { column, top, height } = place;
-    const above = stacks[column].at(-1);
-    if (above !== undefined && similar(items[i], items[above])) return false;
     for (const side of [column - 1, column + 1]) {
       const stack = stacks[side];
       if (!stack) continue;
@@ -65,6 +72,8 @@ function alignedWithoutNeighbors(items: readonly SpacingItem[], columns: WallCol
         const j = stack[k];
         const other = places[j];
         if (other.top + other.height <= top) break;
+        // 前页按落点从上到下排，j 先于 i。仅跳过拉平前就重叠的前页图片对。
+        if (i < previousRanges.length && previousRanges[j].bottom > previousRanges[i].top) continue;
         if (other.top < top + height && similar(items[i], items[j])) return false;
       }
     }
@@ -84,10 +93,13 @@ export function spacePage<T extends SpacingItem>(
   const { count, width, gap } = columns;
   const next: number[] = Array(count).fill(0);
   const last: (T | undefined)[] = Array(count);
+  const previousRanges: VerticalRange[] = [];
   const height = (item: T) => Math.round(width * item.height / item.width);
   for (const item of previous) {
     const c = next.indexOf(Math.min(...next));
-    next[c] += height(item) + gap;
+    const bottom = next[c] + height(item);
+    if (alignBottom) previousRanges.push({ top: next[c], bottom });
+    next[c] = bottom + gap;
     last[c] = item;
   }
 
@@ -96,7 +108,7 @@ export function spacePage<T extends SpacingItem>(
   const used = page.map(() => false);
   const chosen: T[] = [];
 
-  function attempt(radius: number, weight: number, seed = 0) {
+  function attempt(radius: number, weight: number, seed = 0, deferSides = false) {
     let remaining = 1200;
     let endChecks = 8;
     const priority = degree.map((neighbors, i) => {
@@ -112,14 +124,14 @@ export function spacePage<T extends SpacingItem>(
       if (k === page.length) {
         if (!alignBottom) return true;
         endChecks--;
-        return alignedWithoutNeighbors([...previous, ...chosen], columns);
+        return hasNoNewSideNeighbors([...previous, ...chosen], columns, previousRanges);
       }
       // 未拉平时，最短列的落点只会下移。左右各列只有最后一张可能越过落点。
       const top = Math.min(...next);
       const c = next.indexOf(top);
       const above = last[c];
-      const left = last[c - 1];
-      const right = last[c + 1];
+      const left = deferSides ? undefined : last[c - 1];
+      const right = deferSides ? undefined : last[c + 1];
       const options: number[] = [];
       const due = k - radius;
       const limit = due >= 0 && !used[due] ? due : Math.min(page.length - 1, k + radius);
@@ -157,6 +169,12 @@ export function spacePage<T extends SpacingItem>(
   }
   for (let seed = 1; seed <= 32; seed++) {
     if (attempt(page.length, 4, seed)) return chosen;
+  }
+  // 拉平也可能消除左右重叠。末页再试一轮，只提前排除同列相邻。
+  if (alignBottom) {
+    for (let seed = 0; seed < 8; seed++) {
+      if (attempt(page.length, seed ? 4 : 0, seed, true)) return chosen;
+    }
   }
   return page;
 }

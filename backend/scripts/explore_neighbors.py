@@ -2,12 +2,12 @@
 import argparse
 from contextlib import closing
 from hashlib import sha256
-from importlib import import_module
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile
 
+import numpy as np
 from sqlalchemy import select
 
 from app.database import PROJECT, database
@@ -27,7 +27,6 @@ def model_version(models: Path) -> str:
 def neighbors(features: dict[int, bytes]) -> dict[int, list[int]]:
     if not features:
         return {}
-    np = import_module("numpy")
 
     ids = np.array(sorted(features))
     vectors = np.stack([np.frombuffer(features[int(i)], np.float32) for i in ids])
