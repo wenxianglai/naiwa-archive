@@ -19,6 +19,7 @@ export interface Call {
 
 export const CALLS: readonly Call[] = [
   { id: 'list', group: '图片', name: '浏览和搜索', method: 'GET', path: '/memes', shows: 'pictures' },
+  { id: 'exploreNeighbors', group: '图片', name: '探索页相似图片', method: 'GET', path: '/explore-neighbors' },
   { id: 'suggestions', group: '图片', name: '搜索提示', method: 'GET', path: '/suggestions', shows: 'words' },
   { id: 'one', group: '图片', name: '单张奶蛙', method: 'GET', path: '/memes/{id}', shows: 'picture' },
   { id: 'image', group: '图片', name: '图片文件', method: 'GET', path: '/memes/{id}/image', shows: 'picture' },

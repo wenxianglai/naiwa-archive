@@ -13,6 +13,7 @@ export type MemeResponse = Meme & {
   created_at: string // ISO 8601 UTC
 }
 export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
+export type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number }
 export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
@@ -136,6 +137,7 @@ export function createNaiwa(base = '/api/v1') {
     avatars: () => request<AvatarList>('/avatars'),
     avatarImage: (id: number) => root + '/avatars/' + id + '/image',
     list: (query: Search = {}) => request<Page>('/memes', 'GET', query),
+    exploreNeighbors: () => request<ExploreNeighbors>('/explore-neighbors'),
     detail: (id: number) => request<Detail>('/memes/' + id),
     related: (id: number, query: Pagination = {}) =>
       request<Page>('/memes/' + id + '/related', 'GET', query),

@@ -16,16 +16,13 @@
 
 用图片编号对表示相似关系。只要一方把另一方列为相似图，就检查这对图片。不要传递推断，甲像乙、乙像丙，不代表甲像丙。
 
-[生成脚本](../backend/scripts/explore_neighbors.py) 只读查询 PostgreSQL 中的在架图片，按文件摘要和模型版本匹配 `inbox/.similar.db` 中的主题向量。两个单位向量的点积达到 0.60 就保留这对编号，包括近乎相同的副本。详情页的推荐名次和条数不影响排布。
+[浏览器](../frontend/src/data/exploreNeighbors.ts) 打开无搜索词的探索页时请求 [GET /api/v1/explore-neighbors](API.md#get-explore-neighbors)。同一份网站构建可以连接不同图库。打包时无需访问数据库或生成编号表。先更新后端，再发布前端。旧版后端没有这个接口，页面会沿用接口顺序。示例图库和 Mock 跳过相似图排布。
 
-用 `bun run dev:real` 启动真实图库时，如果有本地缓存和同级目录 `naiwa-yolo-model` 的模型文件，会自动更新 `frontend/src/data/explore-neighbors.generated.json`。编号表只用于当前图库，不提交。新增、替换或下架图片后，先更新特征缓存，再重启开发服务或在项目根目录执行以下命令并刷新页面。打包网站前也要为目标图库生成一次。
+[后端](../backend/app/services/explore_neighbors.py) 在每次请求时核对在架图片，用文件摘要匹配 `inbox/.similar.db` 中的主题向量。缓存路径可在根目录 `.env` 中用 `NAIWA_EXPLORE_CACHE` 指定。已有特征无需原模型权重。只有模型版本和维度都相同的向量才参与点积计算，达到 0.60 即视为相似。一张图可以有多个版本的特征，任一可比版本达到门槛就保留这对编号。
 
-```powershell
-Set-Location backend
-uv run --python 3.11 --with-requirements requirements.txt python -m scripts.explore_neighbors
-```
+当缓存缺失、损坏或只覆盖部分图片时，后端会对缺少共同特征的图片比较缩略图。将 320 像素预览缩至 8 × 8，RGB 分量归一化到 0 至 1，均方根误差不超过 0.05 时保留这对编号。这只能识别画面近似的副本，可能漏掉主题相似但构图不同的图片。读不到预览时保留图片，跳过该项比较。
 
-[浏览器](../frontend/src/data/exploreNeighbors.ts) 只按需加载编号表，手机无需运行模型。生成失败时会保留上一次的文件，缺少特征的图片没有相似约束。没有编号表或加载失败时，图片按接口顺序显示。示例图库和 Mock 跳过这一步。
+服务在内存中复用结果。新增、替换、合并或下架图片，以及更新特征缓存后，重新打开探索页即可获取新编号对。接口响应中的 `matched` 只统计有特征的图片数。即使它等于 `total`，不同模型版本的图片之间仍可能需要比较缩略图。首次比较缩略图可能较慢。请求失败时页面仍可浏览，下次进入会重新请求。
 
 ## 怎样换位
 
@@ -43,6 +40,6 @@ uv run --python 3.11 --with-requirements requirements.txt python -m scripts.expl
 
 ## 如何验证
 
-在 `frontend/` 运行 `node --test tests/picture-wall*.test.mjs tests/explore-neighbors.test.mjs tests/thumbnail-proxy.test.mjs`。在后端测试环境中运行 `python -m pytest -q tests/test_explore_neighbors.py`，核对下架、合并、换图和模型版本变化后的导出结果。
+在 `frontend/` 运行 `node --test tests/picture-wall*.test.mjs tests/explore-neighbors.test.mjs tests/thumbnail-proxy.test.mjs`。在后端测试环境中运行 `python -m pytest -q tests/test_explore_neighbors.py`，核对下架、合并、换图和模型版本变化后的相似对。
 
 用浏览器打开无搜索词的 `/explore`。每次加载下一页时，核对已显示图片顺序和新一页的编号集合。到达末页后，按每张卡片的实际矩形复查相似对。检查缩略图时要回滚到浏览器跳过的图片，确认每张图都加载成功。开发和预览服务的 API 代理复用到后端的连接，避免快速滚动时耗尽本地端口。

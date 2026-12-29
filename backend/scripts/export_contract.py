@@ -34,6 +34,7 @@ async def artifacts() -> dict[str, bytes]:
 
         first = await sample("page-1", "memes")
         await sample("page-2", "memes?cursor=" + first["next_cursor"])
+        await sample("explore-neighbors", "explore-neighbors")
         all_items = await sample("all", "memes?limit=50")
         await sample("filtered", "memes?tag=经典&tag=艺术")
         await sample("ranking", "memes?sort=likes&limit=5")
