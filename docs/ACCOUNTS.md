@@ -1,4 +1,4 @@
-# Phase 3.2 · User System 接入与验收
+# Phase 4.1D · User System 接入与验收
 
 [开发计划](PHASE-3.2.md) · [完整清单](API-QUICKSTART.md) · [OpenAPI](openapi.json) · [TypeScript client](../frontend/naiwa.ts)
 
@@ -23,6 +23,7 @@ Base URL 为 `/api/v1`。上传头像时直接发送图片二进制数据，其�
 | POST /auth/register | username、password，可选 login_name、avatar_id | Recovery，自动登录 |
 | POST /auth/login | login_name 或 user_id，另传 password | Me，建立当前设备 Session |
 | POST /auth/logout | 无 | OK，退出当前设备，可重复 |
+| POST /me/logout-all | 无 | OK，撤销当前账号全部 Session，清除本机 Cookie。无有效 Session 时返回 401 |
 | POST /auth/reset-password | login_name 或 user_id，另传 recovery_code、new_password | Recovery，撤销该账号所有 Session，使用新密码重新登录 |
 | GET /me | 无 | Me |
 | PATCH /me | username 或 avatar_id，或单独提交 login_name 和 current_password | Me，省略的字段不变；修改 avatar_id 会清除自定义头像 |
@@ -45,7 +46,7 @@ type Avatars = { data: { id: number; name: string }[]; allow_custom_avatar: bool
 - 网站只要求填写登录用户名和密码。注册时将登录用户名同时传入 `login_name` 和 `username`，后者是可重复、可修改的初始昵称。两项都去除两端空格，允许 2 到 20 个汉字（包括扩展区和〇）、英文字母、数字和下划线。登录用户名还必须含汉字或英文字母。英文按小写保存和匹配。数据库保证登录用户名唯一。客户端不能设置角色。
 - 公开展示用 `display_name`（昵称加 # 和用户 ID，例如小蛙#2）。修改昵称不会改变登录用户名或用户 ID。旧客户端注册时可省略 `login_name`。未设置登录用户名的用户先通过用户 ID 登录，再通过“编辑资料”输入当前密码设置一次。已有昵称不会自动变成登录用户名。
 - 登录和重置密码时只传 `login_name` 或 `user_id` 其中一个。用户 ID 始终是注册响应中的正整数 `data.id`。
-- 网站、本机与正式 API、Mock 对新密码使用相同规则。注册、修改和重置密码时接受 6 到 15 个字符，按 Unicode 码点计数，保留空格。登录和验证当前密码仍接受最长 128 个字符的旧密码。服务端用 Argon2id 存储密码摘要，参见 [密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
+- 网站、本机与正式 API、Mock 对新密码使用相同规则。注册、修改和重置密码时接受 6 到 128 个字符，按 Unicode 码点计数，保留空格。登录和验证当前密码仍接受最长 128 个字符的旧密码。服务端用 Argon2id 存储密码摘要，参见 [密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
 - 默认只能选择官方头像。在根目录的 `.env` 设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API 后，`GET /avatars` 返回 `allow_custom_avatar: true`，网站才显示上传入口。关闭后，`PUT /me/avatar` 返回 403，已保存的头像仍可读取。用户可以改用官方头像或清空头像。
 - 优先展示自定义头像，其次是已启用的官方头像。两者都没有时展示默认头像。传 avatar_id 为 null 可清空头像。
 - 账号注销后清除 login_name、username、avatar_id、密码与找回凭据，撤销所有 Session，删除自定义头像文件，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
@@ -80,18 +81,19 @@ await api.login(username, password)
 | 409 | LOGIN_NAME_TAKEN | 请用户换一个登录用户名 |
 | 403 | FORBIDDEN | 检查请求来源。上传头像时还需确认服务已开启自定义上传 |
 | 404 | NOT_FOUND | 找不到头像时显示默认头像 |
-| 413 | INVALID_ARGUMENT | PUT /me/avatar 图片上限为 5 MiB，其他账号请求体上限为 16 KiB |
+| 413 | INVALID_ARGUMENT | PUT /me/avatar 图片上限为 5 MiB，其他账号请求体上限为 32 KiB |
 | 415 | INVALID_ARGUMENT | PUT /me/avatar 使用 `Content-Type: application/octet-stream`，JSON 请求使用 `Content-Type: application/json` |
+| 422 | WEAK_PASSWORD | 新密码命中离线 Blocklist 或只含空白，请换一个密码 |
 | 422 | INVALID_AVATAR | 重新加载头像列表 |
 | 422 | INVALID_ARGUMENT | 检查字段类型、长度、多余参数或凭据中不完整的字符 |
-| 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待 |
+| 429 | RATE_LIMITED | 暂停请求，按 Retry-After 指定的秒数等待。见[限流规则](SECURITY.md#rate-limits) |
 
 <a id="mock-account"></a>
 ## 本机 Mock 账号
 
 在 VS Code 打开根目录的 `.env`，保留原有 PostgreSQL 设置。根据 `.env.example` 增加 `NAIWA_MOCK_USERNAME` 和 `NAIWA_MOCK_PASSWORD`。请使用独立的测试凭据，不要加 `VITE_` 前缀，不要把 `.env` 放入 frontend 或提交 Git。
 
-- 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2 到 20 个汉字、英文字母、数字或下划线，测试密码为 6 到 15 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
+- 两项都留空时不预建账号。只填一项或格式错误时启动失败，错误信息不会打印输入值。username 为 2 到 20 个汉字、英文字母、数字或下划线，测试密码为 6 到 128 个字符。建议使用随机字母和数字，避免不同工具对特殊字符的解析差异。
 - 两项都设置时，Mock 启动后在临时 SQLite 中预建 User ID 1，重启还原。打开 Swagger UI，用 `POST /api/v1/auth/login` 提交数字 `user_id` 1 和本地密码。每个浏览器都需独立登录。修改配置后重启 Mock。真实 PostgreSQL 服务不会创建这个账号。
 - 在 VS Code 中运行 **Naiwa: API (Mock)**，或按 [README](../README.md) 使用 Python 启动。两种方式都读取根目录 `.env`，进程环境变量优先。
 - 在 `backend` 目录运行 `../.venv/bin/python -m scripts.export_contract`，在独立的临时 Mock 中自动登录并更新样例，不访问 8000。未配置时生成一次性账号，导出时用固定的展示样例替代账号信息。
@@ -124,6 +126,8 @@ Set-Location backend
 ```powershell
 curl.exe --cacert "$env:LOCALAPPDATA\NaiwaArchive\https-8443\site.pem" "https://127.0.0.1:8443/api/v1/memes?limit=1"
 ```
+
+每个账号最多保留 5 个有效 Session。登录时轮换本机 Cookie，超出上限时撤销最早签发的 Session。可在编辑资料页选择仅退出当前设备或退出所有设备。
 
 ## 配置及上线边界
 

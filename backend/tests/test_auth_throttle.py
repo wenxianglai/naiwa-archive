@@ -41,7 +41,7 @@ class AuthThrottleTests(IsolatedAsyncioTestCase):
                                          headers={"X-Forwarded-For": f"198.51.100.{index + 1}"})
             assert response.status_code == (401 if index < 10 else 429)
         assert response.json()["error"]["code"] == "RATE_LIMITED"
-        assert response.headers["Retry-After"] == "60"
+        assert 1 <= int(response.headers["Retry-After"]) <= 60
         response = await self.other.post("auth/login", json={"user_id": 110, "password": PASSWORD})
         assert response.status_code == 401
 
@@ -75,7 +75,7 @@ class AuthThrottleTests(IsolatedAsyncioTestCase):
     async def test_denial_does_not_extend_the_window(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         body = {"user_id": 130, "recovery_code": "invalid", "new_password": NEW}
-        with patch("app.services.accounts.datetime", wraps=datetime) as clock:
+        with patch("app.services.rate_limits.datetime", wraps=datetime) as clock:
             clock.now.return_value = start
             assert (await self.other.post("auth/login", json={"user_id": 131, "password": PASSWORD})).status_code == 401
             assert (await self.a.post("auth/reset-password", json=body)).status_code == 401

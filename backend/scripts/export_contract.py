@@ -7,7 +7,7 @@ from secrets import token_hex, token_urlsafe
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
-from app.main import allowed_origins
+from app.api.browser_security import allowed_origins
 from app.mock import configured_account, create_fixture_app
 from app.schemas.accounts import Profile, Register
 

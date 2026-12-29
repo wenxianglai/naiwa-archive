@@ -33,7 +33,7 @@ export function checkNickname(text: string): string {
 }
 
 const MIN_PASSWORD_LENGTH = 6;
-const MAX_PASSWORD_LENGTH = 15;
+const MAX_PASSWORD_LENGTH = 128;
 
 export function checkNewPassword(password: string): string {
   if (!password) return '请填写密码';

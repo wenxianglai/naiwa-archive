@@ -247,20 +247,97 @@ class Accounts(IsolatedAsyncioTestCase):
             assert PASSWORD not in response.text
 
     async def test_password_boundaries(self):
-        short, long = "🐸" * 6, "🐸" * 15
-        for invalid in (short[:-1], long + "蛙"):
+        short, long = token_urlsafe(12)[:6], " " + "蛙🐸" * 63 + " "
+        for invalid in (token_urlsafe(5)[:5], long + "a"):
             body = {"username": USERNAME, "password": invalid}
             assert (await self.a.post("auth/register", json=body)).status_code == 422
         signup_data = await signup(self.a, password=short)
-        await signup(self.b, password=long)
+        second = await signup(self.b, password=long)
+        credentials = {"user_id": second["data"]["id"], "password": long}
+        assert (await self.b.post("auth/login", json=credentials)).status_code == 200
+        assert (await self.b.post("auth/login", json={**credentials, "password": long.strip()})).status_code == 401
         change = {"current_password": short}
         reset = {"user_id": signup_data["data"]["id"], "recovery_code": signup_data["recovery_code"]}
-        for invalid in (short[:-1], long + "蛙"):
+        for invalid in (token_urlsafe(5)[:5], long + "a"):
             assert (await self.a.put("me/password", json={**change, "new_password": invalid})).status_code == 422
             assert (await self.b.post("auth/reset-password", json={**reset, "new_password": invalid})).status_code == 422
         assert (await self.a.put("me/password", json={**change, "new_password": long})).status_code == 200
         result = await self.b.post("auth/reset-password", json={**reset, "new_password": short})
         assert result.status_code == 200 and result.json()["data"] == signup_data["data"]
+
+    async def test_new_password_blocklist_preserves_login_sessions_and_recovery(self):
+        common = "Password123"
+        for value in (common, "123456", " " * 6, "5201314"):
+            response = await self.a.post("auth/register", json={"username": USERNAME, "password": value})
+            assert response.status_code == 422 and response.json()["error"]["code"] == "WEAK_PASSWORD"
+            assert value not in response.text and "set-cookie" not in response.headers
+        # An existing credential on the list can still prove ownership.
+        with Session(self.engine) as db, db.begin():
+            db.add(User(username=USERNAME, password_hash=hash_password(SecretStr(common))))
+        login = await self.a.post("auth/login", json={"user_id": 1, "password": common})
+        assert login.status_code == 200
+        proof = {"current_password": common}
+        code = (await self.a.post("me/recovery-code", json=proof)).json()["recovery_code"]
+        reset = {"user_id": 1, "recovery_code": code, "new_password": common}
+        for response in (
+            await self.a.put("me/password", json={**proof, "new_password": common}),
+            await self.b.post("auth/reset-password", json=reset),
+        ):
+            assert response.status_code == 422 and response.json()["error"]["code"] == "WEAK_PASSWORD"
+            assert common not in response.text and code not in response.text
+        assert (await self.a.get("me")).status_code == 200
+        assert (await self.a.put("me/password", json={**proof, "new_password": NEW})).status_code == 200
+        assert (await self.a.post("auth/login", json={"user_id": 1, "password": NEW})).status_code == 200
+        # Match whole values only. A successful reset rotates the code and clears this cookie.
+        reset["new_password"] = common + token_urlsafe(12)
+        result = await self.a.post("auth/reset-password", json=reset)
+        assert result.status_code == 200 and result.json()["recovery_code"] != code
+        assert "naiwa_session" not in self.a.cookies
+        assert (await self.b.post("auth/reset-password", json=reset)).status_code == 401
+
+    async def test_session_cap_rotation_and_logout_all(self):
+        first = await signup(self.a)
+        await signup(self.b)
+        credentials = {"user_id": first["data"]["id"], "password": PASSWORD}
+        devices = [await self.client() for _ in range(5)]
+        for device in devices:
+            result = await device.post("auth/login", json=credentials)
+            assert result.status_code == 200 and "Max-Age=2592000" in result.headers["set-cookie"]
+        assert (await self.a.get("me")).status_code == 401
+        assert (await self.a.post("me/logout-all")).status_code == 401
+        old = devices[0].cookies["naiwa_session"]
+        assert (await devices[0].post("auth/login", json=credentials)).status_code == 200
+        assert devices[0].cookies["naiwa_session"] != old
+        replay = await self.client()
+        replay.cookies.set("naiwa_session", old)
+        assert (await replay.get("me")).status_code == 401
+        for device in devices:
+            assert (await device.get("me")).status_code == 200
+        forbidden = await devices[0].post("me/logout-all", headers={"Origin": "https://untrusted.test"})
+        assert forbidden.status_code == 403
+        assert (await devices[0].post("me/logout-all", json={"user_id": 2})).status_code == 422
+        response = await devices[0].post("me/logout-all")
+        assert response.json() == {"ok": True}
+        assert "naiwa_session" not in devices[0].cookies
+        cookie = response.headers["set-cookie"].lower()
+        assert all(flag in cookie for flag in ("max-age=0", "secure", "httponly", "path=/api/v1", "samesite=lax"))
+        for device in devices:
+            assert (await device.get("me")).status_code == 401
+        assert (await self.b.get("me")).status_code == 200
+        reset = {"user_id": 1, "recovery_code": first["recovery_code"], "new_password": NEW}
+        assert (await self.b.post("auth/reset-password", json=reset)).status_code == 200
+        assert (await self.b.get("me")).json()["data"]["id"] == 2
+
+    async def test_parallel_session_issuance_obeys_limit(self):
+        await signup(self.a)
+        devices = [await self.client() for _ in range(7)]
+        login = {"user_id": 1, "password": PASSWORD}
+        results = await asyncio.gather(*(c.post("auth/login", json=login) for c in devices))
+        assert all(r.status_code == 200 for r in results)
+        statuses = [(await c.get("me")).status_code for c in [self.a, *devices]]
+        assert sorted(statuses) == [200] * 5 + [401] * 3
+        with Session(self.engine) as db:
+            assert len(db.scalars(select(UserSession)).all()) == 5
 
     async def test_legacy_password_can_log_in_and_change(self):
         old = token_urlsafe(96)
@@ -338,7 +415,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert r.status_code == 403
         responses = [await self.a.post("auth/login",json={"user_id":i,"password":NEW}) for i in range(1,12)]
         assert responses[0].json() == responses[1].json()
-        assert responses[-1].status_code == 429 and responses[-1].headers["retry-after"] == "60"
+        assert responses[-1].status_code == 429 and 1 <= int(responses[-1].headers["retry-after"]) <= 60
         assert "no-store" in responses[-1].headers["cache-control"]
 
     async def upload_png(self):

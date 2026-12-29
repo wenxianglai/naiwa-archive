@@ -120,6 +120,11 @@ export async function logOut(): Promise<void> {
   setAccount(null);
 }
 
+export async function logOutAll(): Promise<void> {
+  await asMember(api.logoutAll());
+  setAccount(null);
+}
+
 export async function saveProfile(fields: UpdateProfile): Promise<void> {
   setAccount((await asMember(api.updateProfile(fields))).data);
 }
@@ -161,9 +166,10 @@ export async function renewRecoveryCode(password: string): Promise<string> {
 }
 
 /** 用恢复码换密码，返回新的恢复码。所有设备都要重新登录 */
-export async function resetPassword(account: LoginAccount, recoveryCode: string, password: string) {
-  const { data, recovery_code: code } = await sessionRequest(api.resetPassword(account, recoveryCode, password));
-  setAccount(null, data.login_name ?? data.id);
+export async function resetPassword(identity: LoginAccount, recoveryCode: string, password: string) {
+  const { data, recovery_code: code } = await sessionRequest(api.resetPassword(identity, recoveryCode, password));
+  const current = account.get();
+  if (!current || current.id === data.id) setAccount(null, data.login_name ?? data.id);
   return { userId: data.id, loginName: data.login_name, code };
 }
 

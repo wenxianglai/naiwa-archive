@@ -85,7 +85,7 @@ class LoginSecurity(IsolatedAsyncioTestCase):
         change = await self.api.put("me/password", json={"current_password": password, "new_password": short})
         assert change.status_code == 422
         reset = {"user_id": account["data"]["id"], "recovery_code": account["recovery_code"]}
-        for invalid_password in (short, "🐸" * 16):
+        for invalid_password in (short, "🐸" * 129):
             result = await self.api.post("auth/reset-password", json={**reset, "new_password": invalid_password})
             assert result.status_code == 422 and account["recovery_code"] not in result.text
         new = "🐸" * 6
@@ -105,10 +105,10 @@ class LoginSecurity(IsolatedAsyncioTestCase):
         assert bad.status_code == 422 and secret not in bad.text
 
         async def stream():
-            for _ in range(17):
+            for _ in range(33):
                 yield b" " * 1024
 
-        for content in (b" " * 16385, stream()):
+        for content in (b" " * 32769, stream()):
             response = await self.api.post("auth/login", content=content, headers={"Content-Type": "application/json"})
             assert response.status_code == 413 and response.json()["error"]["code"] == "INVALID_ARGUMENT"
             assert "no-store" in response.headers["cache-control"]

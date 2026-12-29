@@ -158,10 +158,15 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
             password = last
 
         login = {"user_id": user, "password": password}
-        call("login", "POST", "/auth/login", login)
+        if call("login", "POST", "/auth/login", login).code != 200:
+            return answers
+        call("logoutAll", "POST", "/me/logout-all")
+        if call("login", "POST", "/auth/login", login).code != 200:
+            return answers
         call("logout", "POST", "/auth/logout")
-        if visitor.send("POST", "/auth/login", login).code == 200:
-            call("remove", "DELETE", "/me", {"current_password": password})
+        if call("login", "POST", "/auth/login", login).code != 200:
+            return answers
+        call("remove", "DELETE", "/me", {"current_password": password})
     except NoAnswer:
         pass
     return answers

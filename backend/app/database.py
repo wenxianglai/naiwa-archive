@@ -58,15 +58,15 @@ def fixture_database(root: Path) -> Engine:
     return engine
 
 
-def check_schema(engine: Engine, *, legacy_accounts: bool = False) -> None:
+def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None:
     from app.models import Base
     inspector = inspect(engine)
     required = set(Base.metadata.tables)
-    if legacy_accounts:
+    if restore_revision == "pg_0008":
         required.remove("auth_throttles")
     if (not required.issubset(inspector.get_table_names()) or
             not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")} or
-            (not legacy_accounts and not {"custom_avatar", "login_name"} <= {c["name"] for c in inspector.get_columns("users")})):
+            (restore_revision not in ("pg_0008", "pg_0009") and not {"custom_avatar", "login_name"} <= {c["name"] for c in inspector.get_columns("users")})):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 
@@ -82,3 +82,47 @@ def begin_request(db: Session, *, write: bool) -> None:
     elif not write:
         # Pagination, labels and liked_ids must agree, even during an admin edit.
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
+def begin_api_request(db: Session, *, write: bool) -> None:
+    """Limit each public API transaction, leaving imports and migrations unaffected."""
+    begin_request(db, write=write)
+    if db.get_bind().dialect.name == "postgresql":
+        connection = db.connection()
+        if not write:
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+        connection.exec_driver_sql("SET LOCAL statement_timeout = '5s'")
+        connection.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+
+
+def check_runtime_role(engine: Engine) -> None:
+    """Optional startup guard for a dedicated public API deployment."""
+    if engine.dialect.name != "postgresql":
+        raise RuntimeError("独立 API 账号需要 PostgreSQL")
+    with engine.connect() as db:
+        permitted = db.exec_driver_sql("""
+            SELECT current_user = 'naiwa_runtime'
+               AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+               AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid)
+               AND NOT has_database_privilege(current_database(), 'CREATE')
+               AND NOT has_schema_privilege('public', 'CREATE')
+               AND NOT has_table_privilege('public.memes', 'INSERT, DELETE, TRUNCATE')
+               AND NOT has_column_privilege('public.memes', 'name', 'UPDATE')
+               AND NOT has_column_privilege('public.users', 'role', 'INSERT, UPDATE')
+               AND NOT has_table_privilege('public.users', 'DELETE, TRUNCATE')
+               AND has_table_privilege('public.memes', 'SELECT')
+               AND has_column_privilege('public.memes', 'likes', 'UPDATE')
+               AND has_column_privilege('public.users', 'username', 'INSERT')
+               AND has_column_privilege('public.users', 'login_name', 'UPDATE')
+               AND has_column_privilege('public.users', 'custom_avatar', 'UPDATE')
+               AND has_table_privilege('public.sessions', 'INSERT')
+               AND has_table_privilege('public.auth_throttles', 'SELECT')
+               AND has_table_privilege('public.auth_throttles', 'INSERT')
+               AND has_table_privilege('public.auth_throttles', 'DELETE')
+               AND has_column_privilege('public.auth_throttles', 'attempts', 'UPDATE')
+               AND has_column_privilege('public.auth_throttles', 'expires_at', 'UPDATE')
+               AND has_table_privilege('public.user_likes', 'INSERT')
+            FROM pg_roles WHERE rolname = current_user
+        """).scalar_one()
+    if not permitted:
+        raise RuntimeError("公开 API 数据库权限不符合 naiwa_runtime 配置，请检查独立角色与授权")

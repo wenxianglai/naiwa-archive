@@ -142,6 +142,7 @@ export function createNaiwa(base = '/api/v1') {
     login: (account: LoginAccount, password: string) =>
       write<Me>('/auth/login', 'POST', {...accountFields(account), password}, 'auth'),
     logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
+    logoutAll: () => write<Success>('/me/logout-all', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
     updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
     uploadAvatar: (file: Blob | Uint8Array) => write<Me>('/me/avatar', 'PUT', file),

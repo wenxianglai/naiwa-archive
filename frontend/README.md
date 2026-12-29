@@ -206,6 +206,6 @@ frontend/
 
 Phase 3.2 注册、登录、Recovery Code 及头像参见 [User System](../docs/ACCOUNTS.md)。未登录时三个点赞操作均返回 401。
 
-登录用唯一的登录用户名 `login_name` 或用户 ID `id`。登录用户名设置后不能修改。注册时将登录用户名用作初始昵称 `username`。昵称可以重复、可以修改，展示用 `display_name`（如 `小蛙#2`）。注册、改密、重置的新密码为 6 到 15 个字符。登录和验证当前密码时仍接受最长 128 个字符的旧密码。
+登录用唯一的登录用户名 `login_name` 或用户 ID `id`。登录用户名设置后不能修改。注册时将登录用户名用作初始昵称 `username`。昵称可以重复、可以修改，展示用 `display_name`（如 `小蛙#2`）。注册、改密、重置的新密码为 6 到 128 个字符。登录和验证当前密码时仍接受最长 128 个字符的旧密码。
 
 编辑头像时，从 `GET /avatars` 读取官方头像列表。仅在 `allow_custom_avatar` 为 `true` 时允许上传。开关由后端的 `NAIWA_ALLOW_CUSTOM_AVATAR` 控制，无需重新构建网站。

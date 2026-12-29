@@ -14,6 +14,7 @@ const EXPLANATIONS: Record<string, string> = {
   ACCOUNT_CHANGED: '登录账号已更换，请确认当前账号',
   INVALID_CREDENTIALS: '密码不对',
   INVALID_RECOVERY: '账号或恢复码不对',
+  WEAK_PASSWORD: '这个密码太常见，请换一个更难猜的密码',
   LOGIN_NAME_TAKEN: '这个登录用户名已被使用，请换一个',
   INVALID_AVATAR: '这个头像不能用了，换一个试试',
   INVALID_ARGUMENT: '有的内容填得不对，检查一下再试',

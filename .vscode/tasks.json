@@ -20,6 +20,7 @@
       "args": [
         "-m",
         "uvicorn",
+        "--no-proxy-headers",
         "app.main:app",
         "--host",
         "127.0.0.1",
@@ -46,6 +47,7 @@
       "args": [
         "-m",
         "uvicorn",
+        "--no-proxy-headers",
         "app.mock:create_mock_app",
         "--factory",
         "--host",

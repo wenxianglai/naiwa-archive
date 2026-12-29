@@ -4,7 +4,7 @@
 
 项目仓库为 [wenxianglai/naiwa-archive](https://github.com/wenxianglai/naiwa-archive)。后端由项目发起人负责，视觉设计与前端实现由前端伙伴负责。后端采用 Python 3.11、FastAPI、PostgreSQL、SQLAlchemy、Alembic 和 Pillow。服务器与域名尚未选定。
 
-Phase 3.3.1 [API v1.2.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
+Phase 4.1B [API v1.3.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock 数据](docs/mock/) 用于前后端联调，正式持久化从 Phase 1 开始。
 
 ## 已确定的需求
 
@@ -86,7 +86,7 @@ Phase 3.3.1 [API v1.2.0](docs/API.md)。[OpenAPI](docs/openapi.json) 与 [Mock �
 
 ### 用户系统（Phase 3.2）
 
-- 注册时自选唯一的登录用户名，设置后不能修改。昵称默认与登录用户名相同，可重复、可修改，展示为“昵称#用户 ID”。保留用户 ID 登录。新密码为 6 到 15 个字符。
+- 注册时自选唯一的登录用户名，设置后不能修改。昵称默认与登录用户名相同，可重复、可修改，展示为“昵称#用户 ID”。保留用户 ID 登录。新密码为 6 到 128 个字符。
 - 默认只允许选择官方头像。管理员开启自定义头像上传后，用户也可上传图片。
 - 无需邮箱、手机号或公开主页。用登录用户名或用户 ID 配合恢复码找回账号。访客可浏览、搜索、下载和复制，登录才能点赞或查看自己的已点赞列表。
 - 参见 [账号和头像 API](docs/ACCOUNTS.md)。

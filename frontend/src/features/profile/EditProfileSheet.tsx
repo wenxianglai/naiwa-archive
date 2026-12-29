@@ -3,7 +3,7 @@ import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../naiwa';
 import { Icon, type IconName } from '../../components/Icon';
-import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile, uploadAvatar, useAvatarChoices } from '../../data/account';
+import { avatarOf, changePassword, deleteAccount, logOut, logOutAll, renewRecoveryCode, saveProfile, uploadAvatar, useAvatarChoices } from '../../data/account';
 import { explain, isError } from '../../data/api';
 import { checkLoginName, checkNewPassword, checkNickname, newPasswordHint } from '../auth/authValidation';
 import { PasswordField, Problem, TextField } from '../auth/fields';
@@ -123,6 +123,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
 
   function explainProblem(error: unknown): Problems {
     if (isError(error, 'AUTH_REQUIRED')) onLeave('登录已经过期');
+    if (isError(error, 'WEAK_PASSWORD')) return { 'new-password': explain(error) };
     if (isError(error, 'INVALID_AVATAR')) reload();
     if (screen === 'avatar' && avatar.kind === 'upload' && isError(error, 'FORBIDDEN')) {
       setAvatar(initialAvatar(profile));
@@ -455,8 +456,19 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
                 重新登录时，请输入{loginName ? `登录用户名「${loginName}」` : `用户 ID ${profile.id}`}和密码。忘记密码时需要恢复码。
               </p>
               {problem}
-              <button className="button sheet-main" type="submit" aria-disabled={isSending} aria-busy={isSending}>
-                {isSending ? '正在退出…' : '退出登录'}
+              <button className="button sheet-main" type="submit" aria-disabled={isSending}>
+                {isSending ? '正在退出…' : '仅退出当前设备'}
+              </button>
+              <button
+                className="button sheet-main sheet-danger"
+                type="button"
+                aria-disabled={isSending}
+                onClick={() => void submit({}, async () => {
+                  await logOutAll();
+                  onLeave('已退出所有设备');
+                }, explainProblem)}
+              >
+                退出所有设备
               </button>
             </div>
           )}
