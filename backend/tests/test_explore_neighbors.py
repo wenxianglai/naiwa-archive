@@ -4,7 +4,6 @@ from contextlib import closing
 from datetime import datetime, timezone
 from struct import pack
 
-import pytest
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem
@@ -13,15 +12,14 @@ from tests.stores import store
 
 
 def test_export_only_pairs_current_visible_pictures(tmp_path):
-    pytest.importorskip("numpy")
     cache = tmp_path / "features.db"
     output = tmp_path / "pairs.json"
-    with closing(sqlite3.connect(cache)) as db:
-        db.execute("CREATE TABLE pictures (name TEXT, version TEXT, theme BLOB)")
-        db.executemany("INSERT INTO pictures VALUES (?, ?, ?)", [
+    with closing(sqlite3.connect(cache)) as conn:
+        conn.execute("CREATE TABLE pictures (name TEXT, version TEXT, theme BLOB)")
+        conn.executemany("INSERT INTO pictures VALUES (?, ?, ?)", [
             (str(i), "old" if i == 5 else "current", pack("ff", 1, 0)) for i in range(1, 8)
         ])
-        db.commit()
+        conn.commit()
     with store(tmp_path) as engine:
         with Session(engine) as db, db.begin():
             for i in range(1, 7):
@@ -36,7 +34,6 @@ def test_export_only_pairs_current_visible_pictures(tmp_path):
 
 
 def test_pair_threshold_includes_boundary_across_batches():
-    pytest.importorskip("numpy")
     features = {i: pack("fff", 0, 0, 1) for i in range(2, 257)}
     features[1] = pack("fff", 1, 0, 0)
     features[257] = pack("fff", .6, .8, 0)

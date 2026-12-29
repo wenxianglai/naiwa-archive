@@ -43,6 +43,42 @@ test('只在末页拉平后相邻的图片也要分开', () => {
   assert.deepEqual(neighbors(spacePage([], page, columns, true), columns, true), [])
 })
 
+test('末页拉平能分开的相似图可以在原始布局中左右重叠', () => {
+  const cols = { count: 2, width: 173, gap: 12 }
+  const input = [160, 160, 100, 250].map((h, i) => card(i + 1, h))
+  const pairs = new Map([[1, new Set([2])], [3, new Set([4])]])
+  const { items } = spaceWall(input, cols, pairs, 40, true)
+  assert.deepEqual(neighbors(items, cols, true), [])
+  assert.deepEqual(ids(items).sort(), [1, 2, 3, 4])
+})
+
+test('前页无法分开的相似图不妨碍末页重排', () => {
+  const input = Array.from({ length: 44 }, (_, i) => card(i + 1))
+  const group = ids(input.slice(0, 40))
+  const pairs = new Map(group.map(id => [id, new Set(group)]))
+  pairs.set(41, new Set([42]))
+  const first = spaceWall(input.slice(0, 40), columns, pairs, 40, false)
+  const { items } = spaceWall(input, columns, pairs, 40, true, first)
+  assert.deepEqual(ids(items.slice(0, 40)), group)
+  assert.deepEqual(neighbors(items, columns, true).filter(([a, b]) => a > 40 || b > 40), [])
+  assert.deepEqual(ids(items.slice(40)).sort(), [41, 42, 43, 44])
+})
+
+test('末页拉平后仍要检查前页新增的重叠和跨页重叠', () => {
+  for (const [heights, a, b] of [
+    [[100, 100, 100, 100, 100, 160], 0, 3],
+    [[100, 160, 100, 160, 100, 160], 1, 4],
+  ]) {
+    const input = heights.map((height, i) => card(i, height))
+    input[a].near.add(b)
+    assert.deepEqual(neighbors(input, columns, false), [])
+    assert.deepEqual(neighbors(input, columns, true), [[a, b]])
+    const previous = input.slice(0, 4)
+    const result = spacePage(previous, input.slice(4), columns, true)
+    assert.deepEqual(neighbors([...previous, ...result], columns, true), [])
+  }
+})
+
 test('密集相似组在两列和七列都能分散，重复排版保持顺序', () => {
   const group = Array.from({ length: 12 }, (_, i) => i)
   const page = Array.from({ length: 40 }, (_, i) => card(i, 100, i < group.length ? group : []))
