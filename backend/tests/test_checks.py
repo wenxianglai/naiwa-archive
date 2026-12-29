@@ -313,10 +313,19 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         private = (await self.client.get("/admin/checks/call", params={"path": "/me"})).json()
         assert private["code"] == 401
 
-    async def test_a_round_that_hits_the_login_limit_says_so_and_leaves_no_account(self):
+    async def test_login_limit_before_logout_all(self):
+        await self.check_login_limit_and_cleanup(prior_logins=10)
+
+    async def test_login_limit_before_logout(self):
+        await self.check_login_limit_and_cleanup(prior_logins=9)
+
+    async def test_login_limit_before_removal(self):
+        await self.check_login_limit_and_cleanup(prior_logins=8)
+
+    async def check_login_limit_and_cleanup(self, prior_logins):
         if self.engine.dialect.name != "sqlite":
             self.skipTest("Only the demo library tests the accounts")
-        for _ in range(10):
+        for _ in range(prior_logins):
             await self.client.post("/api/v1/auth/login", json={"user_id": 1, "password": PASSWORD})
         response = await self.client.post("/admin/checks/account", params={"picture": self.picture},
                                           headers=ADMIN_HEADER)

@@ -17,6 +17,7 @@ from app.database import check_runtime_role
 from app.main import create_app
 from app.models import Avatar
 from app.services.ingest import Metadata, ingest
+from scripts import db_status
 from scripts.export_contract import DOCS
 from tests.auth_helpers import PASSWORD, signup
 from tests.test_live_api import client
@@ -76,6 +77,9 @@ def test_runtime_role(tmp_path, monkeypatch):
             """).scalar_one()
 
         media = tmp_path / "media"
+        monkeypatch.setattr(db_status, "database", lambda: runtime)
+        monkeypatch.setattr(db_status, "storage_root", lambda: media)
+        db_status.main()
         ingest((DOCS / "mock/images/1.jpg").read_bytes(), Metadata(tag=["笑"]), media, owner)
         with Session(owner) as db, db.begin():
             db.add(Avatar(name="默认", filename="avatar.png"))
