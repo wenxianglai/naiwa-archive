@@ -201,7 +201,21 @@ test('请求串行，旧快照不覆盖重载后的队列，换页时取消请�
   assert.equal(r.requests.length, 2);
 });
 
-test('扫描不可用和旧后台不影响人工编辑，也不反复请求', async (t) => {
+test('轻量配置暂时不可读时撤销过期建议，恢复后继续轮询', async (t) => {
+  const r = await review(t, (n) => n === 2
+    ? { version: null, unavailable: true, answers: {} }
+    : { version: 'light-' + n, answers: { a: n === 1 ? 'yes' : 'no' } });
+  await r.watch();
+  await r.tick(0);
+  assert.equal(r.isIn('clear', r.current().shown), true);
+  await r.tick(4_000);
+  assert.equal(r.current().shown.model, null);
+  assert.equal(r.isIn('clear', r.current().shown), false);
+  await r.tick(15_000);
+  assert.equal(r.current().shown.model.answer, 'no');
+});
+
+test('未启用扫描和旧后台不影响人工编辑，也不反复请求', async (t) => {
   const r = await review(t, (n) => n === 1 ? { version: null, answers: { a: 'no' } } : new Response(null, { status: 404 }));
   for (let n = 1; n <= 2; n++) {
     await r.watch();

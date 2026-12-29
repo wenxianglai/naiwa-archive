@@ -151,7 +151,7 @@ export async function readInbox(): Promise<void> {
 export function applyScan(before: readonly Entry[], scan: InboxScan): void {
   const state = desk.get();
   const { entries, tab, shown, accepting } = state;
-  if (!scan.version || tab !== 'waiting' || entries !== before || shown?.digest !== wanted) return;
+  if (tab !== 'waiting' || entries !== before || shown?.digest !== wanted) return;
   if (shown && (shown.state !== 'waiting' || accepting.has(shown.digest))) return;
   let changed = false;
   const next = entries.map((entry) => {

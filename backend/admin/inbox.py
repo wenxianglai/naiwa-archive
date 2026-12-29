@@ -351,6 +351,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, models: Path | None = Non
     def scan_results():
         """轮询只读缓存，审核页只合并仍在待审列表中的摘要。"""
         version, answers = light_answers(inbox, models)
+        if models is not None and version is None:
+            return {"version": None, "answers": {}, "unavailable": True}
         return {"version": version, "answers": answers}
 
     @router.get("/inbox")

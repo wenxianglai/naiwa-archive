@@ -73,6 +73,7 @@ export interface Opinion extends Omit<Labels, 'name'> {
 
 export interface InboxScan {
   readonly version: string | null;
+  readonly unavailable?: boolean;
   readonly answers: Readonly<Record<string, Opinion['answer']>>;
 }
 

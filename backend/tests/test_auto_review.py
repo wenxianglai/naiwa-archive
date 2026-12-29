@@ -99,7 +99,7 @@ def test_cli_resumes_light_cache_and_rescans_on_change(job, monkeypatch):
         assert ask_model.main() == 0
         assert client.get("/inbox/scan").json()["answers"] == {digest: "no"}
         config.unlink()
-        assert client.get("/inbox/scan").json() == {"version": None, "answers": {}}
+        assert client.get("/inbox/scan").json() == {"version": None, "answers": {}, "unavailable": True}
         assert client.get("/inbox").json()["pictures"][0]["state"] == "waiting"
     finally:
         client.close()
