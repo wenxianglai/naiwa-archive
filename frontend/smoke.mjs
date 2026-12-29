@@ -19,6 +19,7 @@ globalThis.fetch = async (url, init) => {
   return response
 }
 const client = createNaiwa('http://127.0.0.1:8000/api/v1/')
+assert.deepEqual(await client.exploreNeighbors(), { pairs: {}, matched: 0, total: 0 })
 const detail = (await client.detail(1)).data
 assert.equal(detail.name, '捧腹大笑的奶蛙')
 assert.deepEqual([detail.width, detail.height], [900, 600])
