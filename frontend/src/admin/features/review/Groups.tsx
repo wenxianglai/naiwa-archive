@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pick } from '../../components/LabelEditor';
+import { waitingImageOf } from '../../data/api';
 import { count } from '../../format';
 import { AcceptDialog } from './AcceptDialog';
 import { desk, entriesIn, switchGroup } from './desk';
@@ -21,14 +22,17 @@ export function Groups() {
   return (
     <div className="groups">
       <RestoreBatch {...batch} />
-      <div className="picks" role="group" aria-label="模型怎么看">
+      <div className="picks" role="group" aria-label="待审核分类">
         {GROUPS.map(([name, text]) => {
-          if (name === 'restore' ? !hasRestore : name !== 'all' && !hasOpinions) return null;
-          const { length } = entries.filter((entry) => isIn(name, entry));
+          if (name === 'all') return null;
+          if (name === 'restore' ? !hasRestore : !hasOpinions) return null;
+          const items = entries.filter((entry) => isIn(name, entry));
+          const preview = items[0];
           return (
-            <Pick key={name} isChosen={name === group} disabled={length === 0} onClick={() => switchGroup(name)}>
+            <Pick key={name} isChosen={name === group} disabled={items.length === 0} onClick={() => switchGroup(name)}>
+              {preview && <img className="group-thumb" src={waitingImageOf(preview.digest)} alt="" width="24" height="24" />}
               {text}
-              <small>{count(length)}</small>
+              <small>{count(items.length)}</small>
             </Pick>
           );
         })}

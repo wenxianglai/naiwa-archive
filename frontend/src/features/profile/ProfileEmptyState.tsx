@@ -10,6 +10,12 @@ const SPOTS = [
   { first: '/images/naiwa-16.webp', second: '/images/naiwa-12.webp', delay: -7.5 },
   { first: '/images/naiwa-48.webp', second: '/images/naiwa-49.webp', delay: -2 },
   { first: '/images/naiwa-42.webp', second: '/images/naiwa-20.webp', delay: -5.5 },
+  { first: '/images/naiwa-01.webp', second: '/images/naiwa-04.webp', delay: -0.5 },
+  { first: '/images/naiwa-06.webp', second: '/images/naiwa-07.webp', delay: -4.5 },
+  { first: '/images/naiwa-08.webp', second: '/images/naiwa-10.webp', delay: -8 },
+  { first: '/images/naiwa-11.webp', second: '/images/naiwa-13.webp', delay: -2.5 },
+  { first: '/images/naiwa-14.webp', second: '/images/naiwa-18.webp', delay: -6 },
+  { first: '/images/naiwa-19.webp', second: '/images/naiwa-21.webp', delay: -3.5 },
 ] as const;
 
 /** 个人主页还没有内容时：没有登录，或者还没有点过赞。文字和按钮由 children 决定 */

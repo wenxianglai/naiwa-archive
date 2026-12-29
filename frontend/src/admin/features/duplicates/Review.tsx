@@ -1,10 +1,27 @@
 import { useRef, useState } from 'react';
 import { Icon } from '../../../components/Icon';
+import { Bone, LoadingStatus } from '../../../components/Skeleton';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PageData } from '../../components/PageData';
 import { api, imageOf, type Picture } from '../../data/api';
 import type { RecordOfMerge, Selection } from '../../data/duplicates';
 import { codeOf, count, nameOf, timeOf, weightOf } from '../../format';
+
+function PickerSkeleton() {
+  return (
+    <>
+      <LoadingStatus>正在读取在架图片…</LoadingStatus>
+      <div className="picker-list skeleton" aria-hidden="true">
+        {Array.from({ length: 10 }, (_, i) => (
+          <div className="row-button" key={i}>
+            <Bone width={52} height={52} radius={12} />
+            <div className="sk-pair-text"><Bone width={i % 2 ? 116 : 80} /><Bone width={138} height={10} /></div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
 
 export function Compare({ pair }: { pair: Selection }) {
   return (
@@ -56,7 +73,7 @@ export function ManualPicker({ close, choose }: PickerProps) {
             <button key={pic.id} className="pick" onClick={() => toggle(pic)}>{codeOf(pic.id)} ×</button>
           ))}
         </div>
-        <PageData read={api.pictures}>
+        <PageData read={api.pictures} skeleton={<PickerSkeleton />}>
           {(all) => {
             const text = query.trim().toLowerCase();
             const pictures = all.filter((p) => !p.deleted && [codeOf(p.id), p.name, p.series, ...p.tag]

@@ -32,7 +32,8 @@ def database_url() -> URL:
 
 
 def database() -> Engine:
-    return create_engine(database_url(), pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    return create_engine(database_url(), pool_size=10, max_overflow=20, pool_pre_ping=True,
+                         connect_args={"connect_timeout": 5})
 
 
 def fixture_database(root: Path) -> Engine:
@@ -62,7 +63,10 @@ def check_schema(engine: Engine) -> None:
     from app.models import Base
     inspector = inspect(engine)
     if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
-            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")}):
+            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes", "contributor_id"}
+            <= {c["name"] for c in inspector.get_columns("memes")} or
+            not {"custom_avatar", "login_name", "bio", "profile_public", "likes_public"}
+            <= {c["name"] for c in inspector.get_columns("users")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 

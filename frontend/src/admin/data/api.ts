@@ -11,6 +11,9 @@ export interface Labels {
 
 export interface Picture extends Labels {
   readonly id: number;
+  readonly contributor_id: number | null;
+  /** 图库列表附带投稿人的当前昵称 */
+  readonly contributor_name?: string | null;
   readonly likes: number;
   readonly width: number;
   readonly height: number;
@@ -54,6 +57,15 @@ export interface RestoreResult {
   readonly restored: string | null;
 }
 
+export type RestoreStage = 'loading' | 'detecting' | 'enhancing' | 'saving';
+
+export type RestoreScene = 'keep' | 'erase' | 'enhance' | 'both' | 'failed';
+
+export interface RestoreOutcome {
+  readonly name: string;
+  readonly scene: RestoreScene;
+}
+
 export interface RestoreJob {
   readonly id: string;
   readonly state: 'idle' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed';
@@ -61,20 +73,33 @@ export interface RestoreJob {
   readonly completed: number;
   readonly failed: number;
   readonly current: string | null;
+  readonly stage?: RestoreStage | null;
+  readonly stage_progress?: number;
+  readonly last?: RestoreOutcome | null;
   readonly counts: Readonly<Record<'keep' | 'erase' | 'enhance' | 'both', number>>;
   readonly error: string | null;
 }
 
-/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
+/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。 */
 export interface Opinion extends Omit<Labels, 'name'> {
   /** 是不是奶蛙，unsure 是说不准 */
   readonly answer: 'yes' | 'no' | 'unsure';
+}
+
+export interface Analysis {
+  readonly status: 'ready' | 'pending' | 'unavailable';
+  readonly model?: Opinion | null;
+  readonly similar?: number | null;
+  readonly twin?: string | null;
+  readonly indexing?: boolean;
+  readonly message?: string;
 }
 
 /** inbox/ 里的一张图片 */
 export interface Entry {
   readonly digest: string;
   readonly name: string;
+  readonly source_title?: string;
   readonly bytes: number;
   readonly state: EntryState;
   readonly width?: number;
@@ -93,6 +118,7 @@ export interface Entry {
   /** 模型还没有看过，或者已经通过了，就没有 */
   readonly model: Opinion | null;
   readonly restore_issues?: readonly RestoreIssue[];
+  readonly restored?: string;
 }
 
 /** 放进 inbox/ 的结果。本来就有的什么也不放，added 是 false，state 说它在哪里 */
@@ -135,7 +161,7 @@ export interface User {
   readonly last_login_at: string | null;
 }
 
-/** 用户做的一件事。图库现在只记点赞，另外三种只有示例图库里有 */
+/** 动态统计里的用户行为，正式图库的投稿由审核页单独处理。 */
 export interface Action {
   readonly user: number;
   readonly picture: number;
@@ -222,6 +248,25 @@ export async function request<Answer>(path: string, options?: RequestInit): Prom
   return (await send(path, options)).json() as Promise<Answer>;
 }
 
+/** 概览的各部分独立重试，超时只取消本次读取。 */
+async function overviewRequest<T>(path: string, controller = new AbortController()): Promise<T> {
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  try {
+    return await request<T>(path, { signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('读取超时，请重试');
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export interface InboxPreview {
+  readonly folder: string;
+  readonly total: number;
+  readonly pictures: readonly (Pick<Entry, 'digest' | 'name'> & { similar?: number | null })[];
+}
+
 export const json = (method: string, data: unknown): RequestInit => ({
   method,
   body: JSON.stringify(data),
@@ -245,6 +290,47 @@ const before = (picture: Old) => ({ id: picture.id, digest: picture.digest, prev
 const changeMany = (action: string, pictures: readonly Old[], change?: object) =>
   request<unknown>('batch', json('POST', { action, rows: pictures.map(before), ...change }));
 
+export type CommentStatus = 'pending' | 'approved' | 'rejected';
+export type CommentDecision = 'approve' | 'reject' | 'delete';
+export interface ReviewComment {
+  readonly id: number;
+  readonly picture: number;
+  readonly name: string | null;
+  readonly visible: boolean;
+  readonly user_id: number;
+  readonly username: string;
+  readonly text: string;
+  readonly created_at: string;
+  readonly root_id: number | null;
+  readonly context: string | null;
+  readonly status: CommentStatus;
+  readonly reason: string | null;
+  readonly replies: number;
+}
+
+export interface CommentQueue {
+  readonly count: number;
+  readonly next_before: number | null;
+  readonly items: ReviewComment[];
+}
+
+export interface PendingSubmission {
+  readonly id: number;
+  readonly user_id: number;
+  readonly username: string;
+  readonly digest: string;
+  readonly width: number;
+  readonly height: number;
+  readonly created_at: string;
+}
+
+export interface CreditChange {
+  readonly id: number;
+  readonly digest: string;
+  readonly previous: number | null;
+  readonly contributor_id: number | null;
+}
+
 export interface LabelChange {
   readonly add: readonly string[];
   readonly remove: readonly string[];
@@ -254,8 +340,18 @@ export interface LabelChange {
 
 export const api = {
   /** 有几张图片等审核，用的是不是示例图库 */
-  status: () => request<{ readonly waiting: number; readonly temporary: boolean }>('status'),
-  overview: () => request<Overview>('overview'),
+  status: () => request<{ waiting: number; submissions: number; comments: number; temporary: boolean }>('status'),
+  overview: () => overviewRequest<Overview>('overview'),
+  async inboxPreview(controller: AbortController): Promise<InboxPreview> {
+    const data = await overviewRequest<InboxPreview | { folder: string; pictures: Entry[] }>(
+      'inbox?preview=waiting', controller,
+    );
+    if ('total' in data) return data;
+    // 已经在运行的旧后台忽略查询参数，仍然返回完整审核列表。
+    const waiting = data.pictures.filter((entry) => entry.state === 'waiting');
+    return { folder: data.folder, total: waiting.length, pictures: waiting.slice(0, 8) };
+  },
+  previewMatches: (controller: AbortController) => overviewRequest<InboxPreview>('inbox?preview=similar', controller),
 
   /** 所有图片，下架的排在后面 */
   async pictures(): Promise<readonly Picture[]> {
@@ -269,6 +365,8 @@ export const api = {
     ),
   takeDown: (pictures: readonly Old[]) => changeMany('trash', pictures),
   putUp: (pictures: readonly Old[]) => changeMany('restore', pictures),
+  setContributors: (rows: readonly CreditChange[]) =>
+    request<{ count: number }>('batch/contributors', json('POST', { rows })),
   /** 一次改很多张展示中的图片。有一张已经被别的窗口改过，就一张也不改 */
   changeLabels: (pictures: readonly Old[], change: LabelChange) => changeMany('edit', pictures, change),
   /** 给每张图片自己的合集和标签，名称不变。labels 和 pictures 的顺序一样。有一张已经被别的窗口改过，就一张也不改 */
@@ -286,11 +384,8 @@ export const api = {
     ),
   restored: async (picture: Picture, restored: string) => (await send(restoredImageOf(picture.digest, restored))).blob(),
   /** 换掉原图，别的都不变。返回换好的图片 */
-  replaceOriginal: (picture: Picture, file: Blob, restored?: string) =>
-    request<Picture>(
-      `library/${picture.id}/image${restored ? `?restored=${restored}` : ''}`,
-      raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
-    ),
+  replaceOriginal: (picture: Picture, file: Blob) =>
+    request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
@@ -301,8 +396,39 @@ export const api = {
       raw('POST', file, { 'X-Digest': digest, 'X-Metadata': encodeURIComponent(JSON.stringify(labels)) }),
     ),
 
-  /** 等审核、已通过和已退回的图片 */
-  inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
+  /** 新后台按页提供已通过的图片。旧后台没有 accepted_total，仍在浏览器里分页。 */
+  inbox(focus = '') {
+    const params = new URLSearchParams({ review: 'true' });
+    if (focus) params.set('focus', focus);
+    return request<{ folder: string; pictures: Entry[]; accepted_total?: number; focus_accepted?: boolean }>(
+      'inbox?' + params,
+    );
+  },
+  acceptedPage(page: number, query: string, focus: string, signal: AbortSignal) {
+    const params = new URLSearchParams({ accepted_page: String(page) });
+    if (query) params.set('q', query);
+    if (focus) params.set('focus', focus);
+    return request<{ pictures: Entry[]; offset: number; total: number; accepted_total: number }>(
+      'inbox?' + params, { signal },
+    );
+  },
+  submissions: () => request<{ count: number; items: PendingSubmission[] }>('submissions'),
+  comments(status: CommentStatus, picture?: number, before?: number) {
+    const params = new URLSearchParams({ status });
+    if (picture) params.set('picture', String(picture));
+    if (before) params.set('before', String(before));
+    return request<CommentQueue>('comments?' + params);
+  },
+  moderate: (row: ReviewComment, action: CommentDecision, reason?: string) =>
+    request<{ count: number }>(`comments/${row.id}/review`, json('POST', {
+      action, previous: row.status, replies: row.replies, reason,
+    })),
+  reviewSubmission: (row: PendingSubmission, decision: { metadata: Labels } | { reason: string }) =>
+    request<{ status: 'accepted' | 'rejected'; meme_id: number | null }>(
+      `submissions/${row.id}/review`, json('POST', { digest: row.digest, ...decision }),
+    ),
+  analyze: (digest: string, signal: AbortSignal) =>
+    request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),
   startRestore: (digests: readonly string[]) =>
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),
@@ -322,6 +448,8 @@ export const api = {
     return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${query}`, json('POST', labels));
   },
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
+  rejectAccepted: (entry: Entry, reason: string) =>
+    request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason, takedown: true })),
   rejectWaiting: (entry: Entry, reason: string) =>
     request<{ undo_token: string }>(`inbox/${entry.digest}`, json('PUT', { reason, waiting_only: true })),
   undoRejection: (digest: string, reason: string, token: string) =>
@@ -369,5 +497,7 @@ export const api = {
 export const imageOf = (id: number, size: 320 | 640 | 'original' = 320, digest = '') =>
   `library/${id}/image?size=${size}${digest && `&v=${digest}`}`;
 export const waitingImageOf = (digest: string) => `inbox/${digest}/image`;
+export const submissionImageOf = (id: number, thumbnail = false) =>
+  `submissions/${id}/image${thumbnail ? '?thumbnail=true' : ''}`;
 export const restoredImageOf = (digest: string, restored: string) => `restored/${digest}/${restored}`;
 export const avatarOf = (id: number) => `avatars/${id}/image`;

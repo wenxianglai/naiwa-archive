@@ -5,7 +5,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  max-height: 190px;
   margin-bottom: 36px;
 }
 
@@ -51,20 +50,28 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+  transition: background-color var(--control-fade), border-color var(--control-fade), box-shadow var(--control-fade);
 }
 
-.dropdown-trigger:hover,
-.dropdown-trigger[aria-expanded='true'] {
-  border-color: transparent;
-  background: #E5E5EA;
+@media (hover: hover) and (pointer: fine) {
+  .dropdown-trigger:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    border-color: transparent;
+    background: #E5E5EA;
+  }
+
+  .dropdown-menu li:hover:where(:not([aria-disabled='true'], [aria-busy='true'])) {
+    background: var(--panel);
+  }
+
+  .sort:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    color: var(--ink);
+  }
 }
 
-.dropdown-trigger:focus,
-.dropdown-trigger:focus-visible {
-  outline: none;
+.dropdown-trigger:is(:focus, [aria-expanded='true']) {
   border-color: transparent;
   background: #E5E5EA;
+  box-shadow: var(--focus-halo);
 }
 
 .dropdown-trigger .icon {
@@ -73,11 +80,12 @@
   height: 16px;
   flex-shrink: 0;
   color: var(--muted);
-  transition: transform 150ms ease-out;
+  transition: transform 200ms var(--popup-ease), scale 200ms var(--press-ease), filter 180ms ease-out, color 120ms ease-out;
 }
 
 .dropdown-trigger[aria-expanded='true'] .icon {
   transform: rotate(180deg);
+  color: var(--ink);
 }
 
 .dropdown-menu {
@@ -101,12 +109,11 @@
   font-size: 14px;
   line-height: 20px;
   cursor: pointer;
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--control-fade);
 }
 
-.dropdown-menu li:hover,
 .dropdown-menu li[data-current='true'] {
-  background: #F2F2F7;
+  background: var(--panel);
 }
 
 .dropdown-menu li[aria-selected='true'] {
@@ -186,7 +193,7 @@
 }
 
 .pictures tbody tr:has(input:checked) > * {
-  background: var(--panel);
+  background: #ECECF1;
 }
 
 .pictures tbody tr:has(input:checked) > :first-child {
@@ -210,10 +217,7 @@
   min-height: 36px;
   color: var(--muted);
   font-weight: 500;
-}
-
-.sort:hover {
-  color: var(--ink);
+  transition: color var(--control-fade);
 }
 
 th[aria-sort]:not([aria-sort='none']) .sort {
@@ -223,7 +227,7 @@ th[aria-sort]:not([aria-sort='none']) .sort {
 .sort .icon {
   width: 16px;
   height: 16px;
-  transition: rotate 180ms;
+  transition: rotate 180ms, scale 200ms var(--press-ease), filter 180ms ease-out;
 }
 
 th[aria-sort='ascending'] .icon {
@@ -310,6 +314,81 @@ th[aria-sort='ascending'] .icon {
 /* 下架的图片不能保存，只剩一个按钮时让它占满整行 */
 .edit-side .button-pair .button:only-child {
   grid-column: 1 / -1;
+}
+
+/* ---------- 图片投稿人 ---------- */
+
+.picture-credit,
+.credit-option,
+.credit-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.picture-credit,
+.credit-option {
+  justify-content: space-between;
+}
+
+.picture-credit button,
+.credit-option .muted {
+  flex: none;
+}
+
+.credit-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.credit-list {
+  max-height: clamp(140px, 32dvh, 252px);
+  min-height: 52px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--line-soft);
+}
+
+.credit-option,
+.credit-confirm {
+  cursor: pointer;
+}
+
+.credit-option {
+  padding: 8px 12px;
+  border-radius: 12px;
+}
+
+.credit-option .avatar {
+  width: 34px;
+  height: 34px;
+}
+
+.credit-option input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
+
+.credit-option .muted {
+  margin-left: auto;
+}
+
+.credit-option:hover,
+.credit-option:has(:checked) {
+  background: var(--panel);
+}
+
+.credit-body .dialog-foot .button {
+  height: auto;
+  min-height: 48px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- 一起改很多张 ---------- */

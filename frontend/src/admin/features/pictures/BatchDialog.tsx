@@ -100,7 +100,7 @@ export function BatchDialog({ selected, onSaved, onClosed }: BatchDialogProps) {
         </div>
         <div className="dialog-foot">
           <p className="problem" role="alert">
-            {problem}
+            {problem && <span className="notice-text" key={problem}>{problem}</span>}
           </p>
           <PressButton className="button" onPress={save}>
             保存

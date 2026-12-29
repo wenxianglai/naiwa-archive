@@ -151,12 +151,17 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
         existing = db.scalar(duplicate)
         if existing is not None:
             return Result(status="duplicate", id=existing)
-        item.name = metadata.name
-        set_labels(db, item, metadata.tag, metadata.series)
-        db.add(item)
-        db.flush()
-        if source_digest:
-            db.add(RestoreSource(sha256=source_digest, meme_id=item.id))
-            db.flush()
+        register_item(db, item, metadata, source_digest)
         publish(root, item, files, history)
     return Result(status="imported", id=item.id)
+
+
+def register_item(db: Session, item: ArchiveItem, metadata: Metadata, source_digest: str | None = None):
+    """在持有写锁且已完成去重的事务里分配正式编号。"""
+    item.name = metadata.name
+    set_labels(db, item, metadata.tag, metadata.series)
+    db.add(item)
+    db.flush()
+    if source_digest:
+        db.add(RestoreSource(sha256=source_digest, meme_id=item.id))
+        db.flush()

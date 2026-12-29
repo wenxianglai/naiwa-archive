@@ -1,0 +1,129 @@
+.page-comment-review {
+  .tools,
+  .moderation-by,
+  .moderation-actions,
+  form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .tools > :last-child {
+    margin-left: auto;
+  }
+
+  form input {
+    flex: 1;
+    min-width: 120px;
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .tabs [aria-pressed=true] {
+    background: var(--panel);
+    color: var(--ink);
+  }
+
+  .moderation-row {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr) minmax(232px, auto);
+    align-items: center;
+    gap: 20px;
+    padding: 20px 0;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .moderation-picture {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .moderation-picture img {
+    width: 72px;
+    height: 72px;
+    border-radius: 12px;
+    object-fit: contain;
+    background: var(--panel);
+  }
+
+  .moderation-body {
+    display: grid;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .moderation-by,
+  blockquote {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .moderation-by strong {
+    color: var(--ink);
+    font-size: 15px;
+  }
+
+  .moderation-body p {
+    white-space: pre-wrap;
+    font-size: 16px;
+    line-height: 1.6;
+  }
+
+  blockquote {
+    margin: 0;
+    border-left: 2px solid var(--line);
+    padding-left: 10px;
+  }
+
+  .moderation-actions {
+    justify-self: end;
+    justify-content: flex-end;
+    max-width: 310px;
+  }
+
+  .moderation-actions .button-small {
+    min-width: 76px;
+  }
+
+  .moderation-actions .field {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+
+  .moderation-actions textarea {
+    width: 100%;
+    min-height: 76px;
+    resize: vertical;
+  }
+
+  .moderation-body .moderation-reason {
+    color: var(--red);
+    font-size: 14px;
+  }
+
+  .moderation-actions p {
+    flex-basis: 100%;
+    color: var(--red);
+  }
+
+  @media (max-width: 860px) {
+    .tabs button {
+      padding-inline: 10px;
+    }
+    .tools form {
+      width: 100%;
+    }
+    .moderation-row {
+      grid-template-columns: 84px minmax(0, 1fr);
+      align-items: start;
+      gap: 12px;
+    }
+    .moderation-actions {
+      grid-column: 1 / -1;
+    }
+  }
+}

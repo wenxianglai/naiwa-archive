@@ -2,14 +2,19 @@
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import type { ShownPictures } from '../data/pictures';
+import { LoadingStatus } from './Skeleton';
 
 interface ListEndProps {
-  readonly list: ShownPictures;
+  readonly list: Pick<ShownPictures, 'pictures' | 'hasMore' | 'status' | 'loadMore' | 'retry'> & {
+    readonly source: { readonly key: string };
+  };
+  /** 搜索或筛选时，标题处已经提示正在等待 */
+  readonly waitingInHeading?: boolean;
   /** 全部取到以后显示的内容 */
   readonly children?: ReactNode;
 }
 
-export function ListEnd({ list, children }: ListEndProps) {
+export function ListEnd({ list, waitingInHeading, children }: ListEndProps) {
   const { pictures, hasMore, status, loadMore, retry } = list;
   const markRef = useRef<HTMLParagraphElement | null>(null);
 
@@ -26,11 +31,11 @@ export function ListEnd({ list, children }: ListEndProps) {
     );
     observer.observe(mark);
     return () => observer.disconnect();
-  }, [hasMore, status, pictures.length]);
+  }, [hasMore, status, pictures.length, list.source.key]);
 
   if (status === 'failed') {
     return (
-      <div className="list-end body-md" role="alert">
+      <div className="list-end body-md notice-enter" role="alert">
         <p>{pictures.length > 0 ? '有的图片没有加载出来' : '图片没有加载出来'}</p>
         <button className="button label-lg" type="button" onClick={retry}>
           再试一次
@@ -38,10 +43,17 @@ export function ListEnd({ list, children }: ListEndProps) {
       </div>
     );
   }
-  if (hasMore || (status === 'loading' && pictures.length === 0)) {
+  if (waitingInHeading) return null;
+  if (status === 'loading' && pictures.length === 0) return <LoadingStatus />;
+  if (hasMore) {
     return (
       <p ref={markRef} className="list-end body-md" role="status">
-        正在加载…
+        {status === 'loading' && (
+          <span className="loading-label">
+            <span aria-hidden="true" className="loading-mark" />
+            正在加载…
+          </span>
+        )}
       </p>
     );
   }

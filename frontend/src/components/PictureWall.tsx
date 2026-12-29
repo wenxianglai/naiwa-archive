@@ -6,6 +6,7 @@ import { useNavigationType } from 'react-router-dom';
 import { api } from '../data/api';
 import type { PictureItem, ShownPictures } from '../data/pictures';
 import { Icon } from './Icon';
+import { PictureTile, usePictureOverlay } from './PictureTile';
 import { arrangeWall, type WallColumns, type WallPlaced } from './pictureWallLayout.ts';
 import { Thumbnail } from './Thumbnail';
 
@@ -20,7 +21,7 @@ function useColumns(wallRef: RefObject<HTMLElement | null>): WallColumns | null 
       const { gridTemplateColumns, columnGap } = getComputedStyle(wall);
       const widths = gridTemplateColumns.split(' ').map(parseFloat);
       const next = { count: widths.length, width: widths[0], gap: parseFloat(columnGap) };
-      setColumns((now) => (now?.count === next.count && now.width === next.width ? now : next));
+      setColumns((now) => (now?.count === next.count && now.width === next.width && now.gap === next.gap ? now : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -31,28 +32,52 @@ function useColumns(wallRef: RefObject<HTMLElement | null>): WallColumns | null 
   return columns;
 }
 
-const PLACEHOLDERS = [1, 2, 3, 4, 5, 6, 7, 8];
+// 列数、列宽和间距都沿用图片墙。接口返回后立即按每张图的真实尺寸排版。
+const RATIOS = [1.1, .76, 1.32, .92, 1.04, .84, 1.18];
+
+function WallColumnsWaiting({ count }: { count: number }) {
+  return Array.from({ length: count }, (_, column) => (
+    <div key={column} className="placeholder" aria-hidden="true">
+      {RATIOS.map((_, row) => (
+        <span key={row} style={{ aspectRatio: RATIOS[(column + row * 3) % RATIOS.length] }} />
+      ))}
+    </div>
+  ));
+}
+
+export function WallSkeleton() {
+  const ref = useRef<HTMLDivElement>(null);
+  const columns = useColumns(ref);
+  return (
+    <div ref={ref} className="gallery skeleton" aria-hidden="true">
+      <WallColumnsWaiting count={columns?.count ?? 1} />
+    </div>
+  );
+}
 
 interface PictureWallProps {
   readonly list: Pick<ShownPictures, 'pictures' | 'status'> & {
     readonly source?: ShownPictures['source'];
     readonly hasMore?: boolean;
   };
+  readonly resetKey?: string;
   /** 读屏软件念的名字 */
   readonly label: string;
   /** 每张图片是一个链接或者按钮，由页面决定。image 是图片本身 */
-  readonly children: (picture: PictureItem, image: ReactNode) => ReactNode;
+  readonly children?: (picture: PictureItem, image: ReactNode) => ReactNode;
 }
 
-export function PictureWall({ list: { pictures, status, source, hasMore }, label, children }: PictureWallProps) {
+export function PictureWall({ list: { pictures, status, source, hasMore }, resetKey, label, children }: PictureWallProps) {
   const navigation = useNavigationType();
   const wallRef = useRef<HTMLElement | null>(null);
   const columns = useColumns(wallRef);
+  const overlay = usePictureOverlay(resetKey ?? source?.key);
   const placedRef = useRef<WallPlaced>({ count: 0, ids: [], columns: [] });
 
   const previousSource = useRef(source?.key);
-  const wall = columns && arrangeWall(pictures, columns, placedRef.current, !hasMore);
+  const wall = columns ? arrangeWall(pictures, columns, placedRef.current, !hasMore) : null;
   const isEmpty = pictures.length === 0;
+  const waiting = isEmpty && status === 'loading';
 
   useLayoutEffect(() => {
     const gallery = wallRef.current;
@@ -86,24 +111,24 @@ export function PictureWall({ list: { pictures, status, source, hasMore }, label
   return (
     <section
       ref={wallRef}
-      className="gallery"
+      className={waiting ? 'gallery skeleton' : 'gallery'}
       aria-label={label}
       aria-busy={status === 'loading'}
       // 还没有量好时先占一大块高度，刷新以后浏览器才回得到原来滚动到的地方
       style={{ height: isEmpty ? undefined : (wall?.height ?? 99999) }}
     >
-      {isEmpty && status === 'loading' && PLACEHOLDERS.map((number) => (
-        <span key={number} className="placeholder loading-shape" aria-hidden="true" />
-      ))}
+      {waiting && <WallColumnsWaiting count={columns?.count ?? 1} />}
       {wall?.places.map(({ column, top, height }, index) => {
         const picture = pictures[index];
+        const image = <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />;
         return (
           <article key={picture.id} style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
-            {children(
-              picture,
-              <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />,
+            {children ? children(picture, image) : (
+              <PictureTile picture={picture} overlay={overlay}>
+                {image}
+              </PictureTile>
             )}
-            {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
+            {picture.liked && <Icon name="thumb-up-filled" className="icon liked-mark" />}
           </article>
         );
       })}

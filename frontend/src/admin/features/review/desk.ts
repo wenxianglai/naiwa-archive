@@ -2,9 +2,9 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Entry, EntryState, RestoreIssue } from '../../data/api';
-import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
-import { dropDraft, keepDraft, onDraftElsewhere } from '../../data/drafts';
+import type { Analysis, Entry, EntryState, RestoreIssue } from '../../data/api';
+import { api, imageOf, NoConnection, restoredImageOf, waitingImageOf } from '../../data/api';
+import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
 import { waiting } from '../../data/status';
@@ -20,11 +20,21 @@ import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion'
 import type { Round } from './together';
 import { acceptRound, describeRound } from './together';
 
+export interface StageImages {
+  readonly original: HTMLImageElement;
+  readonly restored?: HTMLImageElement;
+  readonly other?: HTMLImageElement;
+}
+
 export const PAGE_SIZE = 20;
 
 interface Desk {
-  /** inbox/ 里的所有图片，三个标签页的都在里面 */
+  /** 待审、退回和旧后台返回的已通过记录。图片只加载当前页。 */
   readonly entries: readonly Entry[];
+  readonly acceptedTotal?: number;
+  readonly history?: { offset: number; total: number };
+  readonly loadingPage?: boolean;
+  readonly pageProblem?: { message: string; retry: () => Promise<void> };
   readonly folder: string;
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
@@ -35,10 +45,12 @@ interface Desk {
   readonly list: readonly Entry[];
   /** 画面上的图片。新的一张还没读好时，它是上一张。队列是空的就没有 */
   readonly shown?: Entry;
-  /** 画面上图片的 <img>，后面是和它很像的那张 */
-  readonly images: readonly HTMLImageElement[];
+  /** 画面上图片的 <img>，包含原图、修复后（若有）以及和它很像的那张 */
+  readonly images?: StageImages;
   /** 画面上这张图片的名称、合集和标签 */
   readonly form: LabelForm;
+  /** 手动清空过、浏览器没能保存草稿时，也不能再自动填写 */
+  readonly edited: boolean;
   /** 换了图片，或者别的地方改了草稿，就加一。编辑控件看到它变了，就从头来过 */
   readonly formNumber: number;
   /** 换上来以前，正在写上一张的哪一格 */
@@ -59,8 +71,8 @@ const NEW_DESK: Desk = {
   filters: defaults,
   query: '',
   list: [],
-  images: [],
   form: formOf({ name: null, tag: [], series: null }),
+  edited: false,
   formNumber: 0,
   wasWriting: null,
   isAsking: false,
@@ -74,6 +86,15 @@ export const desk = createStore(NEW_DESK);
 let wanted: string | undefined; // 要打开的图片的 digest
 let lastOpen: Partial<Record<EntryState, string>> = {}; // 每个标签页离开时打开的图片，也是 digest
 const images = new Map<string, HTMLImageElement>(); // 地址 → <img>
+let historyRequest: AbortController | undefined;
+let searchTimer: number | undefined;
+
+export function cancelHistory() {
+  historyRequest?.abort();
+  historyRequest = undefined;
+  if (searchTimer !== undefined) window.clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
 
 /** 改审核台，画面马上跟着变。所以改完以后，就可以找新的按钮给它焦点 */
 function update(change: Partial<Desk>): void {
@@ -82,11 +103,12 @@ function update(change: Partial<Desk>): void {
 
 /** 打开页面时叫。digest 是地址里的图片，没有就打开最前面的一张 */
 export async function openDesk(digest = ''): Promise<void> {
+  cancelHistory();
   wanted = undefined;
   lastOpen = {};
   images.clear();
   desk.set({ ...NEW_DESK, accepting: desk.get().accepting });
-  await readInbox();
+  await readInbox(digest);
   await goTo(digest);
 }
 
@@ -95,21 +117,22 @@ export function entriesIn(tab: EntryState): readonly Entry[] {
   return entries.filter(({ digest, state }) => state === tab && (tab !== 'waiting' || !accepting.has(digest)));
 }
 
-export const entryWith = (digest: string) => desk.get().entries.find((entry) => entry.digest === digest);
+export function tabCount(tab: EntryState): number {
+  if (tab === 'accepted') return desk.get().acceptedTotal ?? entriesIn(tab).length;
+  return entriesIn(tab).length;
+}
 
-/** 页码跟随选中图，筛选、切换标签和打开链接时不用单独同步。 */
+/** 待审和退回保留完整筛选结果，只有当前页挂载缩略图。 */
 export function queuePage() {
-  const { list, shown } = desk.get();
-  const index = list.findIndex((entry) => entry.digest === shown?.digest);
+  const { list, shown, history, tab } = desk.get();
+  if (history) return { rows: list, start: history.offset, total: history.total };
+  const digest = shown?.state === tab ? shown.digest : lastOpen[tab];
+  const index = list.findIndex((entry) => entry.digest === digest);
   const start = Math.floor(Math.max(0, index) / PAGE_SIZE) * PAGE_SIZE;
   return { rows: list.slice(start, start + PAGE_SIZE), start, total: list.length };
 }
 
-export async function movePage(step: 1 | -1): Promise<void> {
-  const { start } = queuePage();
-  const entry = desk.get().list[start + step * PAGE_SIZE];
-  if (entry) await openEntry(entry);
-}
+export const entryWith = (digest: string) => desk.get().entries.find((entry) => entry.digest === digest);
 
 function listShown(): readonly Entry[] {
   const { tab, group, query } = desk.get();
@@ -135,20 +158,76 @@ function neighborOf({ digest }: Entry): Entry | undefined {
   return list[at + 1] ?? list[at - 1];
 }
 
-export async function readInbox(): Promise<void> {
-  const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
+export async function readInbox(focus = ''): Promise<void> {
+  const [inbox, allNames] = await Promise.all([api.inbox(focus), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
-  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder });
+  desk.set({
+    ...desk.get(), entries: inbox.pictures, folder: inbox.folder, acceptedTotal: inbox.accepted_total,
+    ...(inbox.focus_accepted && { tab: 'accepted' }),
+  });
+}
+
+async function loadAccepted(page: number, focus = '', last = false): Promise<void> {
+  cancelHistory();
+  const controller = new AbortController();
+  historyRequest = controller;
+  wanted = undefined;
+  update({ loadingPage: true, pageProblem: undefined });
+  try {
+    const data = await api.acceptedPage(page, desk.get().query.trim(), focus, controller.signal);
+    if (controller.signal.aborted) return;
+    const list = data.pictures;
+    update({ list, acceptedTotal: data.accepted_total, history: { offset: data.offset, total: data.total } });
+    await openEntry(list.find((entry) => entry.digest === focus) ?? (last ? list.at(-1) : list[0]));
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      update({ pageProblem: { message: (error as Error).message, retry: () => loadAccepted(page, focus, last) } });
+    }
+  } finally {
+    if (historyRequest === controller) {
+      historyRequest = undefined;
+      update({ loadingPage: false });
+    }
+  }
+}
+
+export async function movePage(step: 1 | -1, last = false): Promise<void> {
+  const { list, history, loadingPage } = desk.get();
+  const { start, total } = queuePage();
+  const next = start + step * PAGE_SIZE;
+  if (loadingPage || next < 0 || next >= total) return;
+  if (history) return loadAccepted(next / PAGE_SIZE, '', last);
+  await openEntry(list[next + (last ? PAGE_SIZE - 1 : 0)]);
+}
+
+function pickGroup(left: readonly Entry[], current: Group, entry?: Entry): Group {
+  const hasOpinions = left.some(({ model }) => Boolean(model));
+  const hasRestore = left.some((item) => isIn('restore', item));
+  if (!hasOpinions && !hasRestore) return 'all';
+  const available: Group[] = hasOpinions
+    ? (hasRestore ? ['clear', 'rest', 'restore'] : ['clear', 'rest'])
+    : ['restore'];
+  if (entry && entry.state === 'waiting') {
+    const matched = available.find((name) => isIn(name, entry));
+    if (matched) return matched;
+  }
+  if (current !== 'all' && available.includes(current) && left.some((item) => isIn(current, item))) {
+    return current;
+  }
+  return available.find((name) => left.some((item) => isIn(name, item))) ?? 'all';
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
 async function draw(...digests: (string | undefined)[]): Promise<void> {
-  const { group } = desk.get();
+  const { group, tab, acceptedTotal } = desk.get();
   const left = entriesIn('waiting');
   waiting.set(left.length); // 这里已经数过了，不用再问后台
-  if (!left.some((entry) => isIn(group, entry))) update({ group: 'all' }); // 这一组都审核完了
+  const nextGroup = pickGroup(left, group);
+  if (nextGroup !== group) update({ group: nextGroup });
+  if (tab === 'accepted' && acceptedTotal !== undefined) return loadAccepted(0, digests[0]);
+  cancelHistory();
   const list = listShown();
-  update({ list });
+  update({ list, history: undefined, loadingPage: false, pageProblem: undefined });
   const found = digests.map((digest) => list.find((entry) => entry.digest === digest));
   await openEntry(found.find(Boolean) ?? list[0]);
 }
@@ -157,7 +236,8 @@ async function draw(...digests: (string | undefined)[]): Promise<void> {
 async function goTo(digest: string): Promise<void> {
   const { tab, group } = desk.get();
   const entry = entryWith(digest);
-  update({ filters: defaults, tab: entry?.state ?? tab, group: entry && isIn(group, entry) ? group : 'all', query: '' });
+  const nextGroup = pickGroup(entriesIn('waiting'), group, entry);
+  update({ filters: defaults, tab: entry?.state ?? tab, group: nextGroup, query: '' });
   await draw(digest);
 }
 
@@ -179,7 +259,7 @@ export function scrollToRow(): void {
 
 function imageAt(address: string, name: string): HTMLImageElement {
   const known = images.get(address);
-  if (known) return known;
+  if (known && (!known.complete || known.naturalWidth > 0)) return known;
   const image = new Image();
   image.src = address;
   image.alt = name;
@@ -188,51 +268,65 @@ function imageAt(address: string, name: string): HTMLImageElement {
   return image;
 }
 
-/** 开始读大图，和跟它很像的那张。返回它们的 <img>，读过的不会再读一遍 */
-function loadImages({ digest, name, similar, twin }: Entry): readonly HTMLImageElement[] {
-  const own = imageAt(waitingImageOf(digest), name);
-  if (similar) return [own, imageAt(imageOf(similar, 640), codeOf(similar))];
-  if (twin) return [own, imageAt(waitingImageOf(twin), entryWith(twin)!.name)];
-  return [own];
+/** 开始读大图、修复后预览（若有）和跟它很像的那张。返回它们的 <img>，读过的不会再读一遍 */
+function loadImages({ digest, name, state, restored, similar, twin }: Entry): StageImages {
+  const original = imageAt(waitingImageOf(digest), name);
+  const restoredImage =
+    state === 'waiting' && restored ? imageAt(restoredImageOf(digest, restored), '修复后') : undefined;
+  const other = similar
+    ? imageAt(imageOf(similar, 640), codeOf(similar))
+    : twin
+      ? imageAt(waitingImageOf(twin), entryWith(twin)!.name)
+      : undefined;
+  return { original, restored: restoredImage, other };
 }
 
 /** 打开一张图片。读好以后，队列、大图、表单和地址才一起换，所以它们说的总是同一张。队列是空的时候，没有 entry */
 export async function openEntry(entry?: Entry): Promise<void> {
   const { shown } = desk.get();
   // 已经打开的不用再打开，不然队列会滚动
-  const isSame = entry?.state === shown?.state && entry?.similar === shown?.similar && entry?.twin === shown?.twin;
+  const isSame =
+    entry?.state === shown?.state &&
+    entry?.restored === shown?.restored &&
+    entry?.similar === shown?.similar &&
+    entry?.twin === shown?.twin;
   if (entry && entry.digest === wanted && shown?.digest === wanted && isSame) {
     if (entry !== shown) update({ shown: entry });
     return;
   }
   wanted = entry?.digest;
-  const loading = entry ? loadImages(entry) : [];
+  const loading = entry ? loadImages(entry) : undefined;
+  const decoding = loading
+    ? [loading.original, loading.restored, loading.other].filter((img): img is HTMLImageElement => Boolean(img))
+    : [];
   // 坏了的图片也要打开，这样才能退回它
-  await Promise.all(loading.map((image) => image.decode().catch(() => {})));
+  await Promise.all(decoding.map((image) => image.decode().catch(() => {})));
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
 
   // 还是这一张，只是和它很像的那张变了：正在写的和选好的原因都留着
-  const { shown: before } = desk.get();
+  const { shown: before, edited } = desk.get();
   const isNew = entry?.digest !== before?.digest || entry?.state !== before?.state;
   const labels = formFor(entry);
   update({
     shown: entry,
     images: loading,
-    ...((isNew || !labels.wasWriting) && labels),
+    ...((isNew || (!edited && !labels.wasWriting)) && labels),
     ...(isNew && { isAsking: false, reason: usualReason(entry), problem: '' }),
   });
   if (!entry) return;
   scrollToRow();
   const { rows } = queuePage();
-  const next = rows[rows.findIndex((row) => row.digest === entry.digest) + 1];
-  if (next) loadImages(next);
+  const index = rows.findIndex((row) => row.digest === entry.digest);
+  if (index >= 0 && rows[index + 1]) loadImages(rows[index + 1]);
 }
 
 /** 按 ← 和 → 时，打开队列里的上一张或下一张 */
 export async function walk(step: 1 | -1): Promise<void> {
-  const { list } = desk.get();
+  const { list, loadingPage, pageProblem, history } = desk.get();
+  if (loadingPage || pageProblem) return;
   const target = list[list.findIndex((entry) => entry.digest === wanted) + step];
   if (target) await openEntry(target);
+  else if (history) await movePage(step, step < 0);
 }
 
 /* ---------- 名称、合集和标签 ---------- */
@@ -240,6 +334,7 @@ export async function walk(step: 1 | -1): Promise<void> {
 function formFor(entry?: Entry) {
   return {
     form: entry ? formOf(labelsFor(entry)) : NEW_DESK.form,
+    edited: false,
     formNumber: desk.get().formNumber + 1,
     wasWriting: focusedField(),
   };
@@ -247,9 +342,49 @@ function formFor(entry?: Entry) {
 
 /** 每改一下就存成草稿 */
 export function changeForm(form: LabelForm): void {
-  update({ form });
+  update({ form, edited: true });
   const shown = desk.get().shown!;
   keepDraft(shown.digest, labelsIn(form), suggestionFor(shown)); // 模型选的都去掉了，也要记住，不然它们又会回来
+}
+
+/** 只更新正在看的待审图。保留手写的内容、输入焦点和选好的退回原因。 */
+export async function applyAnalysis(digest: string, result: Analysis, signal: AbortSignal): Promise<void> {
+  // 逐张推理返回最近的图片。若它已在重复组里，沿用队列选出的对照图，避免两张互指。
+  const match = result.twin ? entryWith(result.twin) : undefined;
+  const representative = match?.state === 'waiting' ? match.twin ?? match.digest : null;
+  const other = representative && entryWith(representative);
+  if (!result.similar && other && other.state === 'waiting' && other.digest !== digest) {
+    await imageAt(waitingImageOf(other.digest), other.name).decode().catch(() => {});
+  }
+  if (signal.aborted) return;
+  const shown = readyEntry();
+  const { entries, list, group, tab, edited, accepting, form } = desk.get();
+  if (shown?.digest !== digest || shown.state !== 'waiting' || tab !== 'waiting' || accepting.has(digest)) return;
+  const current = entryWith(digest);
+  if (current?.state !== 'waiting') return;
+  const similar = result.similar === undefined ? current.similar : result.similar ?? match?.similar ?? null;
+  const twin = result.twin === undefined ? current.twin : representative;
+  const checked: Entry = {
+    ...current,
+    model: result.model ?? current.model,
+    similar,
+    twin: !similar && twin && twin !== digest && entryWith(twin)?.state === 'waiting' ? twin : null,
+  };
+  const replace = (entry: Entry) => (entry.digest === digest ? checked : entry);
+  const saved = readDraft(digest);
+  // 等结果时清空的输入原来和空表单相同，没有草稿。现在要记住，切回来也不能再填。
+  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form), suggestionFor(checked));
+  // 新建议让这张图离开当前组时，仍在原图上继续审核。
+  const regroup = !isIn(group, checked);
+  update({
+    entries: entries.map(replace),
+    shown: checked,
+    images: loadImages(checked),
+    list: list.map(replace),
+    ...(regroup && { group: 'all' }),
+    ...(result.model && !edited && !saved && { form: formOf(suggestionFor(checked)) }),
+  });
+  if (regroup) update({ list: listShown() });
 }
 
 // 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的
@@ -261,7 +396,7 @@ onDraftElsewhere((digest) => {
 /* ---------- 标签页、组和搜索 ---------- */
 
 export async function switchTab(tab: EntryState): Promise<void> {
-  lastOpen[desk.get().tab] = wanted;
+  if (!desk.get().loadingPage) lastOpen[desk.get().tab] = wanted;
   update({ tab });
   await draw(lastOpen[tab]);
 }
@@ -272,6 +407,13 @@ export async function switchGroup(group: Group): Promise<void> {
 }
 
 export async function searchFor(query: string): Promise<void> {
+  const { tab, acceptedTotal } = desk.get();
+  if (tab === 'accepted' && acceptedTotal !== undefined) {
+    cancelHistory();
+    update({ query, loadingPage: true, pageProblem: undefined });
+    searchTimer = window.setTimeout(() => void loadAccepted(0), 180);
+    return;
+  }
   update({ query });
   await draw(wanted);
 }
@@ -316,25 +458,28 @@ function keepFocus(selector: string): void {
 export async function refreshAfterRestore() {
   const { pictures } = await api.inbox();
   if (desk.get().tab !== 'waiting') return;
-  const reports = new Map(pictures.map((entry) => [entry.digest, entry.restore_issues]));
+  const reports = new Map(pictures.map((entry) => [entry.digest, entry]));
   const entries = desk.get().entries.map((entry) => {
-    const issues = reports.get(entry.digest);
-    return issues && entry.state === 'waiting' ? { ...entry, restore_issues: issues } : entry;
+    const fresh = reports.get(entry.digest);
+    return fresh?.restore_issues && entry.state === 'waiting'
+      ? { ...entry, restore_issues: fresh.restore_issues, restored: fresh.restored }
+      : entry;
   });
   update({ entries });
   await draw(wanted);
 }
 
-export function markRestore(digest: string, issues: readonly RestoreIssue[]) {
+export function markRestore(digest: string, issues: readonly RestoreIssue[], restored: string | null) {
   const { entries, group, shown } = desk.get();
   if (shown?.digest !== digest || shown.state !== 'waiting') return;
-  const checked = { ...shown, restore_issues: issues };
+  const checked: Entry = { ...shown, restore_issues: issues, restored: restored ?? undefined };
   update({
-    shown: checked,
     entries: entries.map((entry) => (entry.digest === digest ? checked : entry)),
     group: isIn(group, checked) ? group : 'all',
   });
   update({ list: listShown() });
+  if (checked.restored !== shown.restored) void openEntry(checked);
+  else update({ shown: checked });
 }
 
 export async function accept(restored?: string): Promise<void> {
@@ -387,9 +532,9 @@ export async function reject(): Promise<void> {
     update({ problem: '请选一个原因' });
     return;
   }
-  await decide(entry, () => api.reject(entry, reason));
+  await decide(entry, () => (entry.state === 'accepted' ? api.rejectAccepted(entry, reason) : api.reject(entry, reason)));
   keepFocus('#open-reject');
-  say(`${entry.name} 已退回`, () => reopen(entry));
+  say(`${entry.name} 已退回`, entry.state === 'accepted' ? undefined : () => reopen(entry));
 }
 
 /** 队列里有两张很像的，留下打开的这张，退回另一张 */
@@ -488,20 +633,23 @@ async function addBatch(batch: Batch): Promise<void> {
   keepFocus(OPEN_ROW);
 
   const undo = { label: '撤销', action: () => undoBatch(batch, before) };
-  const buttons = batch.pictures.some(({ added }) => added) ? [undo] : [];
+  const buttons = batch.pictures.some(({ added, draft }) => added || draft) ? [undo] : [];
   afterMessage(() => tell(describeBatch(batch), { buttons, isProblem: batch.refused.length > 0 }));
 }
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
-  const number = await takeBack(batch);
+  const { removed, restored } = await takeBack(batch);
   await readInbox();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
   const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest)).length;
-  const text = `从队列里拿走了 ${count(number)} 张`;
+  const text = [
+    added.length && `从队列里拿走了 ${count(removed)} 张`,
+    restored && `已撤销 ${count(restored)} 条清单标注`,
+  ].filter(Boolean).join('，') || '标注已更改，保留了当前内容';
   if (left === 0) say(text);
   else {
     tell(`${text}，还有 ${count(left)} 张没有拿走。可以再试一次，或者从 inbox 文件夹里删除`, {

@@ -2,7 +2,12 @@
   "data": {
     "id": 1,
     "username": "示例用户1",
+    "login_name": null,
     "avatar_id": 1,
+    "custom_avatar": null,
+    "bio": "",
+    "profile_public": false,
+    "likes_public": false,
     "display_name": "示例用户1#1"
   }
 }

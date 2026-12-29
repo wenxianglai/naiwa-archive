@@ -346,3 +346,228 @@ for (const [name, events] of Object.entries(goesOn)) {
 for (const [size, interval] of [[25, 200], [4, 200], [4, 400], [2, 16]]) {
   test(`滚得很慢，每 ${interval} 毫秒 ${size} 像素：加起来够了就走`, () => assert.ok(movesOf(turn(size, interval, 2400)).length >= 1))
 }
+
+test('快滚抵达分类后再用正常滚轮（100px/120ms）不会卡死', () => {
+  const push = createPushDetector()
+  assert.equal(push(240, 1000, 'moving', 1000), false)
+  assert.equal(push(240, 1040, 'moving', 1040), false)
+  assert.equal(push(240, 1080, 'arrived', 1080), false)
+  const fired = []
+  for (let i = 0; i < 20; i++) {
+    const time = 1200 + i * 120
+    if (push(100, time, 'arrived', time)) fired.push(time)
+  }
+  assert.ok(fired.length >= 3, `快滚抵达后持续滚动应继续步进，实际 ${fired.length}`)
+})
+
+test('快转一格（300px）后再以正常速度（100px/180ms）滚轮不会卡死', () => {
+  const push = createPushDetector()
+  assert.equal(push(300, 1000, 'arrived', 1000), true)
+  const fired = []
+  for (let i = 0; i < 15; i++) {
+    const time = 1180 + i * 180
+    if (push(100, time, 'arrived', time)) fired.push(time)
+  }
+  assert.ok(fired.length >= 3, `快转一格后正常滚轮应继续步进，实际 ${fired.length}`)
+})
+
+test('分类内单次触控板轻扫不会二次误触发', () => {
+  for (const decay of [330, 600]) {
+    const push = createPushDetector()
+    const fired = []
+    for (const [time, delta] of swipe(110, decay, 1000)) {
+      if (push(delta, time, 'arrived', time)) fired.push(time)
+    }
+    assert.equal(fired.length, 1, `decay=${decay} 应只触发一次，实际 ${fired}`)
+  }
+})
+
+test('触控板抵达分类后惯性未完再次滑动可继续换组，分类内连续轻扫各走一次', () => {
+  const arrivePush = createPushDetector()
+  const arriveSwipe = swipe(110, 330, 1000).filter(([t]) => t < 1550)
+  const nextSwipe = swipe(80, 330, 1550)
+  const arriveFired = []
+  for (const [time, delta] of [...arriveSwipe, ...nextSwipe]) {
+    const phase = time < 1150 ? 'moving' : 'arrived'
+    if (arrivePush(delta, time, phase, time)) arriveFired.push(time)
+  }
+  assert.equal(arriveFired.length, 1, `抵达后的第二次轻扫应触发一次，实际 ${arriveFired}`)
+  assert.ok(arriveFired[0] >= 1550 && arriveFired[0] < 1700, `应在第二次轻扫起步时及时触发，实际 ${arriveFired[0]}`)
+
+  const twoPush = createPushDetector()
+  const first = swipe(110, 330, 1000).filter(([t]) => t < 1450)
+  const second = swipe(110, 330, 1450)
+  const twoFired = []
+  for (const [time, delta] of [...first, ...second]) {
+    if (twoPush(delta, time, 'arrived', time)) twoFired.push(time)
+  }
+  assert.equal(twoFired.length, 2, `两次轻扫应各触发一次，实际 ${twoFired}`)
+  assert.ok(twoFired[1] >= 1450 && twoFired[1] < 1600, `第二次轻扫应及时响应，实际 ${twoFired[1]}`)
+})
+
+test('分类内滚轮幅值轻微波动（120/90 交替）仍可继续前进', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (let i = 0; i < 24; i++) {
+    const time = 1000 + i * 120
+    const delta = i % 2 === 0 ? 120 : 90
+    if (push(delta, time, 'arrived', time)) fired.push(time)
+  }
+  assert.ok(fired.length >= 4, `轻微波动的持续滚轮应继续步进，实际 ${fired.length}`)
+})
+
+test('分类内平滑滚轮每格 3 帧（30/40/30）间隔 260ms 不卡死', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (let c = 0; c < 6; c++) {
+    const base = 1000 + c * 260
+    for (const [offset, delta] of [[0, 30], [16, 40], [32, 30]]) {
+      const time = base + offset
+      if (push(delta, time, 'arrived', time)) fired.push(time)
+    }
+  }
+  assert.equal(fired.length, 6, `6 格平滑滚轮应各触发一次，实际 ${fired}`)
+})
+
+test('分类内平滑滚轮递增（10/20/30）间隔 240ms 不卡死', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (let c = 0; c < 6; c++) {
+    const base = 1000 + c * 240
+    for (const [offset, delta] of [[0, 10], [16, 20], [32, 30]]) {
+      const time = base + offset
+      if (push(delta, time, 'arrived', time)) fired.push(time)
+    }
+  }
+  assert.equal(fired.length, 6, `6 格递增平滑滚轮应各触发一次，实际 ${fired}`)
+})
+
+test('分类内快滚爆发（100px/20ms）后转为正常滚轮（120px/145ms）不会冻结超过 1 秒', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (let t = 41; t <= 236; t += 20) {
+    if (push(100, t, 'arrived', t)) fired.push(t)
+  }
+  for (let t = 379; t <= 1099; t += 145) {
+    if (push(120, t, 'arrived', t)) fired.push(t)
+  }
+  assert.ok(fired.length >= 2, `快滚后正常滚轮应在首个 HOLD 周期内继续步进，实际 ${fired}`)
+  assert.ok(fired[1] <= 700, `第二次步进不应冻结超过 700ms，实际 ${fired[1]}`)
+})
+
+test('平滑滚轮在 folding 阶段抵达后停顿 220ms 再滚一格立即切换', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (const [time, delta, phase] of [
+    [1000, 15, 'moving'], [1016, 35, 'moving'], [1032, 35, 'moving'], [1048, 15, 'folding'],
+    [1268, 15, 'folding'], [1284, 35, 'folding'], [1300, 35, 'folding'], [1316, 15, 'folding'],
+  ]) {
+    if (push(delta, time, phase, time)) fired.push(time)
+  }
+  assert.equal(fired.length, 1, `应在停顿后新一格立即触发一次，实际 ${fired}`)
+  assert.ok(fired[0] >= 1268 && fired[0] <= 1316, `触发时机应在第二格内，实际 ${fired[0]}`)
+})
+
+test('触控板平滑抵达 folding 阶段后停顿 220ms 再滑立即切换', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (const [time, delta, phase] of [
+    [1000, 40, 'moving'], [1016, 30, 'moving'], [1032, 15, 'moving'], [1048, 5, 'moving'],
+    [1268, 15, 'folding'], [1284, 30, 'folding'], [1300, 35, 'folding'],
+  ]) {
+    if (push(delta, time, phase, time)) fired.push(time)
+  }
+  assert.equal(fired.length, 1, `应在第二次轻滑起步时触发一次，实际 ${fired}`)
+  assert.ok(fired[0] >= 1268 && fired[0] <= 1300, `触发时机应在第二滑内，实际 ${fired[0]}`)
+})
+
+test('分类内每 220ms 拨动一次滚轮不会因刷新间隔而卡顿 660ms', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (const time of [1000, 1220, 1440, 1660, 1880]) {
+    if (push(100, time, 'arrived', time)) fired.push(time)
+  }
+  assert.deepEqual(fired, [1000, 1440, 1880])
+})
+
+test('抵达分类后轻缓的第二次触控板滑动（速度约 0.25）也能及时响应', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (const [time, delta, phase] of [
+    [1000, 40, 'moving'], [1016, 30, 'moving'], [1032, 18, 'arrived'],
+    [1048, 10, 'arrived'], [1064, 4, 'arrived'], [1080, 2, 'arrived'],
+    [1160, 3, 'arrived'], [1176, 5, 'arrived'], [1192, 6, 'arrived'], [1208, 7, 'arrived'], [1224, 7, 'arrived'],
+  ]) {
+    if (push(delta, time, phase, time)) fired.push(time)
+  }
+  assert.equal(fired.length, 1, `轻缓第二次轻滑应触发一次，实际 ${fired}`)
+  assert.ok(fired[0] >= 1176 && fired[0] <= 1224, `应在轻缓轻滑中及时触发，实际 ${fired[0]}`)
+})
+
+test('快滚 400px 抵达 folding 后停顿 236ms 再发小步平滑滚动（15/35/35/15）立即切换', () => {
+  const push = createPushDetector()
+  const fired = []
+  for (const [time, delta, phase] of [
+    [1000, 400, 'moving'], [1016, 400, 'moving'], [1032, 400, 'moving'],
+    [1048, 400, 'folding'], [1064, 400, 'folding'], [1080, 400, 'folding'],
+    [1316, 15, 'folding'], [1332, 35, 'folding'], [1348, 35, 'folding'], [1364, 15, 'folding'],
+  ]) {
+    if (push(delta, time, phase, time)) fired.push(time)
+  }
+  assert.equal(fired.length, 1, `平滑滚轮应在第二格起步时立即触发，实际 ${fired}`)
+  assert.ok(fired[0] >= 1316 && fired[0] <= 1348, `触发时机应在平滑滚轮内，实际 ${fired[0]}`)
+})
+
+test('event.timeStamp 与 performance.now() 存在固定偏移时不会永久锁死分类滚动', () => {
+  const push = createPushDetector()
+  const skew = 5000
+  assert.equal(push(100, 1000, 'moving', 1000 + skew), false)
+  assert.equal(push(100, 1050, 'arrived', 1050 + skew), false)
+  assert.equal(push(100, 1330, 'arrived', 1330 + skew), true)
+  assert.equal(push(100, 1650, 'arrived', 1650 + skew), true)
+})
+
+test('createAlbumBoundary.isLocked 正确反映放行前后的锁定状态', () => {
+  const edge = 1200
+  const boundary = createAlbumBoundary(0, edge)
+  assert.equal(boundary.isLocked(), true)
+  assert.equal(boundary.constrain(edge + 200, edge), edge)
+  assert.equal(boundary.isLocked(), true)
+
+  boundary.allowExit()
+  assert.equal(boundary.isLocked(), false)
+  boundary.cancelExit()
+  assert.equal(boundary.isLocked(), true)
+
+  boundary.allowExit()
+  assert.equal(boundary.constrain(edge + 12, edge), edge + 12)
+  assert.equal(boundary.isLocked(), false)
+  boundary.cancelExit()
+  assert.equal(boundary.isLocked(), false)
+
+  assert.equal(boundary.constrain(edge, edge), edge)
+  assert.equal(boundary.isLocked(), true)
+})
+
+test('分类内同向 burstGap 在 220ms 冷却期内不连跳两项，240ms 平滑滚轮与立即反向仍生效', () => {
+  const push = createPushDetector()
+  // 快速连滚建立短 previousGap (<= 50ms)
+  assert.equal(push(100, 1000, 'arrived', 1000), true)
+  assert.equal(push(100, 1020, 'arrived', 1020), false)
+  // 停顿 180ms（距上次触发 200ms < 220ms），应被最小冷却拦截
+  assert.equal(push(100, 1200, 'arrived', 1200), false)
+  // 立即反向仍不受同向冷却限制
+  assert.equal(push(-100, 1220, 'arrived', 1220), true)
+
+  // 240ms 周期的平滑滚轮仍正常逐项前进
+  const smooth = createPushDetector()
+  const fired = []
+  for (let c = 0; c < 4; c++) {
+    const base = 1000 + c * 240
+    for (const [offset, delta] of [[0, 10], [16, 20], [32, 30]]) {
+      const time = base + offset
+      if (smooth(delta, time, 'arrived', time)) fired.push(time)
+    }
+  }
+  assert.equal(fired.length, 4, `240ms 平滑滚轮应逐项触发 4 次，实际 ${fired}`)
+})

@@ -1,0 +1,109 @@
+.page-submissions {
+  .tools {
+    flex-wrap: wrap;
+  }
+
+  .tools .button {
+    margin-left: auto;
+  }
+
+  .submission-desk {
+    display: grid;
+    grid-template-columns: 204px minmax(0, 1fr) minmax(300px, 32%);
+    align-items: start;
+    gap: 24px;
+  }
+
+  nav {
+    display: grid;
+    align-content: start;
+    max-height: calc(100dvh - 200px);
+    overflow: auto;
+    gap: 4px;
+  }
+
+  nav button {
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    align-items: center;
+    text-align: left;
+    border-radius: 16px;
+  }
+
+  nav [aria-current=true],
+  nav button:hover {
+    background: var(--panel);
+  }
+
+  nav img {
+    width: 48px;
+    height: 48px;
+    border-radius: 10px;
+    object-fit: contain;
+  }
+
+  nav small {
+    display: block;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+
+  nav span,
+  .submission-editor {
+    overflow-wrap: anywhere;
+  }
+
+  figure {
+    text-align: center;
+  }
+
+  figure img, .sk-submission {
+    width: 100%;
+    height: min(58vh, 540px);
+    object-fit: contain;
+    border-radius: 20px;
+    background: var(--panel);
+  }
+
+  figcaption,
+  h2 + p {
+    margin-top: 8px;
+  }
+
+  .submission-editor {
+    display: grid;
+    gap: 20px;
+    min-width: 0;
+  }
+
+  textarea.input {
+    height: 128px;
+    padding: 12px;
+    resize: vertical;
+  }
+
+  @media (max-width: 960px) {
+    .submission-desk {
+      grid-template-columns: minmax(0, 1fr) minmax(300px, 1fr);
+    }
+
+    nav {
+      grid-column: 1 / -1;
+      grid-auto-flow: column;
+      grid-auto-columns: 184px;
+      max-height: 128px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .submission-desk {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    figure img, .sk-submission {
+      height: 28vh;
+    }
+  }
+}

@@ -10,13 +10,13 @@
 
 ## 调用前的准备
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–15 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用 `login_name` 或数字账号。注册、改密、重置的新密码为 15 到 128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
 
 从项目根目录按 [README](../README.md) 安装依赖。只做前端联调时，用 VS Code → Tasks: Run Task → **Naiwa: API (Mock)**，无需安装 PostgreSQL。24 条样例重启还原。真实数据使用 **Naiwa: API (PostgreSQL)**，两个 task 共用 8000，同时只开一个。8765 仅供本机管理，不供前端调用。
 
 - 本地 Base URL 为 `http://127.0.0.1:8000/api/v1`，同源代理用 `/api/v1`。本机 [Swagger UI](http://127.0.0.1:8000/docs) 可试请求。线上地址待部署。
-- 共 21 个操作。下列 10 个图库操作均无 request body。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
-- 页面统一写「已点赞」。使用账号 Session。点赞、取消及已点赞列表未登录返回 401 AUTH_REQUIRED。投稿尚未开放。
+- 共 35 个操作。成功返回 200。图片以外均为 JSON。所有 fetch 加 `credentials: 'include'`。开发时两端统一用 127.0.0.1，或统一用 localhost。
+- 页面统一写「已点赞」。使用账号 Session。点赞、取消、已点赞列表、投稿和发表回复等操作未登录返回 401 AUTH_REQUIRED。
 
 | Method | Path | 参数 | 用途与返回 |
 |---|---|---|---|
@@ -24,6 +24,18 @@
 | GET | `/memes/{id}` | — | 详情 · Detail |
 | GET | `/memes/{id}/image` | size, download | 预览、复制、保存 · JPEG 或 PNG |
 | GET | `/memes/{id}/related` | limit, cursor | 相关奶蛙 · Page |
+| GET | `/memes/{id}/people` | — | 公开投稿人和最近公开点赞用户 |
+| GET | `/users/{id}` | tab, include_comments, limit, cursor | 公开主页，tab 可选 feed、post、like，动态传 include_comments=true 获取已通过的发言 |
+| GET | `/memes/{id}/comments` | order, offset, focus | 评论与回复，传 focus 定位到发言所在的主评论 |
+| POST | `/memes/{id}/comments` | text, reply_to_id | 提交评论或回复，等待审核 |
+| GET | `/comments/{id}/avatar` | — | 可见发言的自定义头像 |
+| PUT | `/comments/{id}/vote` | choice | 赞、踩或取消投票 |
+| DELETE | `/comments/{id}` | — | 删除自己的发言 |
+| GET | `/me/submissions` | before, focus | 本人投稿和审核结果，传 focus 定位到指定投稿 |
+| GET | `/me/notifications` | before, limit, category, unread_only | category 传 all、likes、comments 或 reviews，unread_only=true 只看未读，limit=0 只查该分类未读数 |
+| POST | `/me/notifications/read` | id 或 through、category | 标记单条或当前分类截至指定编号的消息为已读 |
+| POST | `/me/submissions` | 图片二进制 | 提交图片，等待审核 |
+| GET | `/users/{id}/avatar` | — | 公开自定义头像 PNG |
 | GET | `/suggestions` | `q` | 边打字边猜的搜索词，最多 8 个 · Suggestions |
 | GET | `/tags` | — | 全部标签，按图片数降序 · Facets |
 | GET | `/series` | — | 全部系列，按图片数降序 · Facets |
@@ -37,12 +49,14 @@
 
 | Method | Path | JSON body | 用途 |
 |---|---|---|---|
-| POST | `/auth/register` | username, password, avatar_id 可选 | 注册、自动登录，保存 ID 与恢复码 |
-| POST | `/auth/login` | user_id, password | 数字 ID 登录 |
+| POST | `/auth/register` | username、password，可选 login_name、avatar_id | 注册、自动登录，保存用户名与恢复码 |
+| POST | `/auth/login` | login_name 或 user_id，另传 password | 登录 |
 | POST | `/auth/logout` | — | 当前设备退出 |
-| POST | `/auth/reset-password` | user_id, recovery_code, new_password | 重置、换码、退出全部设备 |
+| POST | `/auth/reset-password` | login_name 或 user_id，另传 recovery_code, new_password | 重置、换码、退出全部设备 |
 | GET | `/me` | — | 当前用户 |
-| PATCH | `/me` | username 或 avatar_id | 更新资料，头像传 null 可清空 |
+| PATCH | `/me` | username、avatar_id、bio、profile_public、likes_public，或单独传 login_name 和 current_password | 更新资料与可见性或首次设置用户名 |
+| PUT | `/me/avatar` | 图片二进制 | 上传自定义头像 |
+| GET | `/me/avatar` | — | 本人自定义头像 PNG |
 | PUT | `/me/password` | current_password, new_password | 改密并退出全部设备 |
 | POST | `/me/recovery-code` | current_password | 换发恢复码 |
 | DELETE | `/me` | current_password | 注销账号 |

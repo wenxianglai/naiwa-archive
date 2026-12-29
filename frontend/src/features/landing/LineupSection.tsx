@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { Artwork } from '../../components/Artwork';
 
 const LINEUP = [
   { id: 1, width: 462, height: 513 },
@@ -21,14 +22,14 @@ export function LineupSection() {
           <span>都等着你来探索！</span>
         </h2>
       </div>
-      <Link className="pill solid enter" to="/login">
+      <Link className="pill solid enter" to="/explore">
         进入档案馆
       </Link>
       <section className="lineup" aria-label="奶蛙合影">
         <div className="lineup-row" aria-hidden="true">
           {LINEUP.map(({ id, width, height }) => (
             <div key={id} className={`lineup-${id}`}>
-              <img src={`/images/lineup-${id}.webp`} alt="" width={width} height={height} />
+              <Artwork src={`/images/lineup-${id}.webp`} alt="" width={width} height={height} />
             </div>
           ))}
         </div>

@@ -1,0 +1,4 @@
+# naiwa-yolo-model 轻量版，安装到模型仓库的 Python 3.12 虚拟环境。
+-r requirements-vision.txt
+pillow==12.3.0
+opencv-python-headless==4.11.0.86

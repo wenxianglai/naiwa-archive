@@ -16,11 +16,13 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import category_merge, checks, dashboard, duplicates, merges, restore, search_debug
+from admin import category_merge, checks, comments, dashboard, duplicates, merges, restore, search_debug, submissions
 from admin import inbox as inbox_routes
+from admin.analysis import Analyzer
+from admin.auto_review import AutoReview
 from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
-from app.models import ArchiveItem
+from app.models import ArchiveItem, User
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
 
@@ -45,6 +47,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
                duplicate_review: bool = True, search_diagnostics: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
+    analyzer = Analyzer(root, inbox)
+    auto_review = AutoReview(root, inbox, engine, analyzer)
 
     duplicate_jobs = duplicates.Jobs(root, engine)
 
@@ -52,8 +56,11 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     async def lifespan(app):
         try:
             check_schema(engine)
+            auto_review.start()
             yield
         finally:
+            auto_review.close()
+            analyzer.close()
             duplicate_jobs.close()
             engine.dispose()
 
@@ -85,20 +92,26 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(merges.routes(root, engine))
         app.include_router(duplicates.routes(duplicate_jobs))
     app.include_router(manage_routes(root, engine))
+    app.include_router(submissions.routes(root, engine))
+    app.include_router(comments.routes(engine))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine))
-    app.include_router(inbox_routes.routes(root, engine, inbox))
+    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer))
 
     @app.get("/library")
     def library():
         data: Library
         with Session(engine) as db:
             begin_request(db, write=False)
-            rows = db.scalars(select(ArchiveItem).where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc()))
+            rows = db.execute(
+                select(ArchiveItem, User.username)
+                .outerjoin(User, (User.id == ArchiveItem.contributor_id) & User.deleted_at.is_(None))
+                .where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc())
+            )
             data = {"items": [], "trash": []}
-            for row in rows:
-                data["trash" if row.deleted_at else "items"].append(describe(row))
+            for row, nickname in rows:
+                data["trash" if row.deleted_at else "items"].append({**describe(row), "contributor_name": nickname})
             return data
 
     @app.get("/library/{item_id}/image")

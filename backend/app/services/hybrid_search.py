@@ -11,6 +11,7 @@ from unicodedata import normalize
 
 from app.database import PROJECT, setting
 from app.services.finder import Finder, MOST, SPARE, hashes
+from app.services.search_models import configured_models
 
 log = logging.getLogger("uvicorn.error")
 WORKER = Path(__file__).resolve().parents[2] / "scripts/search_worker.py"
@@ -22,6 +23,7 @@ class LocalModel:
     """每个 API 进程最多一个 CPU 子进程。缓存和词表命中无需等待模型启动。"""
 
     def __init__(self, python: str, index: Path):
+        # 模型解释器可能和 uv 设置的后端 PYTHONHOME 属于不同版本。
         self.command = [python, "-E", "-X", "utf8", str(WORKER), str(index)]
         self.lock = Lock()
         self.process: subprocess.Popen[str] | None = None
@@ -91,6 +93,10 @@ class HybridFinder:
         data = json.loads(index.with_suffix(".json").read_text("utf8"))
         self.simple = str.maketrans(data["simple"])
         self.emoji = data["emoji"]
+        if (not isinstance(self.emoji, dict) or
+                not all(isinstance(x["likely"], (int, float)) and isinstance(x["text"], str)
+                        and isinstance(x["sha256"], list) for x in data["rows"])):
+            raise ValueError("联想词表格式不正确")
         self.known = {x["text"]: hashes(x["sha256"])[:MOST] for x in data["rows"]}
         # 只载入模型项目的纯 Python 拼音匹配模块。search.py 会导入 PyTorch。
         path = index.parents[1] / "scripts/suggest.py"
@@ -128,19 +134,17 @@ class HybridFinder:
 def local_finder(index: Path, python: str):
     try:
         return HybridFinder(index, python)
-    except (OSError, ValueError, ImportError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, ImportError, KeyError, TypeError, AttributeError, SyntaxError, RuntimeError) as exc:
         log.warning("无法加载本地搜索词表，使用普通搜索：%s", type(exc).__name__)
         return Finder()
 
 
-def configured_finder(*, demo: bool = False, local: bool = True) -> Finder | HybridFinder:
+def configured_finder(*, demo: bool = False, local: bool = True, project: Path = PROJECT) -> Finder | HybridFinder:
     finder = Finder(setting("NAIWA_SEARCH_URL"))
     # 注入的测试库和 Mock 不加载开发机的本地索引。
     if not finder.url and local:
-        models = setting("NAIWA_SEARCH_MODELS") or (".naiwa-search" if demo else "")
-        if models:
-            index = PROJECT / Path(models).expanduser() / "review" / ("demo.pt" if demo else "search_index.pt")
-            if index.with_suffix(".json").is_file():
-                python = setting("NAIWA_SEARCH_PYTHON") or setting("NAIWA_DEV_PYTHON") or "python"
-                return local_finder(index, python)
+        models, python = configured_models(project)
+        index = models.index(demo=demo)
+        if index.with_suffix(".json").is_file():
+            return local_finder(index, python)
     return finder

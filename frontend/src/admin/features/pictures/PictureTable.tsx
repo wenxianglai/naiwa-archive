@@ -1,5 +1,5 @@
 import type { ChangeEvent } from 'react';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
@@ -48,7 +48,8 @@ export function PictureTable({ rows, sort, selected, onSort, onSelect, onOpen }:
         <tbody id="rows">
           {rows.map((picture) => {
             const { id, digest, name, tag, series, likes, created_at, deleted } = picture;
-            const note = [name && codeOf(id), tag.join('、')].filter(Boolean).join(' · ');
+            const author = picture.contributor_id && `投稿人 ${picture.contributor_name ?? ''} #${picture.contributor_id}`;
+            const note = [name && codeOf(id), author, tag.join('、')].filter(Boolean).join(' · ');
             return (
               <tr key={id} data-id={id} data-deleted={deleted}>
                 <td>
@@ -95,7 +96,7 @@ function PickAll({ ids, selected, onSelect }: PickAllProps) {
   const number = ids.filter((id) => selected.has(id)).length;
   const isPartial = number > 0 && number < ids.length;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     boxRef.current!.indeterminate = isPartial;
   }, [isPartial]);
 

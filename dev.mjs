@@ -6,7 +6,11 @@ import { resolve } from 'node:path'
 const mode = process.argv[2] ?? 'dev'
 const host = '127.0.0.1'
 const vite = resolve('frontend/node_modules/vite/bin/vite.js')
-const venv = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+const wsl = process.platform === 'linux' && Boolean(process.env.WSL_INTEROP)
+const node = (wsl && process.env.NAIWA_WSL_NODE) || 'node'
+const venvPython = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+const venv = resolve(venvPython)
+const lightModels = process.env.NAIWA_LIGHT_MODELS
 const children = new Set()
 const modelPython = process.env.NAIWA_SEARCH_PYTHON || Bun.which('python') || 'python'
 let stopping = false
@@ -18,6 +22,12 @@ function pythonCommand() {
   const uv = ['uv', 'run', '--python', '3.11', '--with-requirements', resolve('backend', requirements)]
   if (Bun.spawnSync([...uv, '--offline', 'python', '-V']).success) uv.push('--offline')
   return [...uv, 'python']
+}
+
+function demoSearchCommand() {
+  if (!lightModels || process.env.NAIWA_SEARCH_PYTHON) return [modelPython]
+  const lightPython = resolve(lightModels, venvPython)
+  return existsSync(lightPython) ? [lightPython] : pythonCommand()
 }
 
 function start(command, cwd, extra = {}) {
@@ -74,13 +84,13 @@ async function ready(services) {
 }
 
 async function serve() {
-  const demo = mode === 'dev' || mode === 'dev:demo'
+  const demo = mode === 'dev:demo'
   const mock = mode === 'dev:mock'
   const data = demo ? 'demo' : mock ? 'mock' : 'real'
   const label = demo ? '示例图库' : mock ? 'Mock' : 'PostgreSQL'
   const withAdmin = mode === 'admin' || mode === 'dev:all'
   const withWeb = mode !== 'admin'
-  if (withWeb && !existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
+  if (withWeb) checkFrontend()
   const urls = new Map()
   if (withWeb) {
     urls.set(8000, '/openapi.json')
@@ -88,11 +98,9 @@ async function serve() {
   }
   if (withAdmin) urls.set(8765, '/')
   await Promise.all([...urls.keys()].map(checkPort))
-  const models = resolve(process.env.NAIWA_SEARCH_MODELS || '.naiwa-search')
-  if (demo && !process.env.NAIWA_SEARCH_URL && existsSync(resolve(models, 'review/demo.json'))) {
+  if (demo && !process.env.NAIWA_SEARCH_URL && (lightModels || existsSync('.naiwa-search/review/demo.json'))) {
     try {
-      const build = start([modelPython, '-X', 'utf8', 'backend/scripts/search_index.py', '--models', models,
-        '--compile', '--if-changed'], '.')
+      const build = start([...demoSearchCommand(), '-X', 'utf8', 'backend/scripts/search_index.py', '--compile', '--if-changed'], '.')
       if (await build.exited !== 0) console.warn('搜索索引更新失败，继续启动示例图库。')
     } catch (error) {
       console.warn('无法更新搜索索引', error.message)
@@ -102,9 +110,17 @@ async function serve() {
   if (!demo && !mock) {
     console.log('【真实图库】PostgreSQL · 修改会永久保存')
     if (await python('scripts.db_status').exited !== 0) {
-      throw Error('请检查 PostgreSQL 和 .env。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
+      throw Error('请检查 PostgreSQL 和 .env。只想体验网站可运行 bun run dev:demo。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
     }
-      if (withAdmin && await start(['bun', 'run', 'build:admin'], 'frontend').exited !== 0) {
+    if (withWeb && !process.env.NAIWA_SEARCH_URL &&
+        (lightModels || process.env.NAIWA_SEARCH_MODELS || existsSync('.naiwa-search/review/search_index.json'))) {
+      console.log('正在检查图库搜索索引，首次构建可能需要几分钟。')
+      if (await python('scripts.search_index', '--real', '--compile', '--if-changed').exited !== 0) {
+        console.warn('无法更新图库搜索索引，继续启动并保留普通搜索。')
+      }
+      if (stopping) return
+    }
+    if (withAdmin && await start(['bun', 'run', 'build:admin'], 'frontend').exited !== 0) {
       throw Error('管理后台构建失败')
     }
   } else console.log('【' + label + '】临时图库 · 重启后还原')
@@ -113,8 +129,8 @@ async function serve() {
   if (withWeb) {
     const app = demo ? ['library:create_demo_app', '--factory', '--app-dir', resolve('frontend/demo')]
       : mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
-    services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000')])
-    services.push(['Frontend', start(['node', vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
+    services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000', '--timeout-keep-alive', '35')])
+    services.push(['Frontend', start([node, vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
       'frontend', { VITE_NAIWA_DATA: data })])
   }
   if (withAdmin) services.push(['Local Admin', python('admin')])
@@ -128,6 +144,10 @@ async function serve() {
   if (withWeb) console.log('Frontend    http://127.0.0.1:5173/\nSwagger UI  http://127.0.0.1:8000/docs')
   if (withAdmin) console.log('Local Admin http://127.0.0.1:8765/')
   await exited
+}
+
+function checkFrontend() {
+  if (!existsSync(vite)) throw Error('缺少 frontend/node_modules/vite/bin/vite.js。请按 README 的“安装依赖”恢复前端依赖。')
 }
 
 async function main() {
@@ -153,8 +173,8 @@ async function main() {
     case 'test': {
       const code = await python('pytest', '-q').exited
       if (code || stopping) return code
-      if (!existsSync(vite)) throw Error('请先运行 npm ci --prefix frontend')
-      return start(['node', 'node_modules/typescript/bin/tsc', '--noEmit'], 'frontend').exited
+      checkFrontend()
+      return start([node, 'node_modules/typescript/bin/tsc', '--noEmit'], 'frontend').exited
     }
     case 'dev': case 'dev:demo': case 'dev:mock': case 'dev:real': case 'dev:all': case 'admin':
       await serve()

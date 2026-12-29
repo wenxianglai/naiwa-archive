@@ -37,8 +37,8 @@ const places = {
 }
 // 接口已经收到了 A 的赞，所以 B 看到的点赞数里也有它
 const cases = [
-  { name: 'B 点过赞', likedBefore: [B], expected: { liked: true, heart: 'heart-filled', likes: 2 } },
-  { name: 'B 没有点过赞', likedBefore: [], expected: { liked: false, heart: 'heart', likes: 1 } },
+  { name: 'B 点过赞', likedBefore: [B], expected: { liked: true, heart: 'thumb-up-filled', likes: 2 } },
+  { name: 'B 没有点过赞', likedBefore: [], expected: { liked: false, heart: 'thumb-up', likes: 1 } },
 ]
 
 for (const [place, usePlace] of Object.entries(places)) {

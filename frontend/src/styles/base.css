@@ -36,6 +36,7 @@ body {
   color: var(--ink);
   font-family: TencentSans, 'Noto Sans SC', Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
+  caret-color: transparent;
 }
 
 h1,
@@ -55,12 +56,18 @@ textarea {
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
+}
+
+input,
+textarea {
   caret-color: auto;
   user-select: text;
 }
 
 button {
   cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
 }
 
 /* 指针移入、移出都柔和变色，按下时更快。图标和底板继承按钮的时长。 */

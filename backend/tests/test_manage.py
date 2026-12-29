@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from admin.server import create_app
 from app.main import create_app as public
-from app.models import ArchiveItem, Series, SimilarMeme
+from app.models import ArchiveItem, Series, SimilarMeme, User
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.stores import store
@@ -45,6 +45,42 @@ class TestManage(IsolatedAsyncioTestCase):
 
     async def items(self, group="items"):
         return sorted((await self.admin.get("/library")).json()[group], key=lambda r:r["id"])
+
+    async def test_contributors_assign_replace_clear_and_undo(self):
+        path = "/batch/contributors"
+        a, b, _ = [dict(id=r["id"], digest=r["digest"], previous=r["contributor_id"], contributor_id=1)
+                   for r in await self.items()]
+        with Session(self.engine) as db, db.begin():
+            db.add(User(username="另一位", password_hash="unused"))
+        assert (await self.admin.post(path, json={"rows": [a, b]})).json() == {"count": 2}
+        assert (await self.api.get("memes/1/people")).json()["contributor"] is None
+        assert (await self.api.patch("me", json={"profile_public": True})).status_code == 200
+        assert (await self.api.get("users/1")).json()["profile"]["posts"] == 2
+        assert (await self.api.get("memes/1/people")).json()["contributor"]["id"] == 1
+        assert (await self.admin.post(path, json={"rows": [dict(b, previous=1, contributor_id=2)]})).is_success
+        clear = [dict(a, previous=1, contributor_id=None), dict(b, previous=2, contributor_id=None)]
+        assert (await self.admin.post(path, json={"rows": clear})).is_success
+        assert (await self.api.get("users/1")).json()["profile"]["posts"] == 0
+        assert (await self.api.get("memes/1/people")).json()["contributor"] is None
+        assert (await self.admin.post(path, json={"rows": [a, dict(b, contributor_id=2)]})).is_success
+        assert [r["contributor_id"] for r in await self.items()] == [1, 2, None]
+        assert [snapshot(r) for r in await self.items()] == self.rows
+
+    async def test_contributors_reject_whole_batch(self):
+        path = "/batch/contributors"
+        a, b, _ = [dict(id=r["id"], digest=r["digest"], previous=None, contributor_id=1) for r in self.rows]
+        for rows in ([], [a, a], [dict(b, contributor_id=True)], [dict(b, id=0)], [dict(b, previous=-1)],
+                     [{k: v for k, v in a.items() if k != "contributor_id"}]):
+            assert (await self.admin.post(path, json={"rows": rows})).status_code == 422
+        with Session(self.engine) as db, db.begin():
+            user = db.get(User, 1)
+            db.add(User(username="已注销", password_hash="unused", deleted_at=user.created_at))
+        for stale in [dict(b, contributor_id=2), dict(b, contributor_id=9999), dict(b, previous=1),
+                      dict(b, digest="changed"), dict(b, id=9999)]:
+            assert (await self.admin.post(path, json={"rows": [a, stale]})).status_code == 409
+        assert (await self.admin.post("/batch", json={"action": "trash", "rows": [self.rows[1]]})).is_success
+        assert (await self.admin.post(path, json={"rows": [a, b]})).status_code == 409
+        assert all(r["contributor_id"] is None for r in await self.items() + await self.items("trash"))
 
     async def test_merge_tags_checks_preview_and_undo_restores_order(self):
         change = dict(kind="tag", source="笑", target="经典")

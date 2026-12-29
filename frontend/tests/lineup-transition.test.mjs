@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createLineupTransition } from '../src/features/landing/lineupTransition.ts'
 
-function setup(t, { frogLefts = [0, 100, 200, 300, 400], stickyEnter = false, lineupHeight = 900, viewportHeight = 900 } = {}) {
+function setup(t, { frogLefts = [0, 100, 200, 300, 400], stickyEnter = false, lineupHeight = 900, tailHeight = lineupHeight, withFooter = false, viewportHeight = 900 } = {}) {
   const timeline = { currentTime: 10 }
   let pending
   globalThis.document = { timeline }
@@ -54,13 +54,15 @@ function setup(t, { frogLefts = [0, 100, 200, 300, 400], stickyEnter = false, li
     '.lineup-row > div': frogs,
   })
   const enter = makeNode({ position: stickyEnter ? 'sticky' : 'static' })
-  const transition = createLineupTransition(tour, lineup, enter, gallery)
+  const footer = withFooter ? makeNode() : null
+  const transition = createLineupTransition(tour, lineup, enter, gallery, footer)
 
   return {
     tour,
     lineup,
     gallery,
     enter: enter.style,
+    footer: footer?.style,
     endLines: endLines.map(n => n.style),
     frogs: frogs.map(n => n.style),
     tourRow: tour.querySelector('.tour-row').style,
@@ -72,7 +74,7 @@ function setup(t, { frogLefts = [0, 100, 200, 300, 400], stickyEnter = false, li
       timeline.currentTime += elapsed
       const tourTop = -scrollTop
       const lineupTop = viewportHeight - scrollTop
-      transition.update(tourTop, lineupTop, lineupTop + lineupHeight, viewportHeight, direct)
+      transition.update(tourTop, lineupTop, lineupTop + tailHeight, viewportHeight, direct)
     },
     settle() {
       for (let i = 0; i < 45 && pending; i++) {
@@ -282,4 +284,35 @@ test('从导览前往合影时冻结当前视频帧到画布，停靠、取消�
   assert.equal(still.width, 0)
   assert.equal(still.height, 0)
   assert.equal(ready, 1)
+})
+
+test('合影低于视口时按含页脚的总高度完成转场，页脚同步位移并在停靠或取消时清理样式', t => {
+  const { tour, tourRow, footer, move, settle, clear, isActive } = setup(t, {
+    lineupHeight: 620,
+    tailHeight: 920,
+    withFooter: true,
+    viewportHeight: 900,
+  })
+  // 旧逻辑在这里会误判到达 endTop = 280 并提前 clear，导致导览闪回。
+  move(620, true)
+  assert.ok(isActive())
+  assert.ok(tour.classes.has('paging'))
+  assert.ok(Number(tourRow.opacity) < 1)
+  const shift = parseFloat(footer.transform.split('(')[1])
+  assert.ok(Number.isFinite(shift))
+  const footerOpacity = Number(footer.opacity)
+  assert.ok(footerOpacity > 0 && footerOpacity < 1)
+
+  move(900, false)
+  settle()
+  assert.ok(!isActive())
+  assert.ok(!tour.classes.has('paging'))
+  assert.deepEqual(footer, { transform: '', opacity: '' })
+
+  // 中途取消同样重置页脚样式
+  move(0, true)
+  move(620, true)
+  assert.ok(footer.transform)
+  clear()
+  assert.deepEqual(footer, { transform: '', opacity: '' })
 })

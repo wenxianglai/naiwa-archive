@@ -1,35 +1,32 @@
 // 待审网格。整理草稿和正式审核是独立操作。
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
-import { SeriesPicker, TagPicker } from '../components/LabelEditor';
+import { TagPicker } from '../components/LabelEditor';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Entry } from '../data/api';
 import { waitingImageOf } from '../data/api';
 import { waiting as badge } from '../data/status';
-import { decidePlan, preview, renamePlan, savePlan, type Plan, type TagMode, type Undo } from '../features/review/batch';
+import { decidePlan, preview, renamePlan, savePlan, type Plan, type Undo } from '../features/review/batch';
 import { BatchPreview, type Preview } from '../features/review/BatchPreview';
 import { defaults, filterEntries } from '../features/review/filters';
-import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
+import { useReviewOptions } from '../features/review/ReviewFilters';
 import { desk, readInbox } from '../features/review/desk';
 import { numberedSize, useEntryLabels } from '../features/review/opinion';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
-import type { SeriesChoice, TagChoice } from '../labels';
-import { isEnter, LONGEST_NAME, seriesIn, tagsIn } from '../labels';
+import type { TagChoice } from '../labels';
+import { isEnter, LONGEST_NAME, tagsIn } from '../labels';
 import { say, tell } from '../messages';
 
 const NO_TAGS: TagChoice = { chosen: [], text: '' };
-const KEEP_SERIES: SeriesChoice = { chosen: undefined, text: '' };
 
 export function BatchReviewPage() {
-  useTitle('批量加标签');
-  return <PageData read={readInbox}>{() => <BatchReview />}</PageData>;
+  useTitle('标签');
+  return <PageData read={readInbox} skeleton="batch-review">{() => <BatchReview />}</PageData>;
 }
 
 function BatchReview() {
-  const { state } = useLocation();
   const { entries, accepting } = desk.use();
   const pending = useMemo(
     () => entries.filter(({ digest, state }) => state === 'waiting' && !accepting.has(digest)),
@@ -37,27 +34,20 @@ function BatchReview() {
   );
   const options = useReviewOptions(pending);
   const { choices: allNames, version } = options;
-  const [filters, setFilters] = useState(defaults);
   const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<TagMode>('add');
   const [dialog, setDialog] = useState<Preview | null>(null);
   const [undo, setUndo] = useState<{ run: Undo; count: number; text: string } | null>(null);
-  const waiting = useMemo(() => filterEntries(pending, filters, query), [pending, filters, query, version]);
+  const waiting = useMemo(() => filterEntries(pending, defaults, query), [pending, query, version]);
   const [expanded, setExpanded] = useState(false);
   const [tags, setTags] = useState(NO_TAGS);
-  const [series, setSeries] = useState(KEEP_SERIES);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const anchor = useRef<string | null>(null);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
   const additions = tagsIn(tags);
-  const collection = seriesIn(series);
-  const action = mode === 'remove' ? '移除标签' : mode === 'replace' ? '替换全部标签'
-    : additions.length || collection === undefined ? '添加标签' : collection === null ? '清除合集' : '设置合集';
-  const unsaved = !!additions.length || collection !== undefined;
-  const incomplete = mode !== 'add' && !additions.length;
-  const actionLabel = additions.length && collection !== undefined
-    ? action + (collection === null ? '并清除合集' : '并设置合集') : action;
+  const actionLabel = '添加标签';
+  const unsaved = !!additions.length;
+  const incomplete = false;
 
   const toggle = useCallback((digest: string, checked: boolean, shift: boolean) => {
     const start = shift ? waiting.findIndex((entry) => entry.digest === anchor.current) : -1;
@@ -109,10 +99,8 @@ function BatchReview() {
         tell(`${count(failed.size)} 张草稿已改变或保存失败，请核对后重试${note}`, { isProblem: true });
         return;
       }
-      setSelected(new Set(filterEntries(current, filters, query).map(({ digest }) => digest)));
+      setSelected(new Set(filterEntries(current, defaults, query).map(({ digest }) => digest)));
       setTags(NO_TAGS);
-      setSeries(KEEP_SERIES);
-      setMode('add');
       setExpanded(false);
       say((changed ? `已更新 ${count(changed)} 张待审草稿` : '没有需要更改的草稿') + note);
     } finally {
@@ -139,11 +127,9 @@ function BatchReview() {
   }, []);
 
   function apply() {
-    const plan = preview(chosen, { mode, tags: additions, series: collection });
+    const plan = preview(chosen, { mode: 'add', tags: additions, series: undefined });
     const change: Preview = { title: actionLabel, plan, kind: 'edit' };
-    if (mode !== 'add' || collection === null || plan.some(({ before, after }) => before.series && before.series !== after.series)) {
-      setDialog(change);
-    } else return perform(change, null);
+    return perform(change, null);
   }
 
   async function revert() {
@@ -161,13 +147,6 @@ function BatchReview() {
 
   return (
     <main className="page page-batch-review">
-      <div className="tools">
-        <h1 className="title">批量加标签</h1>
-        <Link className="button button-quiet button-small" to={state?.digest ? `/review/${state.digest}` : '/review'}>
-          <Icon name="chevron-left" />返回审核
-        </Link>
-        <p className="muted">草稿保存在当前浏览器。添加标签后仍可继续选图，确认通过才会收录。</p>
-      </div>
       {undo && <PressButton className="text-button batch-undo" disabled={saving} onPress={revert}>
         撤销上次操作 · {undo.text} {count(undo.count)} 张
       </PressButton>}
@@ -175,18 +154,10 @@ function BatchReview() {
         <section className="empty"><h2 className="title-large">没有待审核的图片</h2></section>
       ) : (
         <>
-          <ReviewFilters options={options} visible={waiting.length} value={filters} disabled={saving}
-            change={(next) => { selectAll(false); setFilters(next); }} />
           <div className="batch-controls" data-expanded={expanded || unsaved}>
             <button className="batch-expand text-button" type="button" hidden={unsaved} aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}>{expanded ? '收起编辑' : '编辑标签和合集'}</button>
+              onClick={() => setExpanded(!expanded)}>{expanded ? '收起编辑' : '编辑标签'}</button>
             <div className="batch-mode">
-              <div className="tabs">
-                {(['add', 'remove', 'replace'] as const).map((key, i) => (
-                  <button type="button" key={key} aria-pressed={key === mode} disabled={saving}
-                    onClick={() => setMode(key)}>{['追加', '移除', '替换全部'][i]}</button>
-                ))}
-              </div>
               <label className="search"><Icon name="search" />
                 <input type="search" placeholder="搜索待审图片" aria-label="搜索待审图片" value={query}
                   disabled={saving} onChange={(e) => { selectAll(false); setQuery(e.target.value); }} />
@@ -194,12 +165,6 @@ function BatchReview() {
             </div>
             <fieldset className="label-editor" disabled={saving}>
               <TagPicker names={allNames} choice={tags} onChange={setTags} />
-              <SeriesPicker
-                names={allNames}
-                choice={series}
-                onChange={setSeries}
-                extra={[['不改合集', undefined], ['清除合集', null]]}
-              />
             </fieldset>
             <div className="batch-actions">
               <span className="title-small">待审核 <span className="badge">{count(waiting.length)}</span></span>
@@ -219,12 +184,6 @@ function BatchReview() {
               >
                 清空选择
               </button>
-              <button className="text-button" type="button" disabled={saving || !waiting.length}
-                onClick={() => {
-                  anchor.current = null;
-                  setSelected(new Set(waiting.filter((row) => !selected.has(row.digest)).map((row) => row.digest)));
-                }}>反选</button>
-              <span className="muted range-tip">Shift 连选</span>
               <span className="selection-count" aria-live="polite">已选 {count(chosen.length)} 张</span>
               <button className="button button-small button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
                 onClick={() => setDialog({ title: '退回', plan: preview(chosen), kind: 'reject' })}>批量退回</button>

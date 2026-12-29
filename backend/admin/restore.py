@@ -1,42 +1,32 @@
+"""只在本机管理端运行去水印高清模型。预览和入库分别核对原件与修复图的摘要。"""
 import json
 import os
-import sys
 import re
-import signal
 import subprocess
 from contextlib import contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock, Thread, Timer
+from threading import Lock, Thread, Timer
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from admin.manage import validated_image
 from app.database import PROJECT, setting
+from app.light_models import light_python
 from app.services.ingest import decode
-from scripts.restore_images import REPORT_VERSION, SCENE_ISSUES, read_reviews
+from scripts.restore_images import check_models
 
 SCRIPT = PROJECT / "backend" / "scripts" / "restore_images.py"
 _running = Lock()
 
 
 class Preview(BaseModel):
-    version: int = Field(default=1, exclude=True)
-    review: dict | None = Field(default=None, exclude=True)
     issues: list[Literal["watermark", "unclear"]]
     restored: str | None = None
-
-
-def _report_folder(root: Path) -> Path | None:
-    folder = root / ".restore"
-    with suppress(OSError, RuntimeError):
-        if folder.is_dir() and folder.resolve() == root.resolve() / ".restore":
-            return folder
-    return None
 
 
 def _read_report(file: Path) -> Preview | None:
@@ -46,61 +36,52 @@ def _read_report(file: Path) -> Preview | None:
     return None
 
 
-def _reviews(folder: Path) -> dict[str, dict]:
-    try:
-        return read_reviews(folder)
-    except (OSError, ValueError) as exc:
-        raise HTTPException(503, "无法读取人工复审记录，请检查 .restore/scenes.json") from exc
+def _light_models() -> Path | None:
+    path = setting("NAIWA_LIGHT_MODELS")
+    return PROJECT / Path(path).expanduser() if path else None
 
 
-def _issues(folder: Path, digest: str, reviews: dict[str, dict]) -> list[str] | None:
-    if digest in reviews:
-        return SCENE_ISSUES[reviews[digest]["scene"]]
-    report = _read_report(folder / f"{digest}.json")
-    # 旧版自动检测仍可提示单独审核，已撤销的人工复审不再生效。
-    if report and report.review is None:
-        return list(report.issues)
-    return None
+def _folder(root: Path, light: Path | None) -> Path:
+    folder = root.resolve() / ".restore"
+    return folder / "light" if light else folder
 
 
 def add_reports(root: Path, pictures: list[dict]) -> None:
-    folder = _report_folder(root)
-    if folder is None:
-        return
-    waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
-    if not waiting:
-        return
-    try:
-        reviews = read_reviews(folder)
-    except (OSError, ValueError):
-        return
-    candidates = waiting.keys() & reviews.keys()
-    with suppress(OSError):
-        candidates.update(file.stem for file in folder.glob("*.json") if file.stem in waiting)
-    for digest in candidates:
-        if (issues := _issues(folder, digest, reviews)) is not None:
-            waiting[digest]["restore_issues"] = issues
+    with suppress(OSError, RuntimeError):
+        folder = _folder(root, _light_models())
+        if folder.resolve() != folder or not folder.is_dir():
+            return
+        waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
+        if not waiting:
+            return
+        for file in folder.glob("*.json"):
+            with suppress(OSError, ValueError):
+                if file.stem in waiting and not file.is_symlink() and file.is_file() and file.stat().st_size < 4096:
+                    report = Preview.model_validate_json(file.read_bytes())
+                    waiting[file.stem]["restore_issues"] = report.issues
+                    if report.issues and report.restored:
+                        png = folder / f"{file.stem}.png"
+                        if not png.is_symlink() and png.is_file():
+                            waiting[file.stem]["restored"] = report.restored
 
 
-def _target(root: Path, digest: str) -> Path:
+def _target(root: Path, digest: str, light: Path | None) -> Path:
     if re.fullmatch("[0-9a-f]{64}", digest):
         with suppress(OSError, RuntimeError):
-            path = root.resolve() / ".restore" / f"{digest}.png"
+            path = _folder(root, light) / f"{digest}.png"
             if path.resolve() == path:
                 return path
     raise HTTPException(404, "找不到修复图")
 
 
-def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, bytes | None] | None:
-    review = _reviews(review_dir or target.parent).get(target.stem)
-    result = _read_report(target.with_suffix(".json"))
-    if result is None or result.version != REPORT_VERSION or result.review != review:
-        return None
-    if review and result.issues != SCENE_ISSUES[review["scene"]]:
-        return None
-    if not result.issues and result.restored is None:
-        return result, None
-    with suppress(OSError):
+def _cached(target: Path) -> tuple[Preview, bytes | None] | None:
+    report = target.with_suffix(".json")
+    with suppress(OSError, ValueError):
+        if report.is_symlink() or not report.is_file() or report.stat().st_size > 4096:
+            return None
+        result = Preview.model_validate_json(report.read_bytes())
+        if not result.issues and result.restored is None:
+            return result, None
         if result.issues and result.restored and target.is_file():
             raw = target.read_bytes()
             if sha256(raw).hexdigest() == result.restored:
@@ -109,81 +90,38 @@ def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, byte
 
 
 def read_preview(root: Path, digest: str, restored: str) -> bytes:
-    cached = _cached(_target(root, digest))
+    cached = _cached(_target(root, digest, _light_models()))
     if cached and cached[0].restored == restored and cached[1] is not None:
         return cached[1]
     raise HTTPException(409, "修复图已改变或不存在，请重新预览")
 
 
-def _command() -> tuple[list[str], dict[str, str]]:
-    models = PROJECT / Path(setting("NAIWA_YOLO_MODELS", str(PROJECT.parent / "naiwa-yolo-model"))).expanduser()
-    if not (models / "model/restore.pt").is_file() or not (models / "scripts/restore.py").is_file():
-        raise HTTPException(503, "找不到去水印高清模型，请检查 NAIWA_YOLO_MODELS")
+def _command(light: Path | None) -> tuple[list[str], dict[str, str]]:
+    models = light or PROJECT / Path(setting("NAIWA_YOLO_MODELS", str(PROJECT.parent / "naiwa-yolo-model"))).expanduser()
+    try:
+        check_models(models, light=bool(light))
+    except FileNotFoundError as exc:
+        key = "NAIWA_LIGHT_MODELS" if light else "NAIWA_YOLO_MODELS"
+        raise HTTPException(503, f"找不到去水印高清模型，请检查 {key}") from exc
     python = setting("NAIWA_RESTORE_PYTHON")
-    command = [python, "-I"] if python else ["uv", "run"]
+    if light:
+        command = [python or light_python(models), "-I", str(SCRIPT), "--light"]
+    else:
+        command = [python, "-I", str(SCRIPT)] if python else ["uv", "run", str(SCRIPT)]
     env = os.environ.copy()
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(key, None)
-    return [*command, str(SCRIPT), "--models", str(models)], env
-
-
-@contextmanager
-def _deadline(proc: subprocess.Popen):
-    expired = Event()
-
-    def stop():
-        expired.set()
-        # uv 启动的 Python 子进程也持有输出管道，只结束 uv 无法唤醒 readline。
-        if sys.platform == "win32":
-            with suppress(OSError, subprocess.TimeoutExpired):
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], timeout=10,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-        proc.kill()
-
-    timer = Timer(300, stop)
-    timer.start()
-    try:
-        yield
-    finally:
-        timer.cancel()
-        timer.join()
-        if expired.is_set():
-            raise subprocess.TimeoutExpired(proc.args, 300)
-
-
-def _run_preview(command: list[str], env: dict[str, str]) -> None:
-    with subprocess.Popen(command, cwd=PROJECT, env=env, start_new_session=True) as proc:
-        with _deadline(proc):
-            code = proc.wait()
-        if code:
-            raise subprocess.CalledProcessError(code, command)
-
-
-@contextmanager
-def _worker(command: list[str], env: dict[str, str]):
-    with subprocess.Popen(command, cwd=PROJECT, env=env, start_new_session=True, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as proc:
-        try:
-            yield proc
-        finally:
-            if proc.poll() is None:
-                with _deadline(proc):
-                    assert proc.stdin is not None
-                    proc.stdin.close()
-                    if proc.wait():
-                        raise RuntimeError("模型进程异常退出")
+    return [*command, "--models", str(models)], env
 
 
 def preview(root: Path, raw: bytes) -> Preview:
     digest = sha256(raw).hexdigest()
-    target = _target(root, digest)
+    light = _light_models()
+    target = _target(root, digest, light)
     cached = _cached(target)
     if cached:
         return cached[0]
-    command, env = _command()
+    command, env = _command(light)
     if not _running.acquire(blocking=False):
         raise HTTPException(409, "模型正在处理另一张图片，请稍后再试")
     try:
@@ -196,11 +134,11 @@ def preview(root: Path, raw: bytes) -> Preview:
             snapshot.write_bytes(raw)
             out = Path(folder) / "out"
             out.mkdir()
-            _run_preview([*command, "--source", str(snapshot), "--out", str(out),
-                          "--review-dir", str(target.parent)], env)
+            subprocess.run([*command, "--source", snapshot, "--out", out],
+                           check=True, timeout=300, cwd=PROJECT, env=env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
-            generated = _cached(png, review_dir=target.parent)
+            generated = _cached(png)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")
             result, data = generated
@@ -221,6 +159,34 @@ def preview(root: Path, raw: bytes) -> Preview:
         _running.release()
 
 
+Stage = Literal["loading", "detecting", "enhancing", "saving"]
+Scene = Literal["keep", "erase", "enhance", "both", "failed"]
+STAGE_PROGRESS: dict[Stage, float] = {
+    "loading": 0.08,
+    "detecting": 0.28,
+    "enhancing": 0.68,
+    "saving": 0.9,
+}
+SCENES: dict[str, Scene] = {
+    "keep": "keep",
+    "erase": "erase",
+    "enhance": "enhance",
+    "both": "both",
+    "failed": "failed",
+}
+STAGES: dict[str, Stage] = {
+    "loading": "loading",
+    "detecting": "detecting",
+    "enhancing": "enhancing",
+    "saving": "saving",
+}
+
+
+class LastOutcome(BaseModel):
+    name: str
+    scene: Scene
+
+
 class Job(BaseModel):
     id: str = ""
     state: Literal["idle", "running", "stopping", "stopped", "done", "failed"] = "idle"
@@ -228,6 +194,9 @@ class Job(BaseModel):
     completed: int = 0
     failed: int = 0
     current: str | None = None
+    stage: Stage | None = None
+    stage_progress: float = 0.0
+    last: LastOutcome | None = None
     counts: dict[str, int] = {"keep": 0, "erase": 0, "enhance": 0, "both": 0}
     error: str | None = None
 
@@ -256,8 +225,8 @@ class Jobs:
         with self.lock:
             if digest in self.pending or digest in self.previews:
                 raise HTTPException(409, "正在去水印高清，请等任务结束后再试")
-        folder = _report_folder(self.root)
-        if folder and _issues(folder, digest, _reviews(folder)):
+        report = _read_report(_target(self.root, digest, _light_models()).with_suffix(".json"))
+        if report and report.issues:
             raise HTTPException(409, "图片待修复，请单独审核")
 
     def status(self) -> Job:
@@ -275,9 +244,9 @@ class Jobs:
     def start(self, files: dict[str, Path]) -> Job:
         if not files:
             raise HTTPException(409, "选中的图片都不在待审核列表里了")
-        command, env = _command()
-        out = _target(self.root, next(iter(files))).parent
-        _reviews(out)
+        light = _light_models()
+        command, env = _command(light)
+        out = _target(self.root, next(iter(files)), light).parent
         with self.lock:
             if not _running.acquire(blocking=False):
                 raise HTTPException(409, "模型正在处理图片，请稍后再试")
@@ -295,34 +264,64 @@ class Jobs:
 
     def _run(self, files: dict[str, Path], command: list[str], env: dict[str, str]) -> None:
         error = None
+        loaded = False
         try:
-            with _worker(command, env) as proc:
+            with subprocess.Popen(command, cwd=PROJECT, env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True, encoding="utf-8") as proc:
                 assert proc.stdin and proc.stdout
                 for digest, path in files.items():
                     with self.lock:
                         if self.job.state == "stopping":
                             break
+                        initial_stage: Stage = "detecting" if loaded else "loading"
                         self.job.current = path.name
-                    with _deadline(proc):
+                        self.job.stage = initial_stage
+                        self.job.stage_progress = STAGE_PROGRESS[initial_stage]
+                    timeout = Timer(300, proc.kill)
+                    timeout.start()
+                    scene = ""
+                    try:
                         print(json.dumps([str(path), digest]), file=proc.stdin, flush=True)
-                        scene = proc.stdout.readline().strip()
+                        while True:
+                            line = proc.stdout.readline()
+                            if not line:
+                                break
+                            token = line.strip()
+                            if token.startswith("stage:"):
+                                step = STAGES.get(token.removeprefix("stage:"))
+                                if step is not None:
+                                    loaded = True
+                                    with self.lock:
+                                        self.job.stage = step
+                                        self.job.stage_progress = STAGE_PROGRESS[step]
+                                continue
+                            scene = token
+                            break
+                    finally:
+                        timeout.cancel()
+                    loaded = True
                     with self.lock:
-                        if scene == "failed":
+                        outcome = SCENES.get(scene)
+                        if outcome == "failed":
                             self.job.failed += 1
-                        elif scene in self.job.counts:
-                            self.job.counts[scene] += 1
+                            self.job.last = LastOutcome(name=path.name, scene=outcome)
+                        elif outcome is not None:
+                            self.job.counts[outcome] += 1
+                            self.job.last = LastOutcome(name=path.name, scene=outcome)
                         else:
                             raise ValueError("模型未返回处理结果")
+                        self.job.stage = None
+                        self.job.stage_progress = 0.0
                         self.job.completed += 1
                         self.pending.remove(digest)
-        except subprocess.TimeoutExpired:
-            error = "处理图片超时，请稍后再试"
         except (OSError, ValueError, RuntimeError):
             error = "修复任务中断，请检查模型环境和后台日志"
         finally:
             with self.lock:
                 self.pending.clear()
                 self.job.current = None
+                self.job.stage = None
+                self.job.stage_progress = 0.0
                 self.job.error = error
                 self.job.state = "failed" if error else "stopped" if self.job.state == "stopping" else "done"
                 _running.release()

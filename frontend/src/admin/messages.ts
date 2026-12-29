@@ -16,7 +16,7 @@ interface Message {
   readonly buttons: readonly MessageButton[];
   readonly isProblem: boolean;
   /** 说的是还没做完的事 */
-  readonly isProgress: boolean;
+  readonly progress?: { readonly completed: number; readonly total: number };
   /** 弹窗开着时，只有弹窗里面的东西能按，所以提示要放进去 */
   readonly dialog: HTMLDialogElement | null;
 }
@@ -35,10 +35,10 @@ let hideTimer: number | undefined;
 let pressed: Promise<unknown> = Promise.resolve(); // 提示里刚按过的按钮正在做的事
 const later: (() => void)[] = []; // 后台做完的事，等现在的提示消失了再说
 
-function show(text: string, { buttons = [], isProblem = false }: Options, isProgress = false): void {
+function show(text: string, { buttons = [], isProblem = false }: Options, progress?: Message['progress']): void {
   window.clearTimeout(hideTimer);
   key += 1;
-  message.set({ key, text, buttons, isProblem, isProgress, dialog: openDialogs().at(-1) ?? null });
+  message.set({ key, text, buttons, isProblem, progress, dialog: openDialogs().at(-1) ?? null });
 }
 
 /** 用户又开始做别的事了，就收起上一个提示，不然看不到新的进度 */
@@ -95,15 +95,18 @@ export function tell(text: string, { buttons = [], isProblem }: Options = {}): v
 export function afterMessage(speak: () => void): void {
   void pressed.then(() => {
     const now = message.get();
-    if (now && !now.isProgress) later.push(speak);
+    if (now && !now.progress) later.push(speak);
     else speak();
   });
 }
 
-function showProgress(text: string): void {
+function showProgress(doing: string, completed: number, total: number): void {
+  // 文字说当前是第几张，进度条只计已经处理完的。
+  const text = `${doing} ${completed + 1} / ${total}`;
+  const progress = { completed, total };
   const now = message.get();
-  if (!now) show(text, {}, true);
-  else if (now.isProgress) message.set({ ...now, text });
+  if (!now) show(text, {}, progress);
+  else if (now.progress) message.set({ ...now, text, progress });
   // 不是进度的提示还没消失，不要盖住它
 }
 
@@ -118,7 +121,7 @@ export async function doEach<Item>(
   jobs += 1;
   try {
     for (const [index, item] of items.entries()) {
-      showProgress(`${doing} ${index + 1} / ${items.length}`);
+      showProgress(doing, index, items.length);
       await action(item);
     }
   } finally {

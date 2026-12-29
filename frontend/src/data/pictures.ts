@@ -31,7 +31,7 @@ export interface PictureItem {
   /** 没有点成时，点赞按钮上代替数字的话。过一会儿就没有了 */
   readonly likeNote: string | null;
   readonly liked: boolean;
-  readonly heart: 'heart' | 'heart-filled';
+  readonly heart: 'thumb-up' | 'thumb-up-filled';
   /** 读屏软件念的名字 */
   readonly label: string;
   readonly toggleLiked: () => void;
@@ -104,7 +104,7 @@ export function pictureIdFrom(code: string): number | null {
   return id > 0 && codeOf(id) === code ? id : null;
 }
 
-function describePicture(record: MemeResponse, liked: boolean, likeNote: string | null = null): PictureItem {
+export function describePicture(record: MemeResponse, liked: boolean, likeNote: string | null = null): PictureItem {
   const { id, tag, series, likes, name, width, height, created_at } = record;
   const code = codeOf(id);
   const title = name ?? code;
@@ -122,7 +122,7 @@ function describePicture(record: MemeResponse, liked: boolean, likeNote: string 
     likes,
     likeNote,
     liked,
-    heart: liked ? 'heart-filled' : 'heart',
+    heart: liked ? 'thumb-up-filled' : 'thumb-up',
     label: [title, tag.join('、'), liked && '已点赞'].filter(Boolean).join('，'),
     toggleLiked: () => toggleLiked(id),
     record,

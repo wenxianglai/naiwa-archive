@@ -1,5 +1,6 @@
 // 图片页的编辑弹窗：改一张图片的名称、合集和标签，换到下一张，替换图片，下架或上架。
 import { useEffect, useRef, useState } from 'react';
+import { LoadingStatus } from '../../../components/Skeleton';
 import { createStore } from '../../../data/store';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { LabelEditor } from '../../components/LabelEditor';
@@ -9,12 +10,13 @@ import { RestoreButton } from '../../components/RestoreButton';
 import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
 import { chooseFiles } from '../../data/files';
-import { names, pictureWith, readLibrary } from '../../data/library';
+import { names, pictures, pictureWith, readLibrary } from '../../data/library';
 import { codeOf, count, dateOf, mention, nameOf, weightOf } from '../../format';
 import { useArrowKeys, useKeys } from '../../hooks';
 import type { LabelField } from '../../labels';
 import { focusedField, formOf, labelsIn } from '../../labels';
 import { attempt, say } from '../../messages';
+import { ContributorDialog } from './ContributorDialog';
 
 interface PictureDialogProps {
   readonly first: Picture;
@@ -41,6 +43,32 @@ async function loadImage(picture: Picture): Promise<HTMLImageElement> {
 
 const isSame = (one: object, other: object) => JSON.stringify(one) === JSON.stringify(other);
 
+function PicturePreview({ image, picture }: { image: HTMLImageElement; picture: Picture }) {
+  const href = imageOf(picture.id, 'original', picture.digest);
+  const [finished, setFinished] = useState<HTMLImageElement>();
+  useEffect(() => {
+    const finish = () => setFinished(image);
+    if (image.complete) return finish();
+    image.addEventListener('load', finish);
+    image.addEventListener('error', finish);
+    return () => {
+      image.removeEventListener('load', finish);
+      image.removeEventListener('error', finish);
+    };
+  }, [image]);
+  if (!image.complete && finished !== image) {
+    return (
+      <>
+        <LoadingStatus>正在读取图片…</LoadingStatus>
+        <a className="shot" href={href} target="_blank" rel="noreferrer" aria-label="看原图">
+          <span className="sk skeleton" aria-hidden="true" />
+        </a>
+      </>
+    );
+  }
+  return <ReadyImage className="shot" image={image} href={href} />;
+}
+
 export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
@@ -57,6 +85,9 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     }),
   );
   const { picture, image, form, number, wasWriting } = shown.use();
+  const [editingCredit, setEditingCredit] = useState(false);
+  // 归属单独保存和撤销，不重置正在编辑的名称和标签。
+  const current = pictures.use().find((p) => p.id === picture.id && p.digest === picture.digest) ?? picture;
   const allNames = names.use();
   const code = codeOf(picture.id);
   const list = ids.includes(first.id) ? ids : [first.id]; // 从地址打开的，可能不在筛选里
@@ -104,11 +135,11 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
       isMovingRef.current = false;
     }
   }
-  useArrowKeys((step) => attempt(() => move(step)));
+  useArrowKeys((step) => !editingCredit && attempt(() => move(step)));
   useKeys((event) => {
     if (event.key.toLowerCase() !== 's' || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault(); // 不要打开浏览器的“另存为”
-    saveRef.current?.click();
+    if (!editingCredit) saveRef.current?.click();
   });
 
   /** 下架或者上架，再关上弹窗。改过的也先存好 */
@@ -138,9 +169,9 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     } = await chooseFiles({ many: false });
     if (file) await replaceWith(file);
   }
-  async function replaceWith(file: Blob, restored?: string) {
+  async function replaceWith(file: Blob) {
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
-    const replaced = await api.replaceOriginal(picture, file, restored);
+    const replaced = await api.replaceOriginal(picture, file);
     await showReplaced(replaced);
     say(
       `${mention(picture)}换了图片`,
@@ -163,7 +194,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
       </div>
       <div className="dialog-body edit-layout">
         <div className="edit-picture">
-          <ReadyImage className="shot" image={image} href={imageOf(picture.id, 'original', picture.digest)} />
+          <PicturePreview image={image} picture={picture} />
           {!picture.deleted && (
             <div className="picture-actions">
               <PressButton className="text-button" onPress={replace}>
@@ -172,7 +203,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
               <RestoreButton
                 key={picture.digest}
                 source={picture}
-                onApply={async (restored) => replaceWith(await api.restored(picture, restored), restored)}
+                onApply={async (restored) => replaceWith(await api.restored(picture, restored))}
               />
             </div>
           )}
@@ -187,6 +218,14 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
             onChange={(next) => shown.set({ ...shown.get(), form: next })}
           />
           {picture.deleted && <p className="muted">先把图片上架，才能修改名称、合集和标签。</p>}
+          <div className="picture-credit">
+            <span>{current.contributor_id ? `投稿人 · ${current.contributor_name ?? ''} #${current.contributor_id}` : '尚未指定投稿人'}</span>
+            {!picture.deleted && (
+              <button className="text-button" type="button" onClick={() => setEditingCredit(true)}>
+                设置投稿人
+              </button>
+            )}
+          </div>
           <dl className="facts">
             <dt>收录时间</dt>
             <dd>{dateOf(picture.created_at)}</dd>
@@ -211,6 +250,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
           </div>
         </div>
       </div>
+      {editingCredit && <ContributorDialog selected={[current]} onClosed={() => setEditingCredit(false)} />}
     </Dialog>
   );
 }

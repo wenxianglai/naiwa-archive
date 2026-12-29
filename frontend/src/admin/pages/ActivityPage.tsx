@@ -30,6 +30,7 @@ import { Newest } from '../features/activity/Newest';
 import { PeopleStrip } from '../features/activity/PeopleStrip';
 import { SeriesBars } from '../features/activity/SeriesBars';
 import { useTitle } from '../hooks';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 interface ActivityData {
   readonly today: number;
@@ -60,7 +61,7 @@ function lastVisitOf(user: User, own: readonly DayAction[]): Date | null {
 
 export function ActivityPage() {
   useTitle(activityName.use());
-  return <PageData read={readActivity}>{(data) => <Activity {...data} />}</PageData>;
+  return <PageData read={readActivity} skeleton="activity">{(data) => <Activity {...data} />}</PageData>;
 }
 
 function Activity({ today, users, actions }: ActivityData) {
@@ -69,6 +70,7 @@ function Activity({ today, users, actions }: ActivityData) {
   const periods = periodsUntil(today);
   const period = periods.find(({ days }) => String(days) === params.get('span')) ?? periods[1];
   const user = users.find(({ id }) => String(id) === params.get('user')) ?? null;
+  const activityRef = useCollectionMotion('.cols .now, .cols .series > li', user ? `${user.id}/${period.days}` : null);
   const own = user ? actions.filter((action) => action.user === user.id) : actions;
   const recent = own.filter(({ day }) => day >= period.first);
   const days = [...new Set(own.map(({ day }) => day))]; // 来过的日子，从早到晚
@@ -106,7 +108,7 @@ function Activity({ today, users, actions }: ActivityData) {
     );
   }
   return (
-    <main className="page page-activity">
+    <main className="page page-activity" ref={activityRef}>
       <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />
       <div className="top">
         {user ? <Person user={user} visit={visit} today={today} /> : <h1 className="title-large">所有人</h1>}

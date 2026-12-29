@@ -9,9 +9,9 @@
 
 &.stage {
   position: relative;
-  height: 100vh;
-  height: 100dvh;
-  min-height: 680px;
+  display: grid;
+  min-height: max(680px, 100vh);
+  min-height: max(680px, 100dvh);
   /* clip 不会产生滚动容器，浏览器把输入框移进画面时，不会把整个画面推歪 */
   overflow: hidden;
   overflow: clip;
@@ -52,21 +52,15 @@
   .pink    { --x: 62%;  --y: 88.5%; --width: 25;   --turn: 4deg; }
   .classic { --x: 56%;  --y: 9.5%;  --width: 20;   --turn: 0deg; }
 
-  /* 看恢复码时，屏幕底部有按钮，下排的奶蛙站高一些 */
-  &:has(.recovery) .mouse   { --y: 79.5%; }
-  &:has(.recovery) .rooster { --y: 79%; }
-  &:has(.recovery) .egg     { --y: 81%; }
-  &:has(.recovery) .pink    { --y: 80%; }
-
-  [data-form="false"] .blue    { --x: 3%;  --y: 41%;   --width: 40; --turn: 90deg; }
-  [data-form="false"] .void    { --x: 98%; --y: 56.5%; --width: 43; --turn: -90deg; }
-  [data-form="false"] .zongzi  { --x: 23%; --y: 12%;   --width: 31; --turn: -10deg; }
-  [data-form="false"] .apple   { --x: 62%; --y: 11%;   --width: 22; --turn: 10deg; }
-  [data-form="false"] .mouse   { --x: 90%; --y: 25%;   --width: 29; --turn: 12deg; }
-  [data-form="false"] .rooster { --x: 13%; --y: 68%;   --width: 29; --turn: -8deg; }
-  [data-form="false"] .egg     { --x: 90%; --y: 75%;   --width: 21; --turn: 12deg; }
-  [data-form="false"] .pink    { --x: 53%; --y: 74%;   --width: 31; --turn: 6deg; }
-  [data-form="false"] .classic { --x: 9%;  --y: 24.5%; --width: 23; --turn: -14deg; }
+  &[data-form="false"] .blue    { --x: 3%;  --y: 41%;   --width: 40; --turn: 90deg; }
+  &[data-form="false"] .void    { --x: 98%; --y: 56.5%; --width: 43; --turn: -90deg; }
+  &[data-form="false"] .zongzi  { --x: 23%; --y: 12%;   --width: 31; --turn: -10deg; }
+  &[data-form="false"] .apple   { --x: 62%; --y: 11%;   --width: 22; --turn: 10deg; }
+  &[data-form="false"] .mouse   { --x: 90%; --y: 25%;   --width: 29; --turn: 12deg; }
+  &[data-form="false"] .rooster { --x: 13%; --y: 68%;   --width: 29; --turn: -8deg; }
+  &[data-form="false"] .egg     { --x: 90%; --y: 75%;   --width: 21; --turn: 12deg; }
+  &[data-form="false"] .pink    { --x: 53%; --y: 74%;   --width: 31; --turn: 6deg; }
+  &[data-form="false"] .classic { --x: 9%;  --y: 24.5%; --width: 23; --turn: -14deg; }
 }
 
 /* ---------- 奶蛙的动作 ---------- */
@@ -77,30 +71,28 @@
   inset: 0;
 }
 
-/* 换画面时，奶蛙一只接一只移到新的位置。--order 是第几只，从 0 数起 */
 .frog {
+  --delay: calc(60ms + min(var(--order), 4) * 20ms);
+  --move: 340ms cubic-bezier(.2, 0, 0, 1) var(--delay);
   position: absolute;
   left: var(--x);
   top: var(--y);
   width: calc(var(--width) * 1%);
   transform: translate(-50%, -50%);
-  transition:
-    left 900ms cubic-bezier(.3, 1.25, .4, 1) calc(var(--order) * 28ms),
-    top 900ms cubic-bezier(.3, 1.25, .4, 1) calc(var(--order) * 28ms),
-    width 900ms cubic-bezier(.3, 1, .4, 1) calc(var(--order) * 28ms);
+  transition: left var(--move), top var(--move), width var(--move);
 }
 
 .turn {
   transform: rotate(var(--turn));
-  transition: transform 900ms cubic-bezier(.3, 1.2, .4, 1);
+  transition: transform var(--move);
 }
 
 .rise {
-  animation: rise 900ms cubic-bezier(.16, 1, .3, 1) calc(var(--order) * 60ms) backwards;
+  animation: rise var(--move) backwards;
 }
 
 &[data-welcome="true"] .hop {
-  animation: hop 620ms cubic-bezier(.3, 0, .3, 1) calc(var(--order) * 60ms) 2;
+  animation: hop 340ms ease-in-out var(--delay);
 }
 
 /* 相邻两只飘的方向和快慢都不同，看起来才不像在做操 */
@@ -126,7 +118,7 @@
 }
 
 .shaking {
-  animation: shake 460ms ease-out;
+  animation: shake 240ms ease-out;
 }
 
 /* ---------- 奶蛙的眼睛 ---------- */
@@ -180,11 +172,10 @@
   position: relative;
   z-index: 2;
   display: flex;
-  height: 100%;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 24px 24px 0;
+  padding: 32px 24px;
   pointer-events: none;
 }
 
@@ -193,8 +184,22 @@
   pointer-events: auto;
 }
 
-.pop {
-  animation: pop 460ms cubic-bezier(.2, .9, .25, 1.12);
+.fields,
+.hello {
+  animation: auth-in 300ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.fields[data-screen="login"] {
+  --from-x: -12px;
+}
+
+.fields:is([data-screen="recovery"], [data-screen="signup"]) {
+  --from-x: 12px;
+}
+
+.enter:not(:empty),
+.recovery-actions {
+  animation: auth-actions-in 220ms ease-out 60ms backwards;
 }
 
 .big {
@@ -216,8 +221,67 @@
 }
 
 .fields .big {
-  padding-bottom: 10px;
-  font-size: 64px;
+  font-size: 48px;
+}
+
+.account-wait {
+  display: grid;
+  gap: inherit;
+
+  .field-label, .field-hint {
+    display: grid;
+    align-items: center;
+    min-height: 24px;
+  }
+
+  .field-label {
+    min-height: 28px;
+  }
+
+  > .sk {
+    margin-top: 6px;
+  }
+}
+
+.auth-heading {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 6px;
+  text-align: center;
+}
+
+.auth-heading p,
+.auth-switch {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 22px;
+  text-wrap: balance;
+}
+
+.auth-switch {
+  text-align: center;
+}
+
+.auth-heading a,
+.auth-switch a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -11px -6px;
+  padding: 0 6px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.field-label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.fields .field {
+  border-radius: 14px;
 }
 
 .pill {
@@ -232,16 +296,24 @@
   font-size: 16px;
   line-height: 24px;
   font-weight: 500;
-  transition: background-color 180ms ease-out, transform 180ms ease-out;
 }
 
-.pill:active {
-  transform: scale(.985);
+@media (prefers-reduced-motion: no-preference) {
+  :is(.pill, .links > *) {
+    transition: scale 200ms var(--press-ease), background-color var(--control-fade), color var(--control-fade);
+
+    &:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+      scale: .975;
+      transition-duration: 120ms;
+      transition-timing-function: ease-out;
+    }
+  }
 }
 
-/* 正在等接口回答 */
-.pill[aria-disabled="true"] {
-  color: var(--muted);
+.pill.solid {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: #FFFFFF;
 }
 
 .fields .pill {
@@ -284,13 +356,6 @@
   text-wrap: balance;
 }
 
-/* 下面还有恢复码时，字小一点 */
-.fields .note {
-  max-width: none;
-  font-size: 14px;
-  line-height: 20px;
-}
-
 .enter {
   width: 100%;
   max-width: 400px;
@@ -301,9 +366,13 @@
   margin-top: 32px;
 }
 
-@media (hover: hover) {
-  .pill:hover {
+@media (hover: hover) and (pointer: fine) {
+  .pill:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
     background-color: var(--panel);
+  }
+
+  .pill.solid:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+    background-color: #38383A;
   }
 
   .links > :hover {
@@ -311,56 +380,48 @@
   }
 }
 
-/* ---------- 只有注册页有的 ---------- */
-
-/* 密码强度，弱亮一格，中亮两格，强亮三格 */
-.strength {
-  --color: var(--red);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+.pill:where(:not(.solid)):not(:disabled, [aria-disabled="true"], [aria-busy="true"]):focus-visible {
+  background-color: var(--panel);
 }
 
-.strength[data-level="2"] {
-  --color: #B26B00;
+.links > :focus-visible {
+  color: var(--ink);
 }
 
-.strength[data-level="3"] {
-  --color: #1E7E34;
+.pill:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+  background-color: var(--current);
 }
 
-.strength-bars {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+.pill.solid:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+  background-color: #4A4A4F;
 }
 
-.strength-bars span {
-  height: 4px;
-  border-radius: 9999px;
-  background-color: #E5E5EA;
-  transition: background-color 200ms ease-out;
+.links > :is(:active, [data-press]) {
+  color: var(--ink);
 }
 
-.strength-bars span:first-child,
-.strength[data-level="2"] .strength-bars span:nth-child(2),
-.strength[data-level="3"] .strength-bars span {
-  background-color: var(--color);
+@media (min-width: 768px) and (max-width: 1080px) {
+  &[data-form="true"] .pink { --x: 88%; --y: 79%; }
+  &[data-form="true"] .egg { --x: 17%; --y: 71%; }
+  &[data-form="true"] .rooster { --y: 93%; --x: 75%; }
 }
-
-.strength-tip {
-  color: var(--color);
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
-}
-
-/* ---------- 手机 ---------- */
 
 @media (max-width: 767px) {
-  .stage {
-    min-height: 600px;
+  &.stage {
+    min-height: max(560px, 100vh);
+    min-height: max(560px, 100dvh);
+  }
+
+  &[data-form="true"] .middle {
+    padding: clamp(100px, 20dvh, 185px) 24px clamp(100px, 20dvh, 185px);
+  }
+
+  &[data-form="true"] :is(.blue, .void) {
+    --y: 15%;
+  }
+
+  &[data-form="true"] :is(.mouse, .rooster, .egg, .pink) {
+    --y: 90%;
   }
 
   /* 画面宽过 480px 后，奶蛙不再变大，只是站得更开 */
@@ -392,8 +453,7 @@
   }
 
   .fields .big {
-    padding-bottom: 2px;
-    font-size: 40px;
+    font-size: 36px;
   }
 
   .hello {
@@ -410,26 +470,49 @@
   }
 }
 
+@media (max-width: 767px) and (max-height: 740px) {
+  &[data-form="true"] .middle {
+    padding-block: 98px 24px;
+  }
+
+  &[data-form="true"] :is(.mouse, .rooster, .egg, .pink, .blue, .void) {
+    display: none;
+  }
+
+  &[data-form="true"] :is(.apple, .zongzi, .classic) {
+    --y: 48px;
+    width: 74px;
+  }
+
+  .fields { gap: 10px; }
+}
+
+@media (min-width: 480px) and (max-width: 767px) and (min-height: 741px) {
+  &[data-form="true"] .frog { max-width: 98px; }
+  &[data-form="true"] .blue { --x: 0%; }
+  &[data-form="true"] .void { --x: 100%; }
+}
+
 /* ---------- 屏幕不高 ---------- */
 
-/* 奶蛙缩小，填表单时收起三只 */
 @media (max-height: 700px) {
   .turn {
     scale: .78;
   }
 
-  &[data-form="true"] :is(.classic, .blue, .void) {
+  &[data-form="true"] :is(.blue, .void) {
     visibility: hidden;
   }
 }
 
-/* 横着拿手机时，欢迎语一屏放得下，表单两边的奶蛙不挡文字 */
+/* 横着拿手机时，欢迎语一屏放得下，奶蛙不挡文字和按钮 */
 @media (max-height: 500px) {
   &[data-form="false"] {
     min-height: 360px;
   }
 
-  &[data-form="true"] :is(.egg, .pink) {
+  .pink,
+  &[data-form="true"] .egg {
     visibility: hidden;
   }
 }
@@ -440,7 +523,10 @@
   .rise,
   .hop,
   .drift,
-  .pop,
+  .fields,
+  .hello,
+  .enter,
+  .recovery-actions,
   .shaking {
     animation: none !important;
   }
@@ -449,22 +535,21 @@
   .turn,
   .pupil,
   .lid,
-  .lash,
-  .pill {
+  .lash {
     transition: none;
   }
 }
 }
 
 @keyframes rise {
-  from { transform: scale(.2) rotate(-30deg); }
-  to { transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(.96);
+  }
 }
 
 @keyframes hop {
-  0%, 100% { transform: none; }
-  15% { transform: scale(1.05, .93); }
-  55% { transform: translateY(-22%) scale(.97, 1.04); }
+  45% { transform: translateY(-6%); }
 }
 
 @keyframes drift-left {
@@ -480,14 +565,18 @@
 }
 
 @keyframes shake {
-  0%, 100% { transform: none; }
-  18% { transform: translateX(-12px); }
-  38% { transform: translateX(10px); }
-  58% { transform: translateX(-7px); }
-  78% { transform: translateX(4px); }
+  22% { transform: translateX(-4px); }
+  48% { transform: translateX(3px); }
+  74% { transform: translateX(-2px); }
 }
 
-@keyframes pop {
-  from { transform: translateY(16px) scale(.96); }
-  to { transform: none; }
+@keyframes auth-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--from-x, 0), 8px) scale(.99);
+  }
+}
+
+@keyframes auth-actions-in {
+  from { opacity: 0; }
 }

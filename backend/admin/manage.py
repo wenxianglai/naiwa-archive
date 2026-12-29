@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Header, HTTPException
@@ -13,9 +13,9 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, raiseload
 
-from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
+from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag, User
 from app.schemas.archive import Label
 from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
@@ -41,6 +41,20 @@ class Batch(Command):
     series: Label | None = None
 
 
+RecordID = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
+
+
+class CreditChange(Command):
+    id: RecordID
+    digest: str
+    previous: RecordID | None
+    contributor_id: RecordID | None  # 只有显式传 null 才取消归属
+
+
+class Credits(Command):
+    rows: list[CreditChange] = Field(min_length=1, max_length=5000)
+
+
 class Vocabulary(Command):
     kind: Literal["tag", "series"]
     action: Literal["create", "rename", "delete"]
@@ -63,6 +77,7 @@ def to_iso(value: datetime) -> str:
 
 def describe(row: Item) -> dict:
     return {**row.as_meme().model_dump(mode="json"),
+            "contributor_id": row.contributor_id,
             "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
             "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
 
@@ -78,6 +93,32 @@ def validated_image():
 
 def routes(root: Path, engine: Engine):
     router = APIRouter()
+
+    @router.post("/batch/contributors")
+    def set_contributors(change: Credits):
+        # 撤销时每张图可能要恢复给不同的人，整批校验通过后再写入。
+        changes = {row.id: row for row in change.rows}
+        if len(changes) != len(change.rows):
+            raise HTTPException(422, "请勿重复提交同一张图片")
+        targets = {row.contributor_id for row in change.rows if row.contributor_id is not None}
+        with Session(engine) as db, db.begin():
+            lock_writes(db)
+            if targets:
+                users = db.scalars(select(User.id).where(User.id.in_(targets), User.deleted_at.is_(None))
+                                   .order_by(User.id).with_for_update())
+                if set(users) != targets:
+                    raise HTTPException(409, "投稿人不存在或已注销，请刷新后重试")
+            items = db.scalars(select(Item).options(raiseload("*")).where(Item.id.in_(changes), Item.visible())
+                               .order_by(Item.id).with_for_update()).all()
+            if len(items) != len(changes):
+                raise HTTPException(409, "有图片已下架、合并或不存在，请刷新后重试")
+            for item in items:
+                row = changes[item.id]
+                if item.sha256 != row.digest or item.contributor_id != row.previous:
+                    raise HTTPException(409, f"NW-{item.id:06d} 的图片或投稿人已改变，本次未保存，请刷新后重试")
+            for item in items:
+                item.contributor_id = changes[item.id].contributor_id
+            return {"count": len(items)}
 
     @router.post("/batch")
     def batch(change: Batch):

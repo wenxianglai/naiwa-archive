@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Bone, LoadingStatus } from '../../components/Skeleton';
 import { PageData } from '../components/PageData';
+import { SkeletonTabs } from '../components/PageSkeleton';
 import { PressButton } from '../components/PressButton';
 import { api, imageOf } from '../data/api';
 import { duplicates, PAGE_SIZE, type Job, type Pair, type ScanMode, type Selection, type Status } from '../data/duplicates';
@@ -19,10 +21,86 @@ const tabs = {
 type Tab = keyof typeof tabs;
 type Action = { kind: 'pick' } | { kind: 'merge'; pair: Selection } | { kind: 'undo'; id: number };
 
+function ComparisonSkeleton({ tab }: { tab: Status }) {
+  return (
+    <div className="duplicate-desk">
+      <div className="pair-list">
+        <h2 className="title-small">{tabs[tab]}<Bone width={36} height={22} /></h2>
+        <div className="pair-scroll">
+          {Array.from({ length: 10 }, (_, i) => (
+            <div key={i} className="row-button">
+              <Bone width={52} height={52} radius={12} />
+              <Bone width={52} height={52} radius={12} />
+              <div className="sk-pair-text"><Bone width={78} /><Bone width={64} height={10} /></div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="comparison">
+        <div className="comparison-head"><Bone width={108} height={16} /><Bone width={132} /></div>
+        <div className="duplicate-compare">
+          {[0, 1].map((i) => (
+            <figure key={i}>
+              <div className="sk-comparison-image" />
+              <figcaption className="sk-pair-text">
+                <Bone width={i ? '52%' : '42%'} height={16} />
+                <Bone width="76%" /><Bone width="46%" /><Bone width={i ? '68%' : '56%'} />
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+        <div className="decision-buttons">
+          {tab !== 'dismissed' && <Bone width={94} height={38} />}
+          {(tab === 'pending' || tab === 'deferred') && <Bone width={104} height={38} />}
+          <Bone width={110} height={38} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DuplicateSkeleton({ tab }: { tab: Tab }) {
+  return (
+    <>
+      <LoadingStatus>{tab === 'history' ? '正在读取合并记录…' : '正在读取查重结果…'}</LoadingStatus>
+      <div className="skeleton" aria-hidden="true">
+        {tab === 'history' ? (
+          <div className="merge-history">
+            <Bone width={320} />
+            {Array.from({ length: 8 }, (_, i) => (
+              <div className="merge-row" key={i}>
+                <div className="sk-pair-text"><Bone width={172} height={16} /><Bone width={140} /></div>
+                <Bone width={108} height={38} />
+              </div>
+            ))}
+          </div>
+        ) : <ComparisonSkeleton tab={tab} />}
+      </div>
+    </>
+  );
+}
+
+function DuplicatePageSkeleton() {
+  return (
+    <div className="page page-duplicates">
+      <div className="tools skeleton" aria-hidden="true">
+        <SkeletonTabs labels={Object.values(tabs)} />
+        <div className="scan-actions">
+          <Bone width={110} height={38} /><Bone width={84} height={38} /><Bone width={110} height={38} />
+        </div>
+      </div>
+      <DuplicateSkeleton tab="pending" />
+    </div>
+  );
+}
+
 export function DuplicatesPage() {
   useTitle('查重');
   return (
-    <PageData read={async () => (await api.status()).temporary ? null : duplicates.job()}>
+    <PageData
+      read={async () => (await api.status()).temporary ? null : duplicates.job()}
+      skeleton={<DuplicatePageSkeleton />}
+    >
       {(job) => job ? <Desk initial={job} /> : (
         <main className="page"><section className="empty">
           <h1 className="title-large">示例图库不支持查重</h1>
@@ -129,7 +207,11 @@ function Desk({ initial }: { initial: Job }) {
         </div>
       )}
       {tab === 'history' ? (
-        <PageData key={`history-${offset}-${version}`} read={() => duplicates.history(offset)}>
+        <PageData
+          key={`history-${offset}-${version}`}
+          read={() => duplicates.history(offset)}
+          skeleton={<DuplicateSkeleton tab={tab} />}
+        >
           {({ items, total }) => (
             <>
               <History items={items} onUndo={(id) => setAction({ kind: 'undo', id })} />
@@ -138,7 +220,11 @@ function Desk({ initial }: { initial: Job }) {
           )}
         </PageData>
       ) : (
-        <PageData key={`${tab}-${offset}-${version}`} read={() => duplicates.list(tab, offset)}>
+        <PageData
+          key={`${tab}-${offset}-${version}`}
+          read={() => duplicates.list(tab, offset)}
+          skeleton={<DuplicateSkeleton tab={tab} />}
+        >
           {({ items, total }) => (
             <>
               <Queue items={items} tab={tab} total={total} offset={offset} onMerge={(pair) => setAction({ kind: 'merge', pair })}

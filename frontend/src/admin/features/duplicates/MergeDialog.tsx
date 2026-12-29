@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Bone, LoadingStatus } from '../../../components/Skeleton';
 import { Dialog, CloseButton } from '../../components/Dialog';
 import { Group, LabelEditor, Pick } from '../../components/LabelEditor';
 import { PageData } from '../../components/PageData';
@@ -33,6 +34,44 @@ function Summary({ picture }: { picture: Snapshot }) {
   );
 }
 
+function MergeSkeleton({ undo = false }: { undo?: boolean }) {
+  return (
+    <>
+      <LoadingStatus>{undo ? '正在读取撤销预览…' : '正在读取合并选项…'}</LoadingStatus>
+      <div className="skeleton merge-review" aria-hidden="true">
+        {undo ? (
+          <>
+            <Bone width="85%" />
+            <div className="undo-split">
+              {[0, 1].map((i) => (
+                <div className="merge-summary" key={i}>
+                  <Bone width="66%" height={16} /><Bone width="90%" /><Bone width="48%" />
+                </div>
+              ))}
+            </div>
+            <Bone width="55%" />
+          </>
+        ) : (
+          <>
+            {[108, 164].map((width) => (
+              <div className="sk-pair-text" key={width}>
+                <Bone width={64} />
+                <div className="picks"><Bone width={width} height={36} /><Bone width={width} height={36} /></div>
+              </div>
+            ))}
+            <Bone width={40} /><Bone height={48} radius={14} />
+            <Bone width={52} />
+            <div className="picks">
+              {[66, 94, 74, 108, 56, 86].map((w) => <Bone key={w} width={w} height={36} />)}
+            </div>
+          </>
+        )}
+        <div className="dialog-foot"><Bone height={48} /></div>
+      </div>
+    </>
+  );
+}
+
 export function MergeDialog({ pair, close, done }: MergeProps) {
   const ref = useRef<HTMLDialogElement>(null);
   return (
@@ -40,7 +79,7 @@ export function MergeDialog({ pair, close, done }: MergeProps) {
       <div className="dialog-head"><h2>合并图片</h2><CloseButton /></div>
       <div className="dialog-body">
         <Compare pair={pair} />
-        <PageData read={() => Promise.all([duplicates.preview(pair, {}), api.names()])}>
+        <PageData read={() => Promise.all([duplicates.preview(pair, {}), api.names()])} skeleton={<MergeSkeleton />}>
           {([preview, names]) => <Choices pair={pair} initial={preview} names={names} done={done} />}
         </PageData>
       </div>
@@ -168,7 +207,7 @@ export function UndoDialog({ id, close, done }: UndoProps) {
     <Dialog ref={ref} className="dialog merge-dialog" aria-label="撤销合并" onClosed={close}>
       <div className="dialog-head"><h2>撤销合并</h2><CloseButton /></div>
       <div className="dialog-body">
-        <PageData read={() => duplicates.previewUndo(id, {})}>
+        <PageData read={() => duplicates.previewUndo(id, {})} skeleton={<MergeSkeleton undo />}>
           {(initial) => <UndoChoices initial={initial} id={id} done={done} />}
         </PageData>
       </div>

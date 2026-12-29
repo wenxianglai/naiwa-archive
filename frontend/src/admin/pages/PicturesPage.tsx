@@ -3,12 +3,14 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { scrollToTop } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Picture } from '../data/api';
 import { api } from '../data/api';
 import { pictures, pictureWith, readLibrary } from '../data/library';
 import { BatchDialog } from '../features/pictures/BatchDialog';
+import { ContributorDialog } from '../features/pictures/ContributorDialog';
 import type { Filter, Sort } from '../features/pictures/filter';
 import { isFound, NO_FILTER, readFilter, sortPictures, writeFilter } from '../features/pictures/filter';
 import { SeriesChips, StatusFilter } from '../features/pictures/FilterBar';
@@ -18,12 +20,14 @@ import { startUpload } from '../features/pictures/uploads';
 import { codeOf, count } from '../format';
 import { useDrop, useTitle } from '../hooks';
 import { say } from '../messages';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const PAGE = 30; // 一次多显示几张
 
 export function PicturesPage() {
   useTitle('图片');
-  return <PageData read={readLibrary}>{() => <Library />}</PageData>;
+  const { code } = useParams();
+  return <PageData read={readLibrary} skeleton={code ? 'picture-editor' : 'pictures'}>{() => <Library />}</PageData>;
 }
 
 /** 画好以后，把键盘的焦点交给一张图片的那一行 */
@@ -50,8 +54,12 @@ function Library() {
   const [words, setWords] = useState(filter.q); // 搜索框里的字，地址里的去掉了两边的空格
   const [sort, setSort] = useState<Sort>({ key: 'date', direction: -1 });
   const [shown, setShown] = useState(PAGE);
+  const tableRef = useCollectionMotion(
+    'tbody > tr',
+    JSON.stringify([filter.series, filter.tag, filter.status.value, sort.key, sort.direction]),
+  );
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const [isEditingMany, setIsEditingMany] = useState(false);
+  const [editing, setEditing] = useState<'labels' | 'contributors' | null>(null);
   const [goal, setGoal] = useState<FocusGoal | null>(null);
   const firstChipRef = useRef<HTMLButtonElement>(null);
   const clearRef = useRef<HTMLButtonElement>(null);
@@ -126,21 +134,18 @@ function Library() {
     setGoal({ id: last, ids, on: 'input' });
   }
 
+  const cancelScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => cancelScroll.current?.(), [params, code]);
+
   function backToTop() {
-    const isAtTop = window.scrollY === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: isAtTop ? 'auto' : 'smooth' });
-    // 滚动完再收起多出来的行。有的浏览器没有 scrollend
-    const timer = window.setTimeout(finish, isAtTop ? 0 : 600);
-    window.addEventListener('scrollend', finish);
-    function finish() {
-      window.clearTimeout(timer);
-      window.removeEventListener('scrollend', finish);
+    cancelScroll.current = scrollToTop(() => {
+      firstChipRef.current?.focus({ preventScroll: true });
       setShown(PAGE);
-    }
+    });
   }
 
   return (
-    <main className="page page-pictures" data-drop="松手，上传这些图片">
+    <main className="page page-pictures" data-drop="松手，上传这些图片" ref={tableRef}>
       <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
 
       <div className="tools">
@@ -150,7 +155,7 @@ function Library() {
             <input
               id="search"
               type="search"
-              placeholder="搜索名称、编号、标签、合集"
+              placeholder="名称、编号、标签、合集或投稿人#7"
               aria-label="搜索图片"
               value={words}
               onChange={(event) => {
@@ -234,7 +239,7 @@ function Library() {
         </section>
       )}
       {all.length > 0 && found.length === 0 && (
-        <section className="empty" id="no-results">
+        <section className="empty notice-enter" id="no-results">
           <h2 className="title-large">没有找到图片</h2>
           <p>换个词，或者清除筛选再试试。</p>
           <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>
@@ -248,16 +253,20 @@ function Library() {
           selected={visible}
           total={found.length}
           onSelectAll={() => select(ids, true)}
-          onEdit={() => setIsEditingMany(true)}
+          onEdit={() => setEditing('labels')}
+          onCredit={() => setEditing('contributors')}
           onFinish={finishBatch}
         />
       )}
 
-      {isEditingMany && (
+      {editing === 'contributors' && (
+        <ContributorDialog selected={visible} onSaved={() => finishBatch()} onClosed={() => setEditing(null)} />
+      )}
+      {editing === 'labels' && (
         <BatchDialog
           selected={visible}
           onSaved={() => finishBatch(readLibrary)}
-          onClosed={() => setIsEditingMany(false)}
+          onClosed={() => setEditing(null)}
         />
       )}
       {open && (
@@ -282,12 +291,13 @@ interface BatchBarProps {
   readonly total: number;
   readonly onSelectAll: () => void;
   readonly onEdit: () => void;
+  readonly onCredit: () => void;
   /** 做完了，收起操作条。给了 refresh 就先等它做完 */
   readonly onFinish: (refresh?: () => Promise<void>) => Promise<void>;
 }
 
 /** 选中一些图片以后，屏幕下方浮出的操作条 */
-function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarProps) {
+function BatchBar({ selected, total, onSelectAll, onEdit, onCredit, onFinish }: BatchBarProps) {
   const editRef = useRef<HTMLButtonElement>(null);
   const exportRef = useRef<HTMLButtonElement>(null);
   const shown = selected.filter(({ deleted }) => !deleted);
@@ -325,6 +335,9 @@ function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarPr
         onClick={onEdit}
       >
         改合集和标签
+      </button>
+      <button className="text-button" type="button" disabled={!shown.length} onClick={onCredit}>
+        设置投稿人
       </button>
       <button
         className="text-button"

@@ -6,7 +6,6 @@ import { PressButton } from '../../components/PressButton';
 import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry, Names } from '../../data/api';
 import { codeOf, sizeOf, weightOf } from '../../format';
-import { labelsIn } from '../../labels';
 import {
   accept,
   askReason,
@@ -19,7 +18,8 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { doubtAbout, isModelsReason, numberedSize } from './opinion';
+import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
   entry: Entry;
@@ -27,26 +27,11 @@ interface ReviewFormProps {
 }
 
 export function ReviewForm({ entry, choices }: ReviewFormProps) {
-  if (entry.state === 'accepted') {
-    const code = codeOf(entry.meme!);
-    return (
-      <div className="form" data-state="accepted">
-        <p>
-          已通过{' '}
-          <b className="number" id="accepted-code">
-            {code}
-          </b>
-        </p>
-        <Link className="text-button" id="accepted-link" to={`/pictures/${code}`}>
-          在图片页查看
-        </Link>
-      </div>
-    );
-  }
+  if (entry.state === 'accepted') return <AcceptedForm entry={entry} />;
   if (entry.state === 'rejected') {
     return (
       <div className="form" data-state="rejected">
-        <p>
+        <p className="notice-enter" key={entry.reason}>
           退回原因：<span id="rejected-reason">{entry.reason}</span>
         </p>
         {isModelsReason(entry) && <p className="muted">模型觉得不是奶蛙，不对就重新审核</p>}
@@ -59,24 +44,54 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
   return <WaitingForm entry={entry} choices={choices} />;
 }
 
+function AcceptedForm({ entry }: { entry: Entry }) {
+  const { isAsking } = desk.use();
+  const code = codeOf(entry.meme!);
+  return (
+    <div className="form" data-state="accepted">
+      <p className="notice-enter" key={code}>
+        已通过{' '}
+        <b className="number" id="accepted-code">
+          {code}
+        </b>
+      </p>
+      <Link className="text-button" id="accepted-link" to={`/pictures/${code}`}>
+        在图片页查看
+      </Link>
+      {isAsking ? (
+        <>
+          <p className="muted">退回后会同时下架这张已通过的图片。</p>
+          <RejectPanel />
+        </>
+      ) : (
+        <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+          退回
+        </button>
+      )}
+    </div>
+  );
+}
+
 function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
   const opinion = [
-    entry.model?.answer === 'yes' && '模型觉得是奶蛙',
-    isSuggested(entry, labelsIn(form)) && '合集和标签是模型选的，不对就改',
+    (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
+    (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
+    progress,
   ].filter(Boolean);
 
   return (
     <div className="form" data-state="waiting">
       {doubt && (
-        <p className="warn" id="warning">
+        <p className="warn notice-enter" key={doubt.text} id="warning">
           <Icon name="info" />
           {doubt.text}
         </p>
       )}
       {opinion.length > 0 && (
-        <p className="muted" id="opinion">
+        <p className="muted" id="opinion" role="status">
           {opinion.join('。')}
         </p>
       )}
@@ -96,7 +111,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <dd id="fact-name">{entry.name}</dd>
         <dt>尺寸</dt>
         <dd className="number" id="fact-size">
-          {sizeOf(images[0])}
+          {images ? sizeOf(images.original) : ''}
         </dd>
         <dt>大小</dt>
         <dd className="number" id="fact-bytes">
@@ -114,12 +129,26 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
 
       {isAsking ? (
         <RejectPanel />
+      ) : entry.restored ? (
+        <div className="decide-stack">
+          <PressButton className="button" id="accept-restored" onPress={() => accept(entry.restored)}>
+            通过修复图
+          </PressButton>
+          <div className="button-pair" id="decide">
+            <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+              退回
+            </button>
+            <PressButton className="button button-quiet" id="accept" onPress={() => accept()}>
+              通过原图
+            </PressButton>
+          </div>
+        </div>
       ) : (
         <div className="button-pair" id="decide">
           <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
             退回
           </button>
-          <PressButton className="button" id="accept" onPress={accept}>
+          <PressButton className="button" id="accept" onPress={() => accept()}>
             通过
           </PressButton>
         </div>
@@ -152,7 +181,7 @@ function RejectPanel() {
         </PressButton>
       </div>
       <p className="problem" id="reason-problem" role="alert">
-        {problem}
+        {problem && <span className="notice-text" key={problem}>{problem}</span>}
       </p>
     </div>
   );

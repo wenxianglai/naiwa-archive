@@ -3,6 +3,22 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } fro
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { Artwork } from '../../components/Artwork';
+import {
+  cardShufflePose,
+  cardSwitchShufflePose,
+  computeStackRanks,
+  formatCardTransform,
+  interpolateCardPose,
+  ringCardPose,
+  SHUFFLE_CRUISE_MS,
+  SHUFFLE_CYCLE_MS,
+  SHUFFLE_INITIAL_DELAY_MS,
+  SHUFFLE_UNWIND_MS,
+  SWITCH_SHUFFLE_MS,
+  SWITCH_SWAP_MS,
+  type CardPose,
+} from './albumShuffle';
 import { createWaveState, stepWave, tickRowPos, tickVisual, tickWaveWeight, type WaveState } from './albumWave';
 import { NextArrow } from './NextArrow';
 import { useArrowKeys } from './useArrowKeys';
@@ -64,13 +80,51 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
   const albumRef = useRef(0);
   const isCurrentRef = useRef(isCurrent);
   const perRowRef = useRef(isPhone ? 6 : 9);
-  const [{ album, turn }, setSelection] = useState({ album: 0, turn: 0 });
+  const preloadedRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const lastTickWeightsRef = useRef<number[]>([]);
+  const reducedMotionRef = useRef<MediaQueryList | null>(null);
+  const fineHoverRef = useRef<MediaQueryList | null>(null);
+  const shuffleStateRef = useRef<{
+    timer: number;
+    raf: number;
+    mode: 'idle' | 'shuffling' | 'switching' | 'unwinding';
+    startTime: number;
+    ringAngle: number;
+    depth: number;
+    cardWidth: number;
+    ranks: number[];
+    lastPoses: CardPose[];
+  }>({
+    timer: 0,
+    raf: 0,
+    mode: 'idle',
+    startTime: 0,
+    ringAngle: 0,
+    depth: 300,
+    cardWidth: 180,
+    ranks: [],
+    lastPoses: [],
+  });
+  const pendingSwitchRef = useRef<{
+    fromPoses: CardPose[];
+    ringAngle: number;
+    depth: number;
+    cardWidth: number;
+    ranks: number[];
+  } | null>(null);
+  const ringHoveredRef = useRef(false);
+  const ringDraggingRef = useRef(false);
+  const ringFocusedRef = useRef(false);
+  const [album, setAlbum] = useState(0);
+  const [shownIndex, setShownIndex] = useState(0);
+  const [switching, setSwitching] = useState(false);
+  const shownIndexRef = useRef(0);
+  const switchingRef = useRef(false);
   albumRef.current = album;
+  shownIndexRef.current = shownIndex;
+  switchingRef.current = switching;
   isCurrentRef.current = isCurrent;
   perRowRef.current = isPhone ? 6 : 9;
-  const [shown, setShown] = useState<{ index: number; previous: number | null; origin: number | null; rewind: boolean }>({
-    index: 0, previous: null, origin: null, rewind: false,
-  });
   const [picked, setPicked] = useState<{ index: number; x: number; y: number } | null>(null);
   const [exitingLogin, setExitingLogin] = useState(false);
   const [closingPicked, setClosingPicked] = useState<{ src: string; x: number; y: number; key: number } | null>(null);
@@ -79,48 +133,386 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
   const ghostKeyRef = useRef(0);
   const exitTimersRef = useRef<{ login?: number; close?: number; outgoing?: number }>({});
 
-  const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const prefersReducedMotion = () => {
+    reducedMotionRef.current ??= window.matchMedia('(prefers-reduced-motion: reduce)');
+    return reducedMotionRef.current.matches;
+  };
+  const supportsFineHover = () => {
+    fineHoverRef.current ??= window.matchMedia('(hover: hover) and (pointer: fine)');
+    return fineHoverRef.current.matches;
+  };
 
-  const visible = shown.rewind && shown.previous !== null ? shown.previous : shown.index;
-  const { label, pictures } = ALBUMS[visible];
+  const { label, pictures } = ALBUMS[shownIndex];
   const nameOf = (index: number) => `${label}，第 ${index + 1} 张`;
   const isLastAlbum = album === ALBUMS.length - 1;
-  const spreading = visible !== album;
-  const previous = shown.previous === null ? null : ALBUMS[shown.previous].pictures;
-  const phase = spreading ? 'spread' : previous ? 'enter' : undefined;
-  const direction = shown.previous !== null && shown.previous > shown.index ? -1 : 1;
+  const isLastAlbumRef = useRef(isLastAlbum);
+  const pickedStateRef = useRef(picked);
+  isLastAlbumRef.current = isLastAlbum;
+  pickedStateRef.current = picked;
 
-  function revealDelay(index: number) {
-    if (shown.origin === null) return '0ms';
-    const x = Math.sin((index * 36 + shown.origin) * Math.PI / 180);
-    return `${25 * (1 - direction * x)}ms`;
+  function canRunShuffle() {
+    return (
+      isCurrentRef.current
+      && !isLastAlbumRef.current
+      && pickedStateRef.current === null
+      && !switchingRef.current
+      && !prefersReducedMotion()
+      && !ringHoveredRef.current
+      && !ringDraggingRef.current
+      && !ringFocusedRef.current
+    );
   }
 
-  // 收拢和换图可以分别折返，等两者都到位才移除旧图。圆环自转不参与等待。
-  useLayoutEffect(() => {
-    if (!phase) return;
-    const ring = ringRef.current!;
-    const spin = ring.querySelector('.spin')!;
-    const transitions = spin.getAnimations({ subtree: true })
-      .filter(a => a instanceof CSSTransition && a.transitionProperty === 'transform');
-    let cancelled = false;
-    function finish() {
-      if (cancelled) return;
-      const previous = spreading && transitions.length && isCurrent ? visible : null;
-      // 只在换入新组时按圆环朝向错开照片。连续折返不再等待。
-      const origin = previous === null ? null : rotation(ring.querySelector('.dial')!)
-        + rotation(ring.querySelector('.deal')!) + rotation(spin);
-      setShown({ index: album, previous, origin, rewind: false });
+  function stopShuffleHard(preserveTransforms = false) {
+    const state = shuffleStateRef.current;
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+      state.timer = 0;
     }
-    if (!transitions.length || !isCurrent) finish();
-    else Promise.allSettled(transitions.map(a => a.finished)).then(finish);
-    return () => { cancelled = true; };
-  }, [album, phase, visible, spreading, isCurrent]);
+    if (state.raf) {
+      cancelAnimationFrame(state.raf);
+      state.raf = 0;
+    }
+    state.mode = 'idle';
+    state.lastPoses = [];
+    const ring = ringRef.current;
+    if (!ring) return;
+    const deal = ring.querySelector<HTMLElement>('.deal');
+    if (deal) delete deal.dataset.shuffling;
+    if (!preserveTransforms) {
+      const spin = ring.querySelector('.spin');
+      if (spin) {
+        for (const child of spin.children) {
+          (child as HTMLElement).style.transform = '';
+        }
+      }
+    }
+  }
+
+  function startShuffleCycle() {
+    if (!canRunShuffle()) return;
+    const ring = ringRef.current;
+    if (!ring) return;
+    const stage = ring.closest('.stage');
+    if (stage?.classList.contains('gathering')) {
+      scheduleShuffle(150);
+      return;
+    }
+    const tilt = ring.querySelector<HTMLElement>('.tilt');
+    const dial = ring.querySelector<HTMLElement>('.dial');
+    const deal = ring.querySelector<HTMLElement>('.deal');
+    const spin = ring.querySelector<HTMLElement>('.spin');
+    if (!tilt || !dial || !deal || !spin) return;
+    const cards = Array.from(spin.children) as HTMLElement[];
+    if (!cards.length) return;
+
+    const state = shuffleStateRef.current;
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+      state.timer = 0;
+    }
+    if (state.raf) {
+      cancelAnimationFrame(state.raf);
+      state.raf = 0;
+    }
+
+    deal.dataset.shuffling = 'true';
+    const ringAngle = rotation(dial) + rotation(deal) + rotation(spin);
+    const parsedDepth = -new DOMMatrix(getComputedStyle(tilt).transform).m43;
+    const depth = Number.isFinite(parsedDepth) && parsedDepth > 0 ? parsedDepth : 300;
+    const firstImg = ring.querySelector('img');
+    const cardWidth = (firstImg ? parseFloat(getComputedStyle(firstImg).width) : 0) || 180;
+    const ranks = computeStackRanks(cards.length, ringAngle);
+
+    state.mode = 'shuffling';
+    state.startTime = 0;
+    state.ringAngle = ringAngle;
+    state.depth = depth;
+    state.cardWidth = cardWidth;
+    state.ranks = ranks;
+    state.lastPoses = cards.map((_, i) => ringCardPose(i, cards.length, depth));
+
+    const tick = (now: number) => {
+      if (state.mode !== 'shuffling') return;
+      if (stage?.classList.contains('gathering')) {
+        stopShuffleHard(true);
+        return;
+      }
+      if (!canRunShuffle()) {
+        stopShuffleHard();
+        return;
+      }
+      if (!state.startTime) state.startTime = now;
+      const elapsedMs = Math.max(0, now - state.startTime);
+      for (let i = 0; i < cards.length; i++) {
+        const pose = cardShufflePose({
+          index: i,
+          rank: state.ranks[i],
+          cardCount: cards.length,
+          ringAngle: state.ringAngle,
+          depth: state.depth,
+          cardWidth: state.cardWidth,
+          elapsedMs,
+        });
+        state.lastPoses[i] = pose;
+        cards[i].style.transform = formatCardTransform(pose);
+      }
+      if (elapsedMs >= SHUFFLE_CYCLE_MS) {
+        stopShuffleHard();
+        scheduleShuffle(SHUFFLE_CRUISE_MS);
+        return;
+      }
+      state.raf = requestAnimationFrame(tick);
+    };
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function scheduleShuffle(delayMs: number) {
+    const state = shuffleStateRef.current;
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+      state.timer = 0;
+    }
+    if (!canRunShuffle() || state.mode !== 'idle') return;
+    state.timer = window.setTimeout(() => {
+      state.timer = 0;
+      startShuffleCycle();
+    }, delayMs);
+  }
+
+  function unwindShuffle() {
+    const state = shuffleStateRef.current;
+    if (state.mode === 'switching') return;
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+      state.timer = 0;
+    }
+    if (state.mode !== 'shuffling') return;
+    if (state.raf) {
+      cancelAnimationFrame(state.raf);
+      state.raf = 0;
+    }
+    const ring = ringRef.current;
+    const spin = ring?.querySelector('.spin');
+    const stage = ring?.closest('.stage');
+    if (!ring || !spin || !state.lastPoses.length || prefersReducedMotion()) {
+      stopShuffleHard();
+      return;
+    }
+    if (stage?.classList.contains('gathering')) {
+      stopShuffleHard(true);
+      return;
+    }
+    const cards = Array.from(spin.children) as HTMLElement[];
+    const snapshot = state.lastPoses.slice();
+    const depth = state.depth;
+    let startTime = 0;
+    state.mode = 'unwinding';
+
+    const tick = (now: number) => {
+      if (state.mode !== 'unwinding') return;
+      if (stage?.classList.contains('gathering')) {
+        stopShuffleHard(true);
+        return;
+      }
+      if (!startTime) startTime = now;
+      const t = Math.min(1, Math.max(0, (now - startTime) / SHUFFLE_UNWIND_MS));
+      for (let i = 0; i < cards.length; i++) {
+        const from = snapshot[i] ?? ringCardPose(i, cards.length, depth);
+        const to = ringCardPose(i, cards.length, depth);
+        cards[i].style.transform = formatCardTransform(interpolateCardPose(from, to, t));
+      }
+      if (t >= 1) {
+        stopShuffleHard();
+        if (canRunShuffle()) scheduleShuffle(SHUFFLE_CRUISE_MS);
+        return;
+      }
+      state.raf = requestAnimationFrame(tick);
+    };
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function startSwitchShuffle(targetAlbum: number, switchDirection: number) {
+    const snapshot = pendingSwitchRef.current;
+    pendingSwitchRef.current = null;
+    const ring = ringRef.current;
+    if (!ring) {
+      shownIndexRef.current = targetAlbum;
+      setShownIndex(targetAlbum);
+      switchingRef.current = false;
+      setSwitching(false);
+      return;
+    }
+    const stage = ring.closest('.stage');
+    if (stage?.classList.contains('gathering')) {
+      shownIndexRef.current = targetAlbum;
+      setShownIndex(targetAlbum);
+      switchingRef.current = false;
+      setSwitching(false);
+      stopShuffleHard(true);
+      return;
+    }
+    const tilt = ring.querySelector<HTMLElement>('.tilt');
+    const dial = ring.querySelector<HTMLElement>('.dial');
+    const deal = ring.querySelector<HTMLElement>('.deal');
+    const spin = ring.querySelector<HTMLElement>('.spin');
+    if (!tilt || !dial || !deal || !spin) {
+      shownIndexRef.current = targetAlbum;
+      setShownIndex(targetAlbum);
+      switchingRef.current = false;
+      setSwitching(false);
+      return;
+    }
+    const cards = Array.from(spin.children) as HTMLElement[];
+    if (!cards.length) {
+      shownIndexRef.current = targetAlbum;
+      setShownIndex(targetAlbum);
+      switchingRef.current = false;
+      setSwitching(false);
+      return;
+    }
+
+    const state = shuffleStateRef.current;
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+      state.timer = 0;
+    }
+    if (state.raf) {
+      cancelAnimationFrame(state.raf);
+      state.raf = 0;
+    }
+
+    deal.dataset.shuffling = 'true';
+    const reuse = snapshot && snapshot.fromPoses.length === cards.length;
+    const ringAngle = reuse ? snapshot.ringAngle : rotation(dial) + rotation(deal) + rotation(spin);
+    const parsedDepth = -new DOMMatrix(getComputedStyle(tilt).transform).m43;
+    const depth = reuse ? snapshot.depth : (Number.isFinite(parsedDepth) && parsedDepth > 0 ? parsedDepth : 300);
+    const firstImg = ring.querySelector('img');
+    const cardWidth = reuse ? snapshot.cardWidth : ((firstImg ? parseFloat(getComputedStyle(firstImg).width) : 0) || 180);
+    const ranks = reuse ? snapshot.ranks : computeStackRanks(cards.length, ringAngle);
+    const fromPoses = reuse ? snapshot.fromPoses : cards.map((_, i) => ringCardPose(i, cards.length, depth));
+
+    state.mode = 'switching';
+    state.startTime = 0;
+    state.ringAngle = ringAngle;
+    state.depth = depth;
+    state.cardWidth = cardWidth;
+    state.ranks = ranks;
+    state.lastPoses = fromPoses.slice();
+    switchingRef.current = true;
+    setSwitching(true);
+
+    let swapped = false;
+    const tick = (now: number) => {
+      if (state.mode !== 'switching') return;
+      if (stage?.classList.contains('gathering')) {
+        if (!swapped) {
+          swapped = true;
+          shownIndexRef.current = targetAlbum;
+          setShownIndex(targetAlbum);
+        }
+        switchingRef.current = false;
+        setSwitching(false);
+        stopShuffleHard(true);
+        return;
+      }
+      if (!state.startTime) state.startTime = now;
+      const elapsedMs = Math.max(0, now - state.startTime);
+      if (!swapped && elapsedMs >= SWITCH_SWAP_MS) {
+        swapped = true;
+        shownIndexRef.current = targetAlbum;
+        setShownIndex(targetAlbum);
+      }
+      for (let i = 0; i < cards.length; i++) {
+        const pose = cardSwitchShufflePose({
+          index: i,
+          rank: state.ranks[i],
+          cardCount: cards.length,
+          ringAngle: state.ringAngle,
+          depth: state.depth,
+          cardWidth: state.cardWidth,
+          elapsedMs,
+          direction: switchDirection,
+          fromPose: fromPoses[i],
+        });
+        state.lastPoses[i] = pose;
+        cards[i].style.transform = formatCardTransform(pose);
+      }
+      if (elapsedMs >= SWITCH_SHUFFLE_MS) {
+        if (!swapped) {
+          swapped = true;
+          shownIndexRef.current = targetAlbum;
+          setShownIndex(targetAlbum);
+        }
+        stopShuffleHard();
+        switchingRef.current = false;
+        setSwitching(false);
+        scheduleShuffle(SHUFFLE_CRUISE_MS);
+        return;
+      }
+      state.raf = requestAnimationFrame(tick);
+    };
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  // 切换分类时执行叠牌洗牌换图；离开这一节或开启减少动态效果时直接同步。
+  useLayoutEffect(() => {
+    if (!isCurrent) {
+      ringHoveredRef.current = false;
+      ringFocusedRef.current = false;
+      ringDraggingRef.current = false;
+      pendingSwitchRef.current = null;
+      stopShuffleHard();
+      if (switchingRef.current) {
+        switchingRef.current = false;
+        setSwitching(false);
+      }
+      if (shownIndexRef.current !== album) {
+        shownIndexRef.current = album;
+        setShownIndex(album);
+      }
+      return;
+    }
+    if (album !== shownIndexRef.current || pendingSwitchRef.current) {
+      if (prefersReducedMotion()) {
+        pendingSwitchRef.current = null;
+        stopShuffleHard();
+        shownIndexRef.current = album;
+        setShownIndex(album);
+        if (switchingRef.current) {
+          switchingRef.current = false;
+          setSwitching(false);
+        }
+        return;
+      }
+      const switchDirection = album >= shownIndexRef.current ? 1 : -1;
+      startSwitchShuffle(album, switchDirection);
+      return () => {
+        stopShuffleHard();
+      };
+    }
+  }, [album, isCurrent, isPhone]);
+
+  // 停在某个合集且未在切图时，定时自动循环叠牌洗牌。
+  useLayoutEffect(() => {
+    if (switching) return;
+    if (!isCurrent || isLastAlbum || picked !== null || prefersReducedMotion()) {
+      if (shuffleStateRef.current.mode !== 'switching') stopShuffleHard();
+      return;
+    }
+    if (!shuffleStateRef.current.timer) {
+      scheduleShuffle(SHUFFLE_INITIAL_DELAY_MS);
+    }
+    return () => {
+      if (shuffleStateRef.current.mode !== 'switching') stopShuffleHard();
+    };
+  }, [isCurrent, isLastAlbum, picked, switching, isPhone]);
 
   // 点开一张图片。用键盘点开时，焦点从圆环移到点开的图片上，所以要用 flushSync 让它马上出现
   function pick(index: number, event: ReactMouseEvent) {
-    if (spreading || isLastAlbum) return; // 登录卡片背后的图片点不开
+    if (switching || isLastAlbum) return; // 洗牌切换中或登录卡片背后的图片点不开
     if (!isCurrent) return; // 用键盘滚到了别的一节，焦点还留在圆环上。这时按回车，不在看不见的地方点开图片
+    stopShuffleHard();
     window.clearTimeout(exitTimersRef.current.close);
     window.clearTimeout(exitTimersRef.current.outgoing);
     setClosingPicked(null);
@@ -151,21 +543,76 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     if (restoreFocus) ringRef.current?.querySelectorAll('button')[picked.index].focus({ preventScroll: true });
   }
 
-  // 第一组已在圆环上，末组复用前五组。其余照片分批预取，首帧先留给开场。
+  // 第一组已在圆环上且由 index.html 预解码。其余照片按合集顺序分批预取并解码，保留引用避免切换时重新解码。
   useEffect(() => {
-    let next = 1;
-    function preload() {
-      const pictures = next === ALBUMS.length - 1 ? ['/images/signin-flag.webp'] : ALBUMS[next].pictures;
-      for (const src of pictures) {
+    const queue = Array.from(
+      new Set([
+        ...ALBUMS[1].pictures,
+        ...ALBUMS[2].pictures,
+        ...ALBUMS[3].pictures,
+        ...ALBUMS[4].pictures,
+        '/images/signin-flag.webp',
+      ]),
+    );
+    let cursor = 0;
+    let cancelled = false;
+    let idleId: number | undefined;
+    let timerId: number | undefined;
+    const hasIdle = typeof window.requestIdleCallback === 'function';
+
+    function scheduleNext() {
+      if (cancelled || cursor >= queue.length) return;
+      if (hasIdle) idleId = window.requestIdleCallback(work, { timeout: 250 });
+      else timerId = window.setTimeout(work, 32);
+    }
+
+    function work() {
+      idleId = undefined;
+      timerId = undefined;
+      if (cancelled) return;
+      const preloaded = preloadedRef.current;
+      let decoded = 0;
+      while (cursor < queue.length && decoded < 2) {
+        const src = queue[cursor++];
+        if (preloaded.has(src)) continue;
         const image = new Image();
+        image.decoding = 'async';
         image.fetchPriority = 'low';
         image.src = src;
+        image.decode?.().catch(() => {});
+        preloaded.set(src, image);
+        decoded++;
       }
-      if (++next < ALBUMS.length) frame = requestAnimationFrame(preload);
+      scheduleNext();
     }
-    let frame = requestAnimationFrame(preload);
-    return () => cancelAnimationFrame(frame);
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (idleId !== undefined && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      preloadedRef.current.clear();
+    };
   }, []);
+
+  // 停在分类时优先确保下一组照片已加载并解码，防止从当前组切到下一组时掉帧。
+  useEffect(() => {
+    if (!isCurrent) return;
+    const nextIndex = album + 1;
+    if (nextIndex >= ALBUMS.length) return;
+    const sources = nextIndex === ALBUMS.length - 1 ? ['/images/signin-flag.webp'] : ALBUMS[nextIndex].pictures;
+    const preloaded = preloadedRef.current;
+    for (const src of sources) {
+      if (preloaded.has(src)) continue;
+      const image = new Image();
+      image.decoding = 'async';
+      image.src = src;
+      image.decode?.().catch(() => {});
+      preloaded.set(src, image);
+    }
+  }, [isCurrent, album]);
 
   // 点开了一张图片时，按 Esc，或者点这一节以外的地方，也收起来
   useEffect(() => {
@@ -188,16 +635,27 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
 
   // 换到第几个合集，从 0 数起
   function showAlbum(next: number) {
+    const state = shuffleStateRef.current;
+    if (state.mode !== 'idle' && state.lastPoses.length > 0) {
+      pendingSwitchRef.current = {
+        fromPoses: state.lastPoses.slice(),
+        ringAngle: state.ringAngle,
+        depth: state.depth,
+        cardWidth: state.cardWidth,
+        ranks: state.ranks.slice(),
+      };
+    } else {
+      pendingSwitchRef.current = null;
+    }
+    ringHoveredRef.current = false;
+    ringFocusedRef.current = false;
     unpick();
     hoverRef.current = null;
-    if (next === album) return;
-    // 折返时保留同一对图片和层叠顺序，让浏览器从当前位移直接反向。
-    if (next === shown.index || next === shown.previous) {
-      setShown({ ...shown, previous: shown.previous ?? shown.index, origin: null, rewind: next !== shown.index });
+    if (next === album) {
+      pendingSwitchRef.current = null;
+      return;
     }
-    // 直接点选也只转过一张。键盘选中照片时保留它在正前方的位置。
-    const step = ringRef.current?.contains(document.activeElement) ? 0 : Math.sign(next - album);
-    setSelection({ album: next, turn: isCurrent ? turn - step : 0 });
+    setAlbum(next);
   }
 
   function paintTicks() {
@@ -206,9 +664,16 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     const nodes = container.children;
     const perRow = perRowRef.current;
     const state = waveRef.current;
+    let lastWeights = lastTickWeightsRef.current;
+    if (lastWeights.length !== nodes.length) {
+      lastWeights = new Array(nodes.length).fill(-1);
+      lastTickWeightsRef.current = lastWeights;
+    }
     for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i] as HTMLElement;
       const weight = tickWaveWeight(tickRowPos(i, perRow), state);
+      if (Math.abs(weight - lastWeights[i]) < 0.0005) continue;
+      lastWeights[i] = weight;
+      const node = nodes[i] as HTMLElement;
       const { scaleX, scaleY, opacity } = tickVisual(weight);
       node.style.transform = `scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
       node.style.opacity = opacity.toFixed(4);
@@ -257,13 +722,26 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
         rafRef.current = 0;
         waveRef.current = createWaveState(albumRef.current);
         paintTicks();
+        stopShuffleHard();
+      } else if (canRunShuffle()) {
+        scheduleShuffle(SHUFFLE_INITIAL_DELAY_MS);
       }
     };
+    const onPointerEnd = () => {
+      if (!ringDraggingRef.current) return;
+      ringDraggingRef.current = false;
+      scheduleShuffle(1800);
+    };
     motion.addEventListener('change', onMotionChange);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
     return () => {
       motion.removeEventListener('change', onMotionChange);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
       cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
+      stopShuffleHard();
     };
   }, []);
 
@@ -321,7 +799,7 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     else movePreview(way);
   });
 
-  const showLogin = isLastAlbum && !spreading;
+  const showLogin = isLastAlbum && !switching;
   const ringLook = showLogin ? 'blurred' : picked !== null ? 'hidden' : undefined;
   const tickCount = isPhone ? PHONE_TICK_COUNT : DESKTOP_TICK_COUNT;
 
@@ -368,7 +846,7 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
               aria-pressed={i === album}
               style={{ '--color': ALBUM_COLORS[Math.abs(i - album)] } as CSSProperties}
               onMouseEnter={() => {
-                if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+                if (!supportsFineHover()) return;
                 hoverRef.current = i;
                 kickWave();
               }}
@@ -387,6 +865,11 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
 
       <div
         className="ring-box"
+        onPointerDown={(event) => {
+          if (event.pointerType === 'mouse') return;
+          ringDraggingRef.current = true;
+          unwindShuffle();
+        }}
         onKeyDown={(event) => {
           // 按住回车不放只算一次，不然图片会不停地点开又收起
           if (event.repeat && event.key === 'Enter') event.preventDefault();
@@ -397,31 +880,50 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
           className="ring"
           data-look={ringLook}
           inert={picked !== null} // 圆环还在淡出时，焦点也不能再回到上面
+          onMouseLeave={() => {
+            ringHoveredRef.current = false;
+            scheduleShuffle(SHUFFLE_CRUISE_MS);
+          }}
+          onFocus={() => {
+            ringFocusedRef.current = true;
+            unwindShuffle();
+          }}
+          onBlur={(event) => {
+            if (ringRef.current?.contains(event.relatedTarget as Node | null)) return;
+            ringFocusedRef.current = false;
+            scheduleShuffle(SHUFFLE_CRUISE_MS);
+          }}
         >
           <div className="tilt">
             <div className="dial">
-              <div
-                className="deal"
-                data-phase={phase}
-                data-rewind={shown.rewind || undefined}
-                style={{ '--deal-angle': `${turn * 36}deg`, '--direction': direction } as CSSProperties}
-              >
+              <div className="deal">
                 <div className="spin">
-                  {ALBUMS[shown.index].pictures.map((src, index) => (
+                  {ALBUMS[shownIndex].pictures.map((src, index) => (
                     <div
                       key={index} // 换合集时只换图片，键盘选到的位置不变
                       className="card"
                       style={{
                         '--index': index,
                         '--lift': index % 2 ? -1 : 1,
-                        '--delay': revealDelay(index),
                       } as CSSProperties}
+                      onPointerMove={(event) => {
+                        if (event.pointerType !== 'mouse' || !supportsFineHover()) return;
+                        if (!ringHoveredRef.current) {
+                          ringHoveredRef.current = true;
+                          unwindShuffle();
+                        }
+                      }}
+                      onMouseLeave={(event) => {
+                        if (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('.card')) {
+                          ringHoveredRef.current = false;
+                          scheduleShuffle(SHUFFLE_CRUISE_MS);
+                        }
+                      }}
                       onClick={(event) => pick(index, event)}
                     >
                       {SLICES.map((slice) => (
                         <span key={slice} className="slice" style={{ '--index': slice } as CSSProperties}>
-                          <img key={src} src={src} alt="" />
-                          {previous && previous[index] !== src && <img key={previous[index]} src={previous[index]} alt="" />}
+                          <Artwork key={src} src={src} alt="" width={420} height={560} decoding="async" />
                         </span>
                       ))}
                       {/* 给键盘和读屏软件用，看不见。鼠标和手指点的是图片，点不到它 */}

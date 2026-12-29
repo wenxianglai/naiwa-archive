@@ -1,8 +1,9 @@
 // 合集和趋势：给一种名字改名、换封面、新建和删除，一次改一个。趋势就是标签。
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { revealInPage } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Kind, Picture } from '../data/api';
@@ -17,13 +18,18 @@ import { codeOf, count, nameOf } from '../format';
 import { useTitle } from '../hooks';
 import { LONGEST_NAME } from '../labels';
 import { say } from '../messages';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const TITLE = { series: '合集', tag: '趋势' };
 const WORD = { series: '合集', tag: '标签' };
 
 export function CategoriesPage({ kind }: { kind: Kind }) {
   useTitle(TITLE[kind]);
-  return <PageData read={readLibrary}>{() => <Categories kind={kind} />}</PageData>;
+  return (
+    <PageData read={readLibrary} skeleton={kind === 'tag' ? 'trends' : 'categories'}>
+      {() => <Categories kind={kind} />}
+    </PageData>
+  );
 }
 
 function Categories({ kind }: { kind: Kind }) {
@@ -41,16 +47,21 @@ function Categories({ kind }: { kind: Kind }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const galleryRef = useRef<HTMLElement>(null);
+  const cancelScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => cancelScroll.current?.(), [kind]);
+  const listRef = useCollectionMotion('.category-list > li, .chips > .chip');
   // 打开的名字。'' 是正在新建，还没有保存过，null 是一个名字也没有
   const [open, setOpen] = useState(() => {
     const isKnown = categories.some(({ name }) => name === params.get(kind));
     return isKnown ? params.get(kind) : (categories[0]?.name ?? null);
   });
   const [text, setText] = useState(open ?? '');
+  const coversRef = useCollectionMotion('img', open);
   const [problem, setProblem] = useState('');
   const [drafted, setDrafted] = useState<readonly number[]>([]); // 新建时选的封面，是图片的编号
   const [slot, setSlot] = useState<number | null>(null); // 正在换第几格封面
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const gridRef = useCollectionMotion('.gallery-card > img', isGalleryOpen ? 'gallery' : open === '' ? 'new' : null);
   const word = WORD[kind];
   const category = categories.find(({ name }) => name === open);
   const covers = category ? category.covers : coversAmong(kind, drafted, online, []);
@@ -66,7 +77,7 @@ function Categories({ kind }: { kind: Kind }) {
   function handleOpen(name: string) {
     if (name === open) return; // 已经打开了，不要打断正在打的字
     flushSync(() => show(name));
-    formRef.current?.scrollIntoView({ block: 'nearest' }); // 窄屏幕表单在列表上面，按一下要能看见它
+    if (formRef.current) cancelScroll.current = revealInPage(formRef.current);
   }
   function handleCreate() {
     if (open !== '') flushSync(() => show(''));
@@ -79,8 +90,7 @@ function Categories({ kind }: { kind: Kind }) {
   }
   function handleShowGallery() {
     flushSync(() => setIsGalleryOpen(true));
-    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    galleryRef.current?.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth' });
+    if (galleryRef.current) cancelScroll.current = revealInPage(galleryRef.current, 'start');
   }
   function handleHideGallery() {
     setIsGalleryOpen(false);
@@ -132,13 +142,13 @@ function Categories({ kind }: { kind: Kind }) {
   }
 
   return (
-    <main className="page page-categories" data-kind={kind}>
+    <main className="page page-categories" data-kind={kind} ref={gridRef}>
       {undoChange && <PressButton className="text-button category-undo" onPress={async () => {
         await undoChange.run();
         setUndoChange(null);
         await finish(undoChange.source, '已还原');
       }}>撤销上次整理 · {undoChange.source}</PressButton>}
-      <div className="split">
+      <div className="split" ref={listRef}>
         <section aria-label={TITLE[kind]}>
           <div className="head">
             <h1 className="title">{TITLE[kind]}</h1>
@@ -229,17 +239,15 @@ function Categories({ kind }: { kind: Kind }) {
                 }}
               />
               {problem && (
-                <p className="problem" id="name-problem" role="alert">
+                <p className="problem notice-enter" key={problem} id="name-problem" role="alert">
                   {problem}
                 </p>
               )}
             </div>
 
             <div>
-              <span className="label">
-                封面 <span className="muted">仅本机预览</span>
-              </span>
-              <div className="covers">
+              <span className="label">封面</span>
+              <div className="covers" ref={coversRef}>
                 {Array.from({ length: COVER_COUNT[kind] }, (_, index) => {
                   const picture = covers[index];
                   if (!picture) return <span key={index} />;
@@ -283,7 +291,7 @@ function Categories({ kind }: { kind: Kind }) {
                 <button className="button button-quiet button-small" type="button" id="revert" onClick={handleRevert}>
                   还原
                 </button>
-                <PressButton className="button button-small" type="submit" id="save" onPress={save}>
+                <PressButton className="button button-quiet button-small" type="submit" id="save" onPress={save}>
                   保存
                 </PressButton>
               </div>

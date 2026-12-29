@@ -1,8 +1,9 @@
 import { useLayoutEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { IconSprite } from '../components/Icon';
-import { Header } from './components/Header';
+import { Header, linkIndex } from './components/Header';
 import { Message } from './components/Message';
+import { PageDirection } from './components/PageData';
 import { UploadDialogs } from './features/pictures/UploadDialog';
 import { ActivityPage } from './pages/ActivityPage';
 import { CategoriesPage } from './pages/CategoriesPage';
@@ -11,6 +12,8 @@ import { OverviewPage } from './pages/OverviewPage';
 import { PicturesPage } from './pages/PicturesPage';
 import { BatchReviewPage } from './pages/BatchReviewPage';
 import { ReviewPage } from './pages/ReviewPage';
+import { SubmissionsPage } from './pages/SubmissionsPage';
+import { CommentReviewPage } from './pages/CommentReviewPage';
 import { ServerPage } from './pages/ServerPage';
 import { UsersPage } from './pages/UsersPage';
 
@@ -21,28 +24,40 @@ import { UsersPage } from './pages/UsersPage';
 function Pages() {
   const location = useLocation();
   const type = useNavigationType();
-  const [visit, setVisit] = useState({ location, number: 1 });
-  if (type !== 'REPLACE' && visit.location !== location) setVisit({ location, number: visit.number + 1 });
+  const [visit, setVisit] = useState({ location, number: 1, direction: 0 });
+  if (type !== 'REPLACE' && visit.location !== location) {
+    const from = linkIndex(visit.location.pathname);
+    const to = linkIndex(location.pathname);
+    const direction = type === 'PUSH' && !location.search && !location.hash && from >= 0 && to >= 0
+      ? Math.sign(to - from) : 0;
+    setVisit({ location, number: visit.number + 1, direction });
+  }
 
-  // 返回时，浏览器自己会回到原来滚动到的地方
+  // 返回时由 PageData 在列表就绪后恢复位置。
   useLayoutEffect(() => {
     if (type === 'PUSH') window.scrollTo(0, 0);
   }, [type, visit.number]);
 
   return (
-    <Routes key={visit.number}>
-      <Route path="/" element={<OverviewPage />} />
-      <Route path="/review/batch" element={<BatchReviewPage />} />
-      <Route path="/review/:digest?" element={<ReviewPage />} />
-      <Route path="/pictures/:code?" element={<PicturesPage />} />
-      <Route path="/categories" element={<CategoriesPage kind="series" />} />
-      <Route path="/duplicates" element={<DuplicatesPage />} />
-      <Route path="/trends" element={<CategoriesPage kind="tag" />} />
-      <Route path="/users/:tab?" element={<UsersPage />} />
-      <Route path="/activity" element={<ActivityPage />} />
-      <Route path="/server" element={<ServerPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <PageDirection value={type === 'PUSH' ? visit.direction : 0}>
+      <Routes key={visit.number}>
+        <Route path="/" element={<OverviewPage />} />
+        <Route path="/review/batch" element={<Navigate to="/tags" replace />} />
+        <Route path="/tags" element={<BatchReviewPage />} />
+        <Route path="/review/submissions" element={<SubmissionsPage />} />
+        <Route path="/review/comments" element={<Navigate to="/comments" replace />} />
+        <Route path="/comments" element={<CommentReviewPage />} />
+        <Route path="/review/:digest?" element={<ReviewPage />} />
+        <Route path="/pictures/:code?" element={<PicturesPage />} />
+        <Route path="/categories" element={<CategoriesPage kind="series" />} />
+        <Route path="/duplicates" element={<DuplicatesPage />} />
+        <Route path="/trends" element={<CategoriesPage kind="tag" />} />
+        <Route path="/users/:tab?" element={<UsersPage />} />
+        <Route path="/activity" element={<ActivityPage />} />
+        <Route path="/server" element={<ServerPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </PageDirection>
   );
 }
 

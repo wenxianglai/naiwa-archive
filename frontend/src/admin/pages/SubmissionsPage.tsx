@@ -1,0 +1,142 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { LabelEditor } from '../components/LabelEditor';
+import { PageData } from '../components/PageData';
+import { PressButton } from '../components/PressButton';
+import { api, submissionImageOf, type PendingSubmission } from '../data/api';
+import { pendingSubmissions } from '../data/status';
+import { codeOf, count, timeOf } from '../format';
+import { useTitle } from '../hooks';
+import { formOf, labelsIn } from '../labels';
+import { say } from '../messages';
+import '../styles/submissions.css';
+
+async function load() {
+  const [queue, names] = await Promise.all([api.submissions(), api.names()]);
+  pendingSubmissions.set(queue.count);
+  return { ...queue, names };
+}
+
+export function SubmissionsPage() {
+  useTitle('用户投稿');
+  return <PageData read={load} skeleton="submissions">{(data) => <Queue initial={data} />}</PageData>;
+}
+
+type Data = Awaited<ReturnType<typeof load>>;
+
+function Queue({ initial }: { initial: Data }) {
+  const [data, setData] = useState(initial);
+  const [selected, select] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const current = data.items.find((item) => item.id === selected) ?? data.items[0];
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      setData(await load());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decide(decision: Parameters<typeof api.reviewSubmission>[1]) {
+    if (busy || !current) return;
+    setBusy(true);
+    try {
+      const result = await api.reviewSubmission(current, decision);
+      const left = data.count - 1;
+      pendingSubmissions.set(left);
+      setData({ ...data, count: left, items: data.items.filter((row) => row.id !== current.id) });
+      say(result.meme_id ? `${codeOf(result.meme_id)} 已收录，投稿人 ${current.username} #${current.user_id}` :
+        `投稿 #${current.id} 已退回`);
+      setData(await load());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="page page-submissions">
+      <div className="tools">
+        <Link className="text-button" to="/review">返回审核</Link>
+        <h1 className="title-large">用户投稿 <span className="badge">{count(data.count)}</span></h1>
+        <PressButton className="button button-quiet button-small" disabled={busy} onPress={refresh}>刷新队列</PressButton>
+      </div>
+      {!current ? (
+        <section className="empty"><h2>没有待审核的投稿</h2><p>用户提交的图片会按投稿时间排列。</p></section>
+      ) : (
+        <div className="submission-desk">
+          <nav aria-label="待审核投稿">
+            {data.items.map((row) => (
+              <button key={row.id} type="button" disabled={busy} aria-current={row.id === current.id}
+                onClick={() => select(row.id)}>
+                <img src={submissionImageOf(row.id, true)} loading="lazy" alt="" />
+                <span>投稿 #{row.id}<small>{row.username} #{row.user_id}</small></span>
+              </button>
+            ))}
+            {data.count > data.items.length && <p className="muted">先显示最早的 100 张，处理后自动补入。</p>}
+          </nav>
+          <Review key={current.id} row={current} names={data.names} busy={busy} decide={decide} />
+        </div>
+      )}
+    </main>
+  );
+}
+
+interface Props {
+  row: PendingSubmission;
+  names: Data['names'];
+  busy: boolean;
+  decide: (decision: Parameters<typeof api.reviewSubmission>[1]) => Promise<void>;
+}
+
+function Review({ row, names, busy, decide }: Props) {
+  const [form, setForm] = useState(() => formOf({ name: null, tag: [], series: null }));
+  const [reason, setReason] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <figure>
+        <a href={submissionImageOf(row.id)} target="_blank" rel="noreferrer">
+          <img src={submissionImageOf(row.id)} alt={`投稿 #${row.id}，打开大图`}
+            onLoad={() => setReady(true)} onError={() => setFailed(true)} />
+        </a>
+        <figcaption className="muted">
+          {failed ? '图片不可用，请刷新队列' : `${row.width} × ${row.height} · ${timeOf(row.created_at)} 提交`}
+        </figcaption>
+      </figure>
+      <section className="submission-editor" aria-label="审核投稿">
+        <div>
+          <h2>投稿 #{row.id}</h2>
+          <p>投稿人 · {row.username} #{row.user_id}</p>
+        </div>
+        {rejecting ? (
+          <>
+            <label className="field">
+              <span className="label">退回原因（投稿人可见）</span>
+              <textarea className="input" maxLength={120} value={reason} disabled={busy}
+                onChange={(event) => setReason(event.target.value)} placeholder="请说明需要调整的地方" />
+            </label>
+            <div className="button-pair">
+              <button className="button button-quiet" disabled={busy} onClick={() => setRejecting(false)}>取消</button>
+              <PressButton className="button button-danger" disabled={busy || !reason.trim()}
+                onPress={() => decide({ reason: reason.trim() })}>确认退回</PressButton>
+            </div>
+          </>
+        ) : (
+          <>
+            <LabelEditor names={names} form={form} disabled={busy} onChange={setForm} />
+            <p className="muted">通过后图片将公开收录，自动关联此账号。投稿人公开主页后才显示署名。</p>
+            <div className="button-pair">
+              <button className="button button-quiet" disabled={busy} onClick={() => setRejecting(true)}>退回</button>
+              <PressButton className="button" disabled={busy || !ready || failed}
+                onPress={() => decide({ metadata: labelsIn(form) })}>通过并收录</PressButton>
+            </div>
+          </>
+        )}
+      </section>
+    </>
+  );
+}

@@ -124,7 +124,7 @@ class LikeResult(Contract):
 
 ErrorCode = Literal["NOT_FOUND", "INVALID_ARGUMENT", "INVALID_CURSOR", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR",
                     "AUTH_REQUIRED", "INVALID_CREDENTIALS", "INVALID_RECOVERY", "INVALID_AVATAR",
-                    "FORBIDDEN", "RATE_LIMITED"]
+                    "FORBIDDEN", "RATE_LIMITED", "LOGIN_NAME_TAKEN"]
 
 
 class Error(Contract):

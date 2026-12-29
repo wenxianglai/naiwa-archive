@@ -1,4 +1,4 @@
-"""在装有模型依赖的 Python 中生成示例图库索引，或导出已有图库的联想词。"""
+"""生成示例或真实图库的搜索索引，或导出已有索引的联想词。"""
 import argparse
 from hashlib import sha256
 from importlib import import_module
@@ -9,18 +9,20 @@ from pathlib import Path
 import sys
 
 PROJECT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT / "backend"))
+
+from app.services.search_models import SearchModels
 
 
-def demo_changed(models: Path, index: Path) -> bool:
+def demo_changed(models: SearchModels, index: Path, compile_cpu: bool) -> bool:
     frontend = PROJECT / "frontend"
     library = frontend / "demo/library.json"
     pictures = json.loads(library.read_text("utf8"))["pictures"]
-    inputs = [library, frontend / "demo/search.json", Path(__file__),
-              models / "scripts/search.py", models / "scripts/suggest.py",
-              models / "model/search.pt", models / "model/suggest.pt",
-              models / "data/search_typed.json", models / "data/search_pinyin.json"]
+    inputs = [library, frontend / "demo/search.json", Path(__file__), *models.inputs()]
     inputs.extend(frontend / f"public/images/naiwa-{pic['id']:02d}.webp" for pic in pictures)
-    outputs = [index, index.with_suffix(".json"), index.with_suffix(".cpu")]
+    outputs = [index, index.with_suffix(".json")]
+    if compile_cpu:
+        outputs.append(index.with_suffix(".cpu"))
     if not all(path.is_file() for path in outputs):
         return True
     return max(path.stat().st_mtime_ns for path in inputs) > min(path.stat().st_mtime_ns for path in outputs)
@@ -76,26 +78,39 @@ def compile_cpu(engine, search, torch, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--models", type=Path, default=PROJECT / ".naiwa-search")
-    parser.add_argument("--export", action="store_true", help="导出已有 search_index.pt，不操作示例图库")
-    parser.add_argument("--compile", action="store_true", help="编译 CPU 查询，缩短首次搜索的等待时间")
-    parser.add_argument("--if-changed", action="store_true", help="示例图和模型未变化时跳过构建")
+    parser.add_argument("--models", type=Path)
+    parser.add_argument("--light", action="store_true", help="使用轻量 ONNX 模型和独立的 .npz 索引")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--export", action="store_true", help="导出已有真实图库索引的联想词，不操作示例图库")
+    source.add_argument("--real", action="store_true", help="用后端 Python 读取 PostgreSQL 图库，调用模型 Python 构建索引")
+    source.add_argument("--archive-input", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--compile", action="store_true", help="编译 CPU 查询，轻量模型忽略此选项")
+    parser.add_argument("--if-changed", action="store_true", help="图片、描述和模型未变化时跳过构建")
     args = parser.parse_args()
-    models = args.models.resolve()
-    index = models / "review" / ("search_index.pt" if args.export else "demo.pt")
-    if args.if_changed and not args.export and not demo_changed(models, index):
+    if args.real:
+        from scripts.search_archive import build_archive
+
+        build_archive(args.models, args.compile, args.if_changed, light=args.light)
+        return
+    student = os.environ.get("NAIWA_LIGHT_MODELS")
+    root = args.models or PROJECT / Path(student or ".naiwa-search").expanduser()
+    models = SearchModels(root.resolve(), args.light or bool(student))
+    compile_requested = args.compile and not models.light
+    index = args.archive_input or models.index(demo=not args.export)
+    if args.if_changed and not args.export and not args.archive_input and not demo_changed(models, index, compile_requested):
         return
     os.environ["HF_HUB_OFFLINE"] = "1"
-    sys.path.insert(0, str(models / "scripts"))
-    import search
-
-    torch = import_module("torch")
-    torch.set_num_threads(2)
+    sys.path.insert(0, str(models.root / "scripts"))
+    search = import_module("student_search" if models.light else "search")
+    if not models.light:
+        torch = import_module("torch")
+        torch.set_num_threads(2)
+    archive = json.load(sys.stdin) if args.archive_input else None
     if args.export:
         engine = search.Searcher(index)
     else:
         engine = search.Searcher(None)
-        pictures = demo_pictures()
+        pictures = archive["pictures"] if archive else demo_pictures()
         engine.add(pictures)
         engine.predict(pictures, json.loads(search.TYPED.read_text("utf8")))
         engine.save(index)
@@ -104,12 +119,14 @@ def main():
     if not rows:
         sys.exit("索引没有关联原图，请提供原文件并重新建索引。")
     data = dict(rows=rows, simple=engine.simple, emoji=search.EMOJI)
+    if archive:
+        data["archive"] = archive["archive"]
     output = index.with_suffix(".json")
     temp = output.with_suffix(".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf8")
     temp.replace(output)
-    print(f"{output}，{len(engine.items)} 张图片，{len(rows)} 条联想词")
-    if args.compile:
+    print(f"{output.name}，{len(engine.items)} 张图片，{len(rows)} 条联想词")
+    if compile_requested:
         compile_cpu(engine, search, torch, index.with_suffix(".cpu"))
 
 

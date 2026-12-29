@@ -5,7 +5,9 @@ import { createNaiwa, ApiError } from './naiwa.ts'
 import { searchQuery } from './tests/search-query.ts'
 
 const raw = globalThis.fetch
-const spec = await (await raw('http://127.0.0.1:8000/openapi.json')).json()
+const port = Number(process.env.NAIWA_SMOKE_PORT ?? 8000)
+const base = `http://127.0.0.1:${port}`
+const spec = await (await raw(base + '/openapi.json')).json()
 assert.match(spec.info.description, /本地 Mock/, '请先启动 Naiwa: API (Mock)，避免修改真实图库')
 let cookie = ''
 globalThis.fetch = async (url, init) => {
@@ -18,7 +20,7 @@ globalThis.fetch = async (url, init) => {
   if (token) cookie = token.split(';')[0]
   return response
 }
-const client = createNaiwa('http://127.0.0.1:8000/api/v1/')
+const client = createNaiwa(base + '/api/v1/')
 const detail = (await client.detail(1)).data
 assert.equal(detail.name, '捧腹大笑的奶蛙')
 assert.deepEqual([detail.width, detail.height], [900, 600])
@@ -39,8 +41,9 @@ const password = randomBytes(10).toString('base64url')
 const next = randomBytes(10).toString('base64url')
 await assert.rejects(client.liked(), e => e.status === 401 && e.code === 'AUTH_REQUIRED')
 const avatar_id = (await client.avatars()).data[0].id
-const username = randomBytes(6).toString('hex')
-const registered = await client.register({username,password,avatar_id})
+const username = 'Frog_' + randomBytes(6).toString('hex')
+const registered = await client.register({username,login_name:username,password,avatar_id})
+assert.equal(registered.data.login_name, username.toLowerCase())
 const userID = registered.data.id
 assert.equal((await client.me()).data.id, userID)
 assert.equal(registered.data.display_name, `${username}#${userID}`)
@@ -50,9 +53,45 @@ assert.equal(updated.data.display_name, `新的名字#${userID}`)
 assert.equal((await fetch(client.avatarImage(avatar_id))).headers.get('content-type'),'image/png')
 const before = (await client.detail(23)).data.likes
 try {
+  const upload = await (await fetch(client.avatarImage(avatar_id))).blob()
+  const pending = await client.submitPicture(upload)
+  assert.equal(pending.status, 'pending')
+  assert.equal(pending.meme_id, null)
+  assert.equal((await client.submissions()).data[0].id, pending.id)
+  assert.equal((await client.submissions(undefined, pending.id)).data[0].id, pending.id)
+  await assert.rejects(client.submitPicture(upload), e => e.status === 409)
+  const comment = await client.addComment(23, '这条评论等待审核')
+  assert.equal(comment.status, 'pending')
+  assert.equal(comment.author.id, userID)
+  assert.equal((await client.comments(23)).data[0].text, comment.text)
+  assert.equal((await client.comments(23, 'hot', 0, comment.id)).total, 1)
+  assert.deepEqual(await client.notifications(), {user_id: userID, unread: 0, data: [], next_before: null})
+  assert.equal((await client.notifications({include_likes: true, include_reviews: true, limit: 0})).unread, 0)
+  for (const category of ['all', 'likes', 'comments', 'reviews']) {
+    assert.deepEqual((await client.notifications({category, unread_only: true})).data, [])
+    assert.equal((await client.readNotifications({through: 1, category})).ok, true)
+  }
+  assert.equal((await client.readNotifications({through: 1, include_likes: true, include_reviews: true})).ok, true)
+  assert.equal((await client.readNotifications({through: 1})).ok, true)
+  await assert.rejects(client.addComment(23, '不能回复待审评论', comment.id), e => e.status === 404)
+  await assert.rejects(client.voteComment(comment.id, 'up'), e => e.status === 404)
+  await client.deleteComment(comment.id)
+  assert.equal((await client.comments(23)).total, 0)
   await Promise.all([client.setLiked(23,true), client.setLiked(24,true)])
   assert.equal((await client.setLiked(23,true)).data.likes, before + 1)
   assert.deepEqual((await client.liked()).liked_ids, [24,23])
+  await assert.rejects(client.publicProfile(userID), e => e.status === 404)
+  await client.updateProfile({profile_public: true, bio: '喜欢奶蛙'})
+  assert.equal((await client.publicProfile(userID)).profile.likes, null)
+  assert.deepEqual((await client.publicProfile(userID, {include_comments: true})).data, [])
+  await client.updateProfile({likes_public: true})
+  const page = await client.publicProfile(userID, {tab: 'like', limit: 1})
+  assert.equal(page.profile.likes, 2)
+  assert.equal(page.profile.bio, '喜欢奶蛙')
+  assert.equal((await client.picturePeople(23)).likers[0].id, userID)
+  assert.equal((await client.publicProfile(userID, {tab: 'like', cursor: page.next_cursor})).data.length, 1)
+  await client.updateProfile({profile_public: false})
+  assert.equal((await client.picturePeople(23)).likers.length, 0)
 } finally {
   await client.setLiked(23,false)
   await client.setLiked(24,false)
@@ -62,10 +101,10 @@ const image = await fetch(client.image(1, 'original', true))
 assert.match(image.headers.get('content-disposition'), /^attachment/)
 assert.equal(image.headers.get('content-type'), 'image/jpeg')
 await client.logout()
-await client.login(userID, password)
+await client.login(username, password)
 const rotated = await client.renewRecoveryCode(password)
 assert.notEqual(rotated.recovery_code, registered.recovery_code)
-await client.resetPassword(userID, rotated.recovery_code, next)
+await client.resetPassword(username, rotated.recovery_code, next)
 await assert.rejects(client.me(), e => e.status === 401)
 await client.login(userID, next)
 await client.changePassword(next, password)

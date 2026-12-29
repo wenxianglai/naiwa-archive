@@ -2,12 +2,12 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import { avatarOf, useAccount } from '../data/account';
+import { useNotificationBadge } from '../data/notifications';
 import { scrollToTop } from '../scrollMotion';
 import { Icon } from './Icon';
-import { SearchBox } from './SearchBox';
+import { SearchBox, type SearchScope } from './SearchBox';
 
-const LONG_PAGE_VIEWPORTS = 1.5; // 内容至少超出视口 1.5 屏（共 2.5 屏）才显示“跳转上方”
-const LONG_PAGE_MIN_EXCESS = 900; // 矮窗口下也至少超出 900px
+const BACK_TO_TOP_SCROLL_Y = 400; // 往下滚超过 400px 才显示“跳转上方”
 
 const sections = [
   { id: 'explore', label: '探索' },
@@ -35,6 +35,10 @@ interface AppShellProps {
   onSearchChange?: (value: string, submitted?: boolean) => void;
   /** 打字时要不要猜访客想搜什么。只在自己的图片里找的页面不用 */
   searchSuggests?: boolean;
+  /** 限定搜索范围的标签，例如某个分类合集 */
+  searchScope?: SearchScope;
+  /** 在没有 onChange 的页面里，点击清空默认搜索词的回调 */
+  onSearchClear?: () => void;
   /** 点底部“跳转上方”到达顶部后执行的回调，默认聚焦主标题 */
   onBackToTop?: () => void;
   /** 页面底部已有主操作按钮（如“查看剩下”）时隐藏“跳转上方”，避免两个按钮叠在一起 */
@@ -51,11 +55,15 @@ export function AppShell({
   searchValue = '',
   onSearchChange,
   searchSuggests = true,
+  searchScope,
+  onSearchClear,
   onBackToTop,
   hideBackToTop = false,
   children,
 }: AppShellProps) {
   const account = useAccount();
+  const unread = useNotificationBadge();
+  const unreadLabel = unread ? `，${unread} 条未读消息` : '';
   const location = useLocation();
   // 刷新、返回或中途关掉“减少动态效果”时，都不补播入场。
   const navigationType = useNavigationType();
@@ -64,36 +72,19 @@ export function AppShell({
   );
   const [showBackToTop, setShowBackToTop] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
-  const backTopRef = useRef<HTMLButtonElement | null>(null);
   const cancelScrollRef = useRef<(() => void) | null>(null);
   const onBackToTopRef = useRef(onBackToTop);
   onBackToTopRef.current = onBackToTop;
 
-  // 页面高度扣除底部按钮本身占位后再判断，避免显示/隐藏来回抖动。
   useEffect(() => {
-    const main = mainRef.current;
-    if (!main) return;
-    const measure = () => {
-      const footer = backTopRef.current;
-      const gap = parseFloat(getComputedStyle(main).rowGap) || 0;
-      const marginTop = footer ? parseFloat(getComputedStyle(footer).marginTop) || 0 : 0;
-      const marginBottom = footer ? parseFloat(getComputedStyle(footer).marginBottom) || 0 : 0;
-      const footerSpace = footer ? footer.offsetHeight + marginTop + marginBottom + gap : 0;
-      const excess = document.documentElement.scrollHeight - footerSpace - window.innerHeight;
-      const isLong = excess >= Math.max(window.innerHeight * LONG_PAGE_VIEWPORTS, LONG_PAGE_MIN_EXCESS);
-      setShowBackToTop((prev) => (prev === isLong ? prev : isLong));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(main);
-    observer.observe(document.body);
-    window.addEventListener('resize', measure);
-    window.visualViewport?.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-      window.visualViewport?.removeEventListener('resize', measure);
-    };
+    if (hideBackToTop) {
+      setShowBackToTop(false);
+      return;
+    }
+    const onScroll = () => setShowBackToTop(window.scrollY > BACK_TO_TOP_SCROLL_Y);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, [location.pathname, location.search, hideBackToTop]);
 
   useEffect(() => () => cancelScrollRef.current?.(), [location.pathname, location.search]);
@@ -134,7 +125,9 @@ export function AppShell({
       if (!phone && id === 'profile') return null;
       const current = activeNav === id;
       return (
-        <Link key={id} to={`/${id}`} aria-current={current ? 'page' : undefined}>
+        <Link key={id} to={`/${id}`} aria-current={current ? 'page' : undefined}
+          aria-label={id === 'profile' && unread ? label + unreadLabel : undefined}
+          data-unread={id === 'profile' && unread > 0 || undefined}>
           {current && <span className="nav-indicator" aria-hidden="true" />}
           {phone && (id === 'profile'
             ? <img className="avatar" src={avatarOf(account)} alt="" />
@@ -166,13 +159,16 @@ export function AppShell({
             value={searchValue}
             onChange={onSearchChange}
             suggests={searchSuggests}
+            scope={searchScope}
+            onClear={onSearchClear}
           />
 
           <div className="account">
             <Link
               className="account-link"
               to={account === null ? '/login' : '/profile'}
-              aria-label={account ? `${account.display_name}的个人主页` : undefined}
+              aria-label={account ? `${account.display_name}的个人主页${unreadLabel}` : undefined}
+              data-unread={unread > 0 || undefined}
               aria-current={activeNav === 'profile' ? 'page' : undefined}
             >
               <img className="avatar" src={avatarOf(account)} alt="" />
@@ -184,10 +180,17 @@ export function AppShell({
 
       <main ref={mainRef} className="content" data-arriving={isArriving}>
         {children}
-        {!hideBackToTop && showBackToTop && (
-          <button ref={backTopRef} className="back-top label-lg" type="button" onClick={handleBackToTop}>
-            跳转上方
+        {!hideBackToTop && (
+          <button
+            className="back-top label-lg"
+            type="button"
+            data-visible={showBackToTop}
+            aria-hidden={!showBackToTop}
+            tabIndex={showBackToTop ? undefined : -1}
+            onClick={handleBackToTop}
+          >
             <Icon name="chevron-down" />
+            跳转上方
           </button>
         )}
       </main>

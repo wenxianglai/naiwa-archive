@@ -1,18 +1,19 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect, useMemo } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
+import { ReviewDeskSkeleton } from '../components/PageSkeleton';
+import { LoadingStatus } from '../../components/Skeleton';
 import { PressButton } from '../components/PressButton';
 import { ReadyImage } from '../components/ReadyImage';
 import type { Entry, EntryState } from '../data/api';
-import { imageOf, waitingImageOf } from '../data/api';
+import { imageOf, restoredImageOf, waitingImageOf } from '../data/api';
 import { chooseFiles } from '../data/files';
 import {
+  cancelHistory,
   clearSearch,
   desk,
-  entriesIn,
-  filterBy,
   entryWith,
   movePage,
   openDesk,
@@ -22,17 +23,20 @@ import {
   rejectTwin,
   scrollToRow,
   searchFor,
+  type StageImages,
   switchTab,
+  tabCount,
   takeFiles,
   walk,
 } from '../features/review/desk';
-import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
+import { useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
-import { codeOf, count, sizeOf, weightOf } from '../format';
+import { codeOf, count, restoreAction, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const TABS: readonly (readonly [EntryState, string])[] = [
   ['waiting', '待审核'],
@@ -45,29 +49,32 @@ const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
 
 export function ReviewPage() {
   const { digest } = useParams();
-  useTitle('审核');
-  return <PageData read={() => openDesk(digest)}>{() => <ReviewDesk />}</PageData>;
+  useTitle('图片审核');
+  return <PageData read={() => openDesk(digest)} skeleton="review">{() => <ReviewDesk />}</PageData>;
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const { tab, group, query, list, shown, images, entries, accepting, loadingPage, pageProblem, history } = desk.use();
   const { rows, start, total } = queuePage();
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
+  const queueRef = useCollectionMotion('.queue > .q', `${tab}/${group}/${start}`);
   const navigate = useNavigate();
+  const digest = shown?.digest;
   useArrowKeys(walk);
   useDrop(takeFiles);
+  useEffect(() => cancelHistory, []);
 
   useEffect(() => {
-    navigate(shown ? `/review/${shown.digest}` : '/review', { replace: true });
-  }, [shown]);
-  useLayoutEffect(scrollToRow, []); // 队列刚画出来
+    navigate(digest ? `/review/${digest}` : '/review', { replace: true });
+  }, [digest]);
+  useLayoutEffect(scrollToRow, [loadingPage, start]);
 
   return (
-    <main className="page page-review" data-drop="松手，放进待审核">
+    <main className="page page-review" data-drop="松手，放进待审核" ref={queueRef}>
       <div className="tools">
-        <div className="tabs" role="tablist" aria-label="审核">
+        <div className="tabs" role="tablist" aria-label="图片审核">
           {TABS.map(([name, text]) => (
             <button
               key={name}
@@ -78,7 +85,7 @@ function ReviewDesk() {
               onClick={() => switchTab(name)}
             >
               {text}
-              <span className="badge">{count(entriesIn(name).length)}</span>
+              <span className="badge">{count(tabCount(name))}</span>
             </button>
           ))}
         </div>
@@ -100,38 +107,44 @@ function ReviewDesk() {
           <PressButton className="button button-quiet button-small" onPress={pickFolder}>
             选文件夹
           </PressButton>
-          <Link className="button button-quiet button-small" to="/review/batch" state={{ digest: shown?.digest }}>
-            批量加标签
-          </Link>
         </div>
       </div>
 
-      {tab === 'waiting' && pending.length > 0 && (
-        <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
-      )}
       {tab === 'waiting' && <Groups />}
 
-      {list.length === 0 ? (
+      {loadingPage && (!history || !list.length || shown?.state !== 'accepted') ? (
+        <>
+          <LoadingStatus>正在读取已通过的图片…</LoadingStatus>
+          <div className="skeleton" aria-hidden="true"><ReviewDeskSkeleton /></div>
+        </>
+      ) : pageProblem ? (
+        <section className="empty" role="alert">
+          <p>{pageProblem.message}</p>
+          <button className="button button-small" type="button" onClick={pageProblem.retry}>重试</button>
+        </section>
+      ) : list.length === 0 ? (
         <Empty />
       ) : (
-        <div className="desk" id="desk">
+        <div className="desk" id="desk" aria-busy={loadingPage}>
           <div className="queue-column">
-            <div className="queue" id="queue" key={start} role="group" aria-label="审核队列">
+            <div className="queue" id="queue" key={start} role="group" aria-label="审核队列" inert={loadingPage}>
               {rows.map((entry) => (
                 <QueueRow key={entry.digest} entry={entry} isOpen={entry.digest === shown?.digest} />
               ))}
             </div>
             {total > PAGE_SIZE && (
               <nav className="queue-pager" aria-label="审核队列翻页">
-                <button type="button" className="button button-quiet button-small" disabled={start === 0}
+                <button type="button" className="button button-quiet button-small" disabled={!start || loadingPage}
                   onClick={() => movePage(-1)}>上一页</button>
-                <span aria-live="polite">第 {count(start / PAGE_SIZE + 1)} / {count(Math.ceil(total / PAGE_SIZE))} 页</span>
-                <button type="button" className="button button-quiet button-small" disabled={start + rows.length >= total}
+                <span className="number" aria-live="polite">
+                  {loadingPage ? '正在加载…' : `第 ${count(Math.floor(start / PAGE_SIZE) + 1)} / ${count(Math.ceil(total / PAGE_SIZE))} 页`}
+                </span>
+                <button type="button" className="button button-quiet button-small" disabled={start + rows.length >= total || loadingPage}
                   onClick={() => movePage(1)}>下一页</button>
               </nav>
             )}
           </div>
-          {shown && (
+          {shown && images && (
             <>
               <Stage entry={shown} images={images} />
               <section aria-label="审核信息">
@@ -145,7 +158,7 @@ function ReviewDesk() {
   );
 }
 
-// 只重新画当前页里变了的行
+// 队列里可能有几百张，只重新画变了的
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
   const { name, series, tag } = useEntryLabels(entry);
   const fileInfo = entry.state === 'waiting' ? numberedSize(entry) : null;
@@ -171,41 +184,78 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
   );
 });
 
-/** 大图。有一张很像的时，两张并排。它在馆里，或者也在队列里 */
-function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: readonly HTMLImageElement[] }) {
+/** 大图。已生成修复图时上下对比原图和修复后；有一张很像的时，在旁边并排显示。 */
+function Stage({ entry, images }: { entry: Entry; images: StageImages }) {
   const { accepting } = desk.use();
+  const restoredPair =
+    entry.state === 'waiting' && entry.restored && images.restored
+      ? { digest: entry.restored, image: images.restored }
+      : null;
+  const action = entry.restore_issues?.length ? restoreAction(entry.restore_issues) : '';
+  const originalFigure = (
+    <figure id="picture">
+      <ReadyImage
+        image={images.original}
+        href={waitingImageOf(entry.digest)}
+        aria-label={restoredPair ? '放大查看原图' : '看原图'}
+        title={restoredPair ? '放大查看' : '看原图'}
+      />
+      {(restoredPair || images.other) && (
+        <figcaption>
+          <b>{restoredPair ? '原图' : '等审核的这张'}</b>
+          <span>
+            {entry.name}
+            {(restoredPair || entry.twin) && `，${sizeOf(images.original)}`}
+          </span>
+        </figcaption>
+      )}
+    </figure>
+  );
+  const restoredFigure = restoredPair && (
+    <figure id="restored">
+      <ReadyImage
+        image={restoredPair.image}
+        href={restoredImageOf(entry.digest, restoredPair.digest)}
+        aria-label="放大查看修复后"
+        title="放大查看"
+      />
+      <figcaption>
+        <b>{action ? `修复后 · ${action}` : '修复后'}</b>
+        <span>{sizeOf(restoredPair.image)}</span>
+      </figcaption>
+    </figure>
+  );
   return (
-    <div className="stage">
-      <figure id="picture">
-        <ReadyImage image={image} href={waitingImageOf(entry.digest)} />
-        {otherImage && (
-          <figcaption>
-            <b>等审核的这张</b>
-            <span>
-              {entry.name}
-              {entry.twin && `，${sizeOf(image)}`}
-            </span>
-          </figcaption>
-        )}
-      </figure>
-      {entry.similar && (
+    <div className={restoredPair ? 'stage stage-compare' : 'stage'}>
+      {restoredPair ? (
+        <div className="stage-restore">
+          {originalFigure}
+          {restoredFigure}
+        </div>
+      ) : (
+        originalFigure
+      )}
+      {entry.similar && images.other && (
         <figure id="similar">
-          <ReadyImage image={otherImage} href={imageOf(entry.similar, 'original')} aria-label="看馆里那张的原图" />
+          <ReadyImage image={images.other} href={imageOf(entry.similar, 'original')} aria-label="看馆里那张的原图" />
           <figcaption>
             <b>{codeOf(entry.similar)}</b>
           </figcaption>
         </figure>
       )}
-      {entry.twin && (
+      {entry.twin && images.other && (
         <figure id="twin">
-          <ReadyImage image={otherImage} href={waitingImageOf(entry.twin)} aria-label="看另一张的原图" />
+          <ReadyImage image={images.other} href={waitingImageOf(entry.twin)} aria-label="看另一张的原图" />
           <figcaption>
             <b>队列里的另一张</b>
             <span>
-              {entryWith(entry.twin)?.name}，{sizeOf(otherImage)}
+              {entryWith(entry.twin)?.name}，{sizeOf(images.other)}
             </span>
             {accepting.has(entry.twin) ? (
-              <span>正在通过</span>
+              <span className="loading-label" role="status">
+                <span className="loading-mark" aria-hidden="true" />
+                正在通过
+              </span>
             ) : (
               <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
                 退回这张
@@ -220,7 +270,7 @@ function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: r
 
 function Empty() {
   const { tab, folder } = desk.use();
-  const isSearching = entriesIn(tab).length > 0; // 有图片，只是没有找到
+  const isSearching = tabCount(tab) > 0; // 有图片，只是没有找到
   const [title, text] = isSearching
     ? ['没有找到图片', '换一个词或重置筛选再试。']
     : {
@@ -233,7 +283,7 @@ function Empty() {
     <section className="empty" id="empty">
       <img src={flag} alt="" />
       <h2 className="title-large" id="empty-title" tabIndex={-1}>
-        {title}
+        <span className="notice-text" key={title}>{title}</span>
       </h2>
       <p id="empty-text">{text}</p>
       {!isSearching && tab === 'waiting' && (

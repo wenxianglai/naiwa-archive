@@ -3,6 +3,76 @@
   background-color: #E5E5EA;
 }
 
+/* 开场图片本身在运动，只改变底色，不覆盖各自的动画。 */
+:is(.page-landing, .page-auth) img[data-art="waiting"] {
+  background-color: #ededf2;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-color 160ms ease-out 200ms;
+    @starting-style { background-color: transparent; }
+  }
+}
+
+.page-landing :is(.flyer:not(.flyer-card), .lineup-row img)[data-art="waiting"],
+.page-auth .frog img[data-art="waiting"] {
+  border-radius: 48% 48% 40% 40%;
+}
+
+.page-auth .frog img:not([data-art="ready"]) + svg,
+:is(.page-landing, .page-auth) img[data-art="failed"] {
+  visibility: hidden;
+}
+
+/* 每组占位只扫过一道光，避免给每张卡片单独开动画。 */
+.skeleton {
+  position: relative;
+  overflow: clip;
+  pointer-events: none;
+  --sk-fill: #ededf2;
+  --sk-inset: #dedee5;
+}
+
+.sk {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background-color: var(--sk-fill);
+}
+
+.sk-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    animation: skeleton-appear 160ms ease-out 200ms backwards;
+  }
+
+  .skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .72), transparent 70%);
+    transform: translateX(-100%);
+    animation: skeleton-light 1.8s cubic-bezier(.4, 0, .6, 1) 360ms 2;
+  }
+}
+
+@keyframes skeleton-appear {
+  from { opacity: 0; }
+}
+
+@keyframes skeleton-light {
+  to { transform: translateX(100%); }
+}
+
 .loading-mark {
   display: inline-block;
   flex: none;
@@ -47,11 +117,6 @@ button[aria-busy="true"]::after {
     }
   }
 
-  /* 长列表里有许多屏外的懒加载图片，缩略图只在等待和到达时淡入。 */
-  .loading-shape:not(.thumbnail-wait) {
-    animation: loading-pulse 1s ease-in-out 360ms 4 alternate;
-  }
-
   .loading-mark {
     animation: loading-turn 900ms linear 200ms infinite;
   }
@@ -59,10 +124,6 @@ button[aria-busy="true"]::after {
   button[aria-busy="true"]::after {
     animation: loading-sweep 800ms ease-in-out 200ms infinite alternate;
   }
-}
-
-@keyframes loading-pulse {
-  to { opacity: .52; }
 }
 
 @keyframes loading-turn {

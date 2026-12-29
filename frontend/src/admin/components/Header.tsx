@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { activityName, waiting } from '../data/status';
+import { activityName, pendingComments, waiting } from '../data/status';
 import { count } from '../format';
 import logo from '../images/logo.svg';
 
@@ -8,7 +8,9 @@ const SITE = 'http://127.0.0.1:5173/'; // 网站上线以后，换成正式的�
 
 const LINKS = [
   { to: '/', text: '概览' },
-  { to: '/review', text: '审核' },
+  { to: '/review', text: '图片审核' },
+  { to: '/comments', text: '评论审核' },
+  { to: '/tags', text: '标签' },
   { to: '/pictures', text: '图片' },
   { to: '/categories', text: '合集' },
   { to: '/duplicates', text: '查重' },
@@ -18,16 +20,28 @@ const LINKS = [
   { to: '/server', text: '服务器' },
 ];
 
+export function linkIndex(pathname: string) {
+  return LINKS.findIndex(({ to }) => to === pathname || pathname.startsWith(to + '/'));
+}
+
 export function Header() {
   const waitingCount = waiting.use();
+  const commentCount = pendingComments.use();
   const activityText = activityName.use();
   const { pathname } = useLocation();
   const linksRef = useRef<HTMLElement>(null);
 
   // 手机上这一排放不下时，把现在的页面移到看得到的地方。旁边的数字来了以后，它又会被挤出去
   useLayoutEffect(() => {
-    linksRef.current!.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [pathname, waitingCount]);
+    const links = linksRef.current!;
+    const active = links.querySelector('a:focus-visible') ?? links.querySelector('[aria-current]');
+    if (!active || links.scrollWidth <= links.clientWidth) return;
+    const rail = links.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    // 只移动导航本身，避免返回时把正文也滚回顶部。
+    if (tab.left < rail.left) links.scrollLeft += tab.left - rail.left;
+    else if (tab.right > rail.right) links.scrollLeft += tab.right - rail.right;
+  }, [pathname, waitingCount, commentCount, activityText]);
 
   // replace 是 false 时，按已经打开的页面也会重新打开它
   return (
@@ -43,6 +57,11 @@ export function Header() {
             {to === '/review' && waitingCount > 0 && (
               <span className="badge" id="waiting">
                 {count(waitingCount)}
+              </span>
+            )}
+            {to === '/comments' && commentCount > 0 && (
+              <span className="badge" id="waiting-comments">
+                {count(commentCount)}
               </span>
             )}
           </NavLink>

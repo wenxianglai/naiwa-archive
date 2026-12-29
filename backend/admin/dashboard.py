@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from admin.inbox import count_waiting
 from admin.manage import as_utc, describe, to_iso
 from app.database import begin_request
-from app.models import ArchiveItem as Item, User, UserLike
+from app.models import ArchiveItem as Item, Comment, Submission, User, UserLike
 
 DAYS = 14
 ACTIVITY_DAYS = 84
@@ -63,8 +63,11 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
     def status():
         dialect = engine.dialect.name
         library = "" if dialect == "sqlite" else (engine.url.database or "")
+        with Session(engine) as db:
+            pending = db.scalar(select(func.count()).select_from(Submission).where(Submission.status == "pending"))
+            comments = db.scalar(select(func.count()).select_from(Comment).where(Comment.status == "pending"))
         return {"library": library, "temporary": dialect == "sqlite", "storage": str(root),
-                "waiting": count_waiting(inbox, engine, root)}
+                "submissions": pending, "comments": comments, "waiting": count_waiting(inbox, engine, root)}
 
     @router.get("/overview")
     def overview():

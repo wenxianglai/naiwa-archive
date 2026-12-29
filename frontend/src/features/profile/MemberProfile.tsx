@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom';
 import type { Profile } from '../../../naiwa';
 import { ListEnd } from '../../components/ListEnd';
 import { PictureWall } from '../../components/PictureWall';
+import { SearchResults } from '../../components/SearchResults';
 import { avatarOf } from '../../data/account';
+import { useUnread } from '../../data/notifications';
+import { isDemo } from '../../data/samples';
 import { likedPictures, usePictures } from '../../data/pictures';
 import { searchIn } from '../../data/search';
 import { ProfileEmptyState } from './ProfileEmptyState';
@@ -26,6 +29,7 @@ function describeResult(text: string, word: string, count: number): string {
 /** 登录以后的个人主页：资料和点赞记录 */
 export function MemberProfile({ profile, searchText, onEdit }: MemberProfileProps) {
   const list = usePictures(likedPictures);
+  const unread = useUnread();
   // 刚取消的还在 list 里，再点一次赞就回到原来的地方
   const liked = list.pictures.filter((picture) => picture.liked);
   const count = list.total - (list.pictures.length - liked.length);
@@ -43,16 +47,25 @@ export function MemberProfile({ profile, searchText, onEdit }: MemberProfileProp
         </button>
         <div className="who-text">
           <h1>{profile.display_name}</h1>
-          <p className="who-id body-md">用户 ID 是 {profile.id}，登录时要用</p>
+          <p className="who-id label-md">
+            {profile.login_name ? `用户名 ${profile.login_name}` : `数字账号 ${profile.id}`}
+          </p>
+          {profile.profile_public && (
+            <Link className="public-link label-lg" to={`/user/${profile.id}`} state={{ fromProfile: true }}>
+              查看公开主页
+            </Link>
+          )}
         </div>
-        <button
-          className="button edit-open label-lg"
-          type="button"
-          aria-haspopup="dialog"
-          onClick={(event) => onEdit('list', event)}
-        >
-          编辑资料
-        </button>
+        <div className="edit-open member-actions">
+          <button className="label-lg" type="button" aria-haspopup="dialog" onClick={(event) => onEdit('list', event)}>
+            编辑资料
+          </button>
+          <Link className="button label-lg" to="/profile?tab=submissions">我的投稿</Link>
+          {!isDemo && <Link className="inbox-link label-lg" to="/profile?tab=notifications">
+            消息通知
+            {unread > 0 && <span className="inbox-count number" aria-label={`${unread} 条未读`}>{unread > 99 ? '99+' : unread}</span>}
+          </Link>}
+        </div>
       </section>
 
       <section aria-label="点赞记录">
@@ -62,35 +75,33 @@ export function MemberProfile({ profile, searchText, onEdit }: MemberProfileProp
           </h2>
         )}
 
-        <div role="status">
-          {(isNothing || (text !== '' && found.length > 0)) && (
-            <p className="search-status title-md">{describeResult(text, word, found.length)}</p>
-          )}
-        </div>
-        {isNothing && (
-          <Link className="button label-lg" to={`/explore?${new URLSearchParams({ q: text })}`}>
-            在全部奶蛙里搜索
-          </Link>
-        )}
-
-        {isEmpty ? (
-          <ProfileEmptyState>
-            <h2>还没有点赞记录</h2>
-            <p>给奶蛙点个赞，下次就能在这里找到它。</p>
-            <Link className="button label-lg" to="/explore">
-              去探索
-            </Link>
-          </ProfileEmptyState>
-        ) : (
-          <PictureWall list={{ pictures: found, status: list.status, hasMore: list.hasMore }} label="点过赞的奶蛙">
-            {(picture, image) => (
-              <Link className="card" to={picture.href} aria-label={picture.label}>
-                {image}
-              </Link>
+        <SearchResults query={list.status === 'ready' && !isEmpty ? text : null} pictures={found}>
+          <div role="status">
+            {(isNothing || (text !== '' && found.length > 0)) && (
+              <p className="search-status title-md">
+                <span className={isNothing ? 'notice-text' : undefined}>{describeResult(text, word, found.length)}</span>
+              </p>
             )}
-          </PictureWall>
-        )}
-        <ListEnd list={list} />
+          </div>
+          {isNothing && (
+            <Link className="button label-lg" to={`/explore?${new URLSearchParams({ q: text })}`}>
+              在全部奶蛙里搜索
+            </Link>
+          )}
+
+          {isEmpty ? (
+            <ProfileEmptyState>
+              <h2>还没有点赞记录</h2>
+              <p>给奶蛙点个赞，下次就能在这里找到它。</p>
+              <Link className="button label-lg" to="/explore">
+                去探索
+              </Link>
+            </ProfileEmptyState>
+          ) : (
+            <PictureWall list={{ pictures: found, status: list.status, hasMore: list.hasMore }} resetKey={text} label="点过赞的奶蛙" />
+          )}
+          <ListEnd list={list} />
+        </SearchResults>
       </section>
     </>
   );

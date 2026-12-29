@@ -16,6 +16,8 @@ export const STATUSES: readonly Status[] = [
   { value: 'shown', name: '展示中', isIn: ({ deleted }) => !deleted },
   { value: 'down', name: '已下架', isIn: ({ deleted }) => deleted },
   { value: 'untagged', name: '还没加标签', isIn: ({ deleted, tag }) => !deleted && tag.length === 0 },
+  { value: 'credited', name: '已指定投稿人', isIn: (p) => !p.deleted && p.contributor_id != null },
+  { value: 'uncredited', name: '未指定投稿人', isIn: (p) => !p.deleted && p.contributor_id == null },
 ];
 
 export interface Filter {
@@ -50,7 +52,9 @@ export function isFound(picture: Picture, { q, tag, series, status }: Filter): b
     (series === '' || picture.series === series) &&
     (tag === '' || picture.tag.includes(tag)) &&
     status.isIn(picture) &&
-    text.includes(q.toLowerCase())
+    (/^投稿人\s*#\d+$/.test(q)
+      ? picture.contributor_id === Number(q.split('#')[1])
+      : text.includes(q.toLowerCase()))
   );
 }
 

@@ -1,21 +1,23 @@
 // 概览：等审核的图片、近 14 天的图表、馆里现在、最受欢迎和最近变动。
 import { Link } from 'react-router-dom';
 import { PageData } from '../components/PageData';
-import type { Entry, Overview } from '../data/api';
+import { PreviewSkeleton } from '../components/PageSkeleton';
+import type { Overview } from '../data/api';
 import { api, imageOf, waitingImageOf } from '../data/api';
 import { DayChart } from '../features/overview/DayChart';
+import { useInboxPreview } from '../features/overview/useInboxPreview';
 import { codeOf, count, nameOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
-
-const readOverview = () => Promise.all([api.inbox(), api.overview()]);
+import { useCollectionMotion } from '../useCollectionMotion';
 
 export function OverviewPage() {
   useTitle('概览');
+  const overviewRef = useCollectionMotion('.facts-big > div, .top-row');
   return (
-    <PageData read={readOverview}>
-      {([{ pictures, folder }, overview]) => (
-        <main className="page page-overview">
-          <Waiting entries={pictures.filter(({ state }) => state === 'waiting')} folder={folder} />
+    <PageData read={api.overview} skeleton="overview">
+      {(overview) => (
+        <main className="page page-overview" ref={overviewRef}>
+          <Waiting />
           <div className="cols">
             <DayChart days={overview.days} />
             <Facts overview={overview} />
@@ -30,12 +32,15 @@ export function OverviewPage() {
   );
 }
 
-function Waiting({ entries, folder }: { entries: readonly Entry[]; folder: string }) {
-  if (entries.length === 0) {
+function Waiting() {
+  const stripRef = useCollectionMotion('.strip-item > img');
+  const { preview, problem, retry } = useInboxPreview();
+
+  if (preview?.total === 0) {
     return (
       <section className="empty" id="waiting-none" aria-label="待审核">
         <h1 className="title-large">没有图片在等审核</h1>
-        <p id="waiting-folder">新图片放进 {folder} 文件夹，就会出现在这里。</p>
+        <p id="waiting-folder">新图片放进 {preview.folder} 文件夹，就会出现在这里。</p>
       </section>
     );
   }
@@ -43,14 +48,20 @@ function Waiting({ entries, folder }: { entries: readonly Entry[]; folder: strin
     <section id="waiting-some" aria-label="待审核">
       <div className="head">
         <h1 className="title-large" id="waiting-heading">
-          {count(entries.length)} 张图片在等审核
+          {preview ? `${count(preview.total)} 张图片在等审核` : '待审核图片'}
         </h1>
         <Link className="button button-small" to="/review">
           去审核
         </Link>
       </div>
-      <div className="strip" id="waiting-strip">
-        {entries.slice(0, 8).map((entry) => (
+      {problem ? (
+        <div className="head" role="alert">
+          <p>{preview ? '未能检查重复图片。' : ''}{problem}</p>
+          <button className="button button-small" type="button" onClick={retry}>重试</button>
+        </div>
+      ) : !preview && <PreviewSkeleton />}
+      {preview && <div className="strip" id="waiting-strip" ref={stripRef}>
+        {preview.pictures.map((entry) => (
           <Link
             className="strip-item"
             key={entry.digest}
@@ -58,10 +69,10 @@ function Waiting({ entries, folder }: { entries: readonly Entry[]; folder: strin
             aria-label={`审核 ${entry.name}${entry.similar ? '，可能重复' : ''}`}
           >
             <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" />
-            {entry.similar !== null && <span className="badge-overlay">可能重复</span>}
+            {entry.similar != null && <span className="badge-overlay">可能重复</span>}
           </Link>
         ))}
-      </div>
+      </div>}
     </section>
   );
 }

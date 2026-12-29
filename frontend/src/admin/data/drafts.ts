@@ -2,6 +2,8 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { Labels } from './api';
 
+export type Draft = Omit<Labels, 'name'> & { readonly name?: string | null };
+
 const PREFIX = 'naiwa:v1:'; // 后面是图片的 digest
 
 // 按图片通知，批量保存时每张卡片只读自己的草稿。
@@ -58,7 +60,7 @@ function savedText(digest: string): string | null {
 function stored(text: string | null) {
   if (!text) return null;
   try {
-    const { name, tag, series } = JSON.parse(text) as Omit<Labels, 'name'> & { name?: string | null };
+    const { name, tag, series } = JSON.parse(text) as Draft;
     return { name, tag, series };
   } catch {
     return null; // 没有存过，或者存的坏了
@@ -81,7 +83,7 @@ export const readDraft = (digest: string, defaultName?: string | null): Labels |
 
 const textOf = ({ name, tag, series }: Labels) => JSON.stringify({ name, tag, series });
 
-function save(digest: string, labels: Labels | null, isElsewhere: boolean): boolean {
+function save(digest: string, labels: Draft | null, isElsewhere: boolean): boolean {
   try {
     if (labels === null) localStorage.removeItem(PREFIX + digest);
     else localStorage.setItem(PREFIX + digest, JSON.stringify({ ...labels, editedAt: Date.now() }));
@@ -97,7 +99,7 @@ export const keepDraft = (digest: string, labels: Labels, original?: Labels) =>
   save(digest, original && textOf(labels) === textOf(original) ? null : labels, false);
 
 /** 不是在编辑控件里写的，例如 manifest.json 里的。正打开着这张图片的控件会换上它 */
-export const replaceDraft = (digest: string, labels: Labels) => save(digest, labels, true);
+export const replaceDraft = (digest: string, labels: Draft | null) => save(digest, labels, true);
 
 export const dropDraft = (digest: string) => save(digest, null, false);
 /** 撤销了加入。正打开着这张图片的控件也要清空 */

@@ -39,16 +39,20 @@ interface PictureButtonsProps {
 
 export function PictureButtons({ id, code, imageRef }: PictureButtonsProps) {
   const canShare = canShareFiles();
+  const [isSending, setIsSending] = useState(false);
 
   // 按下“分享”或“保存原图”以后，按钮上的文字换成结果，过一会儿再换回来
   const [result, setResult] = useState<{ button: 'send' | 'download'; text: string } | null>(null);
-  const labelOf = (button: 'send' | 'download', name: string) => (result?.button === button ? result.text : name);
+  const labelOf = (button: 'send' | 'download', name: string) =>
+    result?.button === button ? <span key={result.text} className="notice-text">{result.text}</span> : name;
   useEffect(() => {
     const timer = window.setTimeout(() => setResult(null), 1600);
     return () => window.clearTimeout(timer);
   }, [result]);
 
   async function handleSend() {
+    if (isSending) return;
+    setIsSending(true);
     try {
       if (canShare) {
         const file = new File([await asPng(imageRef.current)], `${code}.png`, { type: 'image/png' });
@@ -60,6 +64,8 @@ export function PictureButtons({ id, code, imageRef }: PictureButtonsProps) {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return; // 打开了分享面板，又取消了
       setResult({ button: 'send', text: '没有成功' });
+    } finally {
+      setIsSending(false);
     }
   }
 
@@ -70,7 +76,13 @@ export function PictureButtons({ id, code, imageRef }: PictureButtonsProps) {
 
   return (
     <div className="picture-buttons label-lg">
-      <button className="picture-send" type="button" onClick={handleSend}>
+      <button
+        className="picture-send"
+        type="button"
+        aria-busy={isSending}
+        aria-disabled={isSending}
+        onClick={handleSend}
+      >
         <Icon name="share" />
         <span aria-live="polite">{labelOf('send', canShare ? '分享' : '复制图片')}</span>
       </button>

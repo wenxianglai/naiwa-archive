@@ -20,7 +20,10 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.api.accounts import router as account_routes
+from app.api.comments import router as comment_routes
+from app.api.notifications import router as notification_routes
 from app.api.routes import router as archive_routes
+from app.api.submissions import router as submission_routes
 from app.database import begin_request, fixture_database
 from app.models import ArchiveItem as Item, Base, SimilarMeme
 from app.schemas.accounts import WithRecovery
@@ -32,7 +35,8 @@ from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
 PATIENCE = 10  # seconds without an answer
-CONTRACT = [*archive_routes.routes, *account_routes.routes]
+CONTRACT = [*archive_routes.routes, *account_routes.routes, *submission_routes.routes, *comment_routes.routes,
+            *notification_routes.routes]
 STEPS = ("hash", "lookup", "decode", "previews", "lock", "labels", "files", "commit")
 
 
@@ -75,14 +79,22 @@ class Visitor:
     def __init__(self, website: str):
         self.website, self.cookies = website, SimpleCookie()
 
-    def send(self, method: str, path: str, body: dict | None = None) -> Answer:
-        headers = {"Content-Type": "application/json"} if body else {}
+    def send(self, method: str, path: str, body: dict | bytes | None = None) -> Answer:
+        if isinstance(body, bytes):
+            headers = {"Content-Type": "application/octet-stream"}
+            payload: str | bytes | None = body
+        elif body:
+            headers = {"Content-Type": "application/json"}
+            payload = json.dumps(body)
+        else:
+            headers = {}
+            payload = None
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{name}={cookie.value}" for name, cookie in self.cookies.items())
         connection = HTTPConnection(self.website, timeout=PATIENCE)
         start = perf_counter()
         try:
-            connection.request(method, f"/api/v1{path}", json.dumps(body) if body else None, headers)
+            connection.request(method, f"/api/v1{path}", payload, headers)
             response = connection.getresponse()
             content = response.read()
         except (OSError, BrokenAnswer):
@@ -115,7 +127,7 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
     A call that couldn't be tried has no answer, for example when nobody could log in before it."""
     answers = {}
 
-    def call(name: str, method: str, path: str, body: dict | None = None) -> Answer:
+    def call(name: str, method: str, path: str, body: dict | bytes | None = None) -> Answer:
         answers[name] = answer = visitor.send(method, path, body)
         if answer.code == 0:
             raise NoAnswer
@@ -135,6 +147,19 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
         call("unlike", "DELETE", f"/memes/{picture}/like")
         call("me", "GET", "/me")
         call("edit", "PATCH", "/me", {"username": "改过名字的测试账号"})
+        call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
+        call("my_avatar", "GET", "/me/avatar")
+        created = call("comment", "POST", f"/memes/{picture}/comments", {"text": "临时评论自检"})
+        if created.code == 200 and isinstance(created.body, dict) and isinstance(created.body.get("id"), int):
+            comment = created.body["id"]
+            # 自检账号不审核自己的评论，待审投票应返回 404。
+            call("comment_vote", "PUT", f"/comments/{comment}/vote", {"choice": "up"})
+            call("comment_delete", "DELETE", f"/comments/{comment}")
+        call("submissions", "GET", "/me/submissions")
+        call("notifications", "GET", "/me/notifications")
+        call("read_notifications", "POST", "/me/notifications/read", {"id": 1})
+        # 用无效文件验证拒绝路径，服务器自检不产生待审图片。
+        call("submit", "POST", "/me/submissions", b"not-an-image")
         recovery = call("recovery", "POST", "/me/recovery-code", {"current_password": password})
         if recovery.code == 200:
             code = WithRecovery.model_validate(recovery.body, extra="ignore").recovery_code

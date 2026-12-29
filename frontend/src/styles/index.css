@@ -88,6 +88,17 @@ img {
       pointer-events: auto;
     }
 
+    /* 分类未放行翻页前，向下延展吸顶轨道，避免合成线程瞬时越界时整屏上跳再回弹。 */
+    &.pin-albums #albums .scene-track {
+      bottom: calc(-1 * var(--scene-height));
+      height: calc(3 * var(--scene-height) + var(--intro-extra));
+    }
+
+    &.pin-albums.past-hero:not(.gathering) .albums {
+      z-index: 2;
+      background-color: #FFFFFF;
+    }
+
     &:not(.gathering):not(.past-hero) .albums,
     &:not(.gathering).past-hero .hero {
       visibility: hidden;
@@ -335,24 +346,17 @@ img {
   pointer-events: auto;
 }
 
-/* 模糊和折射分层，避免浏览器不支持 SVG 背景滤镜时一起丢掉模糊。 */
-.top-bar::before,
-.top-bar::after {
+/* 单层毛玻璃滤镜，避免 SVG 位移滤镜在动画期间触发全屏重绘回读。 */
+.top-bar::before {
   content: "";
   position: absolute;
   z-index: -1;
   inset: 0;
   border-radius: inherit;
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 72%);
   pointer-events: none;
-}
-
-.top-bar::before {
-  -webkit-backdrop-filter: blur(5px) saturate(140%);
-  backdrop-filter: blur(5px) saturate(140%);
-}
-
-.top-bar::after {
-  backdrop-filter: url("#landing-glass");
 }
 
 &:not([data-current="hero"]) .top-bar {
@@ -492,9 +496,7 @@ img {
   padding: 14px 32px;
   border: 1px solid var(--line);
   border-radius: 9999px;
-  background-color: rgba(255, 255, 255, .88);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background-color: rgba(255, 255, 255, .94);
   font-size: 20px;
   line-height: 26px;
   font-weight: 500;
@@ -607,10 +609,9 @@ img {
     opacity: var(--alpha) !important;
   }
 
-  /* 与圆环切片的 12px 圆角比例一致（196×262），过渡圆角避免交接处跳变。 */
+  /* 与圆环切片的 12px 圆角比例一致（196×262）。 */
   .flyer-card {
     border-radius: 6.12% / 4.58%;
-    transition: border-radius 240ms ease-out;
   }
 
   .hero .next {
@@ -702,6 +703,7 @@ img {
   flex-shrink: 0;
   flex-direction: column;
   justify-content: space-around;
+  contain: layout style paint;
 }
 
 .picker-ticks .tick {
@@ -719,6 +721,7 @@ img {
   min-width: calc(530 * var(--px));
   flex-direction: column;
   align-items: flex-start;
+  contain: layout style;
 }
 
 .picker-names button {
@@ -868,6 +871,10 @@ img {
       translateY(calc(var(--lift) * 30 * var(--px))) rotateZ(calc(var(--lift) * 3deg));
   }
 
+  &:not(.gathering) .deal[data-shuffling] .card {
+    will-change: transform;
+  }
+
   .slice img:not(:only-child) {
     transition: transform 150ms var(--delay) cubic-bezier(.28, .36, .2, 1);
   }
@@ -902,9 +909,11 @@ img {
   animation: spin 46s linear infinite;
 }
 
-/* 点开了图片，或者不在分类这一节，圆环就停着。所以每次来到分类，正中间都有一张图 */
+/* 点开了图片，或者不在分类这一节，或者正在切换合集时，圆环就停着。所以每次来到分类，正中间都有一张图 */
 .ring[data-look="hidden"] .spin,
-&:not([data-current="albums"]) .spin {
+&:not([data-current="albums"]) .spin,
+&:not(.gathering) .deal[data-phase] .spin,
+&:not(.gathering) .deal[data-shuffling] .spin {
   animation-play-state: paused;
 }
 
@@ -952,10 +961,6 @@ img {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  &[data-current="albums"]:not(.gathering) .ring:hover .slice::after {
-    will-change: opacity;
-  }
-
   .ring:not([data-look="blurred"]) .card:hover .slice::after {
     opacity: .4;
   }
@@ -985,6 +990,7 @@ img {
   height: calc(var(--card-height) * var(--px));
   overflow: hidden;
   background-color: #fff;
+  contain: layout style paint;
   transform:
     translateZ(calc(-1 * var(--depth)))
     rotateY(calc((var(--index) - (var(--slices) - 1) / 2) * var(--slice-angle)))
@@ -1267,7 +1273,8 @@ img {
   .tour-row,
   .end.paging .big span,
   .end.paging + .enter,
-  .lineup.paging .lineup-row > div {
+  .lineup.paging .lineup-row > div,
+  .landing-footer {
     will-change: transform, opacity;
   }
 
@@ -1547,16 +1554,14 @@ img {
   visibility: hidden;
 }
 
-/* ---------- 合影：标题、按钮和一排奶蛙 ----------
-   三块加起来正好一屏高：标题在上面的 38% 里靠下，按钮高 48，上面空 4%，其余的都是 .lineup，
-   奶蛙站在屏幕的底边上 */
+/* ---------- 合影：标题、按钮和一排奶蛙 ---------- */
 
 .end {
   display: flex;
-  height: calc(38 * var(--vh));
+  height: auto;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 24px;
+  padding: clamp(120px, 16 * var(--vh), 160px) 24px 0;
 }
 
 .end .big {
@@ -1571,24 +1576,25 @@ img {
 .enter {
   min-width: 160px;
   align-self: center;
-  margin-top: calc(4 * var(--vh));
+  margin-top: clamp(20px, 2.5 * var(--vh), 28px);
 }
 
 .lineup {
+  position: relative;
+  z-index: 1;
   display: flex;
-  height: calc(58 * var(--vh) - 48px);
+  height: auto;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 var(--right) 0 var(--left);
+  padding: clamp(16px, 2.5 * var(--vh), 28px) var(--right) 0 var(--left);
 }
 
-/* 合影的高度是宽度的 .268 倍，所以屏幕矮的时候要变窄，头顶离按钮至少 4% */
+/* 合影的高度是宽度的 .268 倍，宽屏按 1360 封顶 */
 .lineup-row {
   display: flex;
   width: min(
     100 * var(--vw) - var(--left) - var(--right),
-    1360px,
-    (54 * var(--vh) - 48px) / .268
+    1360px
   );
   align-items: flex-end;
 }
@@ -1625,6 +1631,146 @@ img {
 .lineup-7 { --width: 14.4%; }
 .lineup-8 { --width: 12.6%; }
 
+/* ---------- 页脚 ---------- */
+
+.landing-footer {
+  scroll-snap-align: end;
+  width: 100%;
+  padding: 52px var(--right) 32px var(--left);
+  border-top: 1px solid rgba(29, 29, 31, .08);
+  background-color: #F5F5F7;
+  color: var(--ink);
+
+  @media (min-width: 768px) {
+    min-height: clamp(0px, calc(100 * var(--vh) - 680px), 420px);
+  }
+}
+
+.footer-inner {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.footer-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr);
+  align-items: start;
+  gap: 36px 64px;
+}
+
+.footer-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.footer-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 9999px;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 22px;
+  letter-spacing: -.015em;
+  font-weight: 700;
+}
+
+.footer-logo img {
+  width: 28px;
+  height: 28px;
+}
+
+.footer-tagline {
+  max-width: 28ch;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.footer-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 32px;
+}
+
+.footer-col h3 {
+  margin-bottom: 12px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: .04em;
+  font-weight: 600;
+}
+
+.footer-col ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.footer-col a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  transition: color var(--control-fade);
+}
+
+.footer-ext {
+  font-size: 11px;
+  line-height: 1;
+  opacity: .65;
+}
+
+.footer-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(29, 29, 31, .08);
+}
+
+.footer-copy {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.footer-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border: 1px solid rgba(29, 29, 31, .1);
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  transition: background-color var(--control-fade), border-color var(--control-fade), scale 180ms var(--press-ease);
+}
+
+.footer-top .icon {
+  width: 14px;
+  height: 14px;
+  transform: rotate(180deg);
+  transition: translate 180ms var(--press-ease);
+}
+
 /* ---------- 鼠标指着时 ---------- */
 
 @media (hover: hover) and (pointer: fine) {
@@ -1641,8 +1787,22 @@ img {
     color: var(--ink);
   }
 
-  .top-logo:hover:not(:active, [data-press]) img {
+  .top-logo:hover:not(:active, [data-press]) img,
+  .footer-logo:hover:not(:active, [data-press]) img {
     opacity: .85;
+  }
+
+  .footer-col a:hover {
+    color: var(--ink);
+  }
+
+  .footer-top:hover {
+    border-color: rgba(29, 29, 31, .2);
+    background-color: var(--panel);
+  }
+
+  .footer-top:hover .icon {
+    translate: 0 -2px;
   }
 
   .play:hover:not(:active, [data-press]) span {
@@ -1654,7 +1814,7 @@ img {
     background-color: var(--panel);
   }
 
-  .ring:hover .spin {
+  .ring:has(.card:hover) .spin {
     animation-play-state: paused;
   }
 
@@ -1673,8 +1833,14 @@ img {
 }
 
 .picker-names button:focus-visible,
-.step button:focus-visible .name {
+.step button:focus-visible .name,
+.footer-col a:focus-visible {
   color: var(--ink);
+}
+
+.footer-top:is(:active, [data-press]) {
+  background-color: var(--current);
+  scale: .96;
 }
 
 .play:is(:active, [data-press]) span {
@@ -2037,6 +2203,31 @@ img {
   .lineup-5 {
     display: none;
   }
+
+  .landing-footer {
+    padding: 36px 20px calc(28px + env(safe-area-inset-bottom));
+  }
+
+  .footer-main {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .footer-nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+
+  .footer-col a {
+    padding: 4px 0;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .footer-bottom {
+    margin-top: 28px;
+    padding-top: 18px;
+  }
 }
 
 /* 竖着拿的手机 */
@@ -2083,7 +2274,10 @@ img {
   .signin-frog,
   .step,
   .enter,
-  .lineup-row img {
+  .lineup-row img,
+  .footer-col a,
+  .footer-top,
+  .footer-top .icon {
     transition: none;
   }
 
