@@ -7,6 +7,7 @@ from secrets import token_hex, token_urlsafe
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
+from app.api.browser_security import allowed_origins
 from app.mock import configured_account, create_fixture_app
 from app.schemas.accounts import Profile, Register
 
@@ -24,7 +25,8 @@ async def artifacts() -> dict[str, bytes]:
     app = create_fixture_app(account)
     files = {"openapi.json": encode(app.openapi())}
     async with app.router.lifespan_context(app), AsyncClient(
-        transport=ASGITransport(app=app), base_url="https://localhost/api/v1/"
+        transport=ASGITransport(app=app), base_url="https://localhost/api/v1/",
+        headers={"Origin": min(allowed_origins())},
     ) as api:
         async def sample(name, path, method="GET", status=200):
             response = await api.request(method, path)

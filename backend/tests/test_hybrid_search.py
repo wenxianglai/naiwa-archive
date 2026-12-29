@@ -128,7 +128,7 @@ def test_demo_api_suggests_then_searches_and_closes_worker(demo_index, tmp_path)
 
     async def check_api():
         async with app.router.lifespan_context(app), AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test/api/v1/",
+            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/",
         ) as client:
             async def get(path, **params):
                 response = await client.get(path, params=params)

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 
+from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import coordinate_votes
 from app.models import Avatar, User, UserSession
 from app.schemas.accounts import (
@@ -11,22 +12,28 @@ from app.schemas.accounts import (
 )
 from app.schemas.archive import Failure
 from app.services import accounts as auth
+from app.services.rate_limits import CREDENTIALS, PROFILE, REGISTER, check_throttle
 
-router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
+router = APIRouter(prefix="/api/v1", route_class=PublicRoute, tags=["账号"], responses={
     401: {"model": Failure, "description": "未登录或凭据无效"},
-    403: {"model": Failure, "description": "来源不允许"},
+    403: {"model": Failure, "description": "请求来源或连接不允许"},
     422: {"model": Failure, "description": "参数错误"},
-    429: {"model": Failure, "description": "请求过于频繁"},
+    **RATE_LIMIT,
 })
-BODY_ERRORS: dict[int | str, dict[str, object]] = {400: {"model": Failure, "description": "无法解析请求体"}}
+BODY_ERRORS: dict[int | str, dict[str, object]] = {
+    400: {"model": Failure, "description": "无法解析请求体"},
+    415: {"model": Failure, "description": "需要 application/json"},
+    413: {"model": Failure, "description": "请求体超过 32 KiB"},
+}
 
 
 @router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=BODY_ERRORS)
 def register(body: Register, request: Request, response: Response) -> WithRecovery:
-    with auth.transaction(request, throttle=True) as db:
+    check_throttle(request, REGISTER)
+    with auth.transaction(request) as db:
         auth.validate_avatar(db, body.avatar_id)
         user = User(username=body.username, avatar_id=body.avatar_id,
-                    password_hash=auth.hash_password(body.password))
+                    password_hash=auth.hash_new_password(body.password))
         db.add(user)
         db.flush()
         auth.issue_session(db, user, request, response)
@@ -35,14 +42,15 @@ def register(body: Register, request: Request, response: Response) -> WithRecove
 
 @router.post("/auth/login", summary="使用数字用户 ID 和密码登录", responses=BODY_ERRORS)
 def login(body: Login, request: Request, response: Response) -> Me:
-    with auth.transaction(request, throttle=True) as db:
+    check_throttle(request, CREDENTIALS, target_id=body.user_id)
+    with auth.transaction(request) as db:
         user = auth.get_user(db, body.user_id)
         auth.verify_password(user, body.password)
         auth.issue_session(db, user, request, response)
         return auth.profile(user)
 
 
-@router.post("/auth/logout", summary="退出当前设备")
+@router.post("/auth/logout", summary="退出当前设备", responses=BODY_ERRORS)
 def logout(request: Request, response: Response) -> Success:
     with auth.transaction(request) as db:
         if auth.current(db, request, write=True, required=False):
@@ -52,12 +60,25 @@ def logout(request: Request, response: Response) -> Success:
         return Success()
 
 
+@router.post("/me/logout-all", summary="退出当前账号的所有设备，包括本机", responses=BODY_ERRORS)
+def logout_all(request: Request, response: Response) -> Success:
+    with auth.transaction(request) as db:
+        user = auth.current(db, request, write=True)
+        auth.revoke_all(db, user)
+        auth.forget_cookie(request, response)
+        return Success()
+
+
 @router.post("/auth/reset-password", summary="使用恢复码重置密码，换发恢复码并退出所有设备", responses=BODY_ERRORS)
-def reset(body: ResetPassword, request: Request) -> WithRecovery:
-    with auth.transaction(request, throttle=True) as db:
+def reset(body: ResetPassword, request: Request, response: Response) -> WithRecovery:
+    check_throttle(request, CREDENTIALS, target_id=body.user_id)
+    with auth.transaction(request) as db:
         user = auth.get_user(db, body.user_id)
         auth.verify_recovery(user, body.recovery_code)
-        user.password_hash = auth.hash_password(body.new_password)
+        user.password_hash = auth.hash_new_password(body.new_password)
+        # Recovery may be performed from a browser signed in to another account.
+        if auth.current(db, request, required=False) is user:
+            auth.forget_cookie(request, response)
         auth.revoke_all(db, user)
         return auth.rotate_recovery(user)
 
@@ -70,6 +91,7 @@ def me(request: Request) -> Me:
 
 @router.patch("/me", summary="更改显示名称或官方头像", responses=BODY_ERRORS)
 def edit(body: EditProfile, request: Request) -> Me:
+    check_throttle(request, PROFILE)
     with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
         if body.username is not None:
@@ -82,10 +104,11 @@ def edit(body: EditProfile, request: Request) -> Me:
 
 @router.put("/me/password", summary="修改密码并退出所有设备", responses=BODY_ERRORS)
 def change(body: ChangePassword, request: Request, response: Response) -> Success:
-    with auth.transaction(request, throttle=True) as db:
+    check_throttle(request, CREDENTIALS)
+    with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
-        user.password_hash = auth.hash_password(body.new_password)
+        user.password_hash = auth.hash_new_password(body.new_password)
         auth.revoke_all(db, user)
         auth.forget_cookie(request, response)
         return Success()
@@ -93,7 +116,8 @@ def change(body: ChangePassword, request: Request, response: Response) -> Succes
 
 @router.post("/me/recovery-code", summary="凭当前密码换发恢复码", responses=BODY_ERRORS)
 def recovery(body: PasswordProof, request: Request) -> WithRecovery:
-    with auth.transaction(request, throttle=True) as db:
+    check_throttle(request, CREDENTIALS)
+    with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)
         return auth.rotate_recovery(user)
@@ -101,7 +125,8 @@ def recovery(body: PasswordProof, request: Request) -> WithRecovery:
 
 @router.delete("/me", summary="注销当前账号，撤销所有登录及点赞", responses=BODY_ERRORS)
 def remove(body: PasswordProof, request: Request, response: Response) -> Success:
-    with auth.transaction(request, throttle=True) as db:
+    check_throttle(request, CREDENTIALS)
+    with auth.transaction(request) as db:
         coordinate_votes(db)
         user = auth.current(db, request, write=True)
         auth.verify_password(user, body.current_password)

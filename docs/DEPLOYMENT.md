@@ -4,6 +4,8 @@
 
 [![部署草案中，浏览器从 Cloudflare Pages 加载页面，Worker 将接口请求转给 Railway 的 FastAPI，后者访问数据库和图片卷。](diagrams/deployment.svg)](diagrams/deployment.svg)
 
+上线前按 [API & Browser Security](SECURITY.md#browser-security) 设置全 HTTPS 的 NAIWA_ORIGINS，验证代理可信范围、Origin 透传与 Cookie 路径。线上关闭 /openapi.json，请勿将本机开发脚本的 Swagger 探测用作线上健康检查。
+
 图中以 Worker 代理为例。登录时，代理还要把 API 响应里的 `Set-Cookie` 传回浏览器。管理后台仍在维护者的电脑上运行，公网请求不会经过它。
 
 - [Cloudflare Pages](https://developers.cloudflare.com/pages/) 托管前端。浏览器请求同源 `/api/v1`，可用 Pages Functions 或 Worker 代理到 Railway，转发查询参数、Cookie 和 Set-Cookie。避免共享缓存含 liked_ids、已点赞或个人状态的响应。联调时重点验证点赞后的刷新、下载和跨域行为。

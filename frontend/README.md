@@ -58,7 +58,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 | 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/suggestions`、`/tags` 和 `/series` |
 | 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
 | 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
-| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars` 和 `/auth/logout` |
+| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars`、`/auth/logout` 和 `/me/logout-all` |
 | 登录 | `/login` | [LoginPage.tsx](./src/pages/LoginPage.tsx) | `/auth/login`、`/auth/logout` |
 | 找回密码 | `/login?recover` | 同上 | `/auth/reset-password` |
 | 注册 | `/signup` | [SignupPage.tsx](./src/pages/SignupPage.tsx) | `/auth/register` |
@@ -206,4 +206,4 @@ frontend/
 
 Phase 3.2 注册、登录、Recovery Code 及头像参见 [User System](../docs/ACCOUNTS.md)。未登录时三个点赞操作均返回 401。
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–15 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。

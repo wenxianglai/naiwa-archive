@@ -35,7 +35,7 @@ npm run dev
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0008` 后重启服务。
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0009` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt

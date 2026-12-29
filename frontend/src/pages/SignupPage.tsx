@@ -85,7 +85,7 @@ export function SignupPage() {
               {...passwordField()}
               label="密码"
               autoComplete="new-password"
-              placeholder="设个密码，6 到 15 位"
+              placeholder="设个密码，6 到 128 位"
             >
               {/* 外面这层一直都在，读屏软件才会念出里面后来出现的文字 */}
               <div aria-live="polite">

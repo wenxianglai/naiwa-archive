@@ -124,6 +124,7 @@ export function createNaiwa(base = '/api/v1') {
     register: (fields: Registration) => write<WithRecovery>('/auth/register', 'POST', fields, 'auth'),
     login: (user_id: number, password: string) => write<Me>('/auth/login', 'POST', {user_id, password}, 'auth'),
     logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
+    logoutAll: () => write<Success>('/me/logout-all', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
     updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
     changePassword: (current_password: string, new_password: string) =>

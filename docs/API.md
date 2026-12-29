@@ -1,8 +1,10 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.2.0 · Phase 3.3.2 E1–E6**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.3.0 · Phase 4.1D**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 22 个操作。本文详述 10 个图库操作，另见 [12 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+
+公开 API 写请求的 JSON 仅接受单层对象，正文最大 32 KiB。查询字符串编码后最大 16 KiB，重复筛选可用 `tag`、`exclude_tag`，其他参数各传一次。详见 [Input Validation 与数据库权限](SECURITY.md)。
 
 ## 1. 选择接入方式
 
@@ -310,10 +312,14 @@ await api.setLiked(1, false)
 | HTTP | code | 触发示例 | 建议 |
 | --- | --- | --- | --- |
 | 400 | `INVALID_ARGUMENT` | 账号请求体包含无法解码的字节 | 使用 UTF-8 编码发送 JSON |
+| 403 | `FORBIDDEN` | 连接或来源不允许 | 核对[运行模式、HTTPS 与 Origin](SECURITY.md#browser-security) |
 | 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
 | 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
+| 413 | `INVALID_ARGUMENT` | 请求正文超过 32 KiB | 缩小请求后再提交 |
+| 415 | `INVALID_ARGUMENT` | 写入的 Body 缺少正确的 Content-Type | 使用 application/json，退出和点赞可省略 Body |
 | 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |
 | 422 | `INVALID_CURSOR` | 游标过期或筛选条件变化 | 从第一页重取 |
+| 429 | `RATE_LIMITED` | 超过[对应操作的额度](SECURITY.md#rate-limits) | 读取 `Retry-After` 秒数，暂停请求，不自动重发写入 |
 | 500 | `INTERNAL_ERROR` | 服务异常 | 保留已加载内容并提供重试 |
 
 网络中断、跨域被拒或网关返回非 JSON 时可能拿不到上述结构。示例客户端将应用错误包装为 `ApiError`，非 JSON 响应使用客户端代码 `HTTP_ERROR`，连接失败则抛出原始网络异常。
