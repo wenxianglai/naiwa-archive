@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,13 +12,22 @@ from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
 from app.api.browser_security import allowed_origins, denied, protect
-from app.services.accounts import AccountError
+from app.services.accounts import AccountError, retry_avatar_cleanup
 from app.api.routes import router
 from app.database import check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.explore_neighbors import ExploreIndex, explore_paths
 from app.services.hybrid_search import HybridFinder, configured_finder
+
+
+async def maintain_avatars(root: Path, engine: Engine, stop: asyncio.Event):
+    while not stop.is_set():
+        await asyncio.to_thread(retry_avatar_cleanup, root, engine)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=60)
+        except TimeoutError:
+            continue
 
 
 def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False) -> FastAPI:
@@ -32,7 +42,13 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
                 raise ValueError("NAIWA_REQUIRE_RUNTIME_ROLE 只能填 0 或 1")
             if require_role == "1":
                 check_runtime_role(app.state.engine)
-            yield
+            stop = asyncio.Event()
+            worker = asyncio.create_task(maintain_avatars(app.state.root, app.state.engine, stop))
+            try:
+                yield
+            finally:
+                stop.set()
+                await worker
         finally:
             if isinstance(app.state.finder, HybridFinder):
                 app.state.finder.model.close()
@@ -55,6 +71,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     app.state.explore_index = None if demo or engine is not None else ExploreIndex(*explore_paths())
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
+    app.state.allow_custom_avatar = setting("NAIWA_ALLOW_CUSTOM_AVATAR") == "1"
     app.state.secure_cookie = public or setting("NAIWA_SECURE_COOKIE") == "1"
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(origins), allow_credentials=True,

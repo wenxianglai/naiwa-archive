@@ -219,16 +219,20 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
     revision = merge(media, source, options)["revision"]
     merge(media, source, ManualCommit(**options.model_dump(exclude_unset=True), revision=revision, operation_id="example"))
     with Session(source) as db, db.begin():
-        db.add(User(username="private", password_hash="secret"))
+        db.add(User(username="private", login_name="private", password_hash="secret", custom_avatar="a" * 32))
         db.flush()
         db.add(UserLike(user_id=1, meme_id=1))
         db.get_one(ArchiveItem, 1).likes = 1
         db.get_one(ArchiveItem, 3).deleted_at = datetime.now(timezone.utc)
+    avatar = media / "user_avatars" / ("1-" + "a" * 32 + ".png")
+    avatar.parent.mkdir()
+    avatar.write_bytes(sample((256, 256)))
     folder = save(project, full=True)
     with pytest.raises(ValueError, match="trusted"):
         drill.run(folder, TARGET, restore=True)
     result = drill.run(folder, TARGET, restore=True, trusted=True)
     assert result["errors"] == [] and result["media"]["history"] == 1
+    assert result["media"]["avatars"] == 1
     assert result["counts"]["users"] == result["counts"]["likes"] == 1
     assert result["counts"]["published"] == result["counts"]["merged"] == result["counts"]["deleted"] == 1
     assert "private" not in json.dumps(result) and "secret" not in json.dumps(result)
@@ -240,19 +244,19 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
         conn.exec_driver_sql("SELECT setval('memes_id_seq', 1, false)")
         conn.exec_driver_sql("UPDATE tags SET name='different' WHERE id=1")
         conn.exec_driver_sql("UPDATE memes SET likes=2 WHERE id=1")
+        conn.exec_driver_sql("UPDATE users SET login_name='changed' WHERE id=1")
     errors = drill.run(folder, TARGET, restore=False)["errors"]
-    assert {"sequence.memes", "fingerprints.tags", "likes"} <= set(errors)
+    assert {"sequence.memes", "fingerprints.tags", "fingerprints.users", "likes"} <= set(errors)
     with source.connect() as conn:
         assert conn.exec_driver_sql("SELECT likes FROM memes WHERE id=1").scalar_one() == 1
     target.dispose()
     source.dispose()
 
 
-@pytest.mark.parametrize("local_postgres", ["pg_0009"], indirect=True)
+@pytest.mark.parametrize("local_postgres", ["pg_0011"], indirect=True)
 def test_full_restore_pg_0017(project, local_postgres):
-    # Use the migrated throttle table and add only the later fields exercised by this fixture.
+    # 在 pg_0011 临时库中补齐 pg_0017 的核对字段。
     with local_postgres.begin() as db:
-        db.exec_driver_sql("ALTER TABLE users ADD COLUMN custom_avatar varchar(64)")
         db.exec_driver_sql("INSERT INTO users (username, password_hash, custom_avatar) "
                            "VALUES ('private', 'private', repeat('a', 32))")
         db.exec_driver_sql("CREATE TABLE comment_votes (comment_id int, user_id int, choice int, "

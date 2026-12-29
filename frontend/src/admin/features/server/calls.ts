@@ -36,6 +36,8 @@ export const CALLS: readonly Call[] = [
   { id: 'reset', group: '账号', name: '重置密码', method: 'POST', path: '/auth/reset-password' },
   { id: 'me', group: '账号', name: '当前账号', method: 'GET', path: '/me', needsLogin: true, shows: 'face' },
   { id: 'edit', group: '账号', name: '改资料', method: 'PATCH', path: '/me', shows: 'face' },
+  { id: 'upload_avatar', group: '账号', name: '上传头像', method: 'PUT', path: '/me/avatar', shows: 'face' },
+  { id: 'my_avatar', group: '账号', name: '自定义头像', method: 'GET', path: '/me/avatar', needsLogin: true, shows: 'face' },
   { id: 'password', group: '账号', name: '改密码', method: 'PUT', path: '/me/password' },
   { id: 'recovery', group: '账号', name: '换恢复码', method: 'POST', path: '/me/recovery-code' },
   { id: 'remove', group: '账号', name: '注销', method: 'DELETE', path: '/me' },

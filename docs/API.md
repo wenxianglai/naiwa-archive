@@ -2,7 +2,7 @@
 
 **v1.3.0 · Phase 4.1D**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 22 个操作。本文详述 10 个图库操作，另见 [12 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 24 个操作。本文详述 10 个图库操作，另见 [14 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 公开 API 写请求的 JSON 仅接受单层对象，正文最大 32 KiB。查询字符串编码后最大 16 KiB，重复筛选可用 `tag`、`exclude_tag`，其他参数各传一次。详见 [Input Validation 与数据库权限](SECURITY.md)。
 
@@ -42,6 +42,10 @@ const hotTags = tags.data.slice(0, 5)
 真实 API 默认读取本机 PostgreSQL 和 storage/postgres，空图库返回空数组。导入、修改标签和点赞均会持久化。Mock API 使用临时 SQLite，重启恢复初始值。Mock 使用独立的 naiwa_mock_session Cookie。切换模式时关闭旧页面，重新打开首页。
 
 ## 2. 页面与接口速查
+
+正式服务只接受 HTTPS。写请求须携带允许的 `Origin`。账号表单使用 JSON，最大 32 KiB。注册、改密和重置时新密码为 6 到 128 个字符，旧密码仍可用于登录和身份验证。详见[账号配置和限流](ACCOUNTS.md#配置及上线边界)。
+
+`GET /avatars` 的 `data` 列出可选的官方头像。仅当同级字段 `allow_custom_avatar` 为 `true` 时，客户端才显示上传入口。上传使用二进制，最大 5 MiB。默认关闭上传，`PUT /me/avatar` 返回 `403 FORBIDDEN`。
 
 以下路径一律相对于 `/api/v1`。成功返回 `200`。除图片文件外，响应都是 UTF-8 JSON。下表的图库请求都无需请求体，路径中的 `{id}` 替换为正整数。
 
@@ -274,6 +278,8 @@ async function copyOnClick(id: number) {
 可用 #1 测横图（900 × 600）、#2 测竖图（540 × 900）、#3 测小图（240 × 240，三档相同）、#4 测中图（480 × 360，首页返回原图）。
 
 ## 6. 账号点赞
+
+网站注册时把自选的登录用户名同时传入 `login_name` 和初始昵称 `username`。登录及重置密码时使用 `login_name` 或 `user_id`，两者选一。修改昵称不影响登录。登录用户名已被使用时返回 409 `LOGIN_NAME_TAKEN`。
 
 ### PUT /memes/{id}/like 和 DELETE /memes/{id}/like
 

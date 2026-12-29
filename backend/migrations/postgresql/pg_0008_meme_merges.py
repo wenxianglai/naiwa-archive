@@ -10,6 +10,15 @@ depends_on = None
 
 
 def upgrade():
+    # 本地旧版 pg_0007 只建了限流表，先补齐同版本号的查重表。
+    bind = op.get_bind()
+    schema = bind.scalar(sa.text("SELECT current_schema()"))
+    inspector = sa.inspect(bind)
+    if (inspector.has_table("auth_throttles", schema=schema)
+            and not inspector.has_table("duplicate_candidates", schema=schema)):
+        from migrations.postgresql.pg_0007_duplicate_review import upgrade as create_duplicate_review
+        create_duplicate_review()
+
     op.execute("LOCK TABLE memes, user_likes IN SHARE ROW EXCLUSIVE MODE")
     op.add_column("memes", sa.Column("legacy_likes", sa.Integer(), server_default="0", nullable=False))
     op.add_column("memes", sa.Column("merged_into_id", sa.BigInteger(), sa.ForeignKey("memes.id")))

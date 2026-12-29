@@ -1,5 +1,5 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
-import { memo, useEffect, useLayoutEffect, useMemo } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
@@ -27,6 +27,7 @@ import {
   walk,
 } from '../features/review/desk';
 import { DraftButton } from '../features/backup/DraftDialog';
+import { DownloadDialog } from '../features/review/DownloadDialog';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
@@ -56,6 +57,7 @@ function ReviewDesk() {
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
+  const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
@@ -101,6 +103,14 @@ function ReviewDesk() {
           <PressButton className="button button-quiet button-small" onPress={pickFolder}>
             选文件夹
           </PressButton>
+          <button
+            className="button button-quiet button-small"
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setDownloadOpen(true)}
+          >
+            爬虫
+          </button>
           <Link className="button button-quiet button-small" to="/review/batch" state={{ digest: shown?.digest }}>
             批量加标签
           </Link>
@@ -108,6 +118,7 @@ function ReviewDesk() {
         </div>
       </div>
 
+      {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
       {tab === 'waiting' && pending.length > 0 && (
         <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
       )}

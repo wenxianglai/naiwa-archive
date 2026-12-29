@@ -73,6 +73,8 @@ class TestCalls(TestCase):
     def test_the_answers_of_the_account_round_carry_the_names_of_the_page(self):
         class Website(checks.Visitor):
             def send(self, method, path, body=None):
+                if path == "/avatars":
+                    return Answer(code=200, ms=1, body={"data": [], "allow_custom_avatar": True})
                 return Answer(code=200, ms=1, body={
                     "data": {"id": 1, "username": "测试", "avatar_id": None},
                     "recovery_code": "", "sent": f"{method} {path}",
@@ -273,6 +275,7 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         self.engine = self.enterContext(store(self.root))
         self.picture = ingest(placeholder(1, "original")[0], Metadata(), self.root, self.engine).id
         public_app = create_public(self.root, engine=self.engine)
+        public_app.state.allow_custom_avatar = False
         public_app.mount("/admin", create_admin(self.root, engine=self.engine, inbox=tmp / "inbox"))
         base = await self.enterAsyncContext(live_server(public_app))
         self.client = await self.enterAsyncContext(AsyncClient(base_url=base, timeout=30))  # a busy computer needs more than 5 seconds

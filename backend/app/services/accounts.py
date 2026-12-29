@@ -2,21 +2,31 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from io import BytesIO
+import logging
+import os
+from pathlib import Path
+import re
 from secrets import compare_digest, token_urlsafe
 from threading import BoundedSemaphore
 from typing import Literal, overload
+from uuid import uuid4
+import warnings
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
 from fastapi import Request, Response
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import SecretStr
 from sqlalchemy import delete, func, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import begin_api_request
 from app.models import ArchiveItem, Avatar, MergeLike, User, UserLike, UserSession
-from app.schemas.accounts import Me, Profile, WithRecovery
+from app.schemas.accounts import AccountLookup, Me, Profile, WithRecovery
 from app.schemas.archive import ErrorCode
 
 LIFETIME = timedelta(days=30)
@@ -33,9 +43,13 @@ _COMMON_PASSWORDS = frozenset("""
     admin123 admin123456 administrator welcome welcome1 test123 test123456
     naiwa123 naiwa123456 naiwaarchive naiwa-archive 奶蛙123456 奶蛙档案馆123
 """.split()) | {digit * length for digit in "0123456789" for length in range(6, 13)}
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+USER_AVATAR_FORMATS = ("JPEG", "PNG", "WEBP")
+_HEX_VERSION = re.compile(r"^[0-9a-f]{32}$")
 _hasher = PasswordHasher(type=Type.ID, memory_cost=19456, time_cost=2, parallelism=1)
 _dummy = _hasher.hash(token_urlsafe(32))
 _hash_slots = BoundedSemaphore(4)
+logger = logging.getLogger(__name__)
 
 
 class AccountError(Exception):
@@ -45,6 +59,26 @@ class AccountError(Exception):
 
 def digest(secret: str) -> str:
     return sha256(secret.encode()).hexdigest()
+
+
+def login_target(request: Request, account: AccountLookup) -> int | None:
+    user_id = account.user_id
+    if account.login_name is not None:
+        with transaction(request, write=False) as db:
+            user_id = db.scalar(select(User.id).where(
+                User.login_name == account.login_name, User.deleted_at.is_(None)))
+    return user_id
+
+
+def save_login_name(db: Session, user: User, name: str | None) -> None:
+    user.login_name = name
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint != "uq_users_login_name" and str(exc.orig) != "UNIQUE constraint failed: users.login_name":
+            raise
+        raise AccountError(409, "LOGIN_NAME_TAKEN", "这个用户名已被使用，请换一个") from None
 
 
 def hash_password(password: SecretStr) -> str:
@@ -65,9 +99,9 @@ def verify_password(user: User | None, password: SecretStr):
         try:
             _hasher.verify(user.password_hash if user else _dummy, password.get_secret_value())
         except (VerificationError, InvalidHashError):
-            raise AccountError(401, "INVALID_CREDENTIALS", "用户 ID 或密码错误") from None
+            raise AccountError(401, "INVALID_CREDENTIALS", "账号或密码错误") from None
     if user is None:
-        raise AccountError(401, "INVALID_CREDENTIALS", "用户 ID 或密码错误")
+        raise AccountError(401, "INVALID_CREDENTIALS", "账号或密码错误")
 
 
 def profile(user: User) -> Me:
@@ -83,7 +117,7 @@ def rotate_recovery(user: User) -> WithRecovery:
 def verify_recovery(user: User | None, code: SecretStr):
     expected = user.recovery_code_hash if user else None
     if not compare_digest(digest(code.get_secret_value()), expected or "0" * 64) or not expected:
-        raise AccountError(401, "INVALID_RECOVERY", "用户 ID 或恢复码错误")
+        raise AccountError(401, "INVALID_RECOVERY", "账号或恢复码错误")
 
 
 def validate_avatar(db: Session, avatar_id: int | None):
@@ -92,7 +126,105 @@ def validate_avatar(db: Session, avatar_id: int | None):
         raise AccountError(422, "INVALID_AVATAR", "请选择可用的官方头像")
 
 
-def get_user(db: Session, user_id: int, *, lock: bool = True):
+def encode_user_avatar(raw: bytes) -> bytes:
+    if not raw:
+        raise AccountError(422, "INVALID_ARGUMENT", "请选择头像图片")
+    if len(raw) > MAX_AVATAR_BYTES:
+        raise AccountError(413, "INVALID_ARGUMENT", "头像图片不能超过 5 MB")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(raw), formats=USER_AVATAR_FORMATS) as source:
+                if getattr(source, "is_animated", False):
+                    raise AccountError(422, "INVALID_ARGUMENT", "头像暂不支持动图")
+                source.verify()
+            with Image.open(BytesIO(raw), formats=USER_AVATAR_FORMATS) as source:
+                image = ImageOps.exif_transpose(source)
+                image.load()
+                with image, image.convert("RGBA") as rgba, ImageOps.fit(rgba, (256, 256)) as square:
+                    square.info.clear()
+                    output = BytesIO()
+                    square.save(output, format="PNG")
+                    return output.getvalue()
+    except AccountError:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombWarning, ValueError, OSError):
+        raise AccountError(422, "INVALID_ARGUMENT", "请上传有效的 PNG、JPEG 或 WebP 图片") from None
+
+
+def user_avatar_path(root: Path, user: User) -> Path | None:
+    version = user.custom_avatar
+    if not version or not _HEX_VERSION.match(version):
+        return None
+    folder = (root / "user_avatars").resolve()
+    path = folder / f"{user.id}-{version}.png"
+    if folder != root.resolve() / "user_avatars" or path.is_symlink() or not path.is_file():
+        return None
+    return path
+
+
+def retire_avatar(root: Path, user: User) -> Path | None:
+    path = user_avatar_path(root, user)
+    if path is not None:
+        path.with_suffix(".pending").touch()
+    return path
+
+
+def finish_avatar(path: Path | None, *, keep: bool = False, suffix: str = ".pending") -> None:
+    if path is None:
+        return
+    try:
+        if not keep:
+            path.unlink(missing_ok=True)
+        path.with_suffix(suffix).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("头像文件暂时无法清理，稍后重试")
+
+
+def retry_avatar_cleanup(root: Path, engine: Engine) -> None:
+    # 标记可能来自已经回滚的事务。和上传共用账号锁，以数据库提交后的版本为准。
+    try:
+        folder = (root / "user_avatars").resolve()
+        if folder != root.resolve() / "user_avatars":
+            return
+        for marker in folder.glob("*pending"):
+            match = re.fullmatch(r"([1-9][0-9]{0,18})-([0-9a-f]{32})\.(?:upload-)?pending", marker.name)
+            if not match or int(match[1]) >= 2**63:
+                continue
+            with Session(engine) as db, db.begin():
+                begin_api_request(db, write=True)
+                user = db.get(User, int(match[1]), with_for_update=True)
+                if user is not None and marker.is_file():
+                    finish_avatar(marker.with_suffix(".png"), keep=user.custom_avatar == match[2],
+                                  suffix=marker.suffix)
+    except (OSError, SQLAlchemyError):
+        logger.warning("头像清理任务暂时不可用，稍后重试")
+
+
+def save_user_avatar(root: Path, user: User, png: bytes) -> tuple[Path, Path | None]:
+    old_path = retire_avatar(root, user)
+    version = uuid4().hex
+    folder = (root / "user_avatars").resolve()
+    if folder != root.resolve() / "user_avatars":
+        raise OSError("头像目录无效")
+    folder.mkdir(parents=True, exist_ok=True)
+    new_path = folder / f"{user.id}-{version}.png"
+    output = new_path.open("xb")
+    try:
+        with output:
+            new_path.with_suffix(".upload-pending").touch()
+            output.write(png)
+            output.flush()
+            os.fsync(output.fileno())
+    except BaseException:
+        finish_avatar(new_path, suffix=".upload-pending")
+        raise
+    user.custom_avatar = version
+    user.avatar_id = None
+    return new_path, old_path
+
+
+def get_user(db: Session, user_id: int | None, *, lock: bool = True):
     stmt = select(User).where(User.id == user_id, User.deleted_at.is_(None))
     return db.scalar(stmt.with_for_update() if lock else stmt)
 
@@ -177,7 +309,8 @@ def remove_account(db: Session, user: User):
     db.execute(delete(UserLike).where(UserLike.user_id == user.id))
     revoke_all(db, user)
     user.username = "已注销"
+    user.login_name = None
     user.password_hash = "!"
-    user.avatar_id = user.recovery_code_hash = user.last_login_at = None
+    user.avatar_id = user.custom_avatar = user.recovery_code_hash = user.last_login_at = None
     user.role = "user"
     user.deleted_at = datetime.now(timezone.utc)

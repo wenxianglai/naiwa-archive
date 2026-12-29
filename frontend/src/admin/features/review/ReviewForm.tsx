@@ -20,6 +20,7 @@ import {
   stopAsking,
 } from './desk';
 import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
   entry: Entry;
@@ -61,10 +62,15 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
   const opinion = [
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
-    isSuggested(entry, labelsIn(form)) && '合集和标签是模型选的，不对就改',
+    (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
+    (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
+    isSuggested(entry, labelsIn(form)) &&
+      (entry.model?.tag.length ? '已推荐合集和标签，可以修改' : '已推荐合集，可以修改'),
+    progress,
   ].filter(Boolean);
 
   return (
@@ -76,7 +82,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         </p>
       )}
       {opinion.length > 0 && (
-        <p className="muted" id="opinion">
+        <p className="muted" id="opinion" role="status">
           {opinion.join('。')}
         </p>
       )}

@@ -1389,6 +1389,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "用户名已被使用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1398,7 +1408,7 @@
         "tags": [
           "账号"
         ],
-        "summary": "使用数字用户 ID 和密码登录",
+        "summary": "使用用户名或数字账号和密码登录",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -1994,7 +2004,7 @@
         "tags": [
           "账号"
         ],
-        "summary": "更改显示名称或官方头像",
+        "summary": "更改昵称或官方头像，或为旧账号设置登录用户名",
         "operationId": "edit_api_v1_me_patch",
         "requestBody": {
           "content": {
@@ -2088,6 +2098,197 @@
           },
           "413": {
             "description": "请求体超过 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "用户名已被使用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/avatar": {
+      "get": {
+        "tags": [
+          "账号"
+        ],
+        "summary": "当前账号的自定义头像图片",
+        "operationId": "my_avatar_api_v1_me_avatar_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或凭据无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "找不到头像",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "账号"
+        ],
+        "summary": "上传自定义头像",
+        "operationId": "upload_avatar_api_v1_me_avatar_put",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "application/octet-stream",
+                "title": "Raw"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或凭据无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源不允许或未开启自定义头像上传",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "头像图片超过 5 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请使用 application/octet-stream",
             "content": {
               "application/json": {
                 "schema": {
@@ -2511,12 +2712,17 @@
             },
             "type": "array",
             "title": "Data"
+          },
+          "allow_custom_avatar": {
+            "type": "boolean",
+            "title": "Allow Custom Avatar"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "allow_custom_avatar"
         ],
         "title": "Avatars"
       },
@@ -2536,7 +2742,7 @@
             "minLength": 6,
             "format": "password",
             "title": "New Password",
-            "description": "新密码为 6–128 个字符，拒绝常见弱密码和纯空白",
+            "description": "新密码为 6 到 128 个字符",
             "writeOnly": true
           }
         },
@@ -2598,6 +2804,36 @@
               }
             ],
             "title": "Avatar Id"
+          },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20,
+                "minLength": 2,
+                "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
+                "description": "2 到 20 个字，须含汉字或英文字母，英文不区分大小写"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name"
+          },
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1,
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
           }
         },
         "additionalProperties": false,
@@ -2618,9 +2854,10 @@
               "INVALID_CREDENTIALS",
               "INVALID_RECOVERY",
               "INVALID_AVATAR",
-              "WEAK_PASSWORD",
               "FORBIDDEN",
-              "RATE_LIMITED"
+              "RATE_LIMITED",
+              "LOGIN_NAME_TAKEN",
+              "WEAK_PASSWORD"
             ],
             "title": "Code"
           },
@@ -2767,10 +3004,32 @@
       "Login": {
         "properties": {
           "user_id": {
-            "type": "integer",
-            "maximum": 9.223372036854776e+18,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User Id"
+          },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20,
+                "minLength": 2,
+                "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
+                "description": "2 到 20 个字，须含汉字或英文字母，英文不区分大小写"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name"
           },
           "password": {
             "type": "string",
@@ -2784,7 +3043,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "user_id",
           "password"
         ],
         "title": "Login"
@@ -2997,6 +3255,17 @@
             "type": "string",
             "title": "Username"
           },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name"
+          },
           "avatar_id": {
             "anyOf": [
               {
@@ -3008,10 +3277,21 @@
             ],
             "title": "Avatar Id"
           },
+          "custom_avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Avatar"
+          },
           "display_name": {
             "type": "string",
             "title": "Display Name",
-            "description": "展示用用户名，格式为 username#用户ID",
+            "description": "展示用昵称，格式为 username#用户ID",
             "readOnly": true
           }
         },
@@ -3034,13 +3314,28 @@
             "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
             "title": "Username"
           },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20,
+                "minLength": 2,
+                "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
+                "description": "2 到 20 个字，须含汉字或英文字母，英文不区分大小写"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name"
+          },
           "password": {
             "type": "string",
             "maxLength": 128,
             "minLength": 6,
             "format": "password",
             "title": "Password",
-            "description": "新密码为 6–128 个字符，拒绝常见弱密码和纯空白",
+            "description": "新密码为 6 到 128 个字符",
             "writeOnly": true
           },
           "avatar_id": {
@@ -3068,10 +3363,32 @@
       "ResetPassword": {
         "properties": {
           "user_id": {
-            "type": "integer",
-            "maximum": 9.223372036854776e+18,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User Id"
+          },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20,
+                "minLength": 2,
+                "pattern": "^[〇a-zA-Z0-9_㐀-䶿一-鿿﨎﨏﨑﨓﨔﨟﨡﨣﨤﨧-﨩𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝𰀀-𱍊𱍐-𳑹]+$",
+                "description": "2 到 20 个字，须含汉字或英文字母，英文不区分大小写"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name"
           },
           "recovery_code": {
             "type": "string",
@@ -3087,14 +3404,13 @@
             "minLength": 6,
             "format": "password",
             "title": "New Password",
-            "description": "新密码为 6–128 个字符，拒绝常见弱密码和纯空白",
+            "description": "新密码为 6 到 128 个字符",
             "writeOnly": true
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "user_id",
           "recovery_code",
           "new_password"
         ],

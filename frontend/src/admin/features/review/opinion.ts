@@ -35,7 +35,7 @@ export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
   if (entry.restore_issues?.length) return group === 'restore';
-  const clear = entry.model?.answer === 'yes' && !doubtAbout(entry);
+  const clear = entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
 }
 
@@ -54,9 +54,14 @@ export function numberedSize(entry: Entry): string | null {
   return number ? `${number} · ${weightOf(entry.bytes)}` : null;
 }
 
+function filenameSuggestion(name: string): string | null {
+  const stem = stemOf(name).replace(PREFIX, '');
+  return /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem) ? null : limited(stem);
+}
+
 /** 待审核图片的默认名称，以及模型选的合集和标签 */
-export const suggestionFor = ({ model, name, state }: Entry): Labels => ({
-  name: state === 'waiting' ? reviewName(name) : null,
+export const suggestionFor = ({ model, name, state, source_title }: Entry): Labels => ({
+  name: state === 'waiting' ? limited(source_title?.trim() || '') ?? filenameSuggestion(name) : null,
   tag: model?.tag ?? [],
   series: model?.series ?? null,
 });
@@ -83,5 +88,5 @@ export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
   const action = entry.restore_issues && restoreAction(entry.restore_issues);
-  return [action, doubtAbout(entry)?.note].filter(Boolean).join(' · ');
+  return [action, doubtAbout(entry)?.note, entry.indexing && '查重中'].filter(Boolean).join(' · ');
 }

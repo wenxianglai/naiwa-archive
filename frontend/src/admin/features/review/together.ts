@@ -4,7 +4,7 @@ import { api, NoConnection } from '../../data/api';
 import { dropDraft } from '../../data/drafts';
 import { count, someOf } from '../../format';
 import { doEach } from '../../messages';
-import { labelsFor } from './opinion';
+import { isIn, labelsFor } from './opinion';
 
 /** 要一起通过的图片。通过的时候会改它，所以连不上后台时可以接着通过 */
 export interface Round {
@@ -22,7 +22,7 @@ export interface Round {
 export async function acceptRound(round: Round, isWaiting: (entry: Entry) => boolean): Promise<void> {
   await doEach([...round.left], '正在通过', async (entry) => {
     try {
-      if (isWaiting(entry)) {
+      if (isIn('clear', entry) && isWaiting(entry)) {
         const { status, id } = await api.accept(entry, labelsFor(entry), 'bulk');
         dropDraft(entry.digest);
         if (status === 'imported') round.accepted.push(id);

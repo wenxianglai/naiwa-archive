@@ -41,7 +41,9 @@ npm run dev
 
 在 WSL 里共用这份 Windows 图库时，再在 `.env.local` 加入 `NAIWA_WSL_WINDOWS_DB=1`，确认能运行 `node.exe`。前端和 API 在 Linux 运行，通过当前用户的临时套接字连接 Windows 本机数据库，无需开放新端口。可用 `NAIWA_WSL_NODE` 指定 Linux 版 Node.js 24 的绝对路径。备份和迁移请在 Windows 中执行。
 
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0009` 后重启服务。
+注册时，登录用户名也是初始昵称。登录用户名唯一，设置后不能修改。昵称可以重名，改昵称不影响登录。新密码为 6 到 128 个字符，旧密码仍可登录。默认只提供官方头像。如需开放上传，在根目录 `.env` 中设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API。详见[账号配置与测试](docs/ACCOUNTS.md)。
+
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0011` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt
@@ -113,10 +115,13 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
 4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
 
+`bun run admin` 和 `bun run dev:all` 都不会自动启动[跨站采集](docs/DOWNLOAD.md#跨站采集高清图)。在 **审核 → 爬虫 → 跨站采集** 点击 **采集一轮** 才会开始。采集结果只存入候选缓存，不会自动加入待审或发布。
+
 ## 按任务查文档
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
+| 从奶蛙 Hub 下载原图 | [批量下载原图](docs/DOWNLOAD.md) |
 | 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
 | 检查真实图库和备份 | [Storage Integrity Check 和 Backup Verification](docs/ADMIN.md#integrity) · `bun run storage:check` · `bun run backup:verify` |

@@ -2,6 +2,9 @@
    颜色和文字样式的用法见 design_system.md。 */
 
 :root {
+  --overlay-ease: cubic-bezier(.2, .85, .25, 1.05);
+  --control-fade: 160ms ease-out;
+  --press-ease: cubic-bezier(.2, .85, .3, 1.15);
   --ink: #1D1D1F; /* 标题、正文、选中的导航 */
   --muted: #6A6A6F; /* 次要文字、没选中的导航 */
   --panel: #F2F2F7; /* 搜索框、标签和空状态的底色 */

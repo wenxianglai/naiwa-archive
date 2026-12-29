@@ -140,12 +140,13 @@ class Avatar(Base):
 
 
 class User(Created, Base):
-    """Log in with ID + password. Both display fields may be shared."""
     __tablename__ = "users"
-    __table_args__ = ({"sqlite_autoincrement": True},)
+    __table_args__ = (UniqueConstraint("login_name", name="uq_users_login_name"), {"sqlite_autoincrement": True})
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
     username: Mapped[str] = mapped_column(String(20))
+    login_name: Mapped[str | None] = mapped_column(String(20))
     avatar_id: Mapped[int | None] = mapped_column(ForeignKey("avatars.id"))
+    custom_avatar: Mapped[str | None] = mapped_column(String(64))
     password_hash: Mapped[str]
     recovery_code_hash: Mapped[str | None]
     role: Mapped[str] = mapped_column(String(20), server_default="user")

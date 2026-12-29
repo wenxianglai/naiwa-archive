@@ -93,7 +93,7 @@ def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> 
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
     check_schema(engine, restore_revision=restore_revision)
-    custom_avatars = restore_revision == "pg_0017"
+    custom_avatars = restore_revision in ("pg_0011", "pg_0017")
     with Session(engine) as db:
         begin_request(db, write=False)
         if engine.dialect.name == "postgresql":

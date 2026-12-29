@@ -1,65 +1,72 @@
-// 把选来的或者拖来的文件放进 inbox/，也能再拿走。这里不管画面怎么显示。
-import type { AddedEntry, EntryState, Labels } from '../../data/api';
+import type { AddedEntry, DownloadItem, EntryState, LargerCandidate } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { readDraft, readStoredDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
+import type { Draft } from '../../data/drafts';
+import { readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
 import { doEach } from '../../messages';
-import { reviewName } from './opinion';
 
 interface AddedPicture extends AddedEntry {
-  /** manifest.json 里来的草稿 */
-  readonly draft?: Labels;
+  readonly draft?: { before: Draft | null; after: Draft };
 }
 
-/** 一起选来的一批文件。加的时候会改它，所以连不上后台时可以接着加 */
 export interface Batch {
-  /** 还没有加的文件 */
-  readonly left: File[];
-  readonly labels: ReadonlyMap<string, Labels>;
-  /** 里面还有几个文件夹没有读 */
-  readonly folders: number;
+  readonly left: readonly File[] | readonly DownloadItem[];
+  readonly folders?: number;
   readonly pictures: AddedPicture[];
-  /** 断网重试时仍能识别本次导入写入的草稿。 */
-  staged?: { digest: string; labels: Labels };
   readonly refused: { readonly name: string; readonly reason: string }[];
 }
 
-export async function prepareBatch({ files, folders }: FileSelection): Promise<Batch> {
-  const sorted = await sortFiles(files, reviewName);
+/** 一起选来的一批文件。加的时候会改它，所以连不上后台时可以接着加 */
+export interface FileBatch extends Batch {
+  readonly left: File[];
+  readonly labels: ReadonlyMap<string, Draft>;
+  staged?: { digest: string; draft: NonNullable<AddedPicture['draft']> };
+}
+
+export async function prepareBatch({ files, folders }: FileSelection): Promise<FileBatch> {
+  const sorted = await sortFiles(files);
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
-/** 清单草稿必须先落盘，否则空标题会在审核时退回到文件名。 */
-async function stageDraft(batch: Batch, file: File) {
+// 先保存清单，避免存储空间不足时把明确留空的名称误填成文件名。
+async function stageDraft(batch: FileBatch, file: File) {
   const labels = batch.labels.get(file.name);
-  if (!labels) return;
+  if (!labels || batch.staged) return;
+  if (labels.name === undefined && !labels.tag.length && !labels.series) return;
   const { digest, existing } = await api.inspect(file);
   if (existing) return;
-  const draft = readStoredDraft(digest);
-  if (draft?.name !== undefined) return;
-  const next = draft ? { ...draft, name: labels.name } : labels;
-  if (!replaceDraft(digest, next)) throw new Error('无法保存清单草稿，请检查浏览器存储空间后重试');
-  if (!draft) batch.staged = { digest, labels };
+  const before = readStoredDraft(digest);
+  if (before && (before.name !== undefined || labels.name === undefined)) return;
+  const after = before ? { ...before, name: labels.name } : labels;
+  if (!replaceDraft(digest, after)) throw new Error('无法保存清单草稿，请检查浏览器存储空间后重试');
+  batch.staged = { digest, draft: { before, after } };
 }
 
-function removeUnchanged(digest: string, draft?: Labels) {
-  if (draft && JSON.stringify(draft) === JSON.stringify(readDraft(digest))) takeAwayDraft(digest);
+function restoreDraft(digest: string, { before, after }: NonNullable<AddedPicture['draft']>) {
+  const current = readStoredDraft(digest);
+  if (!current || current.name !== after.name || current.series !== after.series ||
+      JSON.stringify(current.tag) !== JSON.stringify(after.tag)) return false;
+  return replaceDraft(digest, before);
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
-export async function addToInbox(batch: Batch): Promise<void> {
+export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
       await stageDraft(batch, file);
       const picture = await api.addToInbox(file);
-      if (picture.state === 'accepted' && batch.staged) removeUnchanged(batch.staged.digest, batch.staged.labels);
-      batch.pictures.push({ ...picture, draft: batch.staged?.labels });
+      const staged = batch.staged;
+      if (staged && (picture.state === 'accepted' || staged.digest !== picture.digest)) {
+        restoreDraft(staged.digest, staged.draft);
+        batch.staged = undefined;
+      }
+      batch.pictures.push({ ...picture, draft: batch.staged?.draft });
     } catch (error) {
       if (error instanceof NoConnection) throw error;
-      if (batch.staged) removeUnchanged(batch.staged.digest, batch.staged.labels);
+      if (batch.staged) restoreDraft(batch.staged.digest, batch.staged.draft);
       batch.refused.push({ name: file.name, reason: (error as Error).message });
     }
     batch.staged = undefined;
@@ -67,20 +74,53 @@ export async function addToInbox(batch: Batch): Promise<void> {
   });
 }
 
-/** 从 inbox/ 里拿走这批新加的图片，已经通过或退回的不动。manifest.json 里来的草稿也不留。返回拿走了几张 */
-export async function takeBack(batch: Batch): Promise<number> {
-  const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const removed = new Set((await api.undoAdd(added)).removed);
-  for (const { digest, draft, added: isNew } of batch.pictures) {
-    if (!isNew || removed.has(digest)) removeUnchanged(digest, draft);
+export type ChooseLarger = (item: DownloadItem, match: LargerCandidate) => Promise<'keep' | 'skip' | null>;
+
+/** 下载遇错就停，把成功的部分交给审核台。 */
+export async function downloadPictures(items: readonly DownloadItem[], choose: ChooseLarger): Promise<Batch> {
+  const pictures: AddedEntry[] = [];
+  try {
+    await doEach(items, '正在下载', async item => {
+      let result = await api.downloadToInbox(item.token);
+      if (result.state === 'larger') {
+        const decision = await choose(item, result);
+        if (!decision) throw new Error('未选择是否保留大图，已停止本批下载');
+        result = await api.downloadToInbox(item.token, { decision, existing: result.existing.digest });
+        if (result.state === 'larger') throw new Error('相似图片已变化，请重新预览');
+      }
+      pictures.push(result);
+    });
+  } catch (error) {
+    const name = items[pictures.length].title;
+    const reason = (error as Error).message;
+    return { pictures, refused: [{ name, reason }], left: items.slice(pictures.length + 1) };
   }
-  return removed.size;
+  return { pictures, refused: [], left: [] };
+}
+
+export async function takeBack(batch: Batch) {
+  const added = batch.pictures.filter((picture) => picture.added);
+  const tokens = new Map<string, string>();
+  for (const { digest, undo_token } of added) {
+    if (undo_token) tokens.set(digest, undo_token);
+  }
+  const result = tokens.size ? await api.undoAdd(tokens) : { removed: [] };
+  const removed = new Set(result.removed);
+  // 同批的重复图片共用草稿，未能移除时也要保留后续补写的标注。
+  const kept = new Set(added.map(({ digest }) => digest).filter((digest) => !removed.has(digest)));
+  let restored = 0;
+  for (const { digest, draft } of [...batch.pictures].reverse()) {
+    if (!draft || kept.has(digest)) continue;
+    if (restoreDraft(digest, draft)) restored += 1;
+  }
+  return { removed: removed.size, restored, retry: result.retry ?? [] };
 }
 
 /** 把一批文件的结果说成一句话，没有的就不说 */
-export function describeBatch({ left, folders, pictures, refused }: Batch): string {
+export function describeBatch({ left, folders = 0, pictures, refused }: Batch): string {
   const known = (state: EntryState) => pictures.filter((picture) => !picture.added && picture.state === state);
   const added = pictures.filter((picture) => picture.added);
+  const annotated = pictures.filter((picture) => !picture.added && picture.draft);
   const waiting = known('waiting');
   const accepted = known('accepted');
   const rejected = known('rejected');
@@ -88,6 +128,7 @@ export function describeBatch({ left, folders, pictures, refused }: Batch): stri
   const reasons = refused.map(({ name, reason }) => `${name}（${reason}）`);
   return [
     added.length > 0 && `加进来 ${count(added.length)} 张`,
+    annotated.length > 0 && `已为 ${count(annotated.length)} 张旧图补充标注`,
     waiting.length > 0 && `${count(waiting.length)} 张本来就在等审核`,
     accepted.length > 0 && `${count(accepted.length)} 张馆里已经有了（${someOf(codes)}）`,
     rejected.length > 0 && `${count(rejected.length)} 张以前退回过`,
