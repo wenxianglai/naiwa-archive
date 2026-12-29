@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session, raiseload
 
 from admin import restore
 from admin.manage import validated_image
-from admin.opinions import add_opinions
+from admin.opinions import add_opinions, light_answers
 from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, _store_approved, decode, reserved_media
@@ -97,8 +97,10 @@ def _listing(folder: Path) -> list[os.DirEntry]:
     return sorted(pictures, key=lambda entry: natural_key(Path(entry.name)))
 
 
-def _candidates(folder: Path) -> list[tuple[os.DirEntry, str | None]]:
+def _candidates(folder: Path, *, pending_only: bool) -> list[tuple[os.DirEntry, str | None]]:
     found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder)]
+    if pending_only:
+        return found
     for reason in REASONS:
         found += [(entry, reason) for entry in _listing(folder / REJECTED / reason)]
     return found
@@ -160,9 +162,9 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]]) -> Iterator[tuple
         yield path, stat, label, value
 
 
-def _files(folder: Path) -> Iterator[Entry]:
+def _files(folder: Path, *, pending_only: bool = False) -> Iterator[Entry]:
     files = []
-    for dir_entry, reason in _candidates(folder):
+    for dir_entry, reason in _candidates(folder, pending_only=pending_only):
         with suppress(OSError):
             files.append((Path(dir_entry.path), dir_entry.stat(), reason))
     for path, stat, reason, picture in _fingerprints(files):
@@ -312,7 +314,7 @@ def _relocate(paths: list[Path], digest: str, reason: str | None, inbox: Path) -
 
 
 def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
-    waiting = {entry.digest for entry in _files(inbox) if entry.reason is None}
+    waiting = {entry.digest for entry in _files(inbox, pending_only=True)}
     if not waiting:
         return 0
     with Session(engine) as db:
@@ -320,7 +322,7 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
         return len(waiting - _library(db, root).keys())
 
 
-def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, *, models: Path | None = None) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
     moving = Lock()
@@ -345,6 +347,12 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         except OSError as exc:
             raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
 
+    @router.get("/inbox/scan")
+    def scan_results():
+        """轮询只读缓存，审核页只合并仍在待审列表中的摘要。"""
+        version, answers = light_answers(inbox, models)
+        return {"version": version, "answers": answers}
+
     @router.get("/inbox")
     def listing():
         with Session(engine) as db:
@@ -356,7 +364,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
-            add_opinions(pictures, inbox, originals)
+            add_opinions(pictures, inbox, originals, models=models)
             _add_drafts(inbox, pictures)
             restore.add_reports(root, pictures)
             return {"folder": str(inbox), "pictures": pictures}

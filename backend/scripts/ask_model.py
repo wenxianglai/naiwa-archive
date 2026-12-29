@@ -2,10 +2,8 @@
 # requires-python = ">=3.12,<3.15"
 # dependencies = ["ultralytics==8.4.253", "transformers==5.13.0", "torch==2.14.1", "torchvision==0.29.1"]
 # ///
-"""Shows the pictures in inbox/ to the four models of naiwa-yolo-model. 审核 in the admin then says what they think.
-
-Run it in the project folder with uv run backend/scripts/ask_model.py. uv gives it a Python and a PyTorch of its own,
-so the backend needs neither. It adds one line per picture to inbox/.model.jsonl, and it can stop and go on at any time.
+"""在 backend/ 用后端环境运行 python -m scripts.ask_model --light，补齐轻量版角色建议。
+旧版四模型可在项目根目录运行 uv run backend/scripts/ask_model.py。
 所有建议都留给管理员复核，脚本不会移动文件或作出审核决定。
 """
 import argparse
@@ -14,10 +12,11 @@ import os
 import sys
 import time
 from collections import Counter
-from contextlib import suppress
+from contextlib import redirect_stdout, suppress
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from stat import S_ISREG
 
 PROJECT = Path(__file__).resolve().parents[2]
 RESULTS = ".model.jsonl"  # admin/opinions.py reads it
@@ -29,6 +28,46 @@ MODELS = ("gallery.json", "naiwa.pt", "similar.pt", "tags.pt", "collections.pt")
 def version_of(models: Path) -> str:
     """Differs after every change of a model. A new version looks at all pictures again."""
     return sha256(b"".join(sha256((models / "model" / name).read_bytes()).digest() for name in MODELS)).hexdigest()[:12]
+
+
+@lru_cache(maxsize=8)
+def _weight_digest(path: Path, size: int, modified: int, inode: int) -> bytes:
+    return sha256(path.read_bytes()).digest()
+
+
+def light_version(models: Path) -> str:
+    """与已有的轻量建议缓存共用版本号。轮询时仅在权重变化后重新计算摘要。"""
+    folder = models / "model/student"
+    weights = folder / "detect.onnx"
+    stat = weights.stat()
+    digest = _weight_digest(weights, stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    return "light-" + sha256(digest + (folder / "detect.json").read_bytes()).hexdigest()
+
+
+def serve_light(models: Path, inbox: Path) -> int:
+    """独立推理环境只读取待审图，每行返回一条结果。缓存由调用方核对后写入。"""
+    output = sys.stdout
+    with redirect_stdout(sys.stderr):
+        version = light_version(models)
+        sys.path.insert(0, str(models / "scripts"))
+        from student_detect import Checker  # type: ignore[import-not-found]
+
+        checker = Checker()
+        for line in sys.stdin:
+            row = None
+            try:
+                digest, name = json.loads(line)
+                path = inbox / name
+                if (path.parent == inbox and not name.startswith(".") and path.suffix.lower() in SUFFIXES
+                        and S_ISREG(path.lstat().st_mode) and digest_of(path) == digest):
+                    result = checker.check(path)
+                    if result["score"] is not None and digest_of(path) == digest:
+                        row = dict(digest=digest, model=version, review_version=version,
+                                   answer=result["answer"], score=result["score"])
+            except Exception as exc:
+                print(f"轻量模型未能识别图片，{type(exc).__name__}", file=sys.stderr)
+            print(json.dumps(row, allow_nan=False), file=output, flush=True)
+    return 0
 
 
 def digest_of(path: Path) -> str | None:
@@ -140,13 +179,34 @@ def look_at(pictures: dict[str, Path], known: set[str], ask):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="让模型先看一遍等审核的图片。结果写进 inbox/.model.jsonl，后台的审核页会读它")
-    parser.add_argument("--models", type=Path, default=PROJECT.parent / "naiwa-yolo-model",
-                        help="naiwa-yolo-model 的文件夹，默认在项目文件夹的旁边")
+    parser = argparse.ArgumentParser(description="为待审图片生成模型建议，不更改审核状态")
+    parser.add_argument("--models", type=Path, help="模型文件夹，使用轻量版时请同时指定 --light")
+    parser.add_argument("--light", action="store_true", help="只用轻量版识别奶蛙，结果写入 inbox/.model.light.jsonl")
+    parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--inbox", type=Path, default=PROJECT / "inbox", help="图片的文件夹，默认是项目里的 inbox/")
     parser.add_argument("--library", type=Path, default=PROJECT / "storage" / "postgres",
                         help="图库的文件夹，就是 .env 里的 NAIWA_STORAGE，默认是 storage/postgres。用来找馆里已经有的图片")
     args = parser.parse_args()
+    if args.serve:
+        if not args.light or not args.models:
+            parser.error("--serve 需要 --light 和 --models")
+        return serve_light(args.models.resolve(), args.inbox.resolve())
+    if args.light or (__package__ and not args.models):
+        if not __package__:
+            sys.path.insert(0, str(PROJECT / "backend"))
+        from admin.auto_review import AutoReview
+        from app.light_models import light_models
+
+        models = args.models or light_models()
+        if models:
+            try:
+                return AutoReview(args.library, args.inbox, models).scan_once()
+            except (OSError, ValueError) as exc:
+                print(f"无法完成轻量扫描，请检查模型和目录。{exc}", file=sys.stderr)
+                return 1
+        if args.light:
+            parser.error("请先安装轻量模型，或用 --models 指定模型文件夹")
+    args.models = args.models or PROJECT.parent / "naiwa-yolo-model"
     try:
         version = version_of(args.models)
     except FileNotFoundError:
