@@ -60,12 +60,12 @@ bun run db:status
 
 下图展示本机运行的**真实图库**。从左上角的 React 前端开始看，沿实线跟踪请求，沿紫色虚线查看返回结果。
 
-[![React 前端通过 Vite 请求 FastAPI。后端从 PostgreSQL 查询记录，从图片目录读取文件。本机后台和批量导入工具把新图写入同一套存储。](docs/diagrams/architecture.svg)](docs/diagrams/architecture.svg)
+[![React 前端通过 Vite 请求 FastAPI。后端从 PostgreSQL 查询记录，从图片目录读取文件。管理员审核通过后才会写入图库。](docs/diagrams/architecture.svg)](docs/diagrams/architecture.svg)
 
 - **搜索时**，React 前端请求 `/api/v1/memes`，Vite 将请求转给 FastAPI。后端从 PostgreSQL 查出匹配的图片编号和标签。
 - **显示图片时**，前端按编号请求图片。后端从 `storage/postgres/` 读取缩略图或原图，返回给浏览器。
 - **点赞时**，后端验证登录状态，把谁赞了哪张图记入 PostgreSQL，再把最新赞数返回给前端。
-- **收录新图时**，本机后台和批量导入工具共用入库逻辑。程序先查重，再把图片信息写入数据库，把原图和按需生成的缩略图保存到图片目录。
+- **收录新图时**，上传窗口和批量脚本只将图片送审。完成水印检测并由管理员确认通过后，后台才分配编号、保存原图和缩略图并公开展示。
 
 示例图库使用同一套接口，后端改用临时 SQLite 数据库和临时图片目录。重启示例图库不会改动真实图库。
 
@@ -89,7 +89,7 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 ### 导入第一张图
 
 1. 在本机安装并启动 PostgreSQL，默认端口为 `5432`。按 [PostgreSQL 配置指南](docs/POSTGRES.md) 运行 `Naiwa: Setup PostgreSQL`。
-2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图，或在 **审核** 页处理 `inbox/` 里的图片。后台只供本机使用，别把端口开放到公网。
+2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图并按 **送审**，在 **审核** 页点 **去水印高清**，核对后按 **通过**。后台只供本机使用，别把端口开放到公网。
 3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
 4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
 

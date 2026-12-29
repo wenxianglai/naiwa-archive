@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, SimilarMeme
-from app.services.ingest import Metadata, ingest
+from app.services.ingest import Metadata, _store_approved as ingest
 from scripts import find_similar
 from scripts.export_contract import DOCS
 from tests.stores import store

@@ -87,6 +87,24 @@ def routes(root: Path, engine: Engine):
                 or len(given) != (len(change.rows) if change.action == "label" else 0)
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
             raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
+        if change.action == "restore":
+            from admin.restore import check_new_file
+
+            with Session(engine) as db:
+                originals = [(row.sha256, root / row.media_key("original")) for row in
+                             db.scalars(select(Item).where(Item.id.in_(previous), Item.deleted_at.is_not(None),
+                                                           Item.merged_into_id.is_(None)))
+                             if row.sha256 == previous[row.id].digest]
+            if len(originals) != len(previous):
+                raise HTTPException(409, "档案已改变，请刷新后重试")
+            for digest, path in originals:
+                try:
+                    raw = path.read_bytes()
+                except OSError as exc:
+                    raise HTTPException(409, "无法读取待上架的原图") from exc
+                if sha256(raw).hexdigest() != digest:
+                    raise HTTPException(409, "原图已改变，请刷新后重试")
+                check_new_file(root, raw)
         with Session(engine) as db, db.begin():
             lock_writes(db)
             items = db.scalars(select(Item).where(Item.id.in_(previous)).order_by(Item.id)
@@ -157,15 +175,16 @@ def routes(root: Path, engine: Engine):
     @router.put("/library/{item_id}/image")
     def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
                 raw: bytes = Body(media_type="application/octet-stream")):
+        from admin.restore import check_new_file, read_preview
+
         digest = sha256(raw).hexdigest()
         if restored is not None:
-            from admin.restore import read_preview
-
             if restored != digest:
                 raise HTTPException(409, "修复图已改变，请重新预览")
             read_preview(root, x_previous_digest, restored)
         with validated_image():
             new, files = prepare(raw, digest)
+        check_new_file(root, raw)
         with Session(engine) as db, db.begin():
             lock_writes(db)
             item = db.get(Item, item_id, with_for_update=True)

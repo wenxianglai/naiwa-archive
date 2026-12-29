@@ -1,3 +1,4 @@
+from hashlib import sha256
 from io import BytesIO
 import json
 
@@ -6,9 +7,9 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tests.stores import store
+from tests.stores import store, record_scan
 from app.models import ArchiveItem
-from app.services.ingest import Metadata, ingest
+from app.services.ingest import Metadata, _store_approved as ingest
 from scripts.import_images import run
 
 
@@ -24,6 +25,23 @@ def archive(tmp_path):
     root = tmp_path / "archive"
     with store(root) as engine:
         yield root, engine
+
+
+@pytest.mark.parametrize("issues", [None, ["watermark"], []])
+def test_script_only_queues(archive, tmp_path, capsys, issues):
+    root, engine = archive
+    source = tmp_path / "input"
+    source.mkdir()
+    raw = sample()
+    (source / "pending.png").write_bytes(raw)
+    if issues is not None:
+        record_scan(root, sha256(raw).hexdigest(), issues)
+    assert run(source, root, Metadata(), None, False, engine=engine) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["summary"] == {"queued": 1}
+    assert (tmp_path / "inbox/pending.png").read_bytes() == raw
+    assert not (root / "original").exists()
+    with Session(engine) as session:
+        assert session.scalar(select(ArchiveItem.id)) is None
 
 
 def test_import_and_reopen(archive, tmp_path, capsys):
@@ -46,8 +64,18 @@ def test_import_and_reopen(archive, tmp_path, capsys):
     assert run(source, root, defaults, manifest, True, engine=engine) == 0
     assert not (root / "original").exists()
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["summary"] == {"ready": 2, "duplicate": 1}
+    assert not (tmp_path / "inbox").exists()
     assert run(source, root, defaults, manifest, False, engine=engine) == 0
     assert run(source, root, defaults, manifest, False, engine=engine) == 0
+    output = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert output[3]["summary"] == {"queued": 2, "duplicate": 1}
+    assert output[-1]["summary"] == {"duplicate": 3}
+    assert not (root / "original").exists()
+    inbox = tmp_path / "inbox"
+    for line in output[:2]:
+        raw = (source / line["file"]).read_bytes()
+        draft = inbox / ".drafts" / (line["digest"] + ".json")
+        ingest(raw, Metadata.model_validate_json(draft.read_bytes()), root, engine)
     with Session(engine) as session:
         first, second = session.scalars(select(ArchiveItem).order_by(ArchiveItem.id)).all()
         assert first.as_meme().model_dump(exclude={"created_at"}) == {
@@ -91,7 +119,9 @@ def test_bad_files_do_not_consume_ids(archive, tmp_path, capsys):
     (source / "multi.png").write_bytes(sample(save_all=True, append_images=[Image.new("RGBA", (320, 220), "red")]))
     (source / "ok").write_bytes(sample())
     assert run(source, root, Metadata(), None, False, engine=engine) == 1
-    assert json.loads(capsys.readouterr().out.splitlines()[-1])["summary"] == {"error": 3, "imported": 1}
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["summary"] == {"error": 3, "queued": 1}
+    assert not (root / "original").exists()
+    ingest(sample(), Metadata(), root, engine)
     with Session(engine) as session:
         row = session.scalars(select(ArchiveItem)).one()
         assert row.id == 1 and row.media_key("320") == "original/1.png"

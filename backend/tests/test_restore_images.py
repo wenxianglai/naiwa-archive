@@ -200,7 +200,7 @@ def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
     reviews.write_text(json.dumps({digest: {"scene": "keep"}}))
     assert run(path, mark=True) == 0
     report = out / f"{digest}.json"
-    assert json.loads(report.read_bytes())["issues"] == []
+    assert json.loads(report.read_bytes())["issues"] == ["watermark"]
     box = [32, 32, 230, 230]
     review = {"scene": "both", "box": box}
     reviews.write_text(json.dumps({digest: review}))

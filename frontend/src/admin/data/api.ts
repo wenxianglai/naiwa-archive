@@ -92,6 +92,7 @@ export interface Entry {
   readonly twin: string | null;
   /** 模型还没有看过，或者已经通过了，就没有 */
   readonly model: Opinion | null;
+  readonly draft?: Partial<Labels>;
   readonly restore_issues?: readonly RestoreIssue[];
 }
 
@@ -294,12 +295,6 @@ export const api = {
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
-  /** 收录一个文件，马上在网站上展示。馆里已经有时 status 是 'duplicate' */
-  add: (file: Blob, digest: string, labels: Labels) =>
-    request<{ status: string; id: number }>(
-      'import',
-      raw('POST', file, { 'X-Digest': digest, 'X-Metadata': encodeURIComponent(JSON.stringify(labels)) }),
-    ),
 
   /** 等审核、已通过和已退回的图片 */
   inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),

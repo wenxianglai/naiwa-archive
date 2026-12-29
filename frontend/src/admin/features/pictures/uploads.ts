@@ -1,9 +1,9 @@
-// 图片页的上传：每个文件一行，写好名称、合集和标签，然后一起上架。画面在 UploadDialog.tsx。
-// 上架几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
+// 图片页的上传：每个文件一行，写好名称、合集和标签，然后一起送审。画面在 UploadDialog.tsx。
+// 送审几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
 import { createStore } from '../../../data/store';
-import type { Labels, Picture } from '../../data/api';
+import type { Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { dropDraft, readDraft, replaceDraft } from '../../data/drafts';
+import { readDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
 import { names } from '../../data/library';
@@ -50,7 +50,7 @@ interface UploadState {
 
 export type Upload = ReturnType<typeof createUpload>;
 
-/** 打开着的上传弹窗。上一个还在上架时，可以再开一个 */
+/** 打开着的上传弹窗。上一个还在送审时，可以再开一个 */
 export const openUploads = createStore<readonly Upload[]>([]);
 
 export const showUpload = (upload: Upload) => {
@@ -161,7 +161,7 @@ function createUpload() {
     try {
       await Promise.all(Array.from({ length: CHECKED_TOGETHER }, checkNext));
     } finally {
-      // 连不上后台时，还有没检查的。让它们也能按“上架”，那时再检查
+      // 连不上后台时，还有没检查的。让它们也能按“送审”，那时再检查
       const keys = new Set(added.map(({ key }) => key));
       const { rows } = state.get();
       if (rows.some((row) => row.state === 'checking' && keys.has(row.key))) {
@@ -184,22 +184,27 @@ function createUpload() {
     void attempt(() => checkAll(added));
   }
 
-  /** 上架一行。成功时返回新的图片，这一行就不见了。连不上后台时，这一行什么也不改 */
+  /** 送审一行。成功时返回图片摘要，这一行就不见了。连不上后台时，这一行什么也不改 */
   async function sendRow(key: number) {
     if (!find(key)!.digest) await check(find(key)!);
     const row = find(key);
-    if (!row || row.state === 'locked') return null;
+    if (!row || !row.digest || row.state === 'locked') return null;
     const labels = labelsIn(row);
     change(key, { isSending: true });
     try {
-      const { status, id } = await api.add(row.file, row.digest, labels);
-      dropDraft(row.digest); // 图片已经在图库里了，草稿用不着了
-      if (status === 'duplicate') {
-        change(key, { state: 'locked', known: { id } });
+      if (!replaceDraft(row.digest, labels)) throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
+      const result = await api.addToInbox(row.file);
+      if (result.digest !== row.digest) throw new Error('文件已改变，请到审核页核对图片');
+      if (!result.added) {
+        if (result.meme != null) {
+          change(key, { state: 'locked', known: { id: result.meme, deleted: result.deleted } });
+        } else {
+          change(key, { state: 'locked', problem: result.state === 'rejected' ? '已退回，请到审核页查看' : '已在待审核队列' });
+        }
         return null;
       }
       remove(key);
-      return { id, digest: row.digest, ...labels };
+      return result.digest;
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       change(key, { problem: (error as Error).message });
@@ -209,15 +214,15 @@ function createUpload() {
     }
   }
 
-  /** 一起上架。返回上架好的，还有几张没有，和做到一半连不上后台时的错误 */
+  /** 一起送审。返回送审好的，还有几张没有，和做到一半连不上后台时的错误 */
   async function send() {
     const sending = state.get().rows.filter((row) => row.state === 'ready');
-    const uploaded: Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>[] = [];
+    const uploaded: string[] = [];
     let lost: NoConnection | undefined;
     dismiss();
     state.set({ ...state.get(), isSending: true });
     try {
-      await doEach(sending, '正在上架', async ({ key }) => {
+      await doEach(sending, '正在送审', async ({ key }) => {
         if (!find(key)) return; // 还没有轮到它，就被移除了
         const picture = await sendRow(key);
         if (picture) uploaded.push(picture);
@@ -228,7 +233,7 @@ function createUpload() {
     } finally {
       state.set({ ...state.get(), isSending: false });
     }
-    const left = sending.filter(({ key }) => find(key)); // 上架好的那些行已经不见了
+    const left = sending.filter(({ key }) => find(key)); // 送审好的那些行已经不见了
     return { uploaded, failed: left.length, lost };
   }
 

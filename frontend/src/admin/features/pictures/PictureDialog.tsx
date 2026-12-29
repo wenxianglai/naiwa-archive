@@ -136,7 +136,9 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
     const {
       files: [file],
     } = await chooseFiles({ many: false });
-    if (file) await replaceWith(file);
+    if (file && window.confirm(`确认审核通过「${file.name}」？通过水印检测后将替换当前图片并立即公开。`)) {
+      await replaceWith(file);
+    }
   }
   async function replaceWith(file: Blob, restored?: string) {
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”

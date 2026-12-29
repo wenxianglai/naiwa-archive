@@ -319,7 +319,7 @@ export async function refreshAfterRestore() {
   const reports = new Map(pictures.map((entry) => [entry.digest, entry.restore_issues]));
   const entries = desk.get().entries.map((entry) => {
     const issues = reports.get(entry.digest);
-    return issues && entry.state === 'waiting' ? { ...entry, restore_issues: issues } : entry;
+    return entry.state === 'waiting' ? { ...entry, restore_issues: issues } : entry;
   });
   update({ entries });
   await draw(wanted);

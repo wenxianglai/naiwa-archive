@@ -26,7 +26,7 @@ IMAGE_ERRORS = (OSError, SyntaxError, ValueError, RuntimeError, Image.Decompress
 MIN_EDGE_VARIANCE = 35
 EDGE_CHANGE = 4 / 255
 CENTER_CHANGE = 32 / 255
-REPORT_VERSION = 3
+REPORT_VERSION = 4
 SCENE_ISSUES = dict(SCENES.values())
 
 
@@ -195,6 +195,12 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
         record["review"] = review
         if "watermark" in issues:
             erase_reviewed(rgb, review, erase)
+        else:
+            # 人工选择保留或高清仍须检测，不能覆盖模型发现的水印。
+            clean = erase(rgb)
+            if clean is not None:
+                rgb = clean
+                scene, issues = SCENES[True, "unclear" in issues]
     else:
         clean = erase(rgb)
         if clean is not None:

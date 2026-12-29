@@ -1,4 +1,4 @@
-// 图片页的上传弹窗，每个文件一行。文件和上架的事在 uploads.ts。
+// 图片页的上传弹窗，每个文件一行。文件和送审的事在 uploads.ts。
 import type { FocusEvent, KeyboardEvent } from 'react';
 import { memo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -8,7 +8,7 @@ import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { api } from '../../data/api';
 import { chooseFiles } from '../../data/files';
-import { readLibrary } from '../../data/library';
+import { readStatus } from '../../data/status';
 import { codeOf, count } from '../../format';
 import { useDrop } from '../../hooks';
 import { isEnter, LONGEST_NAME } from '../../labels';
@@ -18,7 +18,7 @@ import { hideUpload, openUploads, showUpload } from './uploads';
 
 const NEW_SERIES = ' '; // 选了“新合集…”。合集的名字不会是一个空格
 
-/** 打开着的上传弹窗。上架到一半时可以离开图片页，所以它们不在那个页面里 */
+/** 打开着的上传弹窗。送审到一半时可以离开图片页，所以它们不在那个页面里 */
 export function UploadDialogs() {
   return openUploads.use().map((upload) => <UploadDialog key={upload.key} upload={upload} />);
 }
@@ -35,18 +35,22 @@ function UploadDialog({ upload }: { upload: Upload }) {
   async function send() {
     const { uploaded, failed, lost } = await upload.send();
     if (upload.state.get().rows.length === 0) dialogRef.current?.close();
-    // 上架时把弹窗关掉了，就看不到哪些没有收下，所以再打开它
+    // 送审时把弹窗关掉了，就看不到哪些没有收下，所以再打开它
     if (failed > 0) showUpload(upload);
+    if (uploaded.length > 0 && !lost) await readStatus();
     if (lost) {
-      const text = `上架了 ${count(uploaded.length)} 张，还有 ${count(failed)} 张没有。${lost.message}`;
+      const text = `送审了 ${count(uploaded.length)} 张，还有 ${count(failed)} 张没有。${lost.message}`;
       afterMessage(() => tell(text, { isProblem: true }));
     } else if (uploaded.length === 0) {
-      afterMessage(() => tell(`${count(failed)} 张图片没有上架，原因写在图片下面`, { isProblem: true }));
+      afterMessage(() => tell(`${count(failed)} 张图片没有送审，原因写在图片下面`, { isProblem: true }));
     } else {
-      await readLibrary();
       const rest = failed > 0 ? `，${count(failed)} 张没有成功` : '';
-      const undo = () => api.takeDown(uploaded).then(readLibrary);
-      afterMessage(() => say(`${count(uploaded.length)} 张图片已上架${rest}`, undo));
+      const undo = async () => {
+        const { removed } = await api.undoAdd(uploaded);
+        await readStatus();
+        if (removed.length !== uploaded.length) tell(`已撤回 ${count(removed.length)} 张，其余图片的状态已改变`);
+      };
+      afterMessage(() => say(`${count(uploaded.length)} 张图片已送审${rest}，请到审核页检测水印并确认通过`, undo));
     }
   }
 
@@ -54,7 +58,7 @@ function UploadDialog({ upload }: { upload: Upload }) {
     hideUpload(upload);
     const { rows: now, isSending } = upload.state.get();
     const left = now.filter(({ state }) => state !== 'locked').length;
-    if (left > 0 && !isSending) say(`关掉了，还有 ${count(left)} 张没有上架`, () => showUpload(upload));
+    if (left > 0 && !isSending) say(`关掉了，还有 ${count(left)} 张没有送审`, () => showUpload(upload));
   }
 
   /** 移除一行以后，焦点交给下一行的同一个按钮 */
@@ -72,6 +76,7 @@ function UploadDialog({ upload }: { upload: Upload }) {
         <CloseButton />
       </div>
       <div className="dialog-body">
+        <p className="muted">图片将进入待审核队列，完成水印检测并审核通过后才会公开。</p>
         <div className="drop-grid">
           <PressButton className="drop" ref={chooseRef} onPress={async () => upload.addFiles(await chooseFiles())}>
             <Icon name="plus" />
@@ -90,13 +95,13 @@ function UploadDialog({ upload }: { upload: Upload }) {
           ))}
         </div>
         <div className="dialog-foot">
-          {/* 都检查完了才能上架 */}
+          {/* 都检查完了才能送审 */}
           <PressButton className="button" disabled={checking > 0 || ready === 0} onPress={send}>
             {checking > 0
               ? `正在检查 ${rows.length - checking} / ${rows.length}`
               : ready > 0
-                ? `上架 ${count(ready)} 张`
-                : '上架'}
+                ? `送审 ${count(ready)} 张`
+                : '送审'}
           </PressButton>
         </div>
       </div>
@@ -208,7 +213,7 @@ const Row = memo(
   (before, after) => before.row === after.row && before.series === after.series,
 );
 
-/** 不离开这个窗口，别的文件还没有上架 */
+/** 不离开这个窗口，别的文件还没有送审 */
 function Known({ id, deleted }: { id: number; deleted?: boolean }) {
   return (
     <>

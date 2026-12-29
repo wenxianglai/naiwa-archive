@@ -1,17 +1,16 @@
 from hashlib import sha256
 from io import BytesIO
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
-from urllib.parse import quote
+from unittest.mock import patch
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
-from tests.stores import store
+from tests.stores import store, clean_scan, record_scan
 from app.models import ArchiveItem
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -22,11 +21,12 @@ CHANGE = {"tag": ["艺术", "艺术", " 经典 "], "series": None}
 
 class TestAdmin(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.engine = self.enterContext(store(self.root))
-        self.server = create_app(self.root, engine=self.engine)
+        self.server = create_app(self.root, engine=self.engine, inbox=self.root / "queue" / "inbox")
         self.client = AsyncClient(transport=ASGITransport(app=self.server), base_url=ORIGIN,
                                   headers={"X-Naiwa-Admin": "1", "Origin": ORIGIN})
         self.addAsyncCleanup(self.client.aclose)
@@ -42,9 +42,9 @@ class TestAdmin(IsolatedAsyncioTestCase):
     async def insert(self, metadata=ORIGINAL, digest=None):
         if digest is None:
             digest = (await self.inspect())["digest"]
-        return await self.client.post("/import", content=self.raw, headers={
-            **RAW, "X-Digest": digest,
-            "X-Metadata": quote(json.dumps(metadata, ensure_ascii=False))})
+        await self.client.post("/inbox?name=test.png", content=self.raw, headers=RAW)
+        record_scan(self.root, self.digest)
+        return await self.client.post(f"/inbox/{digest}/accept", json=metadata)
 
     async def test_admin_is_separate_and_local(self):
         assert (await self.client.get("/status")).status_code == 200
@@ -59,7 +59,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
         assert not (await self.client.get("/library")).json()["items"]
         assert (await self.insert()).json()["status"] == "imported"
         assert (await self.inspect())["existing"]["id"] == 1
-        assert (await self.insert(CHANGE)).json()["status"] == "duplicate"
+        assert (await self.insert(CHANGE)).status_code == 409
         assert (await self.inspect())["existing"]["tag"] == ORIGINAL["tag"]
         assert (await self.client.get("/library/1/image")).content == self.raw
         thumb = await self.client.get("/library/1/image?size=320")
@@ -70,7 +70,8 @@ class TestAdmin(IsolatedAsyncioTestCase):
         for raw in (b"invalid", b""):
             response = await self.client.post("/inspect", headers=RAW, content=raw)
             assert (response.status_code, response.json()["detail"]) == (422, "无法读取，请使用完整的静态 JPEG 或 PNG")
-        assert (await self.insert(digest="changed")).status_code == 409
+        assert (await self.client.post("/import", content=self.raw, headers=RAW)).status_code == 404
+        assert (await self.insert(digest="0" * 64)).status_code == 409
         assert (await self.insert({"likes": 99})).status_code == 422
         assert not (await self.client.get("/library")).json()["items"]
 

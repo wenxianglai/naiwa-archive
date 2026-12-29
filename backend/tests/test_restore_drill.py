@@ -21,7 +21,7 @@ from admin.merges import Manual, ManualCommit, merge
 from admin.server import create_app
 from app.database import database, database_url
 from app.models import ArchiveItem, User, UserLike
-from app.services.ingest import Metadata, ingest
+from app.services.ingest import Metadata, _store_approved as ingest
 from scripts import backup, backup_bundle as bundle, restore_drill as drill
 from tests.test_ingest import sample
 

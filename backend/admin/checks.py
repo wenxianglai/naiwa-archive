@@ -27,7 +27,7 @@ from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
 from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
-from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
+from app.services.ingest import Metadata, decode, _store_approved, lock_writes, prepare, publish
 from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
@@ -192,7 +192,7 @@ def try_import() -> dict[str, bool]:
     """Imports made-up pictures and says whether each promise was kept."""
     picture, other = placeholder(1, "original")[0], placeholder(2, "original")[0]
     with empty_library() as (root, engine):
-        first, second = (ingest(picture, Metadata(), root, engine) for _ in range(2))
+        first, second = (_store_approved(picture, Metadata(), root, engine) for _ in range(2))
         with Session(engine) as db:
             item = db.get_one(Item, first.id)
             previews = [root / item.media_key(size) for size in ("320", "640")]
@@ -201,7 +201,7 @@ def try_import() -> dict[str, bool]:
         broken.mkdir()
         (broken / "640").touch()  # a file in the place of a folder, so the last preview can't be written
         try:
-            ingest(other, Metadata(), broken, engine)
+            _store_approved(other, Metadata(), broken, engine)
         except OSError:
             with Session(engine) as db:
                 is_undone = db.scalar(select(func.count()).select_from(Item)) == 1
@@ -216,7 +216,7 @@ def try_import() -> dict[str, bool]:
 
 
 def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
-    """The milliseconds of each of the STEPS. `ingest` takes the same steps, and a test compares what both store."""
+    """The milliseconds of each of the STEPS. `_store_approved` takes the same steps, and a test compares what both store."""
     ticks = [perf_counter()]
 
     def done():

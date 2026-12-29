@@ -31,9 +31,8 @@ from admin.manage import validated_image
 from admin.opinions import add_opinions
 from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
-from app.services.ingest import Metadata, decode, ingest, reserved_media
-from scripts.import_images import natural_key
-from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, review_lock
+from app.services.ingest import Metadata, _store_approved, decode, reserved_media
+from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, natural_key, review_lock
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REJECTED = "退回"
@@ -252,16 +251,37 @@ def _file_name(name: str, extension: str) -> str:
     return f"{stem or '图片'}{suffix}"
 
 
-def _write(raw: bytes, target: Path, digest: str) -> tuple[Path, os.stat_result]:
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=target.parent, prefix=".upload-") as folder:
-            part = Path(folder) / "image"
-            part.write_bytes(raw)
-            identity = part.stat()
-            return move_without_overwrite(part, target, digest), identity
-    except OSError as exc:
-        raise HTTPException(409, "存不进 inbox 文件夹，请检查磁盘空间和写入权限") from exc
+def save_pending(inbox: Path, name: str, raw: bytes, digest: str, extension: str,
+                 metadata: Metadata | None = None) -> tuple[Path, os.stat_result]:
+    """持有审核锁时调用。先写草稿，再原子放入待审核图片，永不覆盖同名文件。"""
+    target = inbox / _file_name(name, extension)
+    with TemporaryDirectory(dir=inbox, prefix=".upload-") as folder:
+        part = Path(folder) / "image"
+        part.write_bytes(raw)
+        identity = part.stat()
+        if metadata and metadata.model_fields_set:
+            drafts = inbox / ".drafts"
+            drafts.mkdir(exist_ok=True)
+            if drafts.resolve() != inbox.resolve() / ".drafts":
+                raise ValueError("待审核草稿目录无效")
+            draft = Path(folder) / "draft.json"
+            draft.write_text(metadata.model_dump_json(exclude_unset=True), encoding="utf-8")
+            draft.replace(drafts / f"{digest}.json")
+        return move_without_overwrite(part, target, digest), identity
+
+
+def _add_drafts(inbox: Path, pictures: list[dict]) -> None:
+    drafts = inbox / ".drafts"
+    if not drafts.is_dir() or drafts.resolve() != inbox.resolve() / ".drafts":
+        return
+    for picture in pictures:
+        if picture["state"] != "waiting":
+            continue
+        path = drafts / f"{picture['digest']}.json"
+        with suppress(OSError, ValueError):
+            if S_ISREG(path.lstat().st_mode):
+                metadata = Metadata.model_validate_json(path.read_bytes())
+                picture["draft"] = metadata.model_dump(exclude_unset=True)
 
 
 def _forget(path: Path):
@@ -337,6 +357,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
             add_opinions(pictures, inbox, originals)
+            _add_drafts(inbox, pictures)
             restore.add_reports(root, pictures)
             return {"folder": str(inbox), "pictures": pictures}
 
@@ -354,7 +375,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = _write(raw, inbox / _file_name(name, extension), digest)
+            added[digest] = save_pending(inbox, name, raw, digest, extension)
             return {"digest": digest, "state": "waiting", "added": True}
 
     @router.post("/inbox/undo")
@@ -440,14 +461,18 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                expected_similar: int | None = None, expected_twin: str | None = None):
         with changing():
             raw = waiting_image(digest, (expected_similar, expected_twin) if bulk else None)
-            if bulk:
-                jobs.check_bulk(digest)
-            with validated_image():
-                if restored is None:
-                    result = ingest(raw, metadata, root, engine)
-                else:
-                    preview = restore.read_preview(root, digest, restored)
-                    result = ingest(preview, metadata, root, engine, previous=raw)
+            jobs.check_idle(digest)
+            if restored is not None and bulk:
+                raise HTTPException(409, "修复图请单独审核")
+            if restored is None:
+                restore.require_scan(root, digest, bulk=bulk)
+                with validated_image():
+                    result = _store_approved(raw, metadata, root, engine)
+            else:
+                preview = restore.read_preview(root, digest, restored)
+                restore.check_new_file(root, preview)
+                with validated_image():
+                    result = _store_approved(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
             added.pop(digest, None)

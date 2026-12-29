@@ -35,13 +35,13 @@ async function review(t, pictures = [waiting, suggested]) {
   }
 }
 
-const waiting = { digest: 'one', name: '不发奶龙从我做起.jpg', state: 'waiting' }
+const waiting = { digest: 'one', name: '不发奶龙从我做起.jpg', state: 'waiting', restore_issues: [] }
 const suggested = { ...waiting, digest: 'two', model: { tag: ['艺术'], series: '世界名画' } }
 
 test('模型说不准时在待审队列提示，保留人工复核且不预选退回原因', async t => {
   const { remarkOn, doubtAbout, isIn } = await review(t)
-  const entry = { ...waiting, model: { answer: 'unsure', tag: [], series: null } }
-  assert.equal(remarkOn(entry), '模型说不准')
+  const entry = { ...waiting, restore_issues: undefined, model: { answer: 'unsure', tag: [], series: null } }
+  assert.equal(remarkOn(entry), '待检测水印 · 模型说不准')
   assert.equal(doubtAbout(entry).reason, null)
   assert.ok(isIn('rest', entry))
   assert.ok(!isIn('clear', entry))
@@ -99,6 +99,34 @@ test('清单草稿写入失败时不把私人文件名送入队列，其他文�
   storage.setItem('naiwa:v1:' + name, JSON.stringify({ tag: ['早期草稿'], series: null }))
   await addToInbox(await prepareBatch({ files: [files[0], files[2]], folders: 0 }))
   assert.deepEqual(readDraft(name, '私人备注'), { name: null, tag: ['早期草稿'], series: null })
+})
+
+test('单张审核要求水印检测，脚本送审的标注仍可编辑', async t => {
+  const { canApproveOriginal, labelsFor, replaceDraft } = await review(t)
+  assert.equal(canApproveOriginal({ ...waiting, restore_issues: undefined }), false)
+  assert.equal(canApproveOriginal({ ...waiting, restore_issues: ['watermark'] }), false)
+  assert.equal(canApproveOriginal({ ...waiting, restore_issues: ['unclear'] }), true)
+  assert.equal(canApproveOriginal(waiting), true)
+  const entry = { ...suggested, draft: { name: '待审', tag: ['默认'], series: null } }
+  assert.deepEqual(labelsFor(entry), entry.draft)
+  const edited = { name: '已修改', tag: [], series: '修改' }
+  replaceDraft(entry.digest, edited)
+  assert.deepEqual(labelsFor(entry), edited)
+})
+
+test('模型肯定也须检测水印，两处批量通过都排除未检测和待修复图片', async t => {
+  const clean = { ...waiting, model: { answer: 'yes', tag: [], series: null } }
+  const unscanned = { ...clean, digest: 'two', restore_issues: undefined }
+  const marked = { ...clean, digest: 'three', restore_issues: ['watermark'] }
+  const changed = { ...clean, digest: 'four' }
+  const { api, isIn, preview, decidePlan } = await review(t, [clean, unscanned, marked, { ...changed, restore_issues: undefined }])
+  assert.equal(isIn('clear', clean), true)
+  assert.equal(isIn('clear', unscanned), false)
+  assert.equal(isIn('restore', marked), true)
+  const accept = t.mock.method(api, 'accept', async () => ({ status: 'imported', id: 1 }))
+  const result = await decidePlan(preview([clean, unscanned, marked, changed]), null)
+  assert.deepEqual(accept.mock.calls.map(call => call.arguments[0].digest), ['one'])
+  assert.deepEqual([...result.left], ['two', 'three', 'four'])
 })
 
 test('批量通过跳过预览后新增或改变的重复提示，重新预览确认后才能通过', async t => {

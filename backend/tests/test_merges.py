@@ -17,18 +17,19 @@ from admin.server import create_app as create_admin
 from app.main import create_app
 from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike, User, UserLike
 from app.services.duplicates import active_images
-from app.services.ingest import Metadata, ingest
+from app.services.ingest import Metadata, _store_approved as ingest
 from app.services.labels import set_labels
 from scripts import migration, storage_check
 from scripts.migration_preview import compare
 from tests.auth_helpers import PASSWORD, signup
-from tests.stores import store
+from tests.stores import store, clean_scan
 from tests.test_ingest import sample
 from tests.test_live_api import client
 
 
 class TestMerges(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.engine = self.enterContext(store(self.root))
         self.images = [sample((size, 180)) for size in (250, 800, 970)]

@@ -32,10 +32,15 @@ export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
   return null;
 }
 
+export const canApproveOriginal = (entry: Entry) =>
+  entry.restore_issues?.every(issue => issue === 'unclear') === true;
+
+export const scanPassed = (entry: Entry) => entry.restore_issues?.length === 0;
+
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
   if (entry.restore_issues?.length) return group === 'restore';
-  const clear = entry.model?.answer === 'yes' && !doubtAbout(entry);
+  const clear = scanPassed(entry) && entry.model?.answer === 'yes' && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
 }
 
@@ -55,10 +60,11 @@ export function numberedSize(entry: Entry): string | null {
 }
 
 /** 待审核图片的默认名称，以及模型选的合集和标签 */
-export const suggestionFor = ({ model, name, state }: Entry): Labels => ({
+export const suggestionFor = ({ model, name, state, draft }: Entry): Labels => ({
   name: state === 'waiting' ? reviewName(name) : null,
   tag: model?.tag ?? [],
   series: model?.series ?? null,
+  ...(state === 'waiting' && draft),
 });
 
 /** 合集和标签都还是模型选的，没有改过 */
@@ -75,13 +81,13 @@ export function useEntryLabels(entry: Entry): Labels {
   return useDraft(entry.digest, defaults.name) ?? defaults;
 }
 
-/** 退回的原因就是模型觉得的。多半是 ask_model.py 自己退回的，还没有人看过 */
+/** 兼容旧版模型退回的图片，方便人工复核 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';
 
 /** 队列里最要紧的一句：编号、为什么退回，或者为什么要自己看。都没有就是 '' */
 export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
-  const action = entry.restore_issues && restoreAction(entry.restore_issues);
+  const action = entry.restore_issues ? restoreAction(entry.restore_issues) : '待检测水印';
   return [action, doubtAbout(entry)?.note].filter(Boolean).join(' · ');
 }

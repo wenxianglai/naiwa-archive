@@ -4,7 +4,7 @@ import { dropDraft, readDraft, replaceDraft, takeAwayDraft } from '../../data/dr
 import { waiting } from '../../data/status';
 import { doEach } from '../../messages';
 import { entriesIn, readInbox } from './desk';
-import { labelsFor, suggestionFor } from './opinion';
+import { labelsFor, scanPassed, suggestionFor } from './opinion';
 
 export type TagMode = 'add' | 'remove' | 'replace';
 export interface Change {
@@ -94,6 +94,10 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
       const entry = queue.get(digest);
       if (!entry || entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
         problem ||= '部分图片或草稿已改变';
+        return;
+      }
+      if (!reason && (!scanPassed(entry) || !scanPassed(row.entry))) {
+        problem ||= '水印检测未完成或图片待修复，请到审核页复核';
         return;
       }
       if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin)) {

@@ -13,7 +13,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from admin.manage import validated_image
 from app.database import PROJECT, setting
@@ -25,10 +25,11 @@ _running = Lock()
 
 
 class Preview(BaseModel):
-    version: int = Field(default=1, exclude=True)
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(exclude=True)
     review: dict | None = Field(default=None, exclude=True)
     issues: list[Literal["watermark", "unclear"]]
-    restored: str | None = None
+    restored: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
 
 
 def _report_folder(root: Path) -> Path | None:
@@ -53,14 +54,32 @@ def _reviews(folder: Path) -> dict[str, dict]:
         raise HTTPException(503, "无法读取人工复审记录，请检查 .restore/scenes.json") from exc
 
 
-def _issues(folder: Path, digest: str, reviews: dict[str, dict]) -> list[str] | None:
-    if digest in reviews:
-        return SCENE_ISSUES[reviews[digest]["scene"]]
-    report = _read_report(folder / f"{digest}.json")
-    # 旧版自动检测仍可提示单独审核，已撤销的人工复审不再生效。
-    if report and report.review is None:
-        return list(report.issues)
-    return None
+def _current(file: Path, review: dict | None) -> Preview | None:
+    report = _read_report(file)
+    if report is None or report.version != REPORT_VERSION or report.review != review:
+        return None
+    if not report.issues and report.restored is not None:
+        return None
+    if review and not set(SCENE_ISSUES[review["scene"]]).issubset(report.issues):
+        return None
+    return report
+
+
+def require_scan(root: Path, digest: str, *, bulk: bool = False) -> None:
+    target = _target(root, digest)
+    report = _current(target.with_suffix(".json"), _reviews(target.parent).get(digest))
+    if report is None:
+        raise HTTPException(409, "请先完成水印检测，再审核通过")
+    if "watermark" in report.issues:
+        raise HTTPException(409, "检测到疑似水印，不能发布这张图片")
+    if bulk and report.issues:
+        raise HTTPException(409, "图片待修复，请单独审核")
+
+
+def check_new_file(root: Path, raw: bytes) -> None:
+    """修复、换图和重新上架时，核对最终文件。"""
+    preview(root, raw, scan_only=True)
+    require_scan(root, sha256(raw).hexdigest())
 
 
 def add_reports(root: Path, pictures: list[dict]) -> None:
@@ -74,12 +93,10 @@ def add_reports(root: Path, pictures: list[dict]) -> None:
         reviews = read_reviews(folder)
     except (OSError, ValueError):
         return
-    candidates = waiting.keys() & reviews.keys()
     with suppress(OSError):
-        candidates.update(file.stem for file in folder.glob("*.json") if file.stem in waiting)
-    for digest in candidates:
-        if (issues := _issues(folder, digest, reviews)) is not None:
-            waiting[digest]["restore_issues"] = issues
+        for file in folder.glob("*.json"):
+            if file.stem in waiting and (report := _current(file, reviews.get(file.stem))):
+                waiting[file.stem]["restore_issues"] = report.issues
 
 
 def _target(root: Path, digest: str) -> Path:
@@ -93,10 +110,8 @@ def _target(root: Path, digest: str) -> Path:
 
 def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, bytes | None] | None:
     review = _reviews(review_dir or target.parent).get(target.stem)
-    result = _read_report(target.with_suffix(".json"))
-    if result is None or result.version != REPORT_VERSION or result.review != review:
-        return None
-    if review and result.issues != SCENE_ISSUES[review["scene"]]:
+    result = _current(target.with_suffix(".json"), review)
+    if result is None:
         return None
     if not result.issues and result.restored is None:
         return result, None
@@ -177,11 +192,14 @@ def _worker(command: list[str], env: dict[str, str]):
                         raise RuntimeError("模型进程异常退出")
 
 
-def preview(root: Path, raw: bytes) -> Preview:
+def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
     digest = sha256(raw).hexdigest()
     target = _target(root, digest)
-    cached = _cached(target)
-    if cached:
+    if scan_only:
+        report_data = _current(target.with_suffix(".json"), _reviews(target.parent).get(digest))
+        if report_data is not None:
+            return report_data
+    elif cached := _cached(target):
         return cached[0]
     command, env = _command()
     if not _running.acquire(blocking=False):
@@ -196,10 +214,18 @@ def preview(root: Path, raw: bytes) -> Preview:
             snapshot.write_bytes(raw)
             out = Path(folder) / "out"
             out.mkdir()
+            if scan_only:
+                command = [*command, "--scan-only"]
             _run_preview([*command, "--source", str(snapshot), "--out", str(out),
                           "--review-dir", str(target.parent)], env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
+            if scan_only:
+                scan = _current(report, _reviews(target.parent).get(digest))
+                if scan is None:
+                    raise ValueError("水印检测未完成")
+                report.replace(target.with_suffix(".json"))
+                return scan
             generated = _cached(png, review_dir=target.parent)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")
@@ -252,13 +278,10 @@ class Jobs:
             with self.lock:
                 self.previews.remove(digest)
 
-    def check_bulk(self, digest: str) -> None:
+    def check_idle(self, digest: str) -> None:
         with self.lock:
             if digest in self.pending or digest in self.previews:
                 raise HTTPException(409, "正在去水印高清，请等任务结束后再试")
-        folder = _report_folder(self.root)
-        if folder and _issues(folder, digest, _reviews(folder)):
-            raise HTTPException(409, "图片待修复，请单独审核")
 
     def status(self) -> Job:
         with self.lock:

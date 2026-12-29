@@ -3,13 +3,12 @@ from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import NotRequired, TypedDict
-from urllib.parse import unquote
 
-from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -22,7 +21,7 @@ from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
+from app.services.ingest import Metadata, decode, lock_writes, matches_image
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -164,23 +163,6 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as exc:
             raise HTTPException(422, "无法读取，请使用完整的静态 JPEG 或 PNG") from exc
-
-    @app.post("/import")
-    def import_image(x_digest: str = Header(), x_metadata: str = Header(),
-                     raw: bytes = Body(media_type="application/octet-stream")):
-        if sha256(raw).hexdigest() != x_digest:
-            raise HTTPException(409, "文件已改变，请重新选择")
-        try:
-            metadata = Metadata.model_validate_json(unquote(x_metadata))
-        except ValidationError as exc:
-            raise HTTPException(422, "图片名称、合集和标签要写 1 到 40 个字") from exc
-        try:
-            return ingest(raw, metadata, root, engine)
-        except FileExistsError as exc:
-            raise HTTPException(409, "目标文件已存在，请检查 storage") from exc
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
-                Image.DecompressionBombWarning) as exc:
-            raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
 
     @app.get("/")
     def page():

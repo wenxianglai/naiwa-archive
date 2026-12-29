@@ -13,7 +13,7 @@ import { BatchPreview, type Preview } from '../features/review/BatchPreview';
 import { defaults, filterEntries } from '../features/review/filters';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { desk, readInbox } from '../features/review/desk';
-import { numberedSize, useEntryLabels } from '../features/review/opinion';
+import { numberedSize, scanPassed, useEntryLabels } from '../features/review/opinion';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
 import type { SeriesChoice, TagChoice } from '../labels';
@@ -50,6 +50,8 @@ function BatchReview() {
   const [saving, setSaving] = useState(false);
   const anchor = useRef<string | null>(null);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
+  const passed = chosen.filter(scanPassed);
+  const blocked = chosen.length - passed.length;
   const additions = tagsIn(tags);
   const collection = seriesIn(series);
   const action = mode === 'remove' ? '移除标签' : mode === 'replace' ? '替换全部标签'
@@ -228,7 +230,7 @@ function BatchReview() {
               <span className="selection-count" aria-live="polite">已选 {count(chosen.length)} 张</span>
               <button className="button button-small button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
                 onClick={() => setDialog({ title: '退回', plan: preview(chosen), kind: 'reject' })}>批量退回</button>
-              <button className="button button-small button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
+              <button className="button button-small button-quiet" type="button" disabled={saving || !chosen.length || unsaved || blocked > 0}
                 onClick={() => setDialog({ title: '通过', plan: preview(chosen), kind: 'accept' })}>批量通过</button>
               <PressButton
                 className="button button-small"
@@ -240,6 +242,17 @@ function BatchReview() {
             </div>
           </div>
           {unsaved && <p className="muted">请先应用或清空编辑内容，再通过或退回图片。</p>}
+          {blocked > 0 && (
+            <p className="muted" role="status">
+              已选图片中有 {count(blocked)} 张尚未完成水印检测或待修复，请到审核页检测或单独审核。
+              {passed.length > 0 && (
+                <button className="text-button" type="button" disabled={saving}
+                  onClick={() => setSelected(new Set(passed.map(item => item.digest)))}>
+                  只选检测通过的 {count(passed.length)} 张
+                </button>
+              )}
+            </p>
+          )}
           {waiting.length === 0 && <p className="muted">没有符合条件的待审图片，请调整筛选或搜索。</p>}
           <div className="batch-grid" role="group" aria-label="待审核图片" inert={saving}>
             {waiting.map((entry) => (

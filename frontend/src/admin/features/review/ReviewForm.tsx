@@ -19,7 +19,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { canApproveOriginal, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 
 interface ReviewFormProps {
   entry: Entry;
@@ -112,6 +112,13 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         )}
       </dl>
 
+      {!isAsking && !canApproveOriginal(entry) && (
+        <p className="muted" role="status">
+          {entry.restore_issues
+            ? '原图疑似有水印，不能通过。可检查修复效果，修复图通过复检后才能发布。'
+            : '请先点「去水印高清」检测水印，再审核通过。'}
+        </p>
+      )}
       {isAsking ? (
         <RejectPanel />
       ) : (
@@ -119,7 +126,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
           <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
             退回
           </button>
-          <PressButton className="button" id="accept" onPress={accept}>
+          <PressButton className="button" id="accept" disabled={!canApproveOriginal(entry)} onPress={accept}>
             通过
           </PressButton>
         </div>

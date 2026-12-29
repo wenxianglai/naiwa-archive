@@ -82,7 +82,7 @@ export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
             ) : (
               <>
                 <p role="status">
-                  <b>{restoreAction(preview.issues)}</b> · 疑似{restoreReason(preview.issues)}，请核对配字和细节。
+                  <b>{restoreAction(preview.issues)}</b> · 疑似{restoreReason(preview.issues)}，请核对配字和细节。修复图通过水印复检后才会发布。
                 </p>
                 <div className="restore-images">
                   {preview.images.map((image) => (

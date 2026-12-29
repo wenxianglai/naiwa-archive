@@ -2,6 +2,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
@@ -11,9 +12,9 @@ from sqlalchemy.orm import Session
 from admin.server import create_app
 from app.main import create_app as public
 from app.models import ArchiveItem, Series, SimilarMeme
-from app.services.ingest import Metadata, ingest
+from app.services.ingest import Metadata, _store_approved as ingest
 from scripts.export_contract import DOCS
-from tests.stores import store
+from tests.stores import store, clean_scan, record_scan
 from tests.auth_helpers import signup
 
 
@@ -28,6 +29,7 @@ def snapshot(row):
 
 class TestManage(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         tmp = self.enterContext(TemporaryDirectory())
         self.root = Path(tmp)
         self.engine = self.enterContext(store(self.root))
@@ -177,6 +179,23 @@ class TestManage(IsolatedAsyncioTestCase):
             assert [snapshot(row) for row in await self.items()] == changed
         assert (await self.admin.post("/batch", json=dict(action="label", rows=back))).status_code == 200
         assert [snapshot(row) for row in await self.items()] == self.rows
+
+    async def test_flagged_files_cannot_replace_or_relist(self):
+        from hashlib import sha256
+
+        replacement = raw("4.png")
+        headers = {"X-Previous-Digest": self.rows[0]["digest"], "Content-Type": "application/octet-stream"}
+        with patch("admin.restore.preview", return_value=None):
+            record_scan(self.root, sha256(replacement).hexdigest(), ["watermark"])
+            result = await self.admin.put("/library/1/image", content=replacement, headers=headers)
+            assert result.status_code == 409
+            assert (await self.api.get("memes/1/image")).content == raw("1.jpg")
+            body = {"rows": self.rows[:2]}
+            assert (await self.admin.post("/batch", json={**body, "action": "trash"})).is_success
+            record_scan(self.root, self.rows[0]["digest"])
+            record_scan(self.root, self.rows[1]["digest"], ["watermark"])
+            assert (await self.admin.post("/batch", json={**body, "action": "restore"})).status_code == 409
+            assert len(await self.items("trash")) == 2
 
     async def test_trash_and_restore(self):
         await self.api.put("memes/1/like")
