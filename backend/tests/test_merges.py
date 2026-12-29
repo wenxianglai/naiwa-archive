@@ -29,7 +29,7 @@ from tests.test_live_api import client
 
 class TestMerges(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.engine = self.enterContext(store(self.root))
         self.images = [sample((size, 180)) for size in (250, 800, 970)]
         for i, raw in enumerate(self.images, 1):
