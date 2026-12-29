@@ -51,7 +51,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         for file in ("scripts/restore.py", "model/restore.pt"):
             (tmp / file).parent.mkdir()
             (tmp / file).touch()
-        self.enterContext(patch.dict(os.environ, NAIWA_YOLO_MODELS=str(tmp)))
+        self.enterContext(patch.dict(os.environ, NAIWA_YOLO_MODELS=str(tmp), NAIWA_RESTORE_PYTHON=""))
         self.enterContext(patch("admin.restore._run_preview", self.run_model))
 
     def run_model(self, args, env):
@@ -75,6 +75,61 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
 
     async def entry(self):
         return (await self.admin.get("/inbox")).json()["pictures"][0]
+
+    def use_light_models(self):
+        models = self.root.parent / "轻量模型"
+        for file in ("scripts/student_restore.py", "scripts/student_core.py", "model/student/restore_erase.onnx",
+                     "model/student/restore_grow2.onnx", "model/student/restore_grow4.onnx"):
+            (models / file).parent.mkdir(parents=True, exist_ok=True)
+            (models / file).touch()
+        self.enterContext(patch.dict(os.environ, NAIWA_LIGHT_MODELS=str(models),
+                                     NAIWA_YOLO_MODELS=str(self.root / "missing")))
+        return models
+
+    async def test_light_approval_rechecks_final_bytes_and_ignores_legacy_reports(self):
+        record_scan(self.root, self.digest)
+        record_scan(self.root, self.restored)
+        models = self.use_light_models()
+        assert "restore_issues" not in await self.entry()
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+        folder = self.scenes.parent / "light"
+        folder.mkdir()
+        (folder / f"{self.digest}.json").write_bytes(b'{"issues":[]}')
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
+        self.remaining = ["watermark"]
+        with patch("admin.restore._run_preview", side_effect=self.run_model) as launch:
+            assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
+            command = launch.call_args.args[0]
+            assert command[:2] == [sys.executable, "-I"] and "--light" in command
+            assert command[command.index("--models") + 1] == str(models.resolve())
+            assert (await self.admin.get(self.preview)).content == self.output
+            assert (await self.entry())["restore_issues"] == self.issues
+            assert (await self.admin.post(self.accept, json={})).status_code == 409
+            assert "--scan-only" in launch.call_args.args[0]
+        assert json.loads((folder / f"{self.restored}.json").read_bytes())["issues"] == ["watermark"]
+        assert (await self.entry())["state"] == "waiting"
+        self.scenes.write_text(json.dumps({self.digest: {"scene": "both"}}))
+        assert (await self.admin.get(self.preview)).status_code == 409
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        self.scenes.write_bytes(b"{")
+        assert (await self.admin.post(self.accept, json={})).status_code == 503
+
+    async def test_light_batch_uses_shared_review_and_requires_all_weights(self):
+        models = self.use_light_models()
+        path = "/inbox/restore-jobs"
+        selection = {"digests": [self.digest]}
+        with patch.dict(os.environ, NAIWA_RESTORE_PYTHON="custom-python"), patch("admin.restore.subprocess.Popen") as launch:
+            launch.return_value.__enter__.return_value.stdout.readline.return_value = "keep\n"
+            assert (await self.admin.post(path, json=selection)).status_code == 200
+            assert (await self.wait_finished())["counts"]["keep"] == 1
+            command = launch.call_args.args[0]
+            assert command[:2] == ["custom-python", "-I"] and "--light" in command and "--worker" in command
+            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light")
+            assert command[command.index("--review-dir") + 1] == str(self.root.resolve() / ".restore")
+        (models / "model/student/restore_grow2.onnx").unlink()
+        assert (await self.admin.post(path, json=selection)).status_code == 503
+        assert (await self.admin.post(self.path + "/restore")).status_code == 503
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
 
     async def test_bulk_rechecks_scan_only_report_and_allows_manual_original(self):
         assert "restore_issues" not in await self.entry()

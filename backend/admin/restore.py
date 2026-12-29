@@ -17,8 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from admin.manage import validated_image
 from app.database import PROJECT, setting
+from app.light_models import light_models, light_python
 from app.services.ingest import decode
-from scripts.restore_images import REPORT_VERSION, SCENE_ISSUES, read_reviews
+from scripts.restore_images import REPORT_VERSION, SCENE_ISSUES, check_models, read_reviews
 
 SCRIPT = PROJECT / "backend" / "scripts" / "restore_images.py"
 _running = Lock()
@@ -32,12 +33,9 @@ class Preview(BaseModel):
     restored: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
 
 
-def _report_folder(root: Path) -> Path | None:
-    folder = root / ".restore"
-    with suppress(OSError, RuntimeError):
-        if folder.is_dir() and folder.resolve() == root.resolve() / ".restore":
-            return folder
-    return None
+def _report_folder(root: Path, light: Path | None) -> Path:
+    folder = root.resolve() / ".restore"
+    return folder / "light" if light else folder
 
 
 def _read_report(file: Path) -> Preview | None:
@@ -66,8 +64,8 @@ def _current(file: Path, review: dict | None) -> Preview | None:
 
 
 def require_scan(root: Path, digest: str, *, bulk: bool = False) -> None:
-    target = _target(root, digest)
-    report = _current(target.with_suffix(".json"), _reviews(target.parent).get(digest))
+    target = _target(root, digest, light_models())
+    report = _current(target.with_suffix(".json"), _reviews(root / ".restore").get(digest))
     if report is None:
         raise HTTPException(409, "请先完成水印检测，再审核通过")
     if "watermark" in report.issues:
@@ -93,15 +91,15 @@ def check_original(root: Path, path: Path, digest: str) -> None:
 
 
 def add_reports(root: Path, pictures: list[dict]) -> None:
-    folder = _report_folder(root)
-    if folder is None:
-        return
     waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
     if not waiting:
         return
     try:
-        reviews = read_reviews(folder)
-    except (OSError, ValueError):
+        folder = _report_folder(root, light_models())
+        if not folder.is_dir() or folder.resolve() != folder:
+            return
+        reviews = read_reviews(root / ".restore")
+    except (OSError, RuntimeError, ValueError):
         return
     with suppress(OSError):
         for file in folder.glob("*.json"):
@@ -109,17 +107,17 @@ def add_reports(root: Path, pictures: list[dict]) -> None:
                 waiting[file.stem]["restore_issues"] = report.issues
 
 
-def _target(root: Path, digest: str) -> Path:
+def _target(root: Path, digest: str, light: Path | None) -> Path:
     if re.fullmatch("[0-9a-f]{64}", digest):
         with suppress(OSError, RuntimeError):
-            path = root.resolve() / ".restore" / f"{digest}.png"
+            path = _report_folder(root, light) / f"{digest}.png"
             if path.resolve() == path:
                 return path
     raise HTTPException(404, "找不到修复图")
 
 
-def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, bytes | None] | None:
-    review = _reviews(review_dir or target.parent).get(target.stem)
+def _cached(target: Path, review_dir: Path) -> tuple[Preview, bytes | None] | None:
+    review = _reviews(review_dir).get(target.stem)
     result = _current(target.with_suffix(".json"), review)
     if result is None:
         return None
@@ -134,22 +132,28 @@ def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, byte
 
 
 def read_preview(root: Path, digest: str, restored: str) -> bytes:
-    cached = _cached(_target(root, digest))
+    cached = _cached(_target(root, digest, light_models()), root / ".restore")
     if cached and cached[0].restored == restored and cached[1] is not None:
         return cached[1]
     raise HTTPException(409, "修复图已改变或不存在，请重新预览")
 
 
-def _command() -> tuple[list[str], dict[str, str]]:
-    models = PROJECT / Path(setting("NAIWA_YOLO_MODELS", str(PROJECT.parent / "naiwa-yolo-model"))).expanduser()
-    if not (models / "model/restore.pt").is_file() or not (models / "scripts/restore.py").is_file():
-        raise HTTPException(503, "找不到去水印高清模型，请检查 NAIWA_YOLO_MODELS")
+def _command(light: Path | None) -> tuple[list[str], dict[str, str]]:
+    models = light or PROJECT / Path(setting("NAIWA_YOLO_MODELS", str(PROJECT.parent / "naiwa-yolo-model"))).expanduser()
+    try:
+        check_models(models, light=light is not None)
+    except OSError as exc:
+        key = "NAIWA_LIGHT_MODELS" if light else "NAIWA_YOLO_MODELS"
+        raise HTTPException(503, f"找不到去水印高清模型，请检查 {key}") from exc
     python = setting("NAIWA_RESTORE_PYTHON")
-    command = [python, "-I"] if python else ["uv", "run"]
+    if light:
+        command = [python or light_python(models), "-I", str(SCRIPT), "--light"]
+    else:
+        command = [python, "-I", str(SCRIPT)] if python else ["uv", "run", str(SCRIPT)]
     env = os.environ.copy()
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(key, None)
-    return [*command, str(SCRIPT), "--models", str(models)], env
+    return [*command, "--models", str(models)], env
 
 
 @contextmanager
@@ -204,14 +208,16 @@ def _worker(command: list[str], env: dict[str, str]):
 
 def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
     digest = sha256(raw).hexdigest()
-    target = _target(root, digest)
+    light = light_models()
+    target = _target(root, digest, light)
+    review_dir = root.resolve() / ".restore"
     if scan_only:
-        report_data = _current(target.with_suffix(".json"), _reviews(target.parent).get(digest))
+        report_data = _current(target.with_suffix(".json"), _reviews(review_dir).get(digest))
         if report_data is not None:
             return report_data
-    elif cached := _cached(target):
+    elif cached := _cached(target, review_dir):
         return cached[0]
-    command, env = _command()
+    command, env = _command(light)
     if not _running.acquire(blocking=False):
         raise HTTPException(409, "模型正在处理另一张图片，请稍后再试")
     try:
@@ -227,16 +233,16 @@ def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
             if scan_only:
                 command = [*command, "--scan-only"]
             _run_preview([*command, "--source", str(snapshot), "--out", str(out),
-                          "--review-dir", str(target.parent)], env)
+                          "--review-dir", str(review_dir)], env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
             if scan_only:
-                scan = _current(report, _reviews(target.parent).get(digest))
+                scan = _current(report, _reviews(review_dir).get(digest))
                 if scan is None:
                     raise ValueError("水印检测未完成")
                 report.replace(target.with_suffix(".json"))
                 return scan
-            generated = _cached(png, review_dir=target.parent)
+            generated = _cached(png, review_dir)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")
             result, data = generated
@@ -308,16 +314,18 @@ class Jobs:
     def start(self, files: dict[str, Path]) -> Job:
         if not files:
             raise HTTPException(409, "选中的图片都不在待审核列表里了")
-        command, env = _command()
-        out = _target(self.root, next(iter(files))).parent
-        _reviews(out)
+        light = light_models()
+        command, env = _command(light)
+        out = _target(self.root, next(iter(files)), light).parent
+        review_dir = self.root.resolve() / ".restore"
+        _reviews(review_dir)
+        command.extend(["--worker", "--out", str(out), "--review-dir", str(review_dir)])
         with self.lock:
             if not _running.acquire(blocking=False):
                 raise HTTPException(409, "模型正在处理图片，请稍后再试")
             self.job = Job(id=uuid4().hex, state="running", total=len(files))
             try:
-                Thread(target=self._run, args=(files, [*command, "--worker", "--out", str(out)], env),
-                       daemon=True).start()
+                Thread(target=self._run, args=(files, command, env), daemon=True).start()
             except RuntimeError as exc:
                 _running.release()
                 self.job.state = "failed"

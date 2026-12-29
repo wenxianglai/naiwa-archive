@@ -28,6 +28,16 @@ EDGE_CHANGE = 4 / 255
 CENTER_CHANGE = 32 / 255
 REPORT_VERSION = 4
 SCENE_ISSUES = dict(SCENES.values())
+LIGHT_FILES = (
+    "scripts/student_restore.py", "scripts/student_core.py",
+    "model/student/restore_erase.onnx", "model/student/restore_grow4.onnx", "model/student/restore_grow2.onnx",
+)
+
+
+def check_models(models: Path, *, light: bool) -> None:
+    for file in LIGHT_FILES if light else ("scripts/restore.py", "model/restore.pt"):
+        if not (models / file).is_file():
+            raise FileNotFoundError(f"找不到 {models / file}")
 
 
 def valid_box(box, minimum: int) -> bool:
@@ -78,21 +88,27 @@ def unclear(image: Image.Image) -> bool:
 
 
 def has_watermark(original, clean, mask) -> bool:
+    change = (original - clean).abs().mean(dim=1)
+    return visible_strokes(mask[0, 0].cpu().numpy(), change[0].cpu().numpy())
+
+
+def visible_strokes(mask, change) -> bool:
     import cv2  # type: ignore[import-not-found]
     import numpy as np  # type: ignore[import-not-found]
 
-    height, width = original.shape[-2:]
+    height, width = mask.shape
+    if change.shape != mask.shape or not np.isfinite(mask).all() or not np.isfinite(change).all():
+        raise ValueError("水印检测结果无效")
     marked = mask > 0.5
     minimum = max(16, 0.0002 * width * height)
     if marked.sum().item() < minimum:
         return False
-    change = (original - clean).abs().mean(dim=1, keepdim=True)
     margin = height // 5
     visible = change > EDGE_CHANGE
-    visible[:, :, margin:-margin] = change[:, :, margin:-margin] > CENTER_CHANGE
+    visible[margin:-margin] = change[margin:-margin] > CENTER_CHANGE
     # 按相邻笔画分别判断，避免把散落的高光、纹理和衣扣拼成水印。
-    pixels = marked[0, 0].cpu().numpy().astype("uint8")
-    changed = (marked & visible)[0, 0].cpu().numpy()
+    pixels = marked.astype("uint8")
+    changed = marked & visible
     joined = cv2.dilate(pixels, np.ones((3, 5), "uint8"))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
     for label, (x, y, w, h, _) in enumerate(stats[1:], 1):
@@ -106,9 +122,39 @@ def has_watermark(original, clean, mask) -> bool:
     return False
 
 
+def target_size(rgb: Image.Image) -> tuple[int, int]:
+    scale = max(1., min(4., 2048 / max(rgb.size)))
+    return round(rgb.width * scale), round(rgb.height * scale)
+
+
+def load_light(models: Path):
+    check_models(models, light=True)
+    sys.path.insert(0, str(models / "scripts"))
+    from student_restore import Restore, to_array, to_image  # type: ignore[import-not-found]
+
+    model = Restore(library=None)
+
+    def erase(rgb: Image.Image, *, reviewed=False):
+        original = to_array(rgb)
+        clean, mask = model.erase(original)
+        if clean.shape != original.shape or mask.shape != original.shape[:2]:
+            raise ValueError("水印检测结果与原图尺寸不匹配")
+        if reviewed:
+            return to_image(clean) if (mask > 0.5).any() else None
+        return to_image(clean) if visible_strokes(mask, abs(original - clean).mean(axis=2)) else None
+
+    def enlarge(rgb: Image.Image):
+        width, height = target_size(rgb)
+        # 输入和输出尺寸接近时模型只会缩放，先缩小模糊大图以启用高清修复。
+        if max(rgb.size) > 1024:
+            rgb = ImageOps.contain(rgb, (1024, 1024), Image.Resampling.LANCZOS)
+        return to_image(model.grow(to_array(rgb), height, width))
+
+    return erase, enlarge
+
+
 def load(models: Path):
-    if not (models / "scripts/restore.py").is_file() or not (models / "model/restore.pt").is_file():
-        raise FileNotFoundError(f"请检查 {models} 下的 scripts/restore.py 和 model/restore.pt")
+    check_models(models, light=False)
     sys.path.insert(0, str(models / "scripts"))
     from restore import Restore, to_image, to_tensor  # type: ignore[import-not-found]
 
@@ -123,8 +169,7 @@ def load(models: Path):
 
     def enlarge(rgb: Image.Image):
         # 网络固定放大四倍，先限制中间图的尺寸。超大模糊图仍按原尺寸输出。
-        scale = max(1., min(4., 2048 / max(rgb.size)))
-        size = tuple(round(n * scale) for n in rgb.size)
+        size = target_size(rgb)
         rgb.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
         sharp = to_image(model.enlarge(to_tensor(rgb).to(model.device)))
         return sharp.resize(size, Image.Resampling.LANCZOS)
@@ -251,24 +296,40 @@ def worker(out: Path, erase, enlarge, reviews) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--models", type=Path, default=Path(__file__).resolve().parents[3] / "naiwa-yolo-model")
+    parser.add_argument("--models", type=Path, help="模型仓库目录")
+    parser.add_argument("--light", action="store_true", help="使用轻量 ONNX 模型")
     source_arg = parser.add_mutually_exclusive_group(required=True)
     source_arg.add_argument("--source", type=Path, help="原图文件或目录，只处理目录第一层")
     source_arg.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--out", required=True, type=Path, help="另存检测记录和修复图的目录")
-    parser.add_argument("--review-dir", type=Path, help="读取此目录中的 scenes.json，默认使用结果目录")
+    parser.add_argument("--out", required=True, type=Path, help="另存检测记录和修复图的目录，轻量版在 .restore 下使用 light 子目录")
+    parser.add_argument("--review-dir", type=Path, help="读取此目录中的 scenes.json，默认使用结果目录，.restore/light 与上级共用")
     parser.add_argument("--limit", type=int, help="最多检查几张")
     parser.add_argument("--scan-only", action="store_true", help="只更新检测记录，不生成或改动修复图")
     args = parser.parse_args()
+    project = Path(__file__).resolve().parents[2]
+    if args.light:
+        local = project / ".naiwa-light"
+        models = args.models or (local if local.is_dir() else project / "models/light")
+        load_model = load_light
+    else:
+        models = args.models or project.parent / "naiwa-yolo-model"
+        load_model = load
     out = args.out.resolve()
+    if args.light and out.name == ".restore":
+        out = out / "light"
+    review_dir = out
+    if out.name == "light" and out.parent.name == ".restore":
+        if not args.light or out.resolve() != out:
+            parser.error(".restore/light 必须是轻量模型的独立结果目录")
+        review_dir = out.parent
     try:
-        reviews = read_reviews(args.review_dir or out)
+        reviews = read_reviews(args.review_dir or review_dir)
     except (OSError, ValueError) as error:
         print(f"无法读取复核清单：{error}", file=sys.stderr)
         return 1
     if args.worker:
         out.mkdir(parents=True, exist_ok=True)
-        erase, enlarge = load(args.models.resolve())
+        erase, enlarge = load_model(models.resolve())
         worker(out, erase, enlarge, reviews)
         return 0
     source = args.source.resolve()
@@ -283,8 +344,8 @@ def main() -> int:
         parser.error("结果目录不能与原图目录相同")
     out.mkdir(parents=True, exist_ok=True)
     try:
-        erase, enlarge = load(args.models.resolve())
-    except (OSError, ImportError, RuntimeError) as error:
+        erase, enlarge = load_model(models.resolve())
+    except (OSError, ImportError, RuntimeError, SyntaxError, ValueError) as error:
         print(f"无法加载 Restore：{error}", file=sys.stderr)
         return 1
     status = 0
