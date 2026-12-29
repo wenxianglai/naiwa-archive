@@ -19,6 +19,12 @@
   line-height: 22px;
 }
 
+.field:focus {
+  background-color: #FFFFFF;
+  outline: none;
+  box-shadow: 0 0 0 2px #007AFF;
+}
+
 .field[aria-invalid="true"] {
   outline: 2px solid var(--red);
 }
