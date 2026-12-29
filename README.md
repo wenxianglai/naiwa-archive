@@ -35,8 +35,6 @@ npm run dev
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 
-`bun run admin` 和 `bun run dev:all` 都不会自动启动[跨站采集](docs/DOWNLOAD.md#跨站采集高清图)。在 **审核 → 爬虫 → 跨站采集** 点击 **采集一轮** 才会开始。采集结果只存入候选缓存，不会自动加入待审或发布。
-
 已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0008` 后重启服务。
 
 ```sh
@@ -94,6 +92,8 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图，或在 **审核** 页处理 `inbox/` 里的图片。后台只供本机使用，别把端口开放到公网。
 3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
 4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
+
+`bun run admin` 和 `bun run dev:all` 都不会自动启动[跨站采集](docs/DOWNLOAD.md#跨站采集高清图)。在 **审核 → 爬虫 → 跨站采集** 点击 **采集一轮** 才会开始。采集结果只存入候选缓存，不会自动加入待审或发布。
 
 ## 按任务查文档
 
