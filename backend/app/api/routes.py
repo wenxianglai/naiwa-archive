@@ -70,15 +70,14 @@ def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> Meme
         return store.search(query, found)
 
 
-@router.get("/explore-neighbors", summary="探索页相似图片", tags=["档案"])
+@router.get("/explore-neighbors", summary="探索页相似图片", tags=["档案"], response_model_exclude_none=True)
 def explore_neighbors(request: Request) -> ExploreNeighbors:
     state = request.app.state
     if state.explore_index is None:
         return ExploreNeighbors(pairs={}, total=0, matched=0)
-    if state.explore_rebuild is not None:
-        state.explore_rebuild.ensure(state.root)
-    pairs, total, matched = state.explore_index.get(state.engine, state.root)
-    return ExploreNeighbors(pairs=pairs, total=total, matched=matched)
+    rebuilding = state.explore_rebuild is not None and state.explore_rebuild.ensure(state.root)
+    (pairs, total, matched), ready = state.explore_index.snapshot(state.engine, state.root, rebuilding=rebuilding)
+    return ExploreNeighbors(pairs=pairs, total=total, matched=matched, ready_ids=ready)
 
 
 @router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=READ)

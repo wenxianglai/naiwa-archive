@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createServer } from 'vite'
 import { openPage } from './page.mjs'
 
@@ -15,7 +15,7 @@ async function gallery(t, mode, data) {
   t.after(() => vite.close())
   const { useExploreNeighbors } = await vite.ssrLoadModule('/src/data/exploreNeighbors.ts')
   const page = await openPage(t)
-  return active => page.show(() => useExploreNeighbors(active))
+  return active => page.show(() => useExploreNeighbors(active, [{ id: 3 }]))
 }
 
 for (const [mode, data, enabled] of [
@@ -39,19 +39,19 @@ for (const [mode, data, enabled] of [
     assert.deepEqual(requests, [])
     const current = await show(true)
     assert.deepEqual(requests, enabled ? ['/api/v1/explore-neighbors'] : [])
-    assert.deepEqual(current(), enabled ? new Map([[42, new Set([7])]]) : undefined)
+    assert.deepEqual(current()?.pairs, enabled ? new Map([[42, new Set([7])]]) : undefined)
   })
 }
 
-test('索引请求失败不阻塞浏览，重进探索页可恢复，换图库后不复用旧编号', async t => {
-  const replies = [new Response(null, { status: 503 }),
+test('旧版后端没有接口时仍可浏览，换图库后不复用旧编号', async t => {
+  const replies = [new Response(null, { status: 404 }),
     Response.json({ pairs: { 8: [2] }, total: 3, matched: 2 }),
     Response.json({ pairs: {}, total: 3, matched: 3 })]
   t.mock.method(globalThis, 'fetch', async () => replies.shift())
   const show = await gallery(t, 'production')
-  assert.equal((await show(true))()?.size, 0)
-  assert.deepEqual((await show(true))(), new Map([[8, new Set([2])]]))
-  assert.equal((await show(true))()?.size, 0)
+  assert.equal((await show(true))()?.pairs.size, 0)
+  assert.deepEqual((await show(true))()?.pairs, new Map([[8, new Set([2])]]))
+  assert.equal((await show(true))()?.pairs.size, 0)
   assert.equal(replies.length, 0)
 })
 
@@ -69,27 +69,68 @@ test('上次离开前发出的请求不能替代这次进图库的请求', async
   first.resolve(Response.json({ pairs: { 8: [1] }, total: 2, matched: 2 }))
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(requests, 2)
-  assert.deepEqual(current(), new Map([[9, new Set([5])]]))
+  assert.deepEqual(current().pairs, new Map([[9, new Set([5])]]))
 })
 
-test('重建期间保留预览排布，特征生成后自动更新并停止请求', async t => {
+test('重建期间等首批就绪，网络失败保留已验证的图片，完成后停止请求', async t => {
   const show = await gallery(t, 'production')
   const replies = [
-    Response.json({ pairs: { 2: [1] }, total: 3, matched: 0 }),
+    new Response(null, { status: 503 }),
+    Response.json({ pairs: {}, total: 3, matched: 0, ready_ids: [] }),
+    Response.json({ pairs: { 2: [1] }, total: 3, matched: 2, ready_ids: [2, 1] }),
     new Response(null, { status: 503 }),
     Response.json({ pairs: { 3: [2] }, total: 3, matched: 3 }),
   ]
   const fetch = t.mock.method(globalThis, 'fetch', async () => replies.shift())
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const current = await show(true)
+  assert.equal(current(), null)
+  await act(async () => t.mock.timers.tick(3000))
+  assert.deepEqual(current().ready, new Set())
+  await act(async () => t.mock.timers.tick(3000))
   const provisional = current()
-  assert.deepEqual(provisional, new Map([[2, new Set([1])]]))
-  await act(async () => t.mock.timers.tick(30_000))
+  assert.deepEqual(provisional.ready, new Set([2, 1]))
+  assert.deepEqual(provisional.pairs, new Map([[2, new Set([1])]]))
+  await act(async () => t.mock.timers.tick(3000))
   assert.equal(current(), provisional)
+  await act(async () => t.mock.timers.tick(3000))
+  assert.deepEqual(current().pairs, new Map([[3, new Set([2])]]))
+  assert.equal(current().ready, undefined)
   await act(async () => t.mock.timers.tick(30_000))
-  assert.deepEqual(current(), new Map([[3, new Set([2])]]))
-  await act(async () => t.mock.timers.tick(30_000))
-  assert.equal(fetch.mock.callCount(), 3)
+  assert.equal(fetch.mock.callCount(), 5)
+})
+
+test('从详情返回多页时按实际编号等待整页，不跳过缺失图片或提前拉平末页', async t => {
+  const page = await openPage(t)
+  const { readyPages } = await page.load('data/exploreNeighbors.ts')
+  const pictures = [10, 8, 6, 5, 2].map(id => ({ id }))
+  const list = { pictures, source: { first: 2 }, status: 'ready', hasMore: false }
+  assert.equal(readyPages(list, new Set()).pictures.length, 0)
+  const partial = readyPages(list, new Set([10, 8, 5, 2]))
+  assert.deepEqual(partial.pictures, pictures.slice(0, 2))
+  assert.ok(partial.hasMore)
+  assert.equal(partial.status, 'loading')
+  assert.equal(readyPages(list, new Set([10, 8, 6, 5])).pictures.length, 4)
+  assert.equal(readyPages(list, new Set([10, 8, 6, 5, 2])), list)
+  assert.equal(readyPages(list), list)
+})
+
+test('尚未翻到下一页时暂停下载相似表，翻页后继续', async t => {
+  const page = await openPage(t)
+  const { useExploreNeighbors } = await page.load('data/exploreNeighbors.ts')
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ pairs: {}, total: 3, matched: 2, ready_ids: [1, 2] }))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const next = await page.show(() => {
+    const [pictures, setPictures] = useState([{ id: 1 }, { id: 2 }])
+    useExploreNeighbors(true, pictures)
+    return () => setPictures([...pictures, { id: 3 }])
+  })
+  await act(async () => t.mock.timers.tick(9000))
+  assert.equal(fetch.mock.callCount(), 1)
+  await act(async () => next()())
+  await act(async () => t.mock.timers.tick(3000))
+  assert.equal(fetch.mock.callCount(), 2)
 })
 
 test('离开探索页或进入空图库后不再轮询', async t => {

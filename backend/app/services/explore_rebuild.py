@@ -25,16 +25,23 @@ class ExploreRebuild:
         self.recovery = recovery
         self._lock = Lock()
         self._running = False
+        self._waiting_for_peer = False
         self._retry_at = 0.0
 
-    def ensure(self, root: Path) -> None:
+    def ensure(self, root: Path) -> bool:
         with self._lock:
-            if self._running or monotonic() < self._retry_at or self.cache.exists() or self.recovery.exists():
-                return
+            if self.cache.exists() or self.recovery.exists():
+                return False
+            if self._running:
+                return True
+            if monotonic() < self._retry_at:
+                return self._waiting_for_peer
             self._running = True
             Thread(target=self._run, args=(root,), daemon=True, name="explore-rebuild").start()
+            return True
 
     def _run(self, root: Path) -> None:
+        succeeded = False
         try:
             models = model_directory()
             for name in ("scripts/similar.py", "model/gallery.json", "model/similar.pt"):
@@ -53,10 +60,13 @@ class ExploreRebuild:
             subprocess.run([*runner, str(script), "--models", str(models), "--explore-only", "--if-missing"],
                            cwd=PROJECT, env=env, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            succeeded = True
         except (OSError, subprocess.CalledProcessError):
             log.exception("探索页自动重建失败，稍后重试")
         finally:
             with self._lock:
                 self._running = False
+                # 子进程正常退出但文件仍未发布，说明另一个进程持有重建锁。
+                self._waiting_for_peer = succeeded
                 if not self.recovery.exists() and not self.cache.exists():
                     self._retry_at = monotonic() + RETRY_SECONDS

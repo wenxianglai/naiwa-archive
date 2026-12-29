@@ -84,7 +84,7 @@ type Page = {
   total: number           // 当前条件下的总数，不是本页长度
   next_cursor: string | null
 }
-type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number }
+type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number; ready_ids?: number[] | null }
 type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
@@ -100,11 +100,11 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 ### GET /explore-neighbors
 
-无参数，公开只读。探索页打开时请求一次。返回当前图库的相似图片编号对，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
+无参数，公开只读。探索页打开时请求，重建期间按需复查。返回当前图库的相似图片编号对，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
 
 - `pairs` 的键是图片编号的十进制字符串，值是相似图片的编号数组。每对只返回一个方向，客户端应双向检查。
-- `matched` 是从主缓存或恢复文件取得可用特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
-- 两份文件都缺失时，真实图库会在后台重建恢复文件。此时若 `total > 0` 且 `matched === 0`，网站先显示预览排布，每 30 秒复查一次。
+- `matched` 是从主缓存、恢复文件或已验证批次取得可用特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- 两份文件都缺失时，真实图库会在后台重建恢复文件。重建时 `ready_ids` 是已完成相互比较的编号，包括没有相似图的图片。空数组表示第一批尚未就绪。网站仅展示整页编号都已就绪的连续前缀，定期复查。字段缺省或为 null 时不限制分页。
 - 示例图库和 Mock 均不读取真实特征。[Mock 响应](mock/explore-neighbors.json)的编号表为空，两项计数均为零。
 
 ### GET /memes

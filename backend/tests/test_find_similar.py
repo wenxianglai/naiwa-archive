@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, SimilarMeme
+from app.services.explore_neighbors import ExploreIndex
 from app.services.ingest import Metadata, ingest
 from scripts import find_similar
 from scripts.export_contract import DOCS
@@ -148,6 +149,44 @@ def test_explore_only_publishes_complete_features_without_writing_rankings(libra
     else:
         with closing(sqlite3.connect(backup)) as db:
             assert db.execute("SELECT COUNT(*) FROM pictures").fetchone() == (5,)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_path, monkeypatch, broken):
+    backup = tmp_path / "explore-features.db"
+    primary = tmp_path / "absent.db"
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
+    monkeypatch.setattr(find_similar, "EXPLORE_BATCH", 2)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
+    index = ExploreIndex(primary, backup)
+    observed = []
+
+    def model(models, path):
+        def add(original, digest):
+            assert not backup.exists()
+            (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
+            observed.append(ready)
+            assert total == 5 and ready is not None and matched == len(ready)
+            assert pairs == {i: sorted(j for j in ready if j < i) for i in ready if i > min(ready)}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS pictures (name TEXT, id TEXT, version TEXT, theme BLOB)")
+                db.execute("INSERT INTO pictures VALUES (?, ?, 'v1', ?)",
+                           (digest, "wrong" if broken and len(observed) == 3 else digest, pack("ff", 1, 0)))
+                db.commit()
+        return SimpleNamespace(add=add)
+
+    monkeypatch.setattr(find_similar, "open_model", model)
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only", "--if-missing"])
+    assert find_similar.main() == (2 if broken else 0)
+    assert observed == [[], [], [5, 4], [5, 4]] + ([] if broken else [[5, 4, 3, 2]])
+    assert not backup.with_suffix(".building.db").exists()
+    assert not primary.exists()
+    (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
+    if broken:
+        assert not backup.exists() and (pairs, matched, ready) == ({}, 0, [])
+    else:
+        assert ready is None and total == matched == 5 and pairs[5] == [1, 2, 3, 4]
 
 
 def test_concurrent_startup_and_existing_files_skip_extraction(library, tmp_path, monkeypatch):

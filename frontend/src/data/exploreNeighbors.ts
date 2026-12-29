@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
+import { ApiError } from '../../naiwa';
 import { api } from './api';
+import type { ShownPictures } from './pictures';
 
 export type Neighbors = ReadonlyMap<number, ReadonlySet<number>>;
 
@@ -8,14 +10,28 @@ const data = import.meta.env.VITE_NAIWA_DATA;
 const mode = import.meta.env.MODE;
 const enabled = data !== 'mock' && data !== 'demo' && mode !== 'mock' && mode !== 'demo';
 
-let previous: Neighbors | null = null;
-const RECHECK_MS = 30_000;
+interface Index {
+  pairs: Neighbors;
+  ready?: ReadonlySet<number>;
+}
+
+let previous: Index | null = null;
+
+/** 等到整页都能和前面的图片比较，再按原来的分页边界追加。 */
+export function readyPages(list: ShownPictures, ready?: ReadonlySet<number>): ShownPictures {
+  if (!ready) return list;
+  const pending = list.pictures.findIndex(item => !ready.has(item.id));
+  if (pending < 0) return list;
+  const count = pending - pending % list.source.first;
+  return { ...list, pictures: list.pictures.slice(0, count), status: 'loading', hasMore: true };
+}
 
 /** null 表示等待首次排版，undefined 表示沿用接口顺序。 */
-export function useExploreNeighbors(explore: boolean) {
+export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['pictures']) {
   const navigation = useNavigationType();
   const active = enabled && explore;
   const [index, setIndex] = useState(() => active && navigation === 'POP' ? previous : null);
+  const needsMore = useEffectEvent((ready: ReadonlySet<number>) => pictures.some(item => !ready.has(item.id)));
   useEffect(() => {
     if (!active) {
       setIndex(null);
@@ -23,17 +39,29 @@ export function useExploreNeighbors(explore: boolean) {
     }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let verified: ReadonlySet<number> | undefined;
     async function load() {
       if (cancelled) return;
-      const data = await api.exploreNeighbors().catch(() => null);
-      if (cancelled) return;
-      const waiting = data ? data.total > 0 && data.matched === 0 : timer !== undefined;
-      // 首次先用预览图排版。重建期间不重复换位，拿到模型特征后再更新。
-      if (timer === undefined || !waiting) {
-        previous = new Map(Object.entries(data?.pairs ?? {}).map(([id, ids]) => [Number(id), new Set(ids)]));
-        setIndex(previous);
+      // 访客还没翻到下一页时，无需反复下载整个相似表。
+      if (verified && !needsMore(verified)) {
+        timer = setTimeout(load, 3000);
+        return;
       }
-      if (waiting) timer = setTimeout(load, RECHECK_MS);
+      const data = await api.exploreNeighbors().catch(error =>
+        error instanceof ApiError && error.status === 404 ? { pairs: {}, total: 0, matched: 0, ready_ids: null } : null);
+      if (cancelled) return;
+      if (!data) {
+        timer = setTimeout(load, 3000);
+        return;
+      }
+      verified = data.ready_ids ? new Set(data.ready_ids) : undefined;
+      previous = {
+        pairs: new Map(Object.entries(data.pairs).map(([id, ids]) => [Number(id), new Set(ids)])),
+        ready: verified,
+      };
+      setIndex(previous);
+      if (verified) timer = setTimeout(load, 3000);
+      else if (data.total > 0 && data.matched === 0) timer = setTimeout(load, 30_000);
     }
     queueMicrotask(load);
     return () => {

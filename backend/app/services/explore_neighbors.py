@@ -126,8 +126,9 @@ class ExploreIndex:
         self.cache = cache.absolute()
         self.recovery = recovery if recovery and recovery.resolve() != cache.resolve() else None
         self._lock = Lock()
-        self._key: tuple[Gallery, Stamp, Stamp, Stamp] | None = None
+        self._key: tuple[Gallery, Stamp, Stamp, Stamp, Stamp, bool] | None = None
         self._result: Result = ({}, 0, 0)
+        self._ready: list[int] | None = None
         self._previews: dict[tuple[str, Path], np.ndarray] = {}
 
     def _load(self, visible: Gallery, backup: Stamp) -> tuple[FeatureGroups, bool]:
@@ -149,6 +150,9 @@ class ExploreIndex:
         return groups, retry or busy
 
     def get(self, engine: Engine, root: Path) -> Result:
+        return self.snapshot(engine, root)[0]
+
+    def snapshot(self, engine: Engine, root: Path, *, rebuilding: bool = False) -> tuple[Result, list[int] | None]:
         with self._lock:
             with Session(engine) as db:
                 begin_api_request(db, write=False)
@@ -156,12 +160,28 @@ class ExploreIndex:
                 visible = {item.sha256: (item.id, root / item.media_key("320")) for item in items}
 
             backup = _stamp(self.recovery) if self.recovery else None
-            key = visible, _stamp(self.cache), _stamp(Path(f"{self.cache}-wal")), backup
+            primary = _stamp(self.cache)
+            progress = (self.recovery.with_suffix(".building.db")
+                        if rebuilding and self.recovery and not primary and not backup and visible else None)
+            stamp = _stamp(progress) if progress else None
+            key = visible, primary, _stamp(Path(f"{self.cache}-wal")), backup, stamp, progress is not None
             if key != self._key:
-                groups, retry = self._load(visible, backup)
-                self._result, missing = self._build(visible, groups)
+                if progress:
+                    # 进度快照中所有向量必须可比。没有共同模型的图片暂不参与排版。
+                    partial, retry = _features(progress, visible) if stamp else ({}, False)
+                    vectors = next(iter(partial.values())) if len(partial) == 1 else {}
+                    pairs = defaultdict(list)
+                    for i, j in _pairs(vectors):
+                        pairs[i].append(j)
+                    self._ready = sorted(vectors, reverse=True)
+                    self._result = dict(pairs), len(visible), len(vectors)
+                    missing = False
+                else:
+                    groups, retry = self._load(visible, backup)
+                    self._result, missing = self._build(visible, groups)
+                    self._ready = None
                 self._key = None if retry or missing else key
-            return self._result
+            return self._result, self._ready
 
     def _build(self, visible: Gallery, groups: FeatureGroups) -> tuple[Result, bool]:
         models = defaultdict(set)

@@ -2876,6 +2876,22 @@
       },
       "ExploreNeighbors": {
         "properties": {
+          "ready_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "minimum": 1.0
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready Ids",
+            "description": "自动重建期间已完成相互比较的图片编号，缺省时无需等待"
+          },
           "pairs": {
             "additionalProperties": {
               "items": {

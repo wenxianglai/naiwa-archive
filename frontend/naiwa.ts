@@ -13,7 +13,7 @@ export type MemeResponse = Meme & {
   created_at: string // ISO 8601 UTC
 }
 export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
-export type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number }
+export type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number; ready_ids?: number[] | null }
 export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }

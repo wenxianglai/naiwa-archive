@@ -43,13 +43,14 @@ def test_only_launch_once_when_both_files_are_missing(tmp_path, monkeypatch):
     for path in (cache, recovery):
         path.parent.mkdir(exist_ok=True)
         path.touch()
-        task.ensure(tmp_path)
+        assert not task.ensure(tmp_path)
         path.unlink()
     assert not calls
     try:
         with ThreadPoolExecutor(8) as workers:
             list(workers.map(task.ensure, [tmp_path] * 20))
         assert entered.wait(5)
+        assert task.ensure(tmp_path)
         assert len(calls) == 1
         command, options = calls[0]
         assert command[0] == "model-python"
@@ -83,3 +84,14 @@ def test_failed_rebuild_retries_after_cooldown(tmp_path, monkeypatch):
         task.ensure(tmp_path)
         jobs[1].join(5)
         assert run.call_count == 2
+
+
+def test_other_worker_holds_lock_until_publication(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    recovery = tmp_path / "explore-features.db"
+    task = ExploreRebuild(tmp_path / "primary.db", recovery)
+    with patch.object(explore_rebuild.subprocess, "run"):
+        task._run(tmp_path)
+    assert task.ensure(tmp_path)
+    recovery.touch()
+    assert not task.ensure(tmp_path)

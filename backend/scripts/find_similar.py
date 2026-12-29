@@ -27,6 +27,7 @@ from app.models import ArchiveItem, SimilarMeme
 from app.services.ingest import lock_writes
 
 STORED = 24  # 多留一些候选图，避免下架后不够一页。
+EXPLORE_BATCH = 40
 
 
 def open_model(models: Path, looks: Path):
@@ -110,11 +111,20 @@ def rebuild_explore(models: Path, *, if_missing: bool = False) -> int:
             raise
         if if_missing and (cache.exists() or recovery.exists()):
             return 0
-        return _extract_explore(models, cache, recovery, if_missing)
+        progress = recovery.with_suffix(".building.db") if if_missing else None
+        if progress and progress.resolve() == cache.resolve():
+            raise ValueError("探索页进度文件不能与审核缓存共用路径")
+        try:
+            if progress:
+                progress.unlink(missing_ok=True)
+            return _extract_explore(models, cache, recovery, progress)
+        finally:
+            if progress:
+                progress.unlink(missing_ok=True)
 
 
-def _extract_explore(models: Path, cache: Path, recovery: Path, if_missing: bool) -> int:
-    from app.services.explore_neighbors import _features
+def _extract_explore(models: Path, cache: Path, recovery: Path, progress: Path | None) -> int:
+    from app.services.explore_neighbors import _features, _save_snapshot
 
     root = storage_root()
     engine = database()
@@ -122,7 +132,8 @@ def _extract_explore(models: Path, cache: Path, recovery: Path, if_missing: bool
         check_schema(engine)
         with Session(engine) as db:
             begin_api_request(db, write=False)
-            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))).all()
+            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))
+                                .order_by(ArchiveItem.id.desc())).all()
             visible = {p.sha256: (p.id, root / p.media_key("original")) for p in online}
     finally:
         engine.dispose()
@@ -131,19 +142,30 @@ def _extract_explore(models: Path, cache: Path, recovery: Path, if_missing: bool
     with TemporaryDirectory(dir=recovery.parent) as temp:
         path = Path(temp) / "features.db"
         model = open_model(models, path)
-        if if_missing:
+        if progress:
             import torch  # type: ignore[import-not-found]
 
             torch.set_num_threads(1)
-        if look_at(online, root, model):
-            raise ValueError("部分原图无法读取，保留原恢复文件")
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            if db.execute("SELECT 1 FROM pictures WHERE id IS NOT name LIMIT 1").fetchone() is not None:
-                raise ValueError("原图内容与图库摘要不符，保留原恢复文件")
-        groups, retry = _features(path, visible)
-        if retry or not any(len(group) == len(online) for group in groups.values()):
-            raise ValueError("特征不完整，保留原恢复文件")
-        if if_missing:
+        batch = EXPLORE_BATCH if progress else len(online)
+        for start in range(0, len(online), batch):
+            page = online[start:start + batch]
+            if look_at(page, root, model):
+                raise ValueError("部分原图无法读取，保留原恢复文件")
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                if db.execute("SELECT 1 FROM pictures WHERE id IS NOT name LIMIT 1").fetchone() is not None:
+                    raise ValueError("原图内容与图库摘要不符，保留原恢复文件")
+            groups, retry = _features(path, visible)
+            count = start + len(page)
+            if retry or not any(len(group) == count for group in groups.values()):
+                raise ValueError("特征不完整，保留原恢复文件")
+            # 验证完整前缀后才公布进度，不能把上一页和新一页的跨页关系漏掉。
+            if progress and count < len(online):
+                try:
+                    _save_snapshot(progress, visible, groups)
+                except PermissionError:
+                    # Windows 上读请求可能短暂占用旧快照，下一批再更新。
+                    pass
+        if progress:
             if cache.exists():
                 return 0
             try:

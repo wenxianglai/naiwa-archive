@@ -95,6 +95,7 @@ class MemePage(Contract):
 
 
 class ExploreNeighbors(Contract):
+    ready_ids: list[Id] | None = Field(default=None, description="自动重建期间已完成相互比较的图片编号，缺省时无需等待")
     pairs: dict[Id, list[Id]] = Field(description="相似图片编号对，每对只保存一个方向")
     matched: Count = Field(description="有可用模型特征的在架图片数")
     total: Count = Field(description="参与排布的在架图片数，示例图库和 Mock 为 0")
