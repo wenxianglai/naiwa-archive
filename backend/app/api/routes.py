@@ -10,7 +10,8 @@ from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
-    Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
+    Detail, ExploreNeighbors, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size,
+    Suggestions, SuggestQuery,
 )
 from app.services.archive import Archive
 from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
@@ -67,6 +68,15 @@ def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> Meme
     found = request.app.state.finder(prompt) if prompt else []
     with archive(request) as store:
         return store.search(query, found)
+
+
+@router.get("/explore-neighbors", summary="探索页相似图片", tags=["档案"])
+def explore_neighbors(request: Request) -> ExploreNeighbors:
+    state = request.app.state
+    if state.explore_index is None:
+        return ExploreNeighbors(pairs={}, total=0, matched=0)
+    pairs, total, matched = state.explore_index.get(state.engine, state.root)
+    return ExploreNeighbors(pairs=pairs, total=total, matched=matched)
 
 
 @router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=READ)

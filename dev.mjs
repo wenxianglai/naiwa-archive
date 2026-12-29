@@ -112,12 +112,6 @@ async function serve() {
     if (await python('scripts.db_status').exited !== 0) {
       throw Error('请检查 PostgreSQL 和 .env。需要升级时先运行 bun run db:backup，再运行 bun run db:migrate。')
     }
-    if (withWeb && existsSync('inbox/.similar.db') && existsSync('../naiwa-yolo-model/model/similar.pt')) {
-      if (await python('scripts.explore_neighbors').exited !== 0) {
-        console.warn('探索页相似图片索引更新失败，继续使用上次生成的索引。')
-      }
-      if (stopping) return
-    }
     if (withAdmin && await start(['bun', 'run', 'build:admin'], 'frontend').exited !== 0) {
       throw Error('管理后台构建失败')
     }

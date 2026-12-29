@@ -48,6 +48,7 @@ const hotTags = tags.data.slice(0, 5)
 | 页面或动作 | 方法与路径 | 客户端 | 成功响应 |
 | --- | --- | --- | --- |
 | 首页、搜索、筛选、总榜 | `GET /memes` | `api.list(query)` | `Page` |
+| 探索页相似图片 | `GET /explore-neighbors` | `api.exploreNeighbors()` | `ExploreNeighbors` |
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
 | 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
@@ -79,6 +80,7 @@ type Page = {
   total: number           // 当前条件下的总数，不是本页长度
   next_cursor: string | null
 }
+type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number }
 type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
@@ -91,6 +93,14 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 [![搜索向日葵后，Mock 接口返回编号 9。页面再按编号请求原图，接口查找记录并读取图片文件。](diagrams/api.svg)](diagrams/api.svg)
 
 以 Mock 里的“向日葵奶蛙”为例，先请求 `GET /api/v1/memes?q=向日葵`，从结果中取出 `id` 为 `9` 的记录。要显示原图，再请求 `GET /api/v1/memes/9/image`。列表只返回图片信息，图片接口才返回文件。
+
+### GET /explore-neighbors
+
+无参数，公开只读。探索页打开时请求一次。返回当前图库的相似图片编号对，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
+
+- `pairs` 的键是图片编号的十进制字符串，值是相似图片的编号数组。每对只返回一个方向，客户端应双向检查。
+- `matched` 是有可用模型特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- 示例图库和 Mock 均不读取真实特征。[Mock 响应](mock/explore-neighbors.json)的编号表为空，两项计数均为零。
 
 ### GET /memes
 

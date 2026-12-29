@@ -13,9 +13,10 @@ from app.api.accounts import router as account_routes
 from app.api.browser_security import allowed_origins, denied, protect
 from app.services.accounts import AccountError
 from app.api.routes import router
-from app.database import check_runtime_role, check_schema, database, setting, storage_root
+from app.database import PROJECT, check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
+from app.services.explore_neighbors import ExploreIndex
 from app.services.hybrid_search import HybridFinder, configured_finder
 
 
@@ -51,6 +52,9 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
+    app.state.explore_index = None if demo or engine is not None else ExploreIndex(
+        PROJECT / setting("NAIWA_EXPLORE_CACHE", "inbox/.similar.db")
+    )
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
     app.state.secure_cookie = public or setting("NAIWA_SECURE_COOKIE") == "1"

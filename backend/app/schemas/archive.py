@@ -94,6 +94,12 @@ class MemePage(Contract):
     next_cursor: str | None = Field(description="末页为 null")
 
 
+class ExploreNeighbors(Contract):
+    pairs: dict[Id, list[Id]] = Field(description="相似图片编号对，每对只保存一个方向")
+    matched: Count = Field(description="有可用模型特征的在架图片数")
+    total: Count = Field(description="参与排布的在架图片数，示例图库和 Mock 为 0")
+
+
 class Detail(Contract):
     data: Meme
     liked_ids: list[Id]
