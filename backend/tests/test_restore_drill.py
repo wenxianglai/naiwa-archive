@@ -1,4 +1,5 @@
 """No tests in this module connect to the configured archive or restore over existing data."""
+import asyncio
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -11,11 +12,13 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
 import pytest
 from sqlalchemy import create_engine, URL
 from sqlalchemy.orm import Session
 
 from admin.merges import Manual, ManualCommit, merge
+from admin.server import create_app
 from app.database import database, database_url
 from app.models import ArchiveItem, User, UserLike
 from app.services.ingest import Metadata, ingest
@@ -202,6 +205,35 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
         assert conn.exec_driver_sql("SELECT likes FROM memes WHERE id=1").scalar_one() == 1
     target.dispose()
     source.dispose()
+
+
+def test_full_restore_blocks_missing_merge_original(project, local_postgres):
+    media = project / "media"
+    borrowed = sample((800, 180))
+    digest = sha256(borrowed).hexdigest()
+    for raw in (sample((91, 80)), borrowed):
+        ingest(raw, Metadata(), media, local_postgres)
+    options = Manual(ids=[1, 2], target_id=1, media_id=2)
+    revision = merge(media, local_postgres, options)["revision"]
+    merge(media, local_postgres, ManualCommit(**options.model_dump(exclude_unset=True), revision=revision,
+                                              operation_id="borrow"))
+
+    async def replace():
+        app = create_app(media, engine=local_postgres, inbox=project / "inbox")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8765") as client:
+            response = await client.put("/library/1/image", content=sample((510, 120)), headers={
+                "X-Naiwa-Admin": "1", "Content-Type": "application/octet-stream", "X-Previous-Digest": digest})
+            assert response.status_code == 200
+
+    asyncio.run(replace())
+    (project / "inbox/borrowed.png").write_bytes(borrowed)
+    (media / "original/2.png").unlink()
+    folder = save(project, full=True)
+    result = drill.run(folder, TARGET, restore=True, trusted=True)
+    assert result["status"] == "blocked", result
+    assert "missing_original" in result["errors"]
+    assert result["counts"]["accepted"] == 1
+    assert not (drill.destination(folder, TARGET) / "completed.json").exists()
 
 
 def test_cli_report_never_exposes_file_name(project, monkeypatch, capsys):

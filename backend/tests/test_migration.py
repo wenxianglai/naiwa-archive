@@ -113,6 +113,33 @@ def test_drafts_and_invalid_files(tmp_path):
             migration.export(engine, tmp_path, "mac", folder)
 
 
+def test_compare_default_and_cleared_draft_names(tmp_path):
+    queue = tmp_path / "inbox"
+    queue.mkdir()
+    raw = sample()
+    (queue / "私人文件名.png").write_bytes(raw)
+    record = dict(digest=sha256(raw).hexdigest(), tag=["表情"], series=None)
+    catalogs = []
+    with store(tmp_path) as engine:
+        for source, row in (("legacy", record), ("cleared", dict(record, name=None))):
+            drafts = tmp_path / "drafts.json"
+            drafts.write_text(json.dumps(dict(format="naiwa.drafts", version=1,
+                                              exportedAt="2026-12-28T13:00:00Z", records=[row])))
+            catalog = migration.export(engine, tmp_path, source, queue, drafts)
+            path = tmp_path / f"{source}.json"
+            path.write_bytes(catalog.model_dump_json().encode())
+            assert "私人文件名" not in path.read_text(encoding="utf-8")
+            catalogs.append(migration.load(path))
+
+    legacy, cleared = catalogs
+    forward = compare(legacy, cleared)["rows"][0]
+    assert "metadata" in forward["flags"]
+    assert forward["differences"]["name"] == {"base": {"mode": "default"}, "incoming": None}
+    reverse = compare(cleared, legacy)["rows"][0]
+    assert reverse["differences"]["name"] == {"base": None, "incoming": {"mode": "default"}}
+    assert not compare(legacy, legacy.model_copy(update={"source": "copy"}))["rows"][0]["differences"]
+
+
 def test_history_and_damaged_files(tmp_path):
     old = sample()
     with store(tmp_path) as engine:

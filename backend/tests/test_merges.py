@@ -19,6 +19,8 @@ from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, Merge
 from app.services.duplicates import active_images
 from app.services.ingest import Metadata, ingest
 from app.services.labels import set_labels
+from scripts import migration, storage_check
+from scripts.migration_preview import compare
 from tests.auth_helpers import PASSWORD, signup
 from tests.stores import store
 from tests.test_ingest import sample
@@ -193,6 +195,34 @@ class TestMerges(IsolatedAsyncioTestCase):
         assert (await self.local.post(path, json={**body, "media_id": 1})).status_code == 409
         assert (await self.local.get("/duplicates/1")).status_code == 404
         assert (await self.local.get("/merges")).json()["total"] == 1
+
+    async def replace_borrowed_image(self):
+        result = await self.run_action(target_id=1, media_id=2)
+        digest = result["after"]["media"]["sha256"]
+        response = await self.local.put("/library/1/image", content=sample((510, 120)), headers={
+            "Content-Type": "application/octet-stream", "X-Previous-Digest": digest})
+        assert response.status_code == 200
+        return digest
+
+    async def test_borrowed_history_has_one_physical_owner(self):
+        before = migration.export(self.engine, self.root, "before")
+        digest = await self.replace_borrowed_image()
+        after = migration.export(self.engine, self.root, "after")
+        assert compare(after, before)["base_issues"] == []
+        assert [item.id for item in after.items if digest in item.previous] == [2]
+        (self.root / "original/2.png").unlink()
+        damaged = migration.export(self.engine, self.root, "damaged")
+        assert [item.id for item in damaged.items if item.incomplete_history] == [2]
+
+    async def test_check_media_needed_to_undo_merge(self):
+        await self.replace_borrowed_image()
+        report = storage_check.scan(self.root, self.engine)
+        assert not report.errors and report.history == 3
+        (self.root / "320/2.png").unlink()
+        (self.root / "original/2.png").write_bytes(self.images[0])
+        errors = {(e.code, e.path) for e in storage_check.scan(self.root, self.engine).errors}
+        assert ("missing_preview", "320/2.png") in errors
+        assert ("hash_mismatch", "original/2.png") in errors
 
     async def test_replacement_does_not_release_original_or_get_overwritten(self):
         result = await self.run_action()

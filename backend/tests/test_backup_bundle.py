@@ -1,6 +1,7 @@
 """These tests only back up temporary files, never the developer's database or inbox."""
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -129,6 +130,26 @@ def test_reject_low_space_and_overlapping_paths(project, monkeypatch):
     with pytest.raises(ValueError, match="空间不足"):
         save(project)
     assert not (project / "备份").exists()
+
+
+@pytest.mark.parametrize("inbox_only", [True, False])
+def test_offline_volume_fails_before_locking(project, monkeypatch, inbox_only):
+    output = project / "offline" / "backup"
+    exists = os.path.lexists
+    visited = set()
+
+    def offline(path):
+        if path == output or (visited and path in output.parents):
+            assert path not in visited, "重复查找不可用的磁盘根目录"
+            visited.add(path)
+            return False
+        return exists(path)
+
+    monkeypatch.setattr(os.path, "lexists", offline)
+    with pytest.raises(ValueError, match="磁盘"):
+        backup.snapshot(preview=False, inbox_only=inbox_only, output=output, drafts=None)
+    assert not (project / "inbox/.review.lock").exists()
+    assert not output.exists()
 
 
 @pytest.mark.parametrize("where", ["source", "output", "verify", "lock"])
