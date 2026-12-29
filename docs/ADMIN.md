@@ -106,38 +106,35 @@ cd ../backend
 
 文件使用 UTF-8 JSON，单份最多 16 MiB 和 50,000 条记录。顶层为 `format: "naiwa.drafts"`、`version: 1`、`exportedAt` 和 `records`。每条有 `digest`、`tag` 数组、`series` 及可选的 `name`、`editedAt`（毫秒）。旧草稿没有 `name` 时沿用默认名称，`null` 表示手动清空。此文件与按文件名匹配的 `manifest.json` 分开使用。
 
-### 让模型先看一遍
+<a id="light"></a>
+### 轻量识别与人工审核队列
 
-等审核的图片很多时，先让 [naiwa-yolo-model](https://github.com/JunWeiLi233/naiwa-yolo-model) 的四个模型看一遍。它们会说每张图片是不是奶蛙，选好合集和标签，再找出很像的图片。不运行也可以，审核页和上面写的一样。
-
-只有第一次要准备：安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，再把模型放在项目文件夹的旁边。命令都从项目根目录执行。
-
-```sh
-git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model ../naiwa-yolo-model
-```
-
-每次加了新图片以后运行：
+仓库自带[轻量模型](../models/light/README.md)，包括变装样本复训版奶蛙检测器和去水印高清模型。在项目根目录用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装一次推理环境，再启动管理端。
 
 ```sh
-uv run backend/scripts/ask_model.py
+uv venv --python 3.12 models/light/.venv
+uv pip install --python models/light/.venv -r models/light/requirements.txt
+bun run admin
 ```
 
-1. 第一次会下载 PyTorch 和 1.5 GB 的模型，以后不用再下载。一张图片要一秒多，881 张在一台 8 核的电脑上用了 18 分钟。这时可以照常审核，也可以随时按 `Ctrl+C` 停下。再运行一次就接着看，看过的不会再看。
-2. 脚本只记录建议。模型认为不是奶蛙的图片也留在待审核队列，核实后由管理员决定是否退回。
-3. 刷新 **审核** 页。核对模型建议、重复提示和水印检测结果。
-4. 合集和标签已经选好了，不对就改。模型不起名称，要的话自己写。按了 **通过**，它们才会存进图库。
-5. 在审核页按 **检测并修复本组**。检测通过、模型认为是奶蛙且没有重复提示的图片可以 **一起通过**。按合集检查，点选不合适的图片让它留在队列，再按 **通过 N 张**。关掉页面就会停下，剩下的还在队列里。按 **撤销**，已经通过的会一起下架。
-6. 写着“可能重复”的，有的和馆里的一张很像，有的和队列里的另一张很像。两张会并排显示。另一张也在队列里时，可以按它下面的 **退回这张**，留下打开着的这张。
+管理端会优先使用环境变量或项目根目录 `.env` 里的 `NAIWA_LIGHT_MODELS`，其次是配好推理环境的 `models/light/`，最后是已有的 `.naiwa-light/`。自定义目录必须可信，后台会执行其中的模型脚本。切换目录或更新模型后重启管理端。
 
-`ask_model.py` 不检查广告、水印和清晰度。要筛出疑似有水印或模糊的图片，可以先运行下面的 Restore。广告仍需人工检查。
+1. 管理端启动后自动识别待审图片，关闭网页也会继续。后台按原图 SHA-256 和检测器版本复用 `inbox/.model.light.jsonl` 中的建议。模型暂时不可用时，仍可手动查看图片、写草稿。
+2. 打开 **审核 → 待审核**。默认的 **存疑优先** 依次显示可能不是奶蛙、存疑、未扫描、倾向是奶蛙的图片。同一档保留原顺序。可切换到 **队列顺序**。页面通过 `GET /inbox/scan` 更新建议，保留当前图片及草稿。按 **查看首张** 可跳到最新的队首。
+3. 逐张核对角色、配字、广告和重复提示。轻量识别只给角色建议，不会自动通过、退回、移动或删除图片。水印检测需要单独运行。管理员确认后才会发布或退回。
+4. 按 **去水印高清** 检查单张，或按 **自动修复当前 N 张** 生成一组预览。原图通过前必须有有效检测报告。**一起通过** 只列出检测未发现问题、模型认为是奶蛙且无重复提示的图片，仍需人工确认。
 
-图库不在 `storage/postgres/` 里时，在命令后面加上 `--library` 和图库的文件夹，不然模型不知道馆里已经有什么。模型的回答存在 `inbox/.model.jsonl` 里，不想用了就删掉它。
+也可以在 `backend/` 目录手动补齐一次角色建议。图库位置不同可追加 `--library` 和实际目录。
+
+```sh
+uv run --python 3.11 --with-requirements requirements-dev.txt python -m scripts.ask_model --light
+```
 
 ### 去水印高清
 
 旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0008`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
 
-按上面的步骤安装 uv，确认模型目录中有 `scripts/restore.py` 和 `model/restore.pt`。使用其他目录时，在后台的环境变量或项目根目录的 `.env` 中把 `NAIWA_YOLO_MODELS` 设为模型仓库的路径。后台会运行这里的 Python 代码，只使用可信的本地仓库。第一次运行时 uv 会安装推理依赖。已有独立环境时，可以把 `NAIWA_RESTORE_PYTHON` 设为装有 PyTorch、NumPy、OpenCV 和 Pillow 的 Python 可执行文件路径。
+轻量环境与角色识别共用。如果以前设置过 `NAIWA_RESTORE_PYTHON`，请移除这项设置或改用装有轻量依赖的解释器。水印报告和预览保存在图库的 `.restore/light/`，复核清单仍使用 `.restore/scenes.json`。轻量模式不会用旧模型的报告放行。缺少有效检测报告或检测失败时，图片继续待审。
 
 1. 在 **审核** 中选一张待审图，或在 **图片** 中打开一张已上架的图，按 **去水印高清**。后台在本机检测水印和清晰度。没发现问题时保留原图。
 2. 对照原图检查配字、轮廓和水印所在区域。模型可能把小字或高光当成水印，也可能漏掉淡色标记。放大时补出的细节可能与原来不同。按图片可放大查看。
@@ -151,10 +148,10 @@ uv run backend/scripts/ask_model.py
 
 #### 只筛选，不生成预览
 
-从项目根目录执行下面的命令。把 `--out` 指向实际图库下的 `.restore` 目录。模型不在默认位置时，给脚本加上 `--models` 和模型目录。
+用轻量模型批量检测时，从项目根目录执行下面的命令。自定义模型目录时将两处 `models/light` 都换成实际路径。使用其他图库时，将 `--out` 指向该图库的 `.restore/light`。
 
 ```sh
-uv run backend/scripts/restore_images.py --source inbox --out storage/postgres/.restore --scan-only
+uv run --no-project --python models/light/.venv python -I backend/scripts/restore_images.py --light --models models/light --source inbox --out storage/postgres/.restore/light --scan-only
 ```
 
 刷新 **审核** 就能看到分组。脚本按原图的 SHA-256 写入 JSON 记录。发布时只接受版本 4 且与当前复核清单一致的报告。升级后请重新检测待审图。去掉 `--scan-only` 会另存需要修复的 PNG。试跑可用 `--limit 5`，并把 `--out` 改成独立目录。两种方式都不会自动发布。常规 `db:backup` 不包含 `.restore` 目录，恢复后可重新生成预览。
