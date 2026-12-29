@@ -1,0 +1,11 @@
+diff --git a/backend/admin/inbox.py b/backend/admin/inbox.py
+--- a/backend/admin/inbox.py
++++ b/backend/admin/inbox.py
+@@ -34,5 +34,5 @@
+ from admin.opinions import add_opinions, current_review_version, save_opinion
+-from app.database import begin_request, lock_writes
++from app.database import begin_request
+ from app.models import ArchiveItem as Item, MemeTag, RestoreSource, Series, Tag
+-from app.services.ingest import Metadata, decode, ingest, reserved_media
++from app.services.ingest import Metadata, decode, ingest, lock_writes, reserved_media
+ from scripts.import_images import natural_key
