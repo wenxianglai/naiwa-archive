@@ -1,6 +1,7 @@
 -- Run as naiwa_migration after Alembic upgrade head (pg_0008).
 -- No default grants on future tables. Review this file when changing the schema.
 BEGIN;
+GRANT SELECT (version_num) ON public.alembic_version TO naiwa_runtime;
 GRANT SELECT ON public.memes, public.tags, public.series, public.meme_tags,
     public.similar_memes, public.avatars TO naiwa_runtime;
 GRANT UPDATE (likes, updated_at) ON public.memes TO naiwa_runtime;
