@@ -223,7 +223,7 @@ export function EditProfileSheet({ screen, profile, onOpen, onBack, onClose, onL
                 {...passwordField('new-password')}
                 label="新密码"
                 autoComplete="new-password"
-                placeholder="6 到 15 位"
+                placeholder="6 到 128 位"
               />
               <p className="hint">改好以后，所有设备都要用新密码重新登录。恢复码不变。</p>
               {problem}

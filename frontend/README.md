@@ -204,4 +204,4 @@ frontend/
 
 Phase 3.2 注册、登录、Recovery Code 及头像参见 [User System](../docs/ACCOUNTS.md)。未登录时三个点赞操作均返回 401。
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–15 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用数字 ID。注册、改密、重置的新密码为 6–128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。

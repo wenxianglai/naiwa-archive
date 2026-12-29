@@ -150,15 +150,18 @@ class Accounts(IsolatedAsyncioTestCase):
             assert PASSWORD not in response.text
 
     async def test_password_boundaries(self):
-        short, long = token_urlsafe(12)[:6], token_urlsafe(12)[:15]
-        for invalid in (token_urlsafe(5)[:5], token_urlsafe(12)):
+        short, long = token_urlsafe(12)[:6], " " + "蛙🐸" * 63 + " "
+        for invalid in (token_urlsafe(5)[:5], long + "a"):
             body = {"username": USERNAME, "password": invalid}
             assert (await self.a.post("auth/register", json=body)).status_code == 422
         signup_data = await signup(self.a, password=short)
-        await signup(self.b, password=long)
+        second = await signup(self.b, password=long)
+        credentials = {"user_id": second["data"]["id"], "password": long}
+        assert (await self.b.post("auth/login", json=credentials)).status_code == 200
+        assert (await self.b.post("auth/login", json={**credentials, "password": long.strip()})).status_code == 401
         change = {"current_password": short}
         reset = {"user_id": signup_data["data"]["id"], "recovery_code": signup_data["recovery_code"]}
-        for invalid in (token_urlsafe(5)[:5], token_urlsafe(12)):
+        for invalid in (token_urlsafe(5)[:5], long + "a"):
             assert (await self.a.put("me/password", json={**change, "new_password": invalid})).status_code == 422
             assert (await self.b.post("auth/reset-password", json={**reset, "new_password": invalid})).status_code == 422
         assert (await self.a.put("me/password", json={**change, "new_password": long})).status_code == 200

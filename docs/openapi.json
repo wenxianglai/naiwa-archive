@@ -921,6 +921,16 @@
               }
             }
           },
+          "413": {
+            "description": "请求体超过 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
           "409": {
             "description": "已合并，请刷新并重新确认",
             "content": {
@@ -1006,6 +1016,16 @@
           },
           "403": {
             "description": "来源不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
             "content": {
               "application/json": {
                 "schema": {
@@ -1104,6 +1124,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1185,6 +1215,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1239,6 +1279,26 @@
           },
           "429": {
             "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
             "content": {
               "application/json": {
                 "schema": {
@@ -1320,6 +1380,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
             "content": {
               "application/json": {
                 "schema": {
@@ -1467,6 +1537,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       },
@@ -1539,6 +1619,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
             "content": {
               "application/json": {
                 "schema": {
@@ -1627,6 +1717,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -1701,6 +1801,16 @@
           },
           "400": {
             "description": "无法解析请求体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 32 KiB",
             "content": {
               "application/json": {
                 "schema": {
@@ -1907,11 +2017,11 @@
           },
           "new_password": {
             "type": "string",
-            "maxLength": 15,
+            "maxLength": 128,
             "minLength": 6,
             "format": "password",
             "title": "New Password",
-            "description": "新密码为 6–15 个字符",
+            "description": "新密码为 6–128 个字符",
             "writeOnly": true
           }
         },
@@ -2374,11 +2484,11 @@
           },
           "password": {
             "type": "string",
-            "maxLength": 15,
+            "maxLength": 128,
             "minLength": 6,
             "format": "password",
             "title": "Password",
-            "description": "新密码为 6–15 个字符",
+            "description": "新密码为 6–128 个字符",
             "writeOnly": true
           },
           "avatar_id": {
@@ -2421,11 +2531,11 @@
           },
           "new_password": {
             "type": "string",
-            "maxLength": 15,
+            "maxLength": 128,
             "minLength": 6,
             "format": "password",
             "title": "New Password",
-            "description": "新密码为 6–15 个字符",
+            "description": "新密码为 6–128 个字符",
             "writeOnly": true
           }
         },

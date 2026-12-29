@@ -122,7 +122,7 @@ export function LoginPage() {
                 {...passwordField()}
                 label="新密码"
                 autoComplete="new-password"
-                placeholder="换个新的，6 到 15 位"
+                placeholder="换个新的，6 到 128 位"
               />
             ) : (
               <PasswordField

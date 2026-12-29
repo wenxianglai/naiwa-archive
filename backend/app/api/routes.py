@@ -6,7 +6,8 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.database import begin_request, coordinate_votes
+from app.api.input_limits import PublicRoute
+from app.database import begin_api_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
     Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
@@ -14,7 +15,7 @@ from app.schemas.archive import (
 from app.services.archive import Archive
 from app.services.search import can_suggest, model_input
 
-router = APIRouter(prefix="/api/v1", responses={
+router = APIRouter(prefix="/api/v1", route_class=PublicRoute, responses={
     422: {"model": Failure, "description": "参数错误或游标无效"},
     500: {"model": Failure, "description": "服务异常"},
 })
@@ -30,6 +31,7 @@ PRIVATE: Responses = {
 }
 VOTE: Responses = {
     **MISSING, **PRIVATE,
+    413: {"model": Failure, "description": "请求体超过 32 KiB"},
     409: {"description": "已合并，请刷新并重新确认", "model": MergeFailure},
 }
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
@@ -42,7 +44,7 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
     state = request.app.state
     with Session(state.engine) as db, db.begin():
         write = request.method in {"PUT", "DELETE"}
-        begin_request(db, write=write)
+        begin_api_request(db, write=write)
         if write:
             coordinate_votes(db)
         user = current(db, request, write=write, required=required)

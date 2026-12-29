@@ -29,7 +29,7 @@ class TestMockAccount(IsolatedAsyncioTestCase):
     def test_optional_credentials_and_redacted_errors(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
             assert configured_account() is None
-        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 2)]:
+        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 129)]:
             with patch.dict(os.environ, NAIWA_MOCK_USERNAME=username, NAIWA_MOCK_PASSWORD=password):
                 with self.assertRaises(ValueError) as error:
                     configured_account()

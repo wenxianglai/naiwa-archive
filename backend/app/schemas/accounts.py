@@ -26,9 +26,9 @@ NAME_PATTERN = (
 )
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=20,
                                         pattern=NAME_PATTERN)]
-Password = Annotated[SecretStr, Field(min_length=6, max_length=15, description="新密码为 6–15 个字符"),
+Password = Annotated[SecretStr, Field(min_length=6, max_length=128, description="新密码为 6–128 个字符"),
                      AfterValidator(valid_secret)]
-# Login and current-password checks must still accept pre-existing long passwords.
+# Login and current-password checks must still accept pre-existing passwords.
 Credential = Annotated[SecretStr, Field(min_length=1, max_length=128), AfterValidator(valid_secret)]
 
 

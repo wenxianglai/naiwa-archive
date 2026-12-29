@@ -16,7 +16,7 @@ from pydantic import SecretStr
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.database import begin_request
+from app.database import begin_api_request
 from app.models import ArchiveItem, Avatar, MergeLike, User, UserLike, UserSession
 from app.schemas.accounts import Me, Profile, WithRecovery
 from app.schemas.archive import ErrorCode
@@ -130,7 +130,7 @@ def transaction(request: Request, *, write=True, throttle=False):
     if throttle:
         request.app.state.throttle.check(request)
     with Session(request.app.state.engine) as db, db.begin():
-        begin_request(db, write=write)
+        begin_api_request(db, write=write)
         yield db
 
 

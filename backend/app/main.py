@@ -6,12 +6,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
 from app.services.accounts import AccountError, Throttle
 from app.api.routes import router
-from app.database import check_schema, database, setting, storage_root
+from app.database import check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.hybrid_search import HybridFinder, configured_finder
@@ -24,6 +25,11 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
         app.state.engine = engine or database()
         try:
             check_schema(app.state.engine)
+            require_role = setting("NAIWA_REQUIRE_RUNTIME_ROLE", "0")
+            if require_role not in {"0", "1"}:
+                raise ValueError("NAIWA_REQUIRE_RUNTIME_ROLE 只能填 0 或 1")
+            if require_role == "1":
+                check_runtime_role(app.state.engine)
             yield
         finally:
             if isinstance(app.state.finder, HybridFinder):
@@ -86,7 +92,11 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
-        field = ".".join(map(str, exc.errors()[0]["loc"]))
+        issue = exc.errors()[0]
+        # Unknown field names come from the caller and may contain private data.
+        if issue["type"] == "extra_forbidden" or issue["loc"][:1] == ("body",):
+            return failure(422, "INVALID_ARGUMENT", "请求参数不合法")
+        field = ".".join(map(str, issue["loc"]))
         return failure(422, "INVALID_ARGUMENT", f"参数不合法：{field}")
 
     @app.exception_handler(InvalidCursor)
@@ -120,6 +130,11 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
         result = failure(exc.status_code, *errors.get(exc.status_code, default))
         result.headers.update(exc.headers or {})
         return result
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(request, exc):
+        # Never serialize SQL, driver details or bound values in an API error.
+        return failure(500, "INTERNAL_ERROR", "服务暂时不可用")
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):

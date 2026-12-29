@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 
+from app.api.input_limits import PublicRoute
 from app.database import coordinate_votes
 from app.models import Avatar, User, UserSession
 from app.schemas.accounts import (
@@ -12,13 +13,16 @@ from app.schemas.accounts import (
 from app.schemas.archive import Failure
 from app.services import accounts as auth
 
-router = APIRouter(prefix="/api/v1", tags=["账号"], responses={
+router = APIRouter(prefix="/api/v1", route_class=PublicRoute, tags=["账号"], responses={
     401: {"model": Failure, "description": "未登录或凭据无效"},
     403: {"model": Failure, "description": "来源不允许"},
     422: {"model": Failure, "description": "参数错误"},
     429: {"model": Failure, "description": "请求过于频繁"},
 })
-BODY_ERRORS: dict[int | str, dict[str, object]] = {400: {"model": Failure, "description": "无法解析请求体"}}
+BODY_ERRORS: dict[int | str, dict[str, object]] = {
+    400: {"model": Failure, "description": "无法解析请求体"},
+    413: {"model": Failure, "description": "请求体超过 32 KiB"},
+}
 
 
 @router.post("/auth/register", summary="注册并登录，返回一次性显示的恢复码", responses=BODY_ERRORS)
@@ -42,7 +46,7 @@ def login(body: Login, request: Request, response: Response) -> Me:
         return auth.profile(user)
 
 
-@router.post("/auth/logout", summary="退出当前设备")
+@router.post("/auth/logout", summary="退出当前设备", responses=BODY_ERRORS)
 def logout(request: Request, response: Response) -> Success:
     with auth.transaction(request) as db:
         if auth.current(db, request, write=True, required=False):

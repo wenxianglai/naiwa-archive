@@ -157,3 +157,12 @@ test('点赞失败后马上重试成功，旧计时器不能撤销新点赞', as
   assert.equal(shown().liked, true)
   assert.equal(shown().likes, detail.data.likes + 1)
 })
+
+test('注册、修改和重置密码共用 6 到 128 个 Unicode 码点的限制，包含空格', async t => {
+  const page = await openPage(t)
+  const { checkNewPassword } = await page.load('features/auth/authValidation.ts')
+  assert.ok(checkNewPassword('蛙'.repeat(5)))
+  assert.equal(checkNewPassword(' 蛙蛙蛙蛙 '), '')
+  assert.equal(checkNewPassword('🐸'.repeat(128)), '')
+  assert.ok(checkNewPassword('🐸'.repeat(129)))
+})

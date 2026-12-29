@@ -4,6 +4,8 @@
 
 共 21 个操作。本文详述 10 个图库操作，另见 [11 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
+公开 API 写请求的 JSON 仅接受单层对象，正文最大 32 KiB。查询字符串编码后最大 16 KiB，重复筛选可用 `tag`、`exclude_tag`，其他参数各传一次。详见 [Input Validation 与数据库权限](SECURITY.md)。
+
 ## 1. 选择接入方式
 
 **只做页面时**，将 [mock 目录](./mock/) 整个复制到前端项目的 `public/mock/`。启动前端自己的开发服务器即可。以下代码假设静态资源挂在站点根路径。
@@ -312,6 +314,7 @@ await api.setLiked(1, false)
 | 400 | `INVALID_ARGUMENT` | 账号请求体包含无法解码的字节 | 使用 UTF-8 编码发送 JSON |
 | 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
 | 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
+| 413 | `INVALID_ARGUMENT` | 请求正文超过 32 KiB | 缩小请求后再提交 |
 | 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |
 | 422 | `INVALID_CURSOR` | 游标过期或筛选条件变化 | 从第一页重取 |
 | 500 | `INTERNAL_ERROR` | 服务异常 | 保留已加载内容并提供重试 |
