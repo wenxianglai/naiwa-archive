@@ -58,10 +58,14 @@ def fixture_database(root: Path) -> Engine:
     return engine
 
 
-def check_schema(engine: Engine) -> None:
+def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None:
     from app.models import Base
     inspector = inspect(engine)
-    if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
+    required = set(Base.metadata.tables)
+    # Only a drill of a pre-throttle backup can omit this table. App startup stays strict.
+    if restore_revision == "pg_0008":
+        required.remove("auth_throttles")
+    if (not required.issubset(inspector.get_table_names()) or
             not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
