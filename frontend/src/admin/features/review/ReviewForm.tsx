@@ -19,7 +19,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { canApproveOriginal, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { canApproveOriginal, doubtAbout, isModelsReason, isSuggested, modelDoubt, numberedSize } from './opinion';
 
 interface ReviewFormProps {
   entry: Entry;
@@ -63,6 +63,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
   const doubt = doubtAbout(entry);
   const opinion = [
+    (entry.similar || entry.twin) && modelDoubt(entry)?.text,
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
     isSuggested(entry, labelsIn(form)) && '合集和标签是模型选的，不对就改',
   ].filter(Boolean);

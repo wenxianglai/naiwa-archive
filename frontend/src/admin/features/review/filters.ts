@@ -7,7 +7,7 @@ export const states = {
   grouped: '已设置合集', original: '未修改名称', duplicate: '疑似重复', edited: '有编辑记录',
 };
 export const orders = {
-  queue: '队列顺序', edited: '最近编辑', newest: '最近导入', oldest: '最早导入',
+  priority: '存疑优先', queue: '队列顺序', edited: '最近编辑', newest: '最近导入', oldest: '最早导入',
   large: '文件从大到小', small: '文件从小到大', high: '分辨率从高到低', low: '分辨率从低到高', random: '随机顺序',
 };
 
@@ -19,6 +19,8 @@ export interface Filters {
   series: string;
 }
 export const defaults: Filters = { state: 'all', order: 'queue', seed: 0, tag: '', series: '' };
+export const reviewDefaults: Filters = { ...defaults, order: 'priority' };
+const priority = { no: 0, unsure: 1, unscanned: 2, yes: 3 };
 export const duplicate = (entry: Entry) => Boolean(entry.similar || entry.twin);
 
 export function progress(entries: readonly Entry[]) {
@@ -49,6 +51,7 @@ export function reviewNames(known: Names, pending: ReturnType<typeof progress>):
 function position(entry: Entry, { order, seed }: Filters) {
   const pixels = (entry.width ?? 0) * (entry.height ?? 0);
   switch (order) {
+    case 'priority': return priority[entry.model?.answer ?? 'unscanned'];
     case 'edited': return -editedAt(entry.digest);
     case 'newest': return -(entry.imported_at ?? 0);
     case 'oldest': return entry.imported_at ?? 0;

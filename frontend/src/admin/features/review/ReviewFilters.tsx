@@ -18,14 +18,15 @@ interface Props {
   options: ReturnType<typeof useReviewOptions>;
   visible: number;
   value: Filters;
+  initial?: Filters;
   change: (filters: Filters) => void;
   disabled?: boolean;
 }
 
-export function ReviewFilters({ options, visible, value, change, disabled }: Props) {
+export function ReviewFilters({ options, visible, value, initial = defaults, change, disabled }: Props) {
   const { stats, choices, total } = options;
   const percent = total ? Math.floor(stats.tagged * 100 / total) : 0;
-  const active = value.tag || value.series || value.order !== 'queue' || value.state !== 'all';
+  const active = value.tag || value.series || value.order !== initial.order || value.state !== 'all';
   function menu(field: 'tag' | 'series', label: string) {
     const current = value[field];
     const used = new Set(stats[field]);
@@ -64,7 +65,7 @@ export function ReviewFilters({ options, visible, value, change, disabled }: Pro
       </select>
       {value.order === 'random' && <button type="button" className="text-button"
         onClick={() => change({ ...value, seed: value.seed + 1 })}>重新打乱</button>}
-      {active && <button type="button" className="text-button" onClick={() => change(defaults)}>重置筛选</button>}
+      {active && <button type="button" className="text-button" onClick={() => change(initial)}>重置筛选</button>}
       <span className="muted">当前 {count(visible)} 张</span>
     </fieldset>
   );

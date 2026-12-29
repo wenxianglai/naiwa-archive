@@ -1,4 +1,4 @@
-// 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。模型没有看过时，审核页和以前一样。
+// 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。
 import type { Entry, Labels } from '../../data/api';
 import { readDraft, useDraft } from '../../data/drafts';
 import { codeOf, restoreAction, weightOf } from '../../format';
@@ -8,8 +8,8 @@ export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
-  ['clear', '是奶蛙'],
-  ['rest', '要自己看'],
+  ['clear', '可直接通过'],
+  ['rest', '需人工复核'],
   ['restore', '待修复'],
 ];
 
@@ -23,13 +23,17 @@ interface Doubt {
   readonly reason: string | null;
 }
 
-/** 没有什么要注意时返回 null */
-export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
-  if (similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
-  if (twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+export function modelDoubt({ model }: Entry): Doubt | null {
   if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
   if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
   return null;
+}
+
+/** 没有什么要注意时返回 null */
+export function doubtAbout(entry: Entry): Doubt | null {
+  if (entry.similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
+  if (entry.twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+  return modelDoubt(entry);
 }
 
 export const canApproveOriginal = (entry: Entry) =>
@@ -88,5 +92,6 @@ export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
   const action = entry.restore_issues ? restoreAction(entry.restore_issues) : '待检测水印';
-  return [action, doubtAbout(entry)?.note].filter(Boolean).join(' · ');
+  const duplicate = (entry.similar || entry.twin) && '可能重复';
+  return [action, modelDoubt(entry)?.note, duplicate].filter(Boolean).join(' · ');
 }

@@ -65,10 +65,15 @@ export interface RestoreJob {
   readonly error: string | null;
 }
 
-/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
+/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。 */
 export interface Opinion extends Omit<Labels, 'name'> {
   /** 是不是奶蛙，unsure 是说不准 */
   readonly answer: 'yes' | 'no' | 'unsure';
+}
+
+export interface InboxScan {
+  readonly version: string | null;
+  readonly answers: Readonly<Record<string, Opinion['answer']>>;
 }
 
 /** inbox/ 里的一张图片 */
@@ -298,6 +303,7 @@ export const api = {
 
   /** 等审核、已通过和已退回的图片 */
   inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
+  inboxScan: (signal: AbortSignal) => request<InboxScan>('inbox/scan', { signal, cache: 'no-store' }),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),
   startRestore: (digests: readonly string[]) =>
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),

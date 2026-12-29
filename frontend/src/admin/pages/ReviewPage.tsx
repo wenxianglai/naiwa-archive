@@ -9,6 +9,7 @@ import type { Entry, EntryState } from '../data/api';
 import { imageOf, waitingImageOf } from '../data/api';
 import { chooseFiles } from '../data/files';
 import {
+  batchEntries,
   clearSearch,
   desk,
   entriesIn,
@@ -27,10 +28,12 @@ import {
   walk,
 } from '../features/review/desk';
 import { DraftButton } from '../features/backup/DraftDialog';
+import { reviewDefaults } from '../features/review/filters';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
-import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
+import { doubtAbout, numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
+import { useInboxScan } from '../features/review/useInboxScan';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
@@ -51,11 +54,13 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const state = desk.use();
+  const { tab, query, list, shown, images, filters, entries, accepting } = state;
   const { rows, start, total } = queuePage();
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
+  useInboxScan(tab === 'waiting' && pending.length > 0);
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
@@ -109,7 +114,8 @@ function ReviewDesk() {
       </div>
 
       {tab === 'waiting' && pending.length > 0 && (
-        <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
+        <ReviewFilters options={options} visible={batchEntries(state).length} value={filters}
+          initial={reviewDefaults} change={filterBy} />
       )}
       {tab === 'waiting' && <Groups />}
 
@@ -160,6 +166,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       type="button"
       data-id={entry.digest}
       data-checked={entry.state === 'waiting' && !!entry.restore_issues}
+      data-warning={entry.state === 'waiting' && !!doubtAbout(entry)}
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >

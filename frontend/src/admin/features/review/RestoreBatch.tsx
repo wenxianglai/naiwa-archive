@@ -3,7 +3,7 @@ import { PressButton } from '../../components/PressButton';
 import type { RestoreJob } from '../../data/api';
 import { api } from '../../data/api';
 import { count } from '../../format';
-import { desk, refreshAfterRestore } from './desk';
+import { batchEntries, desk, refreshAfterRestore } from './desk';
 
 const active = (job: RestoreJob) => job.state === 'running' || job.state === 'stopping';
 const titles = {
@@ -46,7 +46,7 @@ export function useRestoreJob() {
     setSending(true);
     try {
       if (job && active(job)) await receive(await api.stopRestore(job.id));
-      else await receive(await api.startRestore(desk.get().list.map((entry) => entry.digest)));
+      else await receive(await api.startRestore(batchEntries().map((entry) => entry.digest)));
     } catch (error) {
       setJob(undefined);
       throw error;
@@ -59,7 +59,9 @@ export function useRestoreJob() {
 }
 
 export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeof useRestoreJob>) {
-  const { list, accepting } = desk.use();
+  const stateNow = desk.use();
+  const { accepting } = stateNow;
+  const list = batchEntries(stateNow);
   if (problem) {
     return (
       <div className="restore-batch">
