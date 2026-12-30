@@ -16,6 +16,8 @@ from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
 from app.models import ArchiveItem, MemeTag, SimilarMeme, Tag, UserLike, UserSession
+from app.schemas.archive import PageQuery, SearchQuery
+from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
@@ -67,6 +69,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
                 page = (await self.api.get("memes", params=params)).json()
                 assert [m["id"] for m in page["data"]] == expected[offset:offset + 20]
                 assert page["total"] == 100 and page["next_cursor"]
+                assert len(counts) == (2 if offset else 1)
                 params["cursor"] = page["next_cursor"]
                 if self.engine.dialect.name == "postgresql":
                     assert 0 < max(counts) <= 21
@@ -81,13 +84,92 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             (3, ["经典", "大笑"], "画廊"), (2, [], None),
         ]
         assert first["total"] == 3 and first["next_cursor"]
-        assert len(counts) <= 2
+        assert len(counts) == 1
 
         counts.clear()
         last = (await self.api.get("memes", params={"limit": 2, "cursor": first["next_cursor"]})).json()
         assert [(m["id"], m["tag"], m["series"]) for m in last["data"]] == [(1, ["大笑", "经典"], "画廊")]
         assert last["total"] == 3 and last["next_cursor"] is None
+        assert len(counts) == 2
+
+    async def test_page_and_detail_load_only_current_members_likes_without_extra_reads(self):
+        self.add_image(tags=["经典", "大笑"])
+        self.add_image("2.png")
+        self.add_image("3.jpg", tags=["大笑", "经典"])
+        await signup(self.api)
+        for item_id in (1, 3):
+            assert (await self.api.put(f"memes/{item_id}/like")).status_code == 200
+        async with client(self.app) as other:
+            await signup(other)
+            assert (await other.put("memes/2/like")).status_code == 200
+
+        counts = self.trace_reads()
+        with Session(self.engine) as db:
+            member = Archive(db, self.root, user_id=1)
+            query = SearchQuery.model_validate({"limit": 2})
+            first = member.search(query)
+            assert [item.id for item in first.data] == [3, 2]
+            assert first.liked_ids == [3] and first.next_cursor
+            assert len(counts) == 1
+            counts.clear()
+            last = member.search(SearchQuery.model_validate({"limit": 2, "cursor": first.next_cursor}))
+            assert last.liked_ids == [1] and last.total == 3
+            assert len(counts) == 2
+            counts.clear()
+            favorites = member.favorites(PageQuery.model_validate({}))
+            assert favorites.liked_ids == [item.id for item in favorites.data] == [3, 1]
+            assert len(counts) == 1
+            assert Archive(db, self.root, user_id=2).search(query).liked_ids == [2]
+            assert Archive(db, self.root, user_id=None).search(query).liked_ids == []
+            for viewer, expected in ((1, [1]), (2, []), (None, [])):
+                counts.clear()
+                detail = Archive(db, self.root, user_id=viewer).detail(1)
+                assert detail.liked_ids == expected and detail.data.likes == 1
+                assert len(counts) == 1
+
+    async def test_filtered_total_when_all_items_after_the_cursor_are_removed(self):
+        self.add_image(tags=["经典", "大笑"])
+        self.add_image("2.png", tags=["其他"])
+        self.add_image("3.jpg", tags=["大笑", "经典"])
+        counts = self.trace_reads()
+        params = {"tag": "经典", "limit": "1"}
+        first = (await self.api.get("memes", params=params)).json()
+        assert first["total"] == 2 and first["data"][0]["id"] == 3
+        assert len(counts) == 1
+        with Session(self.engine) as db, db.begin():
+            hidden = db.get(ArchiveItem, 1)
+            assert hidden is not None
+            hidden.deleted_at = hidden.created_at
+        counts.clear()
+        last = (await self.api.get("memes", params={**params, "cursor": first["next_cursor"]})).json()
+        assert last == {"data": [], "total": 1, "next_cursor": None, "liked_ids": []}
+        assert len(counts) == 2
+
+    async def test_picture_lookup_loads_metadata_only_for_reads(self):
+        self.add_image(tags=["经典", "大笑"], series="画廊")
+        self.add_image("2.png", tags=["大笑", "经典"], series="画廊")
+        counts = self.trace_reads()
+        detail = (await self.api.get("memes/2")).json()
+        assert detail["data"]["tag"] == ["大笑", "经典"]
+        assert detail["data"]["series"] == "画廊"
+        assert len(counts) == 1
+
+        counts.clear()
+        page = (await self.api.get("memes/2/related")).json()
+        assert [m["id"] for m in page["data"]] == [1]
         assert len(counts) <= 3
+
+        counts.clear()
+        with Session(self.engine) as db, db.begin():
+            item = Archive(db, self.root, user_id=None).get(2, lock=True)
+            assert item.likes == 0
+            assert len(counts) == 1
+            item.merged_into_id = 1
+
+        redirect = await self.api.get("memes/2/related?limit=3")
+        assert redirect.status_code == 307
+        assert redirect.headers["location"] == "/api/v1/memes/1/related?limit=3"
+        assert (await self.api.get("memes/3")).status_code == 404
 
     async def test_cursor_must_still_match(self):
         self.add_image()
