@@ -26,12 +26,17 @@ QUERIES = {
         SELECT ARRAY[nspname, relname] AS path, relkind AS kind, relpersistence AS persistence,
                pg_get_userbyid(relowner) AS owner, relrowsecurity AS rls, relforcerowsecurity AS force_rls,
                CASE WHEN relkind IN ('v','m') THEN pg_get_viewdef(oid) END AS view_sql,
+               CASE WHEN relkind = 'v' THEN coalesce((
+                   SELECT option_value::boolean FROM pg_options_to_table(reloptions)
+                   WHERE option_name = 'security_invoker'
+               ), false) END AS security_invoker,
                pg_get_partkeydef(oid) AS partition_key_sql,
                pg_get_expr(relpartbound,oid) AS partition_bound_sql
         FROM rel WHERE relkind <> 'S'
     """,
     "column": """
         SELECT ARRAY[r.nspname,r.relname,a.attname] AS path,
+               row_number() OVER (PARTITION BY r.oid ORDER BY a.attnum) AS position,
                format_type(a.atttypid,a.atttypmod) AS type, NOT a.attnotnull AS nullable,
                a.attidentity AS identity, a.attgenerated AS generated,
                a.attcollation::regcollation::text AS collation,

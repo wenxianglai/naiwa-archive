@@ -39,6 +39,7 @@ bun run db:schema:compare -- storage/schema/naiwa-schema-local.json storage/sche
 
 - 在 PostgreSQL 的一个 `REPEATABLE READ, READ ONLY` 事务中查询 `pg_catalog` 和 `public.alembic_version`。单条查询超时 10 秒，锁等待超时 2 秒。
 - 采集 `public` 和 `naiwa_ops` 下的表与视图、列类型、Nullable、Identity、默认值、主外键和其他约束、索引、Sequence 定义和绑定、非内部 Trigger、函数和存储过程、RLS 开关和 Policy。
+- 普通视图的 `security_invoker` 表示是否按调用者的权限访问底层关系，未设置时按 `false` 比较。列的 `position` 从 1 开始，按表或视图中的实际顺序编号，跳过已删除的列。旧快照缺少这些字段，请用同一版工具重新采集两侧快照。
 - 采集对象 Owner、Schema / 表 / 列 / Sequence / 函数的 ACL 和 Schema 范围的默认授权。角色继承、全局默认授权和运行时有效权限仍需单独验证。角色名不同会产生授权差异。
 - 不读取业务行、Sequence 当前值、连接密码或 Session 内容。默认值、函数正文、Policy 表达式等 SQL 定义仅在快照中保留 SHA-256 摘要。跨 PostgreSQL 版本或格式不同可能改变摘要，需结合 Migration 源码核对。快照不能用于 Restore。
 - 快照及报告含对象名、角色名和权限信息。请保存在 `storage/schema/`，不要提交到 Git 或贴到公开 PR。自定义文件名和路径时请自行确认被 Git 忽略。仅比较可信来源的快照，输入上限为每份 32 MiB。
