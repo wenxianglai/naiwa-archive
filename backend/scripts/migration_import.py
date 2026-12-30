@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import mkdtemp
+from uuid import uuid4
 from typing import BinaryIO, Iterator
 from zipfile import BadZipFile, ZipFile
 
@@ -123,14 +124,17 @@ def write_record(stream: BinaryIO, record: dict) -> None:
 
 
 def save(path: Path, record: dict) -> None:
-    staged = path.with_suffix(".partial")
-    with staged.open("xb") as stream:
-        write_record(stream, record)
-    staged.replace(path)
+    staged = path.with_name(f".partial-{uuid4().hex}")
+    try:
+        with staged.open("xb") as stream:
+            write_record(stream, record)
+        os.link(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def apply_items(archive: ZipFile, catalog: Catalog, decisions: list[Decision], target: Path,
-                engine: Engine, folder: Path) -> None:
+                engine: Engine, folder: Path) -> dict:
     # Persist matching drafts before publishing any Inbox file, including on interrupted runs.
     drafts = []
     for item, decision in zip(catalog.items, decisions, strict=True):
@@ -143,6 +147,7 @@ def apply_items(archive: ZipFile, catalog: Catalog, decisions: list[Decision], t
         save(folder / "drafts.json", dict(format="naiwa.drafts", version=1,
                                            exportedAt=catalog.exported_at, records=drafts))
 
+    queued = {}
     with (folder / "progress.jsonl").open("xb") as journal:
         for item, decision in zip(catalog.items, decisions, strict=True):
             if decision.status not in ("publish", "queue"):
@@ -155,9 +160,29 @@ def apply_items(archive: ZipFile, catalog: Catalog, decisions: list[Decision], t
                 decision.status = result.status
                 decision.targetId = result.id
             else:
-                inbox._write(raw, target / "inbox" / f"{item.sha256}.{ext}", item.sha256)
+                added = inbox._write(raw, target / "inbox" / f"{item.sha256}.{ext}", item.sha256)
+                stat = added.path.stat()
+                queued[item.sha256] = [added.path.name, stat.st_dev, stat.st_ino, stat.st_mtime_ns]
                 decision.status = "queued"
             write_record(journal, asdict(decision))
+    return queued
+
+
+def record_batch(engine: Engine, folder: Path, decisions: list[Decision], queued: dict) -> None:
+    """Keep local ownership evidence separate from the portable report."""
+    ids = [d.targetId for d in decisions if d.status == "imported"]
+    published = {}
+    with Session(engine) as db:
+        for start in range(0, len(ids), 500):
+            stmt = select(ArchiveItem).where(ArchiveItem.id.in_(ids[start:start + 500]))
+            for row in db.scalars(stmt):
+                published[row.sha256] = [row.id, row.created_at.isoformat(), row.updated_at.isoformat(),
+                                         row.media_version]
+    files = {p.name: checksum_checked(p) for p in folder.iterdir() if p.suffix in (".json", ".jsonl")}
+    receipts = folder.parents[1] / ".migration-receipts"
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    check_root(receipts)
+    save(receipts / (folder.name + ".json"), dict(files=files, published=published, queued=queued))
 
 
 def run(path: Path, target: Path | None = None, engine: Engine | None = None, *, confirm: str | None = None) -> dict:
@@ -198,9 +223,10 @@ def run(path: Path, target: Path | None = None, engine: Engine | None = None, *,
             folder = Path(mkdtemp(dir=reports, prefix=digest[:12] + "-"))
             report["reportDirectory"] = str(folder)
             save(folder / "plan.json", snapshot())
-            apply_items(archive, catalog, decisions, target, engine, folder)
+            queued = apply_items(archive, catalog, decisions, target, engine, folder)
             result = snapshot()
             save(folder / "result.json", result)
+            record_batch(engine, folder, decisions, queued)
             return result
 
 

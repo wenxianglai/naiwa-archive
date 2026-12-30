@@ -160,6 +160,8 @@ async function main() {
     case 'migration:restore': case 'migration:verify':
       return python('scripts.restore_drill', mode.split(':')[1], ...args).exited
     case 'migration:package': return python('scripts.migration_package', ...args).exited
+    case 'migration:verify-import': case 'migration:rollback':
+      return python('scripts.migration_batch', mode.split(':')[1], ...args).exited
     case 'migration:validate': case 'migration:dry-run': case 'migration:apply':
       return python('scripts.migration_import', mode.split(':')[1], ...args).exited
     case 'migration:export': case 'migration:preview':

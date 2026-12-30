@@ -24,6 +24,8 @@
     "migration:validate": "bun --no-orphans dev.mjs migration:validate",
     "migration:dry-run": "bun --no-orphans dev.mjs migration:dry-run",
     "migration:apply": "bun --no-orphans dev.mjs migration:apply",
+    "migration:verify-import": "bun --no-orphans dev.mjs migration:verify-import",
+    "migration:rollback": "bun --no-orphans dev.mjs migration:rollback",
     "migration:export": "bun --no-orphans dev.mjs migration:export",
     "migration:preview": "bun --no-orphans dev.mjs migration:preview",
     "backup:preview": "bun --no-orphans dev.mjs backup:preview",
