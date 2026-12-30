@@ -87,6 +87,29 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.a.get("me")).json()["data"] == account["data"]
         assert checkouts
 
+    async def test_one_read_for_session_and_active_owner(self):
+        account = await signup(self.a)
+        assert (await self.a.put("memes/1/like")).status_code == 200
+        reads = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT"):
+                reads.append(statement)
+
+        event.listen(self.engine, "after_cursor_execute", record)
+        self.addCleanup(event.remove, self.engine, "after_cursor_execute", record)
+        assert (await self.a.get("me")).json()["data"] == account["data"]
+        assert len(reads) == 1
+        assert (await self.a.get("memes/1")).json()["liked_ids"] == [1]
+
+        # 留下未过期的会话，确认注销账号不会再显示个人点赞状态。
+        with Session(self.engine) as db, db.begin():
+            db.scalars(select(User)).one().deleted_at = datetime.now(timezone.utc)
+        reads.clear()
+        assert (await self.a.get("me")).status_code == 401
+        assert len(reads) == 1
+        assert (await self.a.get("memes/1")).json()["liked_ids"] == []
+
     async def test_upgrade_anonymous_and_guest_access(self):
         self.a.cookies.set("naiwa_visitor", "old")
         for method, path in [("GET","me"),("GET","me/likes"),("PUT","memes/1/like"),
