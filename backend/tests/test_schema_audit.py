@@ -147,6 +147,45 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
     assert audit.capture(engine).revision_status == "absent"
 
 
+def test_view_security_invoker(local_postgres):
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("CREATE VIEW public.audit_view AS SELECT version_num FROM public.alembic_version")
+    baseline = audit.capture(local_postgres)
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("ALTER VIEW public.audit_view SET (security_invoker = false)")
+    assert not audit.compare(baseline, audit.capture(local_postgres))["review_required"]
+
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("ALTER VIEW public.audit_view SET (security_invoker = on)")
+    report = audit.compare(baseline, audit.capture(local_postgres))
+    assert report["review_required"]
+    change, = report["changes"]
+    assert change["path"] == ["public", "audit_view"]
+    assert change["before"] == {"security_invoker": False}
+    assert change["after"] == {"security_invoker": True}
+
+
+def test_visible_column_order(local_postgres):
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE public.pair (a text, obsolete text, b text)")
+        conn.exec_driver_sql("ALTER TABLE public.pair DROP COLUMN obsolete")
+    baseline = audit.capture(local_postgres)
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE public.pair")
+        conn.exec_driver_sql("CREATE TABLE public.pair (a text, b text)")
+    assert not audit.compare(baseline, audit.capture(local_postgres))["review_required"]
+
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE public.pair")
+        conn.exec_driver_sql("CREATE TABLE public.pair (b text, a text)")
+    report = audit.compare(baseline, audit.capture(local_postgres))
+    assert report["review_required"]
+    assert [(c["path"], c["before"], c["after"]) for c in report["changes"]] == [
+        (["public", "pair", "a"], {"position": 1}, {"position": 2}),
+        (["public", "pair", "b"], {"position": 2}, {"position": 1}),
+    ]
+
+
 def test_admin_health_column_grants_and_rls(local_postgres):
     """Exercise the actual deployment grant in a private cluster only."""
     engine = local_postgres
