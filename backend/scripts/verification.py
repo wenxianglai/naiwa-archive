@@ -10,7 +10,10 @@ from admin.inbox import PICTURE_SUFFIXES, REASONS, REJECTED
 from app.services.ingest import reserved_media
 
 # New revisions must first exercise the full round trip with their own schema.
-SUPPORTED_REVISIONS = ("pg_0008", "pg_0009", "pg_0011", "pg_0017")
+INTERACTION_REVISIONS = ("pg_0017", "pg_0018", "pg_0019")
+AVATAR_REVISIONS = ("pg_0011", *INTERACTION_REVISIONS)
+ACCOUNT_REVISIONS = ("pg_0009", *AVATAR_REVISIONS)
+SUPPORTED_REVISIONS = ("pg_0008", *ACCOUNT_REVISIONS)
 
 # All identifiers here are fixed by the application, never supplied by a manifest.
 ORDER = {
@@ -77,9 +80,9 @@ def capture(db: Connection | None, sums: dict[str, str], revision: str | None = 
         FROM public.memes
     """).one()
     counts.update(published=published, deleted=deleted, merged=merged, likes=likes, legacy_likes=legacy)
-    if revision in ("pg_0009", "pg_0011", "pg_0017"):
+    if revision in ACCOUNT_REVISIONS:
         result["version"] = 2
-        order_by = ORDER_0017 if revision == "pg_0017" else ORDER_0009
+        order_by = ORDER_0017 if revision in INTERACTION_REVISIONS else ORDER_0009
         db.exec_driver_sql("SET LOCAL bytea_output = 'hex'")
     else:
         order_by = ORDER
@@ -150,7 +153,7 @@ def check_database(db: Connection, revision: str) -> list[str]:
 
     # Read the sequence state, never consume or reset an ID.
     tables = ["memes", "users", "tags", "series", "avatars", "duplicate_candidates", "meme_merges"]
-    if revision == "pg_0017":
+    if revision in INTERACTION_REVISIONS:
         tables.extend(("comments", "notifications", "submissions"))
     for table in tables:
         seq = db.exec_driver_sql(f"SELECT pg_get_serial_sequence('public.{table}', 'id')").scalar_one()
