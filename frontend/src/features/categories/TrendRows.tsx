@@ -88,8 +88,7 @@ export function TrendRows({ topics, chosen, isStill, onChoose, onShowAll }: Tren
                       {isAll ? (
                         <img src="/images/logo.svg" alt="" />
                       ) : (
-                        // 封面还没有取到时，先放一个空的圆圈
-                        <img src={covers.length > 0 ? api.image(covers[0], 320) : undefined} alt="" />
+                        <img loading="lazy" src={api.image(covers[0], 320)} alt="" />
                       )}
                       {name}
                     </button>

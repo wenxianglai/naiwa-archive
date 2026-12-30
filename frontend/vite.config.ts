@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { Agent } from 'node:http';
 import { defineConfig } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
@@ -46,8 +47,30 @@ const adminRules: Plugin = {
   },
 };
 
+// 按实际文件名生成规则，避免旧地址回退到的首页也被缓存。首页插图没有哈希，只缓存五分钟。
+const landingImage = /^(?:logo\.svg|signin-flag\.webp|poster-(?:phone|desktop)\.webp|(?:float|lineup|ring-(?:classic|meme|scene|variant|fanart))-[1-9]\d*\.webp)$/;
+const bundleCache: Plugin = {
+  name: 'bundle-cache',
+  apply: 'build',
+  enforce: 'post',
+  generateBundle(_, bundle) {
+    const bundles = Object.keys(bundle)
+      .filter(name => /^assets\/[\w-]+(?:\.[\w-]+)*-[\w-]{8}\.(js|css)$/.test(name))
+      .sort()
+      .map(name => `/${name}\n  Cache-Control: public, max-age=31536000, immutable\n`)
+      .join('');
+    const images = readdirSync(new URL('./public/images/', import.meta.url), { withFileTypes: true })
+      .filter(file => file.isFile() && landingImage.test(file.name))
+      .map(file => file.name)
+      .sort()
+      .map(name => `/images/${name}\n  Cache-Control: public, max-age=300, must-revalidate\n`)
+      .join('');
+    this.emitFile({ type: 'asset', fileName: '_headers', source: bundles + images });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), adminRules],
+  plugins: [react(), adminRules, bundleCache],
   server: { host: '127.0.0.1', port: 5173, proxy },
   preview: { host: '127.0.0.1', port: 5173, proxy },
 });

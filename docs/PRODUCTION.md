@@ -1,17 +1,42 @@
-# 生产适配
+# 生产部署
 
-公开站点使用 Cloudflare Worker 转发请求。后台只监听维护机的回环地址，经独立 Tunnel 和 Cloudflare Access 登录。公开站点的 `/admin` 不提供后台。
+公开站由 Cloudflare Worker 转发请求。Railway 上的 API、图片发布器和管理端从 GitHub `main` 构建。独立发布服务检查提交和 CI，打包时增加云端运行脚本。管理端只监听容器内的回环地址，由 Cloudflare Tunnel 和 Access 保护。公开站的 `/admin` 不提供后台。
 
-## 发布前检查
+## 已有环境升级
 
-1. 从 GitHub 的 `main` 检出同一提交。在隔离目录构建，有本机兼容补丁时先执行 `git apply --3way`。合并冲突、数据库版本不兼容或测试失败时，保留线上版本。
-2. 按仓库说明运行前后端测试、`npm run build` 和 `npm run build:admin`。网站构建时提供公开的 `VITE_TURNSTILE_SITE_KEY`。它必须与 Worker 中的验证密钥配对。后台的构建产物只放到管理进程下。
-3. Railway 两个服务都以 `backend` 为构建目录，使用 `Dockerfile.railway`。API 使用 `railway.toml` 和 `/readyz`，挂载头像卷到 `/data`。发布器使用 `railway.publisher.toml` 和 `INSTALL_PUBLISHER=1`。不要把 API 健康检查用于定时任务。
-4. 管理端使用 `requirements-access.txt`，在后端目录启动 `python -m uvicorn admin.access:create_portal --factory --host 127.0.0.1 --port 18766 --no-proxy-headers --no-access-log`。Tunnel 只转发管理子域，启用 Protect with Access。配置 `NAIWA_ACCESS_TEAM`、`NAIWA_ACCESS_AUD` 和按英文逗号分隔的 `NAIWA_ACCESS_EMAIL`。Access 策略与应用邮箱名单应一致。
-5. 用无会话客户端检查后台是否跳转到 Access，直接访问管理端口应返回 403。用管理员账号核对图库、缩略图和在架数。正式站点需验证登录、图片读取和下架后的访问限制。
+1. 核对实际发布提交、备份恢复记录和 `SELECT version_num FROM public.alembic_version`。已在 `pg_0019` 的专用库按下文补齐[后台检查权限](#后台检查权限)，不要重跑初始化、降级或重写版本号。较旧的库先在备份副本演练升级。
+2. 先为 API 和管理端配置一致的 `AVATAR_API_SERVICE` 与 `AVATAR_BACKUP_KEY`。按[云端运行说明](CLOUD_RUNTIME.md)检查持久卷、头像备份、图库、同步和 Access。保留现有服务的历史发布状态和备份。
+3. 迁移、部署脚本和权限变化需人工复核。按[独立发布说明](CLOUD_RELEASE.md)重新生成发布镜像，先执行检查模式。持续发布只从审核后的主分支构建，不加载本机补丁。发布器不执行数据库迁移。
+4. 确认源站 `/readyz` 返回 200，未授权直连图库返回 403，公开站图库能读取，未登录访问管理端跳转 Access。登录后核对图库和缩略图。用隔离样例验证图片下架后不可读取。
 
-## 运行环境
+## 新建独立数据库
 
-部署适配器依赖既有生产数据库的 `naiwa_ops.revision` 和 `naiwa_ops.publish`、受限数据库角色、私有媒体桶与独立凭据。它们不会由应用启动过程自动创建。使用 `NAIWA_PRODUCTION=1`、`NAIWA_DB_SSLMODE=verify-full` 和受信任的 CA，分别配置 API、发布器和管理端账号。
+下列 SQL 面向专用的空 Supabase 项目。保持 Data API 关闭。在隔离环境先运行[数据库自检](../deploy/database/check_local.py)。本机需有 Docker、`postgres:17` 镜像和后端开发依赖。在 `backend/` 执行以下命令。
 
-Worker 需要 `RAILWAY_ORIGIN`、`TURNSTILE_SECRET` 和 `ORIGIN_SECRET`。最后一项对应 API 的 `NAIWA_ORIGIN_SECRET`。发布进程需要桶名、R2 账号标识和限桶访问密钥。只将这些值保存在部署平台或维护机的加密存储里。
+```sh
+uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/database/check_local.py
+```
+
+自检仅连接新建容器。它会创建合成数据，验证角色、发布队列、缓存版本、备份恢复和占位 schema 的回滚，再停止并移除容器。
+
+1. 以项目管理员身份运行 [01_roles.sql](../deploy/database/01_roles.sql)。在安全的管理通道为五个角色分别设置随机密码。禁止把密码写入 SQL、Git、镜像或日志。
+2. 配置 `NAIWA_DB_HOST`、`NAIWA_DB_PORT`、`NAIWA_DB_NAME`、`NAIWA_DB_USER`、`NAIWA_DB_PASSWORD` 和 TLS。使用会话连接和 `naiwa_migrate`，在 `backend/` 执行 `python -m alembic upgrade head`。迁移账号仅用于维护。
+3. 以项目管理员身份运行 [02_operations.sql](../deploy/database/02_operations.sql)，安装 `naiwa_ops.revision`、`naiwa_ops.publish`、缓存失效与媒体入队触发器、RLS 及运行角色授权。再按下文配置[后台检查权限](#后台检查权限)。这套角色与本地开发用的 `backend/sql/` 模板分开使用。
+4. 导入核对过的图库并准备私有 R2 对象。已有图片需要重新入队时才运行 [initial_sync.sql](../deploy/database/initial_sync.sql)。先在持有原图的受信环境运行 `python -m scripts.publish_r2 --stage --limit 100`，按批上传，确认桶中原图齐全再启动管理端。空图库会阻止云端后台启动。[monitor.sql](../deploy/database/monitor.sql) 提供只读检查，最后一条需要 pg_stat_statements。
+
+## 后台检查权限
+
+保持 Data API 关闭。项目管理员复核后手动执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，再运行只读的 [verify.sql](../deploy/database/verify.sql)。授权脚本可以重复执行，不修改迁移版本和队列数据。
+
+`naiwa_admin` 可以读取 `public.alembic_version.version_num` 和 `naiwa_ops.publish.queued_at`，用于显示当前版本、待处理数和等待超过 15 分钟的任务数。后台不能直接修改这两张表，也不能读取队列里的图片编号、摘要和暂存状态。部署后登录后台，在“服务器”页核对版本和队列状态。
+
+## 运行配置
+
+- 运行时使用 `NAIWA_PRODUCTION=1`、`NAIWA_DB_SSLMODE=verify-full` 和可信 CA。API 和发布器将 `NAIWA_DB_SSLROOTCERT` 指向镜像中的 `/srv/backend/deploy/prod-ca-2021.crt`，各自使用 `naiwa_api` 和 `naiwa_publisher`。管理、备份进程使用独立角色。
+- API 挂载头像卷到 `/data`，使用 `/readyz` 检查。发布器构建参数设为 `INSTALL_PUBLISHER=1`，按独立的定时配置处理预览。发布器需要 `R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。凭据只授予所需的桶权限。
+- Worker 需要 `RAILWAY_ORIGIN`、`TURNSTILE_SECRET` 和 `ORIGIN_SECRET`。后者与 API 的 `NAIWA_ORIGIN_SECRET` 一致。前端构建使用配套的公开 `VITE_TURNSTILE_SITE_KEY`。Cloudflare 控制台的统计脚本由平台注入，前端无需重复添加。
+- 云端 Restic 快照与[本机 Full Restore](MIGRATION.md)的格式不同。云端恢复先在隔离 PostgreSQL 17 中核对导出、角色、表计数和媒体摘要，再单独复核运行授权。不要直接覆盖线上数据。
+
+## Data API 已关闭时的就绪检查
+
+仅当日志反复出现缺失 `pg_pgrst_no_exposed_schemas` 的 3F000 并伴随就绪检查 503 时，按 [Supabase 说明](https://supabase.com/kb/troubleshooting/schema-pg_pgrst_no_exposed_schemas-does-not-exist) 核对角色设置。确认未自定义暴露范围后，管理员可手动运行[修复脚本](../deploy/database/supabase-disabled-api.sql)。它让 PostgREST 指向一个无访问权限的空 schema，保持 Data API 关闭。复查缓存加载为零个关系和 RPC、就绪探针返回 200，观察数据库日志。如需撤销，先核对角色和空 schema，再用[回滚脚本](../deploy/database/supabase-disabled-api-rollback.sql)。两个脚本均不随发布自动运行。

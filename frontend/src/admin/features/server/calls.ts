@@ -25,6 +25,7 @@ export const CALLS: readonly Call[] = [
   { id: 'related', group: '图片', name: '相关奶蛙', method: 'GET', path: '/memes/{id}/related', shows: 'pictures' },
   { id: 'tags', group: '图片', name: '标签', method: 'GET', path: '/tags', shows: 'counts' },
   { id: 'series', group: '图片', name: '合集', method: 'GET', path: '/series', shows: 'counts' },
+  { id: 'categories', group: '图片', name: '分类和封面', method: 'GET', path: '/categories' },
   { id: 'like', group: '点赞', name: '点赞', method: 'PUT', path: '/memes/{id}/like', shows: 'picture' },
   { id: 'unlike', group: '点赞', name: '取消点赞', method: 'DELETE', path: '/memes/{id}/like', shows: 'picture' },
   { id: 'likes', group: '点赞', name: '已点赞', method: 'GET', path: '/me/likes', needsLogin: true, shows: 'pictures' },
@@ -92,11 +93,14 @@ export const codeText = ({ code }: Run) => (code === 0 ? '连不上' : String(co
 /** 为什么没有成功 */
 export function reasonOf(path: string, { code, ms, body }: Answer): string {
   if (code === 0) return ms < 1000 ? '网站没有回答就断开了' : `等了 ${Math.round(ms / 1000)} 秒，网站没有回答`;
+  if (code === 429) return '请求过于频繁，请稍后重试';
+  if (code === 403) return '请求被拒绝，请检查访问策略';
+  if (code === 503) return '服务暂不可用，请检查系统状态';
   if (code === 404 && path.startsWith('/memes/')) {
     return '网站找不到这张图片。它可能刚刚下架了，文件不见了，或者网站用的是另一个图库';
   }
   const { error } = (body ?? {}) as { readonly error?: { readonly message?: string } };
-  return error?.message ?? '网站出错了，看看终端里它写了什么';
+  return error?.message ?? '接口返回异常，请查看服务日志';
 }
 
 /** 画成柱子有多长。most 是最慢的那一次，没有回答的总是最长 */
@@ -108,8 +112,6 @@ export const slowestOf = (runs: readonly Run[]) => Math.max(1, ...runs.filter(({
 export const KEPT_RUNS = 20;
 
 interface Tests {
-  /** 上一次全部测试是什么时候做完的，没有做过是 0 */
-  readonly at: number;
   /** 每个接口最近的 20 次，新的在最后 */
   readonly runs: Readonly<Partial<Record<string, readonly Run[]>>>;
 }
@@ -118,22 +120,19 @@ const isRun = (run: Partial<Run> | null) => typeof run?.code === 'number' && typ
 
 /** 测过的结果只留在这个浏览器里 */
 export const tests = createSavedStore<Tests>('naiwa-admin-tests', (saved) => {
-  const { at, runs } = (saved ?? {}) as { readonly at?: unknown; readonly runs?: object };
+  const { runs } = (saved ?? {}) as { readonly runs?: object };
   const lists = Object.entries(runs ?? {}).filter(([, list]) => Array.isArray(list));
   return {
-    at: typeof at === 'number' ? at : 0,
     runs: Object.fromEntries(lists.map(([id, list]) => [id, list.filter(isRun)])),
   };
 });
 
 export function saveRuns(answers: Readonly<Record<string, Answer>>): void {
-  tests.update(({ at, runs }) => {
+  tests.update(({ runs }) => {
     const added = Object.entries(answers).map(([id, { code, ms }]) => {
-      const run: Run = { code, ms: Math.max(1, Math.round(ms)) };
+      const run: Run = { code, ms };
       return [id, [...(runs[id] ?? []), run].slice(-KEPT_RUNS)] as const;
     });
-    return { at, runs: { ...runs, ...Object.fromEntries(added) } };
+    return { runs: { ...runs, ...Object.fromEntries(added) } };
   });
 }
-
-export const saveTime = () => tests.update(({ runs }) => ({ at: Date.now(), runs }));

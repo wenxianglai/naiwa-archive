@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
+from sqlalchemy import event, func
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
@@ -69,10 +70,69 @@ class TestAdmin(IsolatedAsyncioTestCase):
 
     async def test_concurrent_previews(self):
         await self.insert()
+        reads = []
+
+        @event.listens_for(self.engine, "before_cursor_execute")
+        def record(conn, cursor, statement, parameters, context, many):
+            if statement.startswith("SELECT") and "FROM memes" in statement:
+                reads.append(statement)
+
         responses = await asyncio.gather(*(
             self.client.get(f"/library/{item}/image?size=320") for item in [1, 1, 999] * 6
         ))
         assert [response.status_code for response in responses] == [200, 200, 404] * 6
+        assert len(reads) == 1
+
+    async def test_previews_follow_trash_merges_and_missing_files(self):
+        await self.insert()
+        with Session(self.engine) as db, db.begin():
+            db.get_one(ArchiveItem, 1).deleted_at = func.now()
+            db.add(ArchiveItem(width=720, height=420, file_size=50, extension="png",
+                               sha256="a" * 64, merged_into_id=1, media_owner_id=1))
+        trash, merged, oversized, original = await asyncio.gather(
+            self.client.get("/library/1/image?size=320"),
+            self.client.get("/library/2/image?size=320"),
+            self.client.get(f"/library/{2**63}/image?size=320"),
+            self.client.get("/library/1/image"),
+        )
+        assert trash.content == (self.root / "320/1.png").read_bytes()
+        assert merged.status_code == oversized.status_code == 404
+        assert original.content == self.raw
+        with Session(self.engine) as db, db.begin():
+            row = db.get_one(ArchiveItem, 2)
+            row.merged_into_id = None
+            row.media_owner_id = None
+        missing = await self.client.get("/library/2/image?size=320")
+        assert missing.status_code == 404 and missing.json()["detail"] == "图片文件缺失"
+
+    async def test_review_pending_is_not_in_trash(self):
+        await self.insert()
+        with Session(self.engine) as db, db.begin():
+            row = db.get_one(ArchiveItem, 1)
+            row.deleted_at = func.now()
+            row.review_pending = True
+        library = (await self.client.get("/library")).json()
+        assert library["items"] == library["trash"] == []
+
+    async def test_stale_restore_with_pending_review_keeps_entire_batch_hidden(self):
+        await self.insert()
+        with Session(self.engine) as db, db.begin():
+            db.get_one(ArchiveItem, 1).deleted_at = func.now()
+            db.add(ArchiveItem(width=720, height=420, file_size=50, extension="png",
+                               sha256="a" * 64, deleted_at=func.now()))
+        trash = (await self.client.get("/library")).json()["trash"]
+        rows = [{"id": row["id"], "digest": row["digest"],
+                 "previous": {"tag": row["tag"], "series": row["series"]}} for row in trash]
+        assert {row["id"] for row in rows} == {1, 2}
+        with Session(self.engine) as db, db.begin():
+            db.get_one(ArchiveItem, 2).review_pending = True
+        response = await self.client.post("/batch", json={"action": "restore", "rows": rows})
+        assert response.status_code == 409
+        library = (await self.client.get("/library")).json()
+        assert library["items"] == []
+        assert [row["id"] for row in library["trash"]] == [1]
+        with Session(self.engine) as db:
+            assert db.get_one(ArchiveItem, 2).review_pending
 
     async def test_bad_import(self):
         for raw in (b"invalid", b""):

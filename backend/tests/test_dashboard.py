@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -14,6 +15,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
@@ -153,6 +155,29 @@ class TestOverview(_AdminCase):
         data = (await self.admin.get("/overview")).json()
         assert data["totals"]["likes"] == 50
 
+    async def test_users_this_month_excludes_older_and_deleted_accounts(self):
+        older = (await signup(self.api, username="older"))["data"]["id"]
+        await signup(self.api, username="recent")
+        deleted = (await signup(self.api, username="deleted"))["data"]["id"]
+        with Session(self.engine) as db, db.begin():
+            db.get_one(User, older).created_at = _local_noon(35)
+            db.get_one(User, deleted).deleted_at = datetime.now(timezone.utc)
+        data = (await self.admin.get("/overview")).json()
+        assert data["totals"]["users"] == 2
+        assert data["users_this_month"] == 1
+        assert sum(day["users"] for day in data["days"]) == 1
+
+    async def test_popular_and_library_keep_one_row_per_picture_and_tag_order(self):
+        ids = [self.ingest_picture(i) for i in range(5)]
+        metadata = Metadata(tag=["大笑", "经典"], series="黑板前")
+        newest = ingest(_picture(5), metadata, self.root, self.engine).id
+        items = (await self.admin.get("/library")).json()["items"]
+        popular = (await self.admin.get("/overview")).json()["popular"]
+        assert [item["id"] for item in items] == [newest, *reversed(ids)]
+        assert popular == items[:5]
+        assert popular[0]["tag"] == ["大笑", "经典"]
+        assert popular[0]["series"] == "黑板前"
+
     async def test_name_reaches_popular_and_changes(self):
         named = ingest(_picture(1), Metadata(name="超能奶蛙"), self.root, self.engine).id
         unnamed = self.ingest_picture(2)
@@ -166,6 +191,36 @@ class TestOverview(_AdminCase):
 
 
 class TestUsers(_AdminCase):
+    async def test_user_views_with_admin_column_grants(self):
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with Session(self.engine) as db, db.begin():
+            user = User(username="小蛙", password_hash="!", created_at=created)
+            db.add(user)
+            db.flush()
+            user_id = user.id
+
+        if self.engine.dialect.name == "sqlite":
+            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at"}
+
+            def authorize(action, table, column, database, source):
+                if action == sqlite3.SQLITE_READ and table == "users" and column not in allowed:
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            @event.listens_for(self.engine, "checkout")
+            def restrict(connection, record, proxy):
+                connection.set_authorizer(authorize)
+
+        with self.subTest("用户列表"):
+            (listed,) = (await self.admin.get("/users")).json()
+            assert datetime.fromisoformat(listed.pop("created_at")) == created
+            assert listed == {
+                "id": user_id, "username": "小蛙", "avatar_id": None, "likes": 0,
+                "last_login_at": None,
+            }
+        with self.subTest("用户点赞"):
+            assert (await self.admin.get(f"/users/{user_id}/likes")).json() == []
+
     async def test_order_counts_deletion_and_likes(self):
         p1 = self.ingest_picture(1)
         p2 = self.ingest_picture(2)

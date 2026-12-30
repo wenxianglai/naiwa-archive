@@ -1,0 +1,209 @@
+from contextlib import ExitStack
+from unittest.mock import patch, Mock
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pack
+import prepare
+from release import ship
+import unittest
+
+
+class ReleaseGuard(unittest.TestCase):
+    def test_database_script_change_requires_review(self):
+        sha = "b" * 40
+
+        def run(cwd, *args):
+            if args[:2] == ("git", "rev-parse"):
+                return sha
+            if args[:2] == ("git", "diff") and "deploy" in args:
+                return "deploy/database/02_operations.sql"
+            if args[:2] == ("git", "checkout"):
+                self.fail("未经复核不能开始构建")
+            return ""
+
+        with tempfile.TemporaryDirectory() as root, patch.object(ship, "run", run), \
+                patch.object(ship, "REMOTE", "unused", create=True), \
+                patch.object(ship, "ANCHOR", "a" * 40, create=True), \
+                patch.object(ship.os, "chown", create=True):
+            with self.assertRaisesRegex(RuntimeError, "needs review"):
+                ship.build(Path(root), sha, "a" * 40)
+
+
+class Release(unittest.TestCase):
+    stack_healthy = staticmethod(ship.healthy)
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.state = {"sha": "0" * 40}
+        self.new = "a" * 40
+        for name in ("head", "ci", "build", "remember", "service", "rows", "worker", "healthy"):
+            stack.enter_context(patch.object(ship, name))
+        ship.head.return_value = self.new
+        ship.ci.return_value = True
+        ship.build.return_value = dict(api="api-v2", publisher="publisher-v2", admin="admin-v2")
+        ship.service.side_effect = lambda n, *_: n
+        ship.worker.return_value = "version"
+        ship.rows.side_effect = lambda n: [{"id": n, "status": "SUCCESS"}]
+
+    def test_initial(self):
+        ship.head.return_value = self.state["sha"]
+        self.state["initial_release"] = True
+        ship.update(self.state)
+        ship.update(self.state)
+        self.assertEqual(ship.service.call_count, 3)
+        self.assertFalse(self.state["initial_release"])
+        ship.worker.assert_called_once()
+
+    def test_no_change(self):
+        ship.head.return_value = self.state["sha"]
+        ship.update(self.state)
+        ship.ci.assert_not_called()
+        ship.service.assert_not_called()
+
+    def test_pending_ci(self):
+        ship.ci.return_value = False
+        ship.update(self.state)
+        ship.build.assert_not_called()
+
+    def test_advanced(self):
+        ship.head.side_effect = [self.new, "b" * 40]
+        ship.update(self.state)
+        ship.service.assert_not_called()
+        ship.worker.assert_not_called()
+
+    def test_partial(self):
+        ship.service.side_effect = ["api", RuntimeError("failed")]
+        with self.assertRaises(RuntimeError):
+            ship.update(self.state)
+        self.assertEqual(self.state["sha"], "0" * 40)
+        ship.service.side_effect = lambda n, *_: n
+        ship.update(self.state)
+        self.assertEqual(ship.service.call_count, 4)
+        self.assertEqual(self.state["sha"], self.new)
+        ship.worker.assert_called_once()
+
+    def test_worker_error(self):
+        ship.worker.side_effect = RuntimeError("worker unavailable")
+        for _ in range(3):
+            with self.assertRaises(RuntimeError):
+                ship.update(self.state)
+        ship.update(self.state)
+        self.assertEqual(self.state["sha"], "0" * 40)
+        self.assertEqual(ship.worker.call_count, 3)
+        self.assertEqual(ship.service.call_count, 3)
+
+    def test_switch(self):
+        ship.update(self.state)
+        ship.update(self.state)
+        self.assertEqual(self.state["sha"], self.new)
+        self.assertEqual(ship.service.call_count, 3)
+        ship.worker.assert_called_once()
+
+    def test_changes_between_services(self):
+        ship.head.side_effect = [self.new] * 3 + ["b" * 40]
+        ship.update(self.state)
+        self.assertEqual(ship.service.call_count, 1)
+        ship.worker.assert_not_called()
+        self.assertEqual(self.state["sha"], "0" * 40)
+
+    def test_access_redirect_requires_exact_origin(self):
+        env = {
+            f"RELEASE_{name}_ORIGIN": f"https://{name.lower()}.invalid"
+            for name in ("API", "ACCESS", "ADMIN", "SITE")
+        }
+        with patch.dict(ship.os.environ, env), patch("httpx.get") as get:
+            get.side_effect = [
+                Mock(status_code=status, headers={"location": "https://access.invalid.evil.invalid/"})
+                for status in (200, 403, 200, 302)
+            ]
+            with self.assertRaisesRegex(RuntimeError, "Access"):
+                self.stack_healthy()
+
+    def test_prepare_allowlist(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "build"
+
+            def git(args, **kwargs):
+                if args[1] == "status":
+                    return b""
+                if args[1] == "rev-parse":
+                    return b"d" * 40
+                self.assertEqual(args[1], "show")
+                return args[2].encode()
+
+            with (
+                patch.object(prepare.subprocess, "check_output", side_effect=git),
+                patch.object(prepare, "public_ca", return_value=b"mock-ca"),
+            ):
+                prepare.prepare(target, root / "ca.pem")
+                self.assertEqual((target / "anchor.txt").read_text().strip(), "d" * 40)
+                self.assertEqual((target / "admin/deploy/prod-ca-2021.crt").read_bytes(), b"mock-ca")
+                self.assertTrue((target / "api/app/cloud_entry.py").is_file())
+                self.assertFalse((target / "site-public-key.txt").exists())
+                with self.assertRaises(FileExistsError):
+                    prepare.prepare(target, root / "ca.pem")
+
+    def test_package_services(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "backend"
+            context = root / "context"
+            for source, name in prepare.sources():
+                if source.startswith("deploy/cloud/"):
+                    output = context / name
+                    output.parent.mkdir(exist_ok=True, parents=True)
+                    output.write_bytes((prepare.ROOT / source).read_bytes())
+            cert = context / "admin/deploy/prod-ca-2021.crt"
+            cert.parent.mkdir()
+            cert.write_bytes(b"mock-ca")
+            (context / "admin/unlisted.txt").write_bytes(b"ignored")
+            for name in (
+                "admin/dist/index.html",
+                "app/services/seed.json",
+                "requirements.txt",
+                "requirements-publisher.txt",
+                "requirements-access.txt",
+                ".dockerignore",
+                "Dockerfile.railway",
+                "scripts/search_worker.py",
+                "scripts/publish_r2.py",
+                "railway.publisher.toml",
+                "railway.toml",
+                ".env",
+                "deploy/start-api.sh",
+            ):
+                output = src / name
+                output.parent.mkdir(exist_ok=True, parents=True)
+                if name.endswith(".sh"):
+                    output.write_bytes("# 初始化头像目录\r\napp.production:create_production".encode())
+                else:
+                    output.write_text(name)
+            with patch.object(pack, "ROOT", context):
+                for service in ("api", "publisher", "admin"):
+                    folder = root / service
+                    pack.package(src, folder, service)
+                    self.assertEqual((folder / "deploy/prod-ca-2021.crt").read_bytes(), b"mock-ca")
+                    self.assertFalse((folder / ".env").exists())
+                    self.assertFalse((folder / "unlisted.txt").exists())
+            self.assertTrue((root / "admin/supervise.py").is_file())
+            self.assertEqual(
+                (root / "api/deploy/start-api.sh").read_bytes(), "# 初始化头像目录\napp.cloud_entry:create_app".encode()
+            )
+            self.assertEqual((root / "publisher/railway.toml").read_text(), "railway.publisher.toml")
+            self.assertFalse((root / "publisher/app/cloud_entry.py").exists())
+
+    def test_reject_private_key(self):
+        with tempfile.TemporaryDirectory() as td:
+            ca = Path(td) / "invalid.pem"
+            ca.write_text("-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\nextra data")
+            with self.assertRaises(ValueError):
+                prepare.public_ca(ca)
+
+
+if __name__ == "__main__":
+    unittest.main()
