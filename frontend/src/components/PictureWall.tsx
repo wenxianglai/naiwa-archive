@@ -7,7 +7,7 @@ import { api } from '../data/api';
 import type { Neighbors } from '../data/exploreNeighbors';
 import type { PictureItem, ShownPictures } from '../data/pictures';
 import { Icon } from './Icon';
-import { arrangeWall, type WallColumns, type WallPlaced } from './pictureWallLayout.ts';
+import { arrangeWall, type WallColumns, type WallPlace, type WallPlaced } from './pictureWallLayout.ts';
 import { spaceWall } from './pictureWallSpacing.ts';
 import { Thumbnail } from './Thumbnail';
 
@@ -123,18 +123,25 @@ const WallGrid = memo(function WallGrid({
       {waiting && PLACEHOLDERS.map((number) => (
         <span key={number} className="placeholder loading-shape" aria-hidden="true" />
       ))}
-      {wall?.places.map(({ column, top, height }, index) => {
-        const picture = pictures[index];
-        return (
-          <article key={picture.id} style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
-            {children(
-              picture,
-              <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />,
-            )}
-            {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
-          </article>
-        );
-      })}
+      {wall?.places.map((place, index) => (
+        <WallTile key={pictures[index].id} picture={pictures[index]} {...place}>
+          {children}
+        </WallTile>
+      ))}
     </section>
+  );
+});
+
+interface WallTileProps extends WallPlace {
+  readonly picture: PictureItem;
+  readonly children: PictureWallProps['children'];
+}
+
+const WallTile = memo(function WallTile({ picture, column, top, height, children }: WallTileProps) {
+  return (
+    <article style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
+      {children(picture, <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />)}
+      {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
+    </article>
   );
 });
