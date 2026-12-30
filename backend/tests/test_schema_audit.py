@@ -1,5 +1,6 @@
 """Offline report checks plus an isolated PostgreSQL exercise with no TCP listener."""
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -110,7 +111,7 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
         snapshot = audit.capture(engine)
     finally:
         event.remove(engine, "before_cursor_execute", observe)
-    assert set(statements) == {"SET", "SHOW", "SELECT", "WITH"}
+    assert set(statements) == {"SET", "SHOW", "SELECT", "WITH", "SAVEPOINT", "RELEASE"}
     assert "private-" not in snapshot.model_dump_json()
     assert "private_table" not in snapshot.model_dump_json()
     assert {o.kind for o in snapshot.objects} == set(audit.QUERIES)
@@ -128,11 +129,11 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
         conn.exec_driver_sql("ALTER TABLE public.audit_example ALTER label SET DEFAULT 'private-change'")
         conn.exec_driver_sql("ALTER TABLE public.audit_example ALTER label SET NOT NULL")
         conn.exec_driver_sql("ALTER TABLE public.audit_example FORCE ROW LEVEL SECURITY")
-        conn.exec_driver_sql("UPDATE public.alembic_version SET version_num='pg_0019'")
+        conn.exec_driver_sql("UPDATE public.alembic_version SET version_num='pg_9999'")
     out = tmp_path / "snapshot.json"
     assert audit.main(["export", str(out), "--strict"]) == 2
     after = audit.read_snapshot(out)
-    assert after.revisions == ["pg_0019"]
+    assert after.revisions == ["pg_9999"]
     assert "private-" not in out.read_text(encoding="utf-8")
     diff = audit.compare(snapshot, after)["changes"]
     assert {key for change in diff for key in change["after"]} == {"nullable", "default_sha256", "force_rls"}
@@ -140,7 +141,42 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
     assert "private-" not in capsys.readouterr().out
     with engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY")
-    assert audit.capture(engine).revision_status == "denied"
+    assert audit.capture(engine).revisions == ["pg_9999"]  # Fixture owner can still read through RLS.
     with engine.begin() as conn:
         conn.exec_driver_sql("DROP TABLE public.alembic_version")
     assert audit.capture(engine).revision_status == "absent"
+
+
+def test_admin_health_column_grants_and_rls(local_postgres):
+    """Exercise the actual deployment grant in a private cluster only."""
+    engine = local_postgres
+    grant = Path(__file__).resolve().parents[2] / "deploy/database/03_admin_health.sql"
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE ROLE naiwa_admin LOGIN")
+        conn.exec_driver_sql("CREATE SCHEMA naiwa_ops")
+        conn.exec_driver_sql("CREATE TABLE naiwa_ops.publish (queued_at timestamptz)")
+        conn.exec_driver_sql("ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY")
+        conn.exec_driver_sql("GRANT SELECT (version_num) ON public.alembic_version TO naiwa_admin")
+    admin = create_engine(engine.url.set(username="naiwa_admin"))
+    try:
+        assert audit.capture(admin).revision_status == "denied"  # no policy
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql(grant.read_text(encoding="utf-8"))
+        with admin.connect() as conn:
+            assert not conn.exec_driver_sql(
+                "SELECT has_table_privilege('public.alembic_version','SELECT')"
+            ).scalar_one()
+        snapshot = audit.capture(admin)
+        assert snapshot.aligned and snapshot.revisions == ["pg_0019"]
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE public.private_gate (enabled boolean)")
+            conn.exec_driver_sql("ALTER POLICY naiwa_admin_health ON public.alembic_version "
+                                 "USING (EXISTS (SELECT 1 FROM public.private_gate))")
+        denied = audit.capture(admin)
+        assert denied.revision_status == "denied" and denied.objects
+        with engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE public.alembic_version DISABLE ROW LEVEL SECURITY")
+            conn.exec_driver_sql("DELETE FROM public.alembic_version")
+        assert audit.capture(admin).revision_status == "empty"
+    finally:
+        admin.dispose()

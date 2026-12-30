@@ -27,11 +27,13 @@ bun run db:schema:compare -- storage/schema/naiwa-schema-local.json storage/sche
 | --- | --- |
 | `public` | 核对表、字段、关联、函数和授权差异。相同 Revision 仍可能存在结构差异。 |
 | `naiwa_ops` | 单独复核部署对象，如 `revision`、`publish`。仅云端存在可能符合预期，仍在报告中保留。 |
-| `denied` | 无法读取 Alembic 版本，或版本表开启了 RLS。确认只读账号权限。 |
+| `denied` | 缺少 Schema USAGE、版本列 SELECT、Policy 所需权限，或当前账号受 RLS 限制且没有可见行。请核对运行账号的实际权限。 |
 | `absent`、`empty`、`invalid`、`multiple` | 版本表不存在、行为空、格式异常或有多个版本，先确认来源。 |
 | `REVIEW REQUIRED` | 任意快照与采集时的仓库 Head 不一致、版本不可确认、两侧版本不同或存在对象差异。先复核迁移来源，不据此自动升级或降级。 |
 
 默认采用 Report Only。命令正常完成返回 0，包括存在差异的情况。文件、格式或连接错误返回 1。追加 `--strict` 后，需复核时返回 2，仍会写出所请求的结果。只比较快照内记录的版本和结构，忽略采集时间；PostgreSQL Engine 版本单独显示。
+
+仅授予 `version_num` 的列级 SELECT 也能读取版本。启用 RLS 时按当前账号实际可见行判断。若 Policy 隐藏了部分行，报告无法证明表中只有这些行。没有 RLS 过滤且版本表无行时才报告 `empty`。部署账号配置可对照 [Admin Health 授权](../deploy/database/03_admin_health.sql)，审计工具不会修改权限。
 
 ## 覆盖范围和限制
 

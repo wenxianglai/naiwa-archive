@@ -14,7 +14,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import Connection, Engine
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from app.database import PROJECT, database
 from scripts.schema_catalog import CATALOG, QUERIES
@@ -82,20 +82,33 @@ def repository_heads() -> list[str]:
 def revision(conn: Connection) -> tuple[str, list[str]]:
     # Only read the known Alembic table. A missing/denied revision must not look like a match.
     row = conn.exec_driver_sql("""
-        SELECT c.relkind, has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT'),
-               c.relrowsecurity
+        SELECT c.relkind, a.attnum, has_schema_privilege(n.oid,'USAGE')
+               AND has_column_privilege(c.oid, a.attnum, 'SELECT') AS readable,
+               row_security_active(c.oid) AS filtered
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attname='version_num'
+            AND a.attnum > 0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname='alembic_version'
     """).first()
     if row is None:
         return "absent", []
-    if row[0] != "r":
+    if row.relkind != "r" or row.attnum is None:
         return "invalid", []
-    if not row[1] or row[2]:
+    if not row.readable:
         return "denied", []
-    versions = list(conn.exec_driver_sql("SELECT version_num FROM ONLY public.alembic_version LIMIT 100").scalars())
+    # An RLS policy may allow the version column, hide all rows, or fail on a
+    # referenced object. Isolate permission errors so catalog reads can continue.
+    try:
+        with conn.begin_nested():
+            versions = list(conn.exec_driver_sql(
+                "SELECT version_num FROM ONLY public.alembic_version LIMIT 100"
+            ).scalars())
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "42501":
+            raise
+        return "denied", []
     if not versions:
-        return "empty", []
+        return ("denied" if row.filtered else "empty"), []
     if any(not isinstance(v, str) or not re.fullmatch(r"pg_[0-9]{4}", v) for v in versions):
         return "invalid", []
     return ("ok" if len(versions) == 1 else "multiple"), sorted(versions)
