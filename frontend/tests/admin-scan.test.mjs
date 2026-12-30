@@ -83,6 +83,36 @@ test('待审默认看全部，按否定、存疑、未扫描、肯定稳定排�
   assert.deepEqual(r.requests, []);
 });
 
+test('刷新后保留筛选、当前页、图片和草稿，直接打开链接仍能看到其他组', async (t) => {
+  const rows = Array.from({ length: 24 }, (_, i) => picture(String(i)));
+  rows[0].model = model;
+  const r = await review(t, () => null, rows[0], rows.slice(1));
+  const { openDesk, switchGroup, filterBy, searchFor, movePage, queuePage } = r.actions;
+  await openDesk();
+  await switchGroup('rest');
+  await filterBy({ ...r.current().filters, state: 'untagged', order: 'queue' });
+  await searchFor('.png');
+  await movePage(1);
+  await r.edit({ name: '新草稿' });
+  const { shown, tab, group, filters, query } = r.current();
+  await openDesk(shown.digest, { tab, group, filters, query });
+  assert.equal(r.current().shown.digest, shown.digest);
+  assert.equal(r.current().form.name, '新草稿');
+  assert.equal(r.current().query, query);
+  assert.equal(r.current().group, group);
+  assert.deepEqual(r.current().filters, filters);
+  assert.equal(queuePage().start, 20);
+  assert.equal(queuePage().total, 23);
+  await r.edit({ tags: { chosen: ['开心'], text: '' } });
+  await openDesk(shown.digest, { tab, group, filters, query });
+  assert.equal(r.current().shown?.digest, shown.digest);
+  assert.equal(r.current().pinned, shown.digest);
+  assert.ok(!r.actions.batchEntries().some(entry => entry.digest === shown.digest));
+  await openDesk('0');
+  assert.equal(r.current().shown.digest, '0');
+  assert.equal(queuePage().total, 24);
+});
+
 test('只读取已知待审图的扫描结果，排序变化不切图、不覆盖草稿、修复、对照图和退回原因', async (t) => {
   const scan = { version: 'light-1', answers: { a: 'yes', b: 'no', c: 'unsure', d: 'no', unknown: 'yes' } };
   const r = await review(t, () => scan, {
