@@ -2,7 +2,7 @@
 import base64
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,6 +64,23 @@ def cursor_id(key: str, value: str) -> int:
     if not 0 < item_id <= MAX_ID or value != token(key, item_id):
         raise InvalidCursor
     return item_id
+
+
+def media_rows(db: Session, ids: Collection[int]) -> dict[int, Item]:
+    rows = db.scalars(select(Item).where(Item.id.in_(ids), Item.deleted_at.is_(None)).options(
+        load_only(Item.id, Item.width, Item.height, Item.media_version, Item.extension,
+                  Item.media_owner_id, Item.merged_into_id, Item.sha256),
+        raiseload("*"),
+    ))
+    return {row.id: row for row in rows}
+
+
+def require_media(row: Item | None) -> Item:
+    if row is None:
+        raise MissingMeme
+    if row.merged_into_id is not None:
+        raise MergedMeme(row.merged_into_id)
+    return row
 
 
 class Archive:
@@ -256,16 +273,7 @@ class Archive:
     def media(self, item_id: int) -> Item:
         if item_id > MAX_ID:
             raise MissingMeme
-        row = self.db.scalar(select(Item).where(Item.id == item_id, Item.deleted_at.is_(None)).options(
-            load_only(Item.id, Item.width, Item.height, Item.media_version, Item.extension,
-                      Item.media_owner_id, Item.merged_into_id, Item.sha256),
-            raiseload("*"),
-        ))
-        if row is None:
-            raise MissingMeme
-        if row.merged_into_id is not None:
-            raise MergedMeme(row.merged_into_id)
-        return row
+        return require_media(media_rows(self.db, [item_id]).get(item_id))
 
     def image(self, item_id: int, size: Size) -> tuple[Path, str]:
         row = self.media(item_id)

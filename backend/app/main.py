@@ -18,6 +18,7 @@ from app.database import check_runtime_role, check_schema, database, setting, st
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.hybrid_search import HybridFinder, configured_finder
+from app.services.previews import PreviewBatch
 
 
 async def maintain_avatars(root: Path, engine: Engine, stop: asyncio.Event):
@@ -67,6 +68,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
+    app.state.previews = PreviewBatch()
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
     app.state.allow_custom_avatar = setting("NAIWA_ALLOW_CUSTOM_AVATAR") == "1"

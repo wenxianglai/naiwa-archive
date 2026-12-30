@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
@@ -84,7 +85,15 @@ binary = {"schema": {"type": "string", "format": "binary"}}
           "content": {"image/png": binary, "image/jpeg": binary},
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
-def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
+async def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
+    state = request.app.state
+    if getattr(state, "r2", False) and size != "original" and not download:
+        item = await state.previews.get(state.engine, id)
+        return Response(headers={"X-Naiwa-Media": item.r2_key(size), "Content-Disposition": "inline"})
+    return await run_in_threadpool(_single_image, id, request, size, download)
+
+
+def _single_image(id: int, request: Request, size: Size, download: bool) -> Response:
     if size == "original" or download:
         check_throttle(request, ORIGINAL)
     with transaction(request, write=False) as db:
