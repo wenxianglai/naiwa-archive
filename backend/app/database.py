@@ -59,12 +59,14 @@ def fixture_database(root: Path) -> Engine:
     return engine
 
 
-def check_schema(engine: Engine) -> None:
+def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None:
     from app.models import Base
     inspector = inspect(engine)
+    columns = {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes", "contributor_id"}
+    if restore_revision not in ("pg_0008", "pg_0017"):
+        columns.add("review_pending")
     if (not set(Base.metadata.tables).issubset(inspector.get_table_names()) or
-            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes", "contributor_id"}
-            <= {c["name"] for c in inspector.get_columns("memes")} or
+            not columns <= {c["name"] for c in inspector.get_columns("memes")} or
             not {"custom_avatar", "login_name", "bio", "profile_public", "likes_public"}
             <= {c["name"] for c in inspector.get_columns("users")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")

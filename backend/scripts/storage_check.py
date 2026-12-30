@@ -13,7 +13,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, raiseload
+from sqlalchemy.orm import Session, load_only, raiseload
 
 from admin.merge_state import reserved_files
 from app.database import begin_request, check_schema, database, storage_root
@@ -89,15 +89,20 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         report.errors.append(Finding("dimensions_mismatch", key, f"预期 {expected}，实际 {width}×{height}"))
 
 
-def scan(root: Path, engine: Engine, *, custom_avatars: bool = False) -> Report:
+def scan(root: Path, engine: Engine, *, custom_avatars: bool = False,
+         restore_revision: str | None = None) -> Report:
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
-    check_schema(engine)
+    check_schema(engine, restore_revision=restore_revision)
     with Session(engine) as db:
         begin_request(db, write=False)
         if engine.dialect.name == "postgresql":
             db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
-        items = db.scalars(select(ArchiveItem).options(raiseload("*")).order_by(ArchiveItem.id)).all()
+        media_fields = load_only(
+            ArchiveItem.id, ArchiveItem.width, ArchiveItem.height, ArchiveItem.extension,
+            ArchiveItem.file_size, ArchiveItem.sha256, ArchiveItem.media_owner_id, ArchiveItem.media_version,
+        )
+        items = db.scalars(select(ArchiveItem).options(media_fields, raiseload("*")).order_by(ArchiveItem.id)).all()
         avatars = db.scalars(select(Avatar).order_by(Avatar.id)).all()
         custom = db.connection().exec_driver_sql(
             "SELECT id, custom_avatar FROM public.users WHERE custom_avatar IS NOT NULL"

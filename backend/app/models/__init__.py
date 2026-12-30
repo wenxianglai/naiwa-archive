@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, false, func
+from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, false, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.schemas.archive import Meme, Size
@@ -42,8 +42,11 @@ class MemeTag(Base):
 class ArchiveItem(Created, Base):
     __tablename__ = "memes"
     __table_args__ = (
+        Index("ix_memes_visible_rank", "likes", "id",
+              postgresql_where=text("deleted_at IS NULL AND merged_into_id IS NULL")),
         CheckConstraint("legacy_likes >= 0 AND legacy_likes <= likes", name="ck_legacy_likes"),
         CheckConstraint("merged_into_id IS NULL OR (merged_into_id <> id AND deleted_at IS NULL)", name="ck_alias"),
+        CheckConstraint("NOT review_pending OR deleted_at IS NOT NULL", name="ck_review_hidden"),
         CheckConstraint("likes >= 0", name="ck_likes"),
         CheckConstraint("width > 0 AND height > 0 AND file_size > 0", name="ck_dimensions"),
         CheckConstraint("extension IN ('jpg', 'png')", name="ck_extension"),
@@ -71,6 +74,7 @@ class ArchiveItem(Created, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_pending: Mapped[bool] = mapped_column(server_default=false())
 
     @property
     def tag(self) -> list[str]:
