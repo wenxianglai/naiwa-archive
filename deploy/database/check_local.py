@@ -8,9 +8,35 @@ import time
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import URL, create_engine
+from sqlalchemy.exc import ProgrammingError
 
 SQL = Path(__file__).resolve().parent
 BACKEND = SQL.parents[1] / "backend"
+QUEUE_COUNTS = (
+    "SELECT count(*), count(*) FILTER (WHERE queued_at < now() - interval '15 minutes') "
+    "FROM naiwa_ops.publish"
+)
+
+
+def check_admin_denials(conn):
+    for statement in (
+        "SELECT meme_id FROM naiwa_ops.publish",
+        "SELECT digest FROM naiwa_ops.publish",
+        "SELECT staged FROM naiwa_ops.publish",
+        "INSERT INTO naiwa_ops.publish DEFAULT VALUES",
+        "UPDATE naiwa_ops.publish SET queued_at=now()",
+        "DELETE FROM naiwa_ops.publish",
+        "INSERT INTO alembic_version VALUES ('invalid')",
+        "UPDATE alembic_version SET version_num='invalid'",
+        "DELETE FROM alembic_version",
+    ):
+        try:
+            with conn.begin_nested():
+                conn.exec_driver_sql(statement)
+                raise AssertionError(f"后台角色不应获准执行 {statement}")
+        except ProgrammingError as error:
+            if error.orig.sqlstate != "42501":
+                raise
 
 
 def check(engine):
@@ -45,11 +71,16 @@ def check(engine):
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
         conn.exec_driver_sql("INSERT INTO memes (sha256,extension,width,height,file_size) "
                              "VALUES (repeat('a',64),'png',1,1,50)")
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
+        assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (1, 0)
+        check_admin_denials(conn)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_publisher")
         assert conn.exec_driver_sql("SELECT count(*) FROM naiwa_ops.publish").scalar_one() == 1
-        conn.exec_driver_sql("UPDATE naiwa_ops.publish SET staged=true")
+        conn.exec_driver_sql("UPDATE naiwa_ops.publish SET staged=true, queued_at=now() - interval '16 minutes'")
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+        assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (1, 1)
         conn.exec_driver_sql("UPDATE memes SET review_pending=true, deleted_at=now()")
+        assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (0, 0)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_publisher")
         assert not conn.exec_driver_sql("SELECT id FROM memes").first()
         assert not conn.exec_driver_sql("SELECT * FROM naiwa_ops.publish").first()
