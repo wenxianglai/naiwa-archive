@@ -117,31 +117,38 @@ def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) 
         return store.related(id, query)
 
 
+@contextmanager
+def public_metadata(request: Request) -> Iterator[Archive]:
+    # 分类和搜索提示不含个人点赞状态，登录后也不必查会话。
+    with transaction(request, write=False) as db:
+        yield Archive(db, request.app.state.root, user_id=None)
+
+
 @router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"], responses=RATE_LIMIT)
 def suggestions(query: Annotated[SuggestQuery, Query()], request: Request) -> Suggestions:
     if not can_suggest(query.q):
         return Suggestions(data=[])
     check_throttle(request, SUGGESTIONS)
     likely = request.app.state.finder.suggest(query.q)
-    with archive(request) as store:
+    with public_metadata(request) as store:
         return store.suggestions(query.q, likely)
 
 
 @router.get("/tags", summary="标签及馆藏数", tags=["分类"])
 def tags(request: Request) -> Facets:
-    with archive(request) as store:
+    with public_metadata(request) as store:
         return store.facets(series=False)
 
 
 @router.get("/series", summary="系列及馆藏数", tags=["分类"])
 def series(request: Request) -> Facets:
-    with archive(request) as store:
+    with public_metadata(request) as store:
         return store.facets(series=True)
 
 
 @router.get("/categories", summary="标签和系列的馆藏数与封面", tags=["分类"])
 def categories(request: Request) -> Categories:
-    with archive(request) as store:
+    with public_metadata(request) as store:
         return Categories(tags=store.categories(series=False), series=store.categories(series=True))
 
 
