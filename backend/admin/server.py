@@ -116,7 +116,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             begin_request(db, write=False)
             rows = db.scalars(
                 select(ArchiveItem).options(joinedload(ArchiveItem.collection), joinedload(ArchiveItem.labels))
-                .where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc())
+                .where(ArchiveItem.merged_into_id.is_(None), ArchiveItem.review_pending.is_(False))
+                .order_by(ArchiveItem.id.desc())
             ).unique()
             data = {"items": [], "trash": []}
             for row in rows:

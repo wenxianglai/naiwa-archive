@@ -115,22 +115,23 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
                 .subquery()
             )
             rows = db.execute(
-                select(User, func.coalesce(shown_likes.c.likes, 0))
+                select(User.id, User.username, User.avatar_id, User.created_at, User.last_login_at,
+                       func.coalesce(shown_likes.c.likes, 0).label("likes"))
                 .outerjoin(shown_likes, shown_likes.c.user_id == User.id)
                 .where(User.deleted_at.is_(None))
                 .order_by(User.created_at.desc(), User.id.desc())
             ).all()
-            return [{"id": user.id, "username": user.username, "avatar_id": user.avatar_id, "likes": likes,
+            return [{"id": user.id, "username": user.username, "avatar_id": user.avatar_id, "likes": user.likes,
                      "created_at": to_iso(user.created_at),
                      "last_login_at": to_iso(user.last_login_at) if user.last_login_at else None}
-                    for user, likes in rows]
+                    for user in rows]
 
     @router.get("/users/{user_id}/likes")
     def user_likes(user_id: int):
         with Session(engine) as db:
             begin_request(db, write=False)
-            user = db.get(User, user_id)
-            if user is None or user.deleted_at is not None:
+            active_id = db.scalar(select(User.id).where(User.id == user_id, User.deleted_at.is_(None)))
+            if active_id is None:
                 raise HTTPException(404, "找不到这个用户")
             return db.scalars(
                 select(UserLike.meme_id).join(Item, Item.id == UserLike.meme_id)
