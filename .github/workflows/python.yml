@@ -68,6 +68,8 @@ jobs:
       - name: 云端发布、备份与恢复测试
         working-directory: .
         run: python -m pytest -q deploy/cloud/tests
+      - name: 在独立 PostgreSQL 容器验证云端授权和恢复
+        run: python ../deploy/database/check_local.py
       - run: python -m pytest -q
         env:
           NAIWA_TEST_POSTGRES: '1'

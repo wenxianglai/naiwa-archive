@@ -4,7 +4,7 @@
 
 ## 已有环境升级
 
-1. 核对实际发布提交、备份恢复记录和 `SELECT version_num FROM public.alembic_version`。这套迁移到 `pg_0019`。已在该版本的数据库只需核对结构与权限，不能重复执行初始化脚本、降级或重写版本号。较旧的库先在备份副本演练升级。
+1. 核对实际发布提交、备份恢复记录和 `SELECT version_num FROM public.alembic_version`。已在 `pg_0019` 的专用库按下文补齐[后台检查权限](#后台检查权限)，不要重跑初始化、降级或重写版本号。较旧的库先在备份副本演练升级。
 2. 先为 API 和管理端配置一致的 `AVATAR_API_SERVICE` 与 `AVATAR_BACKUP_KEY`。按[云端运行说明](CLOUD_RUNTIME.md)检查持久卷、头像备份、图库、同步和 Access。保留现有服务的历史发布状态和备份。
 3. 迁移、部署脚本和权限变化需人工复核。按[独立发布说明](CLOUD_RELEASE.md)重新生成发布镜像，先执行检查模式。持续发布只从审核后的主分支构建，不加载本机补丁。发布器不执行数据库迁移。
 4. 确认源站 `/readyz` 返回 200，未授权直连图库返回 403，公开站图库能读取，未登录访问管理端跳转 Access。登录后核对图库和缩略图。用隔离样例验证图片下架后不可读取。
@@ -21,8 +21,14 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 
 1. 以项目管理员身份运行 [01_roles.sql](../deploy/database/01_roles.sql)。在安全的管理通道为五个角色分别设置随机密码。禁止把密码写入 SQL、Git、镜像或日志。
 2. 配置 `NAIWA_DB_HOST`、`NAIWA_DB_PORT`、`NAIWA_DB_NAME`、`NAIWA_DB_USER`、`NAIWA_DB_PASSWORD` 和 TLS。使用会话连接和 `naiwa_migrate`，在 `backend/` 执行 `python -m alembic upgrade head`。迁移账号仅用于维护。
-3. 以项目管理员身份运行 [02_operations.sql](../deploy/database/02_operations.sql)，安装 `naiwa_ops.revision`、`naiwa_ops.publish`、缓存失效与媒体入队触发器、RLS 及运行角色授权。用 [verify.sql](../deploy/database/verify.sql) 做只读检查。这套角色与本地开发用的 `backend/sql/` 模板分开使用。
+3. 以项目管理员身份运行 [02_operations.sql](../deploy/database/02_operations.sql)，安装 `naiwa_ops.revision`、`naiwa_ops.publish`、缓存失效与媒体入队触发器、RLS 及运行角色授权。再按下文配置[后台检查权限](#后台检查权限)。这套角色与本地开发用的 `backend/sql/` 模板分开使用。
 4. 导入核对过的图库并准备私有 R2 对象。已有图片需要重新入队时才运行 [initial_sync.sql](../deploy/database/initial_sync.sql)。先在持有原图的受信环境运行 `python -m scripts.publish_r2 --stage --limit 100`，按批上传，确认桶中原图齐全再启动管理端。空图库会阻止云端后台启动。[monitor.sql](../deploy/database/monitor.sql) 提供只读检查，最后一条需要 pg_stat_statements。
+
+## 后台检查权限
+
+保持 Data API 关闭。项目管理员复核后手动执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，再运行只读的 [verify.sql](../deploy/database/verify.sql)。授权脚本可以重复执行，不修改迁移版本和队列数据。
+
+`naiwa_admin` 可以读取 `public.alembic_version.version_num` 和 `naiwa_ops.publish.queued_at`，用于显示当前版本、待处理数和等待超过 15 分钟的任务数。后台不能直接修改这两张表，也不能读取队列里的图片编号、摘要和暂存状态。部署后登录后台，在“服务器”页核对版本和队列状态。
 
 ## 运行配置
 

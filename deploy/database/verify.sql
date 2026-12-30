@@ -30,5 +30,28 @@ BEGIN
            ('naiwa_api','naiwa_admin','naiwa_backup','naiwa_publisher','naiwa_migrate')
            AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication))
     THEN RAISE EXCEPTION '请核对运行角色权限'; END IF;
+    IF has_schema_privilege('naiwa_admin', 'naiwa_ops', 'CREATE')
+       OR has_any_column_privilege('naiwa_admin', 'naiwa_ops.revision', 'SELECT')
+       OR EXISTS (
+           SELECT FROM (VALUES
+               ('public.alembic_version'::regclass, 'version_num'),
+               ('naiwa_ops.publish'::regclass, 'queued_at')
+           ) AS allowed(tbl, col)
+           JOIN pg_attribute a ON a.attrelid = allowed.tbl AND a.attnum > 0 AND NOT a.attisdropped
+           WHERE has_any_column_privilege('naiwa_admin', allowed.tbl, 'INSERT,UPDATE,REFERENCES')
+              OR has_table_privilege('naiwa_admin', allowed.tbl, 'DELETE,TRUNCATE,TRIGGER')
+              OR has_column_privilege('naiwa_admin', allowed.tbl, a.attnum, 'SELECT') <> (a.attname = allowed.col)
+       )
+    THEN RAISE EXCEPTION '后台只应读取迁移版本和发布队列的入队时间'; END IF;
+END $$;
+
+SET LOCAL ROLE naiwa_admin;
+DO $$
+BEGIN
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+       OR row_security_active('naiwa_ops.publish') THEN
+        RAISE EXCEPTION '后台无法读取迁移版本或完整的发布队列';
+    END IF;
+    PERFORM queued_at FROM naiwa_ops.publish LIMIT 1;
 END $$;
 COMMIT;

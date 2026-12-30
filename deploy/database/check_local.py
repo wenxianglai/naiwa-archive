@@ -54,6 +54,8 @@ def check(engine):
         config.attributes["connection"] = conn
         command.upgrade(config, "head")
     script("02_operations.sql")
+    for _ in range(2):  # 已授权的库也能重复执行。
+        script("03_admin_health.sql")
     script("verify.sql")
     script("supabase-disabled-api.sql")
     with engine.connect() as conn:
