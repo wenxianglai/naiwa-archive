@@ -55,7 +55,7 @@ const bundleCache: Plugin = {
   enforce: 'post',
   generateBundle(_, bundle) {
     const bundles = Object.keys(bundle)
-      .filter(name => /^assets\/[\w-]+-[\w-]{8}\.(js|css)$/.test(name))
+      .filter(name => /^assets\/[\w-]+(?:\.[\w-]+)*-[\w-]{8}\.(js|css)$/.test(name))
       .sort()
       .map(name => `/${name}\n  Cache-Control: public, max-age=31536000, immutable\n`)
       .join('');
