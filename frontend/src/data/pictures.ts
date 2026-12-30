@@ -1,6 +1,6 @@
 // 图片，和页面上的图片列表。每个页面都从这里拿图片，内容来自接口，见 docs/API.md。
 // 每张图片只存一份，所以在详情里点赞，卡片和排行里的数字也一起变
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
 import type { MemeResponse, Page, Pagination, Search } from '../../naiwa';
 import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
@@ -208,18 +208,26 @@ onAccountSwitch(() => {
 let clock = 0;
 const likesChangedAt = new Map<number, number>();
 
+function sameRecord(a: MemeResponse, b: MemeResponse): boolean {
+  return a.id === b.id && a.name === b.name && a.series === b.series && a.likes === b.likes &&
+    a.width === b.width && a.height === b.height && a.created_at === b.created_at &&
+    a.tag.length === b.tag.length && a.tag.every((tag, i) => tag === b.tag[i]);
+}
+
 /** 记下接口给的图片。since 是什么时候要的：那以后访客又点了赞，就以访客点的为准 */
 function keepPage(page: Page, since: number): number[] {
   const { pictures } = archive.get();
-  putPictures(
-    page.data.map((meme) => {
-      const known = pictures.get(meme.id);
-      const isOutdated = known && (likesChangedAt.get(meme.id) ?? 0) > since;
-      return isOutdated
-        ? describePicture({ ...meme, likes: known.likes }, known.liked, known.likeNote)
-        : describePicture(meme, page.liked_ids.includes(meme.id));
-    }),
-  );
+  const changed: PictureItem[] = [];
+  for (const meme of page.data) {
+    const known = pictures.get(meme.id);
+    const isOutdated = known && (likesChangedAt.get(meme.id) ?? 0) > since;
+    const record = isOutdated ? { ...meme, likes: known.likes } : meme;
+    const liked = isOutdated ? known.liked : page.liked_ids.includes(meme.id);
+    const note = isOutdated ? known.likeNote : null;
+    if (known && known.liked === liked && known.likeNote === note && sameRecord(known.record, record)) continue;
+    changed.push(describePicture(record, liked, note));
+  }
+  if (changed.length) putPictures(changed);
   return page.data.map((meme) => meme.id);
 }
 
@@ -324,7 +332,7 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
 
   return {
     source: shown,
-    pictures: list.ids.flatMap((id) => pictures.get(id) ?? []),
+    pictures: useMemo(() => list.ids.flatMap((id) => pictures.get(id) ?? []), [list.ids, pictures]),
     total: list.total,
     hasMore: list.cursor !== null,
     waitingForFirstPage: isWaiting,

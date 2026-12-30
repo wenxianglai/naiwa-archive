@@ -1,4 +1,4 @@
--- Run as naiwa_migration after Alembic upgrade head (pg_0009).
+-- 升级到 pg_0019 后，由 naiwa_migration 执行。
 -- No default grants on future tables. Review this file when changing the schema.
 BEGIN;
 GRANT SELECT (version_num) ON public.alembic_version TO naiwa_runtime;

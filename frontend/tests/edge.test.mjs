@@ -35,6 +35,40 @@ function setup(t, server) {
   return { entries, requests, call, env }
 }
 
+test('访客查询当前账号先限流，未登录的回复不回源、不缓存', async t => {
+  const {call, env, entries, requests} = setup(t, () => Response.json({}))
+  const path = '/api/v1/me'
+  const reply = await call(path)
+  assert.equal(reply.status, 401)
+  assert.deepEqual(await reply.json(), {error: {code: 'AUTH_REQUIRED', message: '请先登录'}})
+  assert.equal(reply.headers.get('cache-control'), 'private, no-store')
+  assert.equal(reply.headers.get('vary'), 'Origin')
+  assert.equal(reply.headers.has('set-cookie'), false)
+  env.LIMIT.limit = async () => ({success: false})
+  const limited = await call(path)
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('retry-after'), '60')
+  assert.equal((await call(path, {'CF-Connecting-IP': ''})).status, 503)
+  assert.equal(requests.length, 0)
+  assert.equal(entries.size, 0)
+})
+
+test('带凭据、跨域、带参数或其他方法的账号请求仍回源', async t => {
+  const {call, entries, requests} = setup(t, () => Response.json({data: {id: 17}}))
+  const path = '/api/v1/me'
+  const cookie = 'naiwa_session=' + 'a'.repeat(43)
+  assert.deepEqual(await (await call(path, {cookie})).json(), {data: {id: 17}})
+  assert.equal(requests[0].headers.get('cookie'), cookie)
+  for (const headers of [
+    {cookie: ''}, {cookie: 'invalid'}, {authorization: ''}, {'proxy-authorization': 'test'},
+    {range: 'bytes=0-1'}, {Origin: site}, {Origin: 'https://other.test'},
+  ]) assert.equal((await call(path, headers)).status, 200)
+  for (const suffix of ['?', '?q=1&q=2', '/', '/likes']) assert.equal((await call(path + suffix)).status, 200)
+  for (const method of ['HEAD', 'OPTIONS']) assert.equal((await call(path, {}, method)).status, 200)
+  assert.equal((await call(path, {Origin: site}, 'PATCH')).status, 200)
+  assert.equal(entries.size, 0)
+})
+
 test('排行按规范化查询缓存，数据库版本变化或服务不可用时不发旧数据', async t => {
   let version = key
   const {call, entries, requests} = setup(t, req => {
@@ -53,6 +87,36 @@ test('排行按规范化查询缓存，数据库版本变化或服务不可用�
   assert.deepEqual(await (await call(path)).json(), {version})
   version = ''
   assert.equal((await call(path)).status, 502)
+})
+
+test('匿名分类回源不带 Origin，保留 Vary 并在每次命中时校验版本', async t => {
+  const {call, requests} = setup(t, req => req.headers.get('x-naiwa-revision') === key
+    ? new Response(null, {status: 304})
+    : Response.json({tags: [], series: []}, {headers: {'X-Naiwa-Revision': key, Vary: 'Origin'}}))
+  for (const origin of [site, 'https://other.test', site]) {
+    const result = await call('/api/v1/categories', {Origin: origin})
+    assert.deepEqual(await result.json(), {tags: [], series: []})
+    assert.equal(result.headers.get('vary'), 'Origin')
+    assert.equal(result.headers.has('access-control-allow-origin'), false)
+    assert.equal(result.headers.has('x-naiwa-revision'), false)
+  }
+  assert.deepEqual(requests.map(req => req.headers.get('x-naiwa-revision')), [null, key, key])
+  assert.ok(requests.every(req => !req.headers.has('origin')))
+})
+
+test('其他 Vary、跨域授权和私有回复均不写入共享缓存', async t => {
+  let extra
+  const {call, entries} = setup(t, () => Response.json({}, {headers: {
+    'X-Naiwa-Revision': key, Vary: 'Origin', ...extra,
+  }}))
+  for (extra of [
+    {Vary: '*'}, {Vary: 'Cookie'}, {Vary: 'Origin, Accept-Encoding'}, {Vary: 'Origin, Origin'},
+    {'Access-Control-Allow-Origin': site}, {'Access-Control-Allow-Credentials': 'true'},
+    {'Set-Cookie': 'a=b'}, {'Cache-Control': 'private'}, {'Cache-Control': 'no-store'},
+  ]) {
+    assert.equal((await call('/api/v1/categories')).status, 200)
+    assert.equal(entries.size, 0)
+  }
 })
 
 test('凭据、私有接口、搜索、重复参数、未知参数和设置 Cookie 的回复不写缓存', async t => {
@@ -88,9 +152,9 @@ test('公开主页、标签和分类分别设置时效，源站禁用缓存时�
   const {call, entries} = setup(t, req => Response.json({}, {headers: {
     'X-Naiwa-Revision': key, 'Cache-Control': req.url.endsWith('/9') ? 'private, no-store' : 'no-cache',
   }}))
-  for (const path of ['users/10', 'tags', 'series', 'memes/9']) await call('/api/v1/' + path)
+  for (const path of ['users/10', 'tags', 'series', 'categories', 'memes/9']) await call('/api/v1/' + path)
   assert.deepEqual(Array.from(entries.values(), response => response.headers.get('cache-control')),
-    ['public, max-age=30', 'public, max-age=300', 'public, max-age=300'])
+    ['public, max-age=30', 'public, max-age=300', 'public, max-age=300', 'public, max-age=300'])
   assert.equal((await call('/_edge/v1/users/10')).status, 404)
 })
 

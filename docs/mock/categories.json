@@ -1,0 +1,84 @@
+{
+  "tags": [
+    {
+      "name": "经典",
+      "count": 9,
+      "covers": [
+        3
+      ]
+    },
+    {
+      "name": "大笑",
+      "count": 8,
+      "covers": [
+        1
+      ]
+    },
+    {
+      "name": "模式",
+      "count": 7,
+      "covers": [
+        15
+      ]
+    },
+    {
+      "name": "站立",
+      "count": 6,
+      "covers": [
+        2
+      ]
+    },
+    {
+      "name": "艺术",
+      "count": 6,
+      "covers": [
+        4
+      ]
+    },
+    {
+      "name": "无语",
+      "count": 5,
+      "covers": [
+        13
+      ]
+    }
+  ],
+  "series": [
+    {
+      "name": "画廊",
+      "count": 5,
+      "covers": [
+        4,
+        9,
+        21
+      ]
+    },
+    {
+      "name": "捧腹",
+      "count": 4,
+      "covers": [
+        3,
+        15,
+        11
+      ]
+    },
+    {
+      "name": "黑板前",
+      "count": 4,
+      "covers": [
+        1,
+        22,
+        17
+      ]
+    },
+    {
+      "name": "课堂",
+      "count": 3,
+      "covers": [
+        13,
+        8,
+        19
+      ]
+    }
+  ]
+}
