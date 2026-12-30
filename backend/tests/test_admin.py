@@ -1,3 +1,4 @@
+import asyncio
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -65,6 +66,13 @@ class TestAdmin(IsolatedAsyncioTestCase):
         thumb = await self.client.get("/library/1/image?size=320")
         with Image.open(BytesIO(thumb.content)) as img:
             assert img.width == 320
+
+    async def test_concurrent_previews(self):
+        await self.insert()
+        responses = await asyncio.gather(*(
+            self.client.get(f"/library/{item}/image?size=320") for item in [1, 1, 999] * 6
+        ))
+        assert [response.status_code for response in responses] == [200, 200, 404] * 6
 
     async def test_bad_import(self):
         for raw in (b"invalid", b""):

@@ -2,6 +2,30 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError, createNaiwa } from '../naiwa.ts'
 
+test('注册、登录和找回密码逐次验证，失败不发送，退出不带验证令牌', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, new Headers(options.headers).get('X-Turnstile-Token')])
+    return Response.json({ ok: true })
+  })
+  let attempts = 0
+  const api = createNaiwa('/api/v1', async action => {
+    if (++attempts === 1) throw new Error('验证未通过')
+    return action + attempts
+  })
+  await assert.rejects(api.login(1, 'test'), /验证未通过/)
+  await api.register({ login_name: 'test', password: 'test' })
+  await api.login(1, 'test')
+  await api.resetPassword(1, 'test', 'new')
+  await api.logout()
+  assert.deepEqual(calls, [
+    ['/api/v1/auth/register', 'register2'],
+    ['/api/v1/auth/login', 'login3'],
+    ['/api/v1/auth/reset-password', 'reset-password4'],
+    ['/api/v1/auth/logout', null],
+  ])
+})
+
 for (const stage of ['发出请求', '读取响应']) {
   test(`点赞卡在${stage}时会中止，退出和登录仍按顺序发送`, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] })

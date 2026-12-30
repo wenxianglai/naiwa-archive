@@ -24,14 +24,23 @@ def storage_root() -> Path:
 
 
 def database_url() -> URL:
+    tls = setting("NAIWA_DB_SSLMODE")
+    query = {"sslmode": tls} if tls else {}
+    if ca := setting("NAIWA_DB_SSLROOTCERT"):
+        query["sslrootcert"] = ca
     return URL.create(
         "postgresql+psycopg", username=setting("NAIWA_DB_USER", "naiwa_app"),
         password=setting("NAIWA_DB_PASSWORD") or None, host=setting("NAIWA_DB_HOST", "127.0.0.1"),
         port=int(setting("NAIWA_DB_PORT", "5432")), database=setting("NAIWA_DB_NAME", "naiwa_archive"),
+        query=query,
     )
 
 
 def database() -> Engine:
+    if setting("NAIWA_PRODUCTION") == "1":
+        return create_engine(database_url(), pool_size=3, max_overflow=1, pool_timeout=3,
+                             pool_pre_ping=True, pool_recycle=600,
+                             connect_args={"connect_timeout": 5, "prepare_threshold": None})
     return create_engine(database_url(), pool_pre_ping=True, connect_args={"connect_timeout": 5})
 
 
