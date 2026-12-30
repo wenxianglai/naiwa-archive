@@ -111,6 +111,12 @@ async function handle(request, env, ctx) {
     limited.headers.set('Retry-After', '60')
     return limited
   }
+  // 没有凭据时，当前账号接口一定返回未登录。带 Origin 的请求仍交给源站处理跨域。
+  if (url.href === SITE + PREFIX + 'me' && anonymous(request) && !request.headers.has('origin')) {
+    const guest = fail(401, 'AUTH_REQUIRED', '请先登录')
+    guest.headers.set('Vary', 'Origin')
+    return guest
+  }
   const action = actions.get(url.pathname)
   if (action && request.method === 'POST') {
     if (!await challenge(request, env, action, ip)) return fail(403, 'CHALLENGE_FAILED', '验证失败，请重试')

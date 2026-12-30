@@ -35,6 +35,40 @@ function setup(t, server) {
   return { entries, requests, call, env }
 }
 
+test('访客查询当前账号先限流，未登录的回复不回源、不缓存', async t => {
+  const {call, env, entries, requests} = setup(t, () => Response.json({}))
+  const path = '/api/v1/me'
+  const reply = await call(path)
+  assert.equal(reply.status, 401)
+  assert.deepEqual(await reply.json(), {error: {code: 'AUTH_REQUIRED', message: '请先登录'}})
+  assert.equal(reply.headers.get('cache-control'), 'private, no-store')
+  assert.equal(reply.headers.get('vary'), 'Origin')
+  assert.equal(reply.headers.has('set-cookie'), false)
+  env.LIMIT.limit = async () => ({success: false})
+  const limited = await call(path)
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('retry-after'), '60')
+  assert.equal((await call(path, {'CF-Connecting-IP': ''})).status, 503)
+  assert.equal(requests.length, 0)
+  assert.equal(entries.size, 0)
+})
+
+test('带凭据、跨域、带参数或其他方法的账号请求仍回源', async t => {
+  const {call, entries, requests} = setup(t, () => Response.json({data: {id: 17}}))
+  const path = '/api/v1/me'
+  const cookie = 'naiwa_session=' + 'a'.repeat(43)
+  assert.deepEqual(await (await call(path, {cookie})).json(), {data: {id: 17}})
+  assert.equal(requests[0].headers.get('cookie'), cookie)
+  for (const headers of [
+    {cookie: ''}, {cookie: 'invalid'}, {authorization: ''}, {'proxy-authorization': 'test'},
+    {range: 'bytes=0-1'}, {Origin: site}, {Origin: 'https://other.test'},
+  ]) assert.equal((await call(path, headers)).status, 200)
+  for (const suffix of ['?', '?q=1&q=2', '/', '/likes']) assert.equal((await call(path + suffix)).status, 200)
+  for (const method of ['HEAD', 'OPTIONS']) assert.equal((await call(path, {}, method)).status, 200)
+  assert.equal((await call(path, {Origin: site}, 'PATCH')).status, 200)
+  assert.equal(entries.size, 0)
+})
+
 test('排行按规范化查询缓存，数据库版本变化或服务不可用时不发旧数据', async t => {
   let version = key
   const {call, entries, requests} = setup(t, req => {
