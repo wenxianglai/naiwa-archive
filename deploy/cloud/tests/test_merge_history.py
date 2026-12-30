@@ -57,6 +57,7 @@ class MergeHistory(unittest.TestCase):
         else:
             self.assertEqual(args, ("deployment", "list", "--limit", "100"))
             return json.dumps(self.cards)
+        return "{}"
 
     def sync(self):
         ship.sync_merge_history(json.dumps(self.history))
