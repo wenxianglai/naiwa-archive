@@ -4,7 +4,9 @@ import { activityName, waiting } from '../data/status';
 import { count } from '../format';
 import logo from '../images/logo.svg';
 
-const SITE = 'http://127.0.0.1:5173/'; // 网站上线以后，换成正式的网址
+const SITE = window.location.hostname === 'admin.naiwa-archive.com'
+  ? 'https://naiwa-archive.com/'
+  : 'http://127.0.0.1:5173/';
 
 const LINKS = [
   { to: '/', text: '概览' },
