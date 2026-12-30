@@ -377,14 +377,77 @@ def update(state):
         out("release complete " + sha)
 
 
+def merged_pulls(since):
+    merged = {}
+    page = 1
+    while True:
+        url = (f"https://api.github.com/repos/{GH}/pulls?state=closed&base=main"
+               f"&sort=updated&direction=desc&per_page=100&page={page}")
+        req = urllib.request.Request(url, headers={"User-Agent": "Naiwa-release"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            pulls = json.load(resp)
+        for pr in pulls:
+            if pr["merged_at"] and pr["merged_at"] >= since and pr["base"]["ref"] == "main":
+                merged[pr["number"]] = pr
+        if len(pulls) < 100 or pulls[-1]["updated_at"] < since:
+            return sorted(merged.values(), key=lambda pr: (pr["merged_at"], pr["number"]))
+        page += 1
+
+
+def sync_merge_history(raw):
+    history = json.loads(raw)
+    since = history["since"]
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since):
+        raise ValueError("invalid history start")
+    svc = os.environ["RAILWAY_SERVICE_ID"]
+    cards = json.loads(railway(svc, "deployment", "list", "--limit", "100", limit=20))
+    active = next((card for card in cards if card["status"] == "SUCCESS"), None)
+    if not active or active["id"] != os.environ["RAILWAY_DEPLOYMENT_ID"]:
+        return
+    seen = set(history["seen"])
+    for card in cards:
+        if card["status"] not in ("SUCCESS", "REMOVED", "FAILED", "CANCELED", "SKIPPED", "CRASHED", "COMPLETED"):
+            return
+        if card["status"] in ("SUCCESS", "REMOVED"):
+            message = (card.get("meta") or {}).get("cliMessage") or ""
+            match = re.match(r"PR #(\d+)\b", message)
+            if match:
+                seen.add(int(match[1]))
+
+    pulls = merged_pulls(since)
+    pr = next((p for p in pulls if p["number"] not in seen), None)
+    if not pr and len(pulls) >= 100:
+        since = pulls[-50]["merged_at"]
+    new = dict(since=since, seen=sorted(seen))
+    if pr:
+        number = pr["number"]
+        retry = history.get("pending") == number
+        attempts = history.get("attempts", 0) if retry else 0
+        if attempts >= 2 or (retry and history.get("source") != active["id"]):
+            out(f"merge history needs review for PR #{number}")
+            return
+        new.update(pending=number, attempts=attempts + 1, source=active["id"])
+    if new != history:
+        railway(svc, "variable", "set", "MERGE_HISTORY=" + json.dumps(new, separators=(",", ":")),
+                "--skip-deploys", limit=20)
+    if pr:
+        message = deployment_message(
+            f"PR #{pr['number']} {pr['title']}", "已合并 " + pr["merged_at"], pr["merge_commit_sha"]
+        )
+        railway(svc, "up", "/opt/release-source", "--path-as-root", "--no-gitignore",
+                "--detach", "--message", message, limit=30)
+
+
 def main():
     if os.getenv("RAILWAY_PROJECT_ID") != PROJECT or os.getenv("RAILWAY_ENVIRONMENT_ID") != ENV:
         raise RuntimeError("wrong project")
     if os.getenv("RAILWAY_SERVICE_NAME") != "release":
         raise RuntimeError("wrong service")
     while True:
+        history = None
         try:
             current = json.loads(railway(os.environ["RAILWAY_SERVICE_ID"], "variable", "list"))
+            history = current.get("MERGE_HISTORY")
             state = json.loads(current["DEPLOY_STATE"])
             if not re.fullmatch("[a-f0-9]{40}", state["sha"]):
                 raise ValueError("invalid commit")
@@ -392,6 +455,11 @@ def main():
             update(state)
         except Exception as e:
             out("not released: " + (str(e) if type(e) is RuntimeError else type(e).__name__))
+        if history:
+            try:
+                sync_merge_history(history)
+            except Exception as e:
+                out("merge history unavailable: " + type(e).__name__)
         time.sleep(300)
 
 

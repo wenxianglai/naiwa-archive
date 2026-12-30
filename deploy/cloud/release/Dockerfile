@@ -9,5 +9,6 @@ WORKDIR /opt/naiwa
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements-dev.txt -r requirements-publisher.txt
 COPY . .
+COPY . /opt/release-source/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 CMD ["python","-I","-u","/opt/naiwa/ship.py"]
