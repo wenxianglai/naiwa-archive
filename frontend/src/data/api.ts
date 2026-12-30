@@ -2,7 +2,11 @@
 // 地址是 /api/v1。开发时 Vite 把它转给 127.0.0.1:8000，见 vite.config.ts
 import { ApiError, createNaiwa } from '../../naiwa';
 
-export const api = createNaiwa();
+const siteKey = import.meta.env.SSR ? undefined : import.meta.env.VITE_TURNSTILE_SITE_KEY;
+export const api = createNaiwa('/api/v1', siteKey ? async action => {
+  const { verify } = await import('./turnstile');
+  return verify(siteKey, action);
+} : undefined);
 
 export function isError(error: unknown, code: string): boolean {
   return error instanceof ApiError && error.code === code;
@@ -10,6 +14,7 @@ export function isError(error: unknown, code: string): boolean {
 
 // 接口的 message 有的是写给开发者的，所以这里换成给访客看的话
 const EXPLANATIONS: Record<string, string> = {
+  CHALLENGE_FAILED: '验证没有完成，请重试',
   AUTH_REQUIRED: '登录已经过期，请重新登录',
   ACCOUNT_CHANGED: '登录账号已更换，请确认当前账号',
   INVALID_CREDENTIALS: '密码不对',

@@ -1,4 +1,4 @@
-import { arrangeWall, type WallColumns, type WallItem } from './pictureWallLayout.ts';
+import { arrangeWall, shortestColumn, TAIL_CARDS, type WallColumns, type WallItem } from './pictureWallLayout.ts';
 
 export interface SpacingItem extends WallItem {
   readonly near: ReadonlySet<number>;
@@ -53,8 +53,25 @@ function similar(a: SpacingItem, b: SpacingItem) {
 }
 
 interface VerticalRange {
+  readonly column: number;
   readonly top: number;
   readonly bottom: number;
+}
+
+// 拉平只动每列最后几张。试排从最早可能变化的位置开始，跨过这条线的长图也要保留。
+function alignmentTail(previous: readonly SpacingItem[], ranges: readonly VerticalRange[], columns: WallColumns) {
+  const bottoms: number[] = Array(columns.count).fill(0);
+  // 小数间距下两次排版的加法顺序会影响舍入，保留从头排版的结果。
+  if (!Number.isInteger(columns.gap)) return { items: previous, ranges, bottoms };
+  const tops: number[][] = Array.from({ length: columns.count }, () => []);
+  for (const { column, top } of ranges) tops[column].push(top);
+  const firstTop = Math.min(...tops.map(col => col.at(-TAIL_CARDS) ?? 0));
+  let start = 0;
+  while (start < ranges.length && ranges[start].bottom < firstTop) {
+    const { column, bottom } = ranges[start++];
+    bottoms[column] = bottom + columns.gap;
+  }
+  return { items: previous.slice(start), ranges: ranges.slice(start), bottoms };
 }
 
 // 拉平不改变同列顺序，只需复核相邻列的最终矩形。
@@ -62,8 +79,9 @@ function hasNoNewSideNeighbors(
   items: readonly SpacingItem[],
   columns: WallColumns,
   previousRanges: readonly VerticalRange[],
+  initialBottoms: readonly number[],
 ) {
-  const { places } = arrangeWall(items, columns, { count: 0, ids: [], columns: [] }, true);
+  const { places } = arrangeWall(items, columns, { count: 0, ids: [], columns: [] }, true, initialBottoms);
   const stacks: number[][] = Array.from({ length: columns.count }, () => []);
   for (const [i, place] of places.entries()) {
     const { column, top, height } = place;
@@ -99,39 +117,47 @@ export function spacePage<T extends SpacingItem>(
   const previousRanges: VerticalRange[] = [];
   const height = (item: T) => Math.round(width * item.height / item.width);
   for (const item of previous) {
-    const c = next.indexOf(Math.min(...next));
+    const c = shortestColumn(next);
     const bottom = next[c] + height(item);
-    if (alignBottom) previousRanges.push({ top: next[c], bottom });
+    if (alignBottom) previousRanges.push({ column: c, top: next[c], bottom });
     next[c] = bottom + gap;
     last[c] = item;
   }
 
+  const tail = alignBottom ? alignmentTail(previous, previousRanges, columns) : null;
   const heights = page.map(height);
-  const degree = page.map(p => page.filter(q => p !== q && similar(p, q)).length);
+  let degree: number[] | undefined;
   const used = page.map(() => false);
   const chosen: T[] = [];
 
-  function attempt(radius: number, weight: number, seed = 0, deferSides = false) {
-    let remaining = 1200;
-    let endChecks = 8;
-    const priority = degree.map((neighbors, i) => {
+  function priorities(weight: number, seed: number) {
+    // 先按原顺序试排。需要调整优先级时，才统计整页各张图的相似图数量。
+    if (!weight) return;
+    degree ??= page.map(p => page.filter(q => p !== q && similar(p, q)).length);
+    return degree.map((neighbors, i) => {
       const cost = i - weight * neighbors;
       if (!seed) return cost;
       // 固定种子改变尝试顺序，刷新或从详情返回时得到相同结果。
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return cost + 24 * seed / 4294967296;
     });
+  }
+
+  function attempt(radius: number, weight: number, seed = 0, deferSides = false) {
+    let remaining = 1200;
+    let endChecks = 8;
+    const priority = priorities(weight, seed);
 
     function place(k: number): boolean {
       if (--remaining < 0) return false;
       if (k === page.length) {
-        if (!alignBottom) return true;
+        if (!tail) return true;
         endChecks--;
-        return hasNoNewSideNeighbors([...previous, ...chosen], columns, previousRanges);
+        return hasNoNewSideNeighbors([...tail.items, ...chosen], columns, tail.ranges, tail.bottoms);
       }
       // 未拉平时，最短列的落点只会下移。左右各列只有最后一张可能越过落点。
-      const top = Math.min(...next);
-      const c = next.indexOf(top);
+      const c = shortestColumn(next);
+      const top = next[c];
       const above = last[c];
       const left = deferSides ? undefined : last[c - 1];
       const right = deferSides ? undefined : last[c + 1];
@@ -146,7 +172,7 @@ export function spacePage<T extends SpacingItem>(
         if (right && next[c + 1] > top + gap && similar(item, right)) continue;
         options.push(j);
       }
-      if (weight) options.sort((a, b) => priority[a] - priority[b]);
+      if (priority) options.sort((a, b) => priority[a] - priority[b]);
       for (const j of options) {
         used[j] = true;
         chosen[k] = page[j];

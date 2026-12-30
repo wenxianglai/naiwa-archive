@@ -22,6 +22,7 @@ from app.services.explore_dual import DualExploreIndex
 from app.services.explore_features import feature_directory
 from app.services.explore_rebuild import ExploreRebuild
 from app.services.hybrid_search import HybridFinder, configured_finder
+from app.services.previews import PreviewBatch
 
 
 async def maintain_avatars(root: Path, engine: Engine, stop: asyncio.Event):
@@ -81,6 +82,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     else:
         app.state.explore_index = ExploreIndex(*paths) if paths else None
         app.state.explore_rebuild = ExploreRebuild(*paths) if paths else None
+    app.state.previews = PreviewBatch()
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
     app.state.allow_custom_avatar = setting("NAIWA_ALLOW_CUSTOM_AVATAR") == "1"

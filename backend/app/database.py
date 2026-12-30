@@ -24,14 +24,23 @@ def storage_root() -> Path:
 
 
 def database_url() -> URL:
+    tls = setting("NAIWA_DB_SSLMODE")
+    query = {"sslmode": tls} if tls else {}
+    if ca := setting("NAIWA_DB_SSLROOTCERT"):
+        query["sslrootcert"] = ca
     return URL.create(
         "postgresql+psycopg", username=setting("NAIWA_DB_USER", "naiwa_app"),
         password=setting("NAIWA_DB_PASSWORD") or None, host=setting("NAIWA_DB_HOST", "127.0.0.1"),
         port=int(setting("NAIWA_DB_PORT", "5432")), database=setting("NAIWA_DB_NAME", "naiwa_archive"),
+        query=query,
     )
 
 
 def database() -> Engine:
+    if setting("NAIWA_PRODUCTION") == "1":
+        return create_engine(database_url(), pool_size=3, max_overflow=1, pool_timeout=3,
+                             pool_pre_ping=True, pool_recycle=600,
+                             connect_args={"connect_timeout": 5, "prepare_threshold": None})
     return create_engine(database_url(), pool_pre_ping=True, connect_args={"connect_timeout": 5})
 
 
@@ -64,9 +73,20 @@ def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None
     required = set(Base.metadata.tables)
     if restore_revision == "pg_0008":
         required.remove("auth_throttles")
+    images = {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"}
+    users: set[str] = set()
+    if restore_revision not in ("pg_0008", "pg_0009"):
+        users.update(("custom_avatar", "login_name"))
+    if restore_revision in ("pg_0008", "pg_0009", "pg_0011"):
+        required.difference_update(("comments", "comment_votes", "notifications", "submissions"))
+    else:
+        images.add("contributor_id")
+        users.update(("bio", "profile_public", "likes_public"))
+        if restore_revision != "pg_0017":
+            images.add("review_pending")
     if (not required.issubset(inspector.get_table_names()) or
-            not {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"} <= {c["name"] for c in inspector.get_columns("memes")} or
-            (restore_revision not in ("pg_0008", "pg_0009") and not {"custom_avatar", "login_name"} <= {c["name"] for c in inspector.get_columns("users")})):
+            not images <= {c["name"] for c in inspector.get_columns("memes")} or
+            not users <= {c["name"] for c in inspector.get_columns("users")}):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 
@@ -88,11 +108,10 @@ def begin_api_request(db: Session, *, write: bool) -> None:
     """Limit each public API transaction, leaving imports and migrations unaffected."""
     begin_request(db, write=write)
     if db.get_bind().dialect.name == "postgresql":
-        connection = db.connection()
-        if not write:
-            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
-        connection.exec_driver_sql("SET LOCAL statement_timeout = '5s'")
-        connection.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+        read_only = "" if write else "SET TRANSACTION READ ONLY; "
+        db.connection().exec_driver_sql(
+            read_only + "SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '2s'"
+        )
 
 
 def check_runtime_role(engine: Engine) -> None:

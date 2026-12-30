@@ -35,4 +35,6 @@ naiwa-preview-*.json
 /.naiwa-light/
 /.cache/explore-dual*/
 /.naiwa-duplicates/
+/.wrangler/
+/.dev.vars*
 /frontend/src/data/explore-neighbors.generated.json

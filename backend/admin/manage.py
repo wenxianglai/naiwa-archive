@@ -98,7 +98,8 @@ def routes(root: Path, engine: Engine):
                 raise HTTPException(409, "档案数量已改变，请刷新后重试")
             for row in items:
                 old = previous[row.id]
-                if (row.merged_into_id is not None or (row.deleted_at is not None) != (change.action == "restore")
+                if (row.merged_into_id is not None or row.review_pending
+                        or (row.deleted_at is not None) != (change.action == "restore")
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
                     raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")

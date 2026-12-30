@@ -13,9 +13,23 @@ export function OverviewPage() {
   useTitle('概览');
   return (
     <PageData read={readOverview}>
-      {([{ pictures, folder }, overview]) => (
+      {([{ pictures }, overview]) => (
         <main className="page page-overview">
-          <Waiting entries={pictures.filter(({ state }) => state === 'waiting')} folder={folder} />
+          <section aria-label="在架图库">
+            <div className="head">
+              <h1 className="title-large">{count(overview.totals.pictures)} 张图片在展示</h1>
+              <Link className="button button-small" to="/pictures">管理图片</Link>
+            </div>
+            <div className="gallery-preview">
+              {overview.popular.map(({ id, name, digest }) => (
+                <Link key={id} to={`/pictures/${codeOf(id)}`}>
+                  <img src={imageOf(id, 320, digest)} alt="" />
+                  <span>{nameOf({ id, name })}</span>
+                </Link>
+              ))}
+            </div>
+          </section>
+          <Waiting entries={pictures.filter(({ state }) => state === 'waiting')} />
           <div className="cols">
             <DayChart days={overview.days} />
             <Facts overview={overview} />
@@ -30,21 +44,21 @@ export function OverviewPage() {
   );
 }
 
-function Waiting({ entries, folder }: { entries: readonly Entry[]; folder: string }) {
+function Waiting({ entries }: { entries: readonly Entry[] }) {
   if (entries.length === 0) {
     return (
-      <section className="empty" id="waiting-none" aria-label="待审核">
-        <h1 className="title-large">没有图片在等审核</h1>
-        <p id="waiting-folder">新图片放进 {folder} 文件夹，就会出现在这里。</p>
+      <section className="head" id="waiting-none" aria-label="待审核">
+        <p className="muted">收件箱里没有待审核的图片</p>
+        <Link className="button button-small" to="/review">查看审核</Link>
       </section>
     );
   }
   return (
     <section id="waiting-some" aria-label="待审核">
       <div className="head">
-        <h1 className="title-large" id="waiting-heading">
+        <h2 className="title" id="waiting-heading">
           {count(entries.length)} 张图片在等审核
-        </h1>
+        </h2>
         <Link className="button button-small" to="/review">
           去审核
         </Link>

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, false, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.schemas.archive import Meme, Size
@@ -42,8 +42,11 @@ class MemeTag(Base):
 class ArchiveItem(Created, Base):
     __tablename__ = "memes"
     __table_args__ = (
+        Index("ix_memes_visible_rank", "likes", "id",
+              postgresql_where=text("deleted_at IS NULL AND merged_into_id IS NULL")),
         CheckConstraint("legacy_likes >= 0 AND legacy_likes <= likes", name="ck_legacy_likes"),
         CheckConstraint("merged_into_id IS NULL OR (merged_into_id <> id AND deleted_at IS NULL)", name="ck_alias"),
+        CheckConstraint("NOT review_pending OR deleted_at IS NOT NULL", name="ck_review_hidden"),
         CheckConstraint("likes >= 0", name="ck_likes"),
         CheckConstraint("width > 0 AND height > 0 AND file_size > 0", name="ck_dimensions"),
         CheckConstraint("extension IN ('jpg', 'png')", name="ck_extension"),
@@ -52,6 +55,7 @@ class ArchiveItem(Created, Base):
 
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
     name: Mapped[str | None] = mapped_column(String(40))
+    contributor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id"), index=True)
     collection: Mapped[Series | None] = relationship(lazy="selectin")
     labels: Mapped[list[MemeTag]] = relationship(
@@ -70,6 +74,7 @@ class ArchiveItem(Created, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_pending: Mapped[bool] = mapped_column(server_default=false())
 
     @property
     def tag(self) -> list[str]:
@@ -90,6 +95,10 @@ class ArchiveItem(Created, Base):
         folder = "original" if size == "original" or max(self.width, self.height) <= int(size) else size
         suffix = f"-{self.media_version}" if self.media_version else ""
         return f"{folder}/{self.media_owner_id or self.id}{suffix}.{self.extension}"
+
+    def r2_key(self, size: Size) -> str:
+        folder = self.media_key(size).partition("/")[0]
+        return f"archive/{self.sha256}/{folder}.{self.extension}"
 
 
 class SimilarMeme(Base):
@@ -145,6 +154,9 @@ class User(Created, Base):
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
     username: Mapped[str] = mapped_column(String(20))
     login_name: Mapped[str | None] = mapped_column(String(20))
+    bio: Mapped[str] = mapped_column(String(80), server_default="")
+    profile_public: Mapped[bool] = mapped_column(server_default=false())
+    likes_public: Mapped[bool] = mapped_column(server_default=false())
     avatar_id: Mapped[int | None] = mapped_column(ForeignKey("avatars.id"))
     custom_avatar: Mapped[str | None] = mapped_column(String(64))
     password_hash: Mapped[str]
@@ -169,6 +181,90 @@ class VisitorLike(Base):
     meme_id: Mapped[int] = mapped_column(
         ForeignKey("memes.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+
+
+class Comment(Created, Base):
+    __tablename__ = "comments"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_comment_status"),
+        Index("ix_comments_picture", "meme_id", "root_id", "id"),
+        Index("ix_comments_review", "status", "id"),
+        {"sqlite_autoincrement": True},
+    )
+    id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # 回复在主评论下平铺，另记实际回复对象。删除一条回复不影响同楼其他回复。
+    root_id: Mapped[int | None] = mapped_column(ID, ForeignKey("comments.id", ondelete="CASCADE"), index=True)
+    reply_to_id: Mapped[int | None] = mapped_column(ID, ForeignKey("comments.id", ondelete="SET NULL"), index=True)
+    text: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(12))
+    reason: Mapped[str | None] = mapped_column(String(120))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CommentVote(Base):
+    __tablename__ = "comment_votes"
+    __table_args__ = (CheckConstraint("choice IN ('up', 'down')", name="ck_comment_vote"),)
+    comment_id: Mapped[int] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    choice: Mapped[str] = mapped_column(String(4))
+
+
+class Notification(Created, Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("comment_id", name="uq_notifications_comment"),
+        UniqueConstraint("liked_meme_id", "liker_id", name="uq_notifications_meme_like"),
+        UniqueConstraint("liked_comment_id", "liker_id", name="uq_notifications_comment_like"),
+        UniqueConstraint("review_comment_id", name="uq_notifications_review_comment"),
+        UniqueConstraint("review_submission_id", name="uq_notifications_review_submission"),
+        CheckConstraint(
+            "((CASE WHEN comment_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN review_comment_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN review_submission_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN liked_meme_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN liked_comment_id IS NOT NULL THEN 1 ELSE 0 END) = 1) AND "
+            "((liker_id IS NOT NULL) = (liked_meme_id IS NOT NULL OR liked_comment_id IS NOT NULL)) AND "
+            "(liker_id IS NULL OR liker_id <> user_id)",
+            name="ck_notification_target"),
+        Index("ix_notifications_user_id", "user_id", "id"),
+        {"sqlite_autoincrement": True},
+    )
+    id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
+    liker_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    liked_meme_id: Mapped[int | None] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"))
+    liked_comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
+    review_comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
+    review_submission_id: Mapped[int | None] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Submission(Created, Base):
+    __tablename__ = "submissions"
+    __table_args__ = (
+        CheckConstraint("(status = 'pending' AND payload IS NOT NULL AND reviewed_at IS NULL AND meme_id IS NULL) OR "
+                        "(status = 'accepted' AND payload IS NULL AND reviewed_at IS NOT NULL AND meme_id IS NOT NULL) OR "
+                        "(status = 'rejected' AND payload IS NULL AND reviewed_at IS NOT NULL AND meme_id IS NULL)",
+                        name="ck_submission_review"),
+        Index("ix_submissions_user_id", "user_id", "id"),
+        Index("ix_submissions_status", "status", "id"),
+        {"sqlite_autoincrement": True},
+    )
+    id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(12))
+    source_digest: Mapped[str] = mapped_column(String(64))
+    digest: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[bytes | None] = mapped_column(deferred=True)
+    thumbnail: Mapped[bytes | None] = mapped_column(deferred=True)
+    width: Mapped[int]
+    height: Mapped[int]
+    meme_id: Mapped[int | None] = mapped_column(ForeignKey("memes.id"))
+    reason: Mapped[str | None] = mapped_column(String(120))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class UserSession(Created, Base):

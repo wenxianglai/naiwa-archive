@@ -151,9 +151,10 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     if (restoreFocus) ringRef.current?.querySelectorAll('button')[picked.index].focus({ preventScroll: true });
   }
 
-  // 第一组已在圆环上，末组复用前五组。其余照片分批预取，首帧先留给开场。
+  // 首圈已在开场解码。开始往下滚时再分批预取其余合集，末组只缺登录图。
   useEffect(() => {
     let next = 1;
+    let frame = 0;
     function preload() {
       const pictures = next === ALBUMS.length - 1 ? ['/images/signin-flag.webp'] : ALBUMS[next].pictures;
       for (const src of pictures) {
@@ -163,8 +164,17 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
       }
       if (++next < ALBUMS.length) frame = requestAnimationFrame(preload);
     }
-    let frame = requestAnimationFrame(preload);
-    return () => cancelAnimationFrame(frame);
+    function start() {
+      if (window.scrollY <= 0) return;
+      window.removeEventListener('scroll', start);
+      frame = requestAnimationFrame(preload);
+    }
+    window.addEventListener('scroll', start);
+    start();
+    return () => {
+      window.removeEventListener('scroll', start);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   // 点开了一张图片时，按 Esc，或者点这一节以外的地方，也收起来

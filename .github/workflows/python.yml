@@ -18,12 +18,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - run: python -m compileall -q backend frontend/demo
+      - run: python -m compileall -q backend frontend/demo deploy
       - run: python -m pip install ruff==0.17.8
       - run: >-
           ruff check --isolated --target-version py311
           --select E7,E9,F,PLE,LOG,RET503,B006,B012,B014,B016,B018,B025,B032,B033
-          --output-format github backend frontend/demo
+          --output-format github backend frontend/demo deploy
 
   mypy:
     name: 后端全量类型检查
@@ -65,6 +65,11 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements-dev.txt
+      - name: 云端发布、备份与恢复测试
+        working-directory: .
+        run: python -m pytest -q deploy/cloud/tests
+      - name: 在独立 PostgreSQL 容器验证云端授权和恢复
+        run: python ../deploy/database/check_local.py
       - run: python -m pytest -q
         env:
           NAIWA_TEST_POSTGRES: '1'

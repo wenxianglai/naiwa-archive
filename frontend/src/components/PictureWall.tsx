@@ -1,13 +1,13 @@
 // 图片墙：探索、分类、图片详情和个人主页共用。下一张图片总是放进最短的那一列，所以越靠前的图片越在上面。
 // 不用 CSS 的 columns，因为那样每次接着载入，前面的图片都会换到别的列
 import type { ReactNode, RefObject } from 'react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
 import { api } from '../data/api';
 import type { Neighbors } from '../data/exploreNeighbors';
 import type { PictureItem, ShownPictures } from '../data/pictures';
 import { Icon } from './Icon';
-import { arrangeWall, type WallColumns, type WallPlaced } from './pictureWallLayout.ts';
+import { arrangeWall, type WallColumns, type WallPlace, type WallPlaced } from './pictureWallLayout.ts';
 import { spaceWall } from './pictureWallSpacing.ts';
 import { Thumbnail } from './Thumbnail';
 
@@ -47,16 +47,32 @@ interface PictureWallProps {
   readonly children: (picture: PictureItem, image: ReactNode) => ReactNode;
 }
 
-export function PictureWall({ list: { pictures: input, status, source, hasMore }, neighbors, label, children }: PictureWallProps) {
+// 每次打字都会更新网址。把路由订阅留在外层，图墙只接收排版和显示用到的值。
+export function PictureWall({ list: { pictures, status, source, hasMore }, ...props }: PictureWallProps) {
   const navigation = useNavigationType();
+  return (
+    <WallGrid {...props} pictures={pictures} status={status} hasMore={hasMore}
+      sourceKey={source?.key} first={source?.first} navigation={navigation} />
+  );
+}
+
+type WallGridProps = Omit<PictureWallProps, 'list'> & Omit<PictureWallProps['list'], 'source'> & {
+  readonly sourceKey?: string;
+  readonly first?: number;
+  readonly navigation: ReturnType<typeof useNavigationType>;
+};
+
+const WallGrid = memo(function WallGrid({
+  pictures: input, status, sourceKey, first, hasMore, neighbors, label, children, navigation,
+}: WallGridProps) {
   const wallRef = useRef<HTMLElement | null>(null);
   const columns = useColumns(wallRef);
   const placedRef = useRef<WallPlaced>({ count: 0, ids: [], columns: [] });
   const orderRef = useRef<ReturnType<typeof spaceWall> | undefined>(undefined);
 
-  const previousSource = useRef(source?.key);
-  const order = columns && neighbors?.size && source
-    ? spaceWall(input, columns, neighbors, source.first, !hasMore, orderRef.current)
+  const previousSource = useRef(sourceKey);
+  const order = columns && neighbors?.size && first !== undefined
+    ? spaceWall(input, columns, neighbors, first, !hasMore, orderRef.current)
     : undefined;
   const pictures = order ? order.items.map(item => input[item.index]) : input;
   const last = order && order.columns !== orderRef.current?.columns
@@ -69,10 +85,10 @@ export function PictureWall({ list: { pictures: input, status, source, hasMore }
     const gallery = wallRef.current;
     if (!wall || !gallery) return;
     const previous = placedRef.current.ids;
-    const sameList = source && source.key === previousSource.current;
+    const sameList = sourceKey !== undefined && sourceKey === previousSource.current;
     orderRef.current = order;
     placedRef.current = wall.placed;
-    previousSource.current = source?.key;
+    previousSource.current = sourceKey;
 
     // 首屏只随链接进入。追加时核对列表和原有顺序，搜索、筛选和重新排版不重播。
     if (pictures.length <= previous.length) return;
@@ -93,7 +109,7 @@ export function PictureWall({ list: { pictures: input, status, source, hasMore }
       image.dataset.reveal = 'enter';
       image.style.setProperty('--entry-delay', Math.min(visible++, 3) * 18 + 'ms');
     }
-  }, [wall, navigation, pictures, source, order]);
+  }, [wall, navigation, pictures, sourceKey, order]);
 
   return (
     <section
@@ -107,18 +123,25 @@ export function PictureWall({ list: { pictures: input, status, source, hasMore }
       {waiting && PLACEHOLDERS.map((number) => (
         <span key={number} className="placeholder loading-shape" aria-hidden="true" />
       ))}
-      {wall?.places.map(({ column, top, height }, index) => {
-        const picture = pictures[index];
-        return (
-          <article key={picture.id} style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
-            {children(
-              picture,
-              <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />,
-            )}
-            {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
-          </article>
-        );
-      })}
+      {wall?.places.map((place, index) => (
+        <WallTile key={pictures[index].id} picture={pictures[index]} {...place}>
+          {children}
+        </WallTile>
+      ))}
     </section>
   );
+});
+
+interface WallTileProps extends WallPlace {
+  readonly picture: PictureItem;
+  readonly children: PictureWallProps['children'];
 }
+
+const WallTile = memo(function WallTile({ picture, column, top, height, children }: WallTileProps) {
+  return (
+    <article style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
+      {children(picture, <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />)}
+      {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
+    </article>
+  );
+});

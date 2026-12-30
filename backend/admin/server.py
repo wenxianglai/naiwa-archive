@@ -1,4 +1,5 @@
 """Loopback-only management API, deliberately separate from the public ASGI app."""
+import asyncio
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -12,7 +13,8 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, raiseload
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
@@ -26,6 +28,7 @@ from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.explore_features import PrecomputeError
 from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
+from app.services.previews import PreviewBatch
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -44,8 +47,17 @@ class Edit(BaseModel):
     metadata: Metadata
 
 
+def _admin_images(engine: Engine, ids: set[int]) -> dict[int, ArchiveItem]:
+    with Session(engine) as db:
+        rows = db.scalars(
+            select(ArchiveItem).options(raiseload("*"))
+            .where(ArchiveItem.id.in_(ids), ArchiveItem.merged_into_id.is_(None))
+        )
+        return {row.id: row for row in rows}
+
+
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
-               duplicate_review: bool = True, search_diagnostics: bool = False) -> FastAPI:
+               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
@@ -95,7 +107,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     app.include_router(manage_routes(root, engine))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
-    app.include_router(checks.routes(root, engine))
+    app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
     app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer))
 
     @app.get("/library")
@@ -103,22 +115,32 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         data: Library
         with Session(engine) as db:
             begin_request(db, write=False)
-            rows = db.scalars(select(ArchiveItem).where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc()))
+            rows = db.scalars(
+                select(ArchiveItem).options(joinedload(ArchiveItem.collection), joinedload(ArchiveItem.labels))
+                .where(ArchiveItem.merged_into_id.is_(None), ArchiveItem.review_pending.is_(False))
+                .order_by(ArchiveItem.id.desc())
+            ).unique()
             data = {"items": [], "trash": []}
             for row in rows:
                 data["trash" if row.deleted_at else "items"].append(describe(row))
             return data
 
+    previews = PreviewBatch(_admin_images)
+    image_slots = asyncio.Semaphore(3)
+
+    def read_image(row: ArchiveItem, size: Size) -> FileResponse:
+        path = root / row.media_key(size)
+        if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            raise HTTPException(404, "图片文件缺失")
+        return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
+
     @app.get("/library/{item_id}/image")
-    def image(item_id: int, size: Size = "original"):
-        with Session(engine) as db:
-            row = db.get(ArchiveItem, item_id)
-            if row is None or row.merged_into_id is not None:
-                raise HTTPException(404, "找不到这条档案")
-            path = root / row.media_key(size)
-            if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
-                raise HTTPException(404, "图片文件缺失")
-            return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
+    async def image(item_id: int, size: Size = "original"):
+        row = await previews.get(engine, item_id)
+        if row is None:
+            raise HTTPException(404, "找不到这条档案")
+        async with image_slots:
+            return await run_in_threadpool(read_image, row, size)
 
     @app.post("/library/{item_id}/restore")
     def restore_picture(item_id: int, digest: str):

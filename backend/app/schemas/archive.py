@@ -115,6 +115,15 @@ class Facets(Contract):
     data: list[Facet]
 
 
+class Category(Facet):
+    covers: list[Id] = Field(min_length=1, max_length=3, description="封面图片编号，标签一张，系列最多三张")
+
+
+class Categories(Contract):
+    tags: list[Category]
+    series: list[Category]
+
+
 class SuggestQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     q: SearchText = Field(

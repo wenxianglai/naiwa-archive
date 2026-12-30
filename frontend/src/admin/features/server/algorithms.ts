@@ -31,30 +31,30 @@ export function stateOfChecks(outcome: Outcome<unknown> | null): State {
 
 /**
  * 一个算法现在的结果，还没有测过时是 null。
- * 接口每测完一轮，还有 question 变了，就再测一次。新的结果来以前，还是原来的
+ * 接口每测完一轮，还有 question 变了，就再测一次。同一轮换问题时，等新结果期间还显示旧的
  */
 export function useOutcome<Data>(
   test: () => Promise<Outcome<Data>>,
   round: Round | null,
   question?: unknown,
 ): Outcome<Data> | null {
-  const [outcome, setOutcome] = useState<Outcome<Data> | null>(null);
+  const [result, setResult] = useState<{ round: Round; outcome: Outcome<Data> } | null>(null);
   const testNow = useEffectEvent(test);
 
   useEffect(() => {
-    if (!round) return;
+    if (round?.status !== 'complete') return;
     let isOver = false;
     testNow()
       .catch((error: Error) => ({ checks: [check(error.message, false)], data: null }))
       .then((next) => {
-        if (!isOver) setOutcome(next);
+        if (!isOver) setResult({ round, outcome: next });
       });
     return () => {
       isOver = true;
     };
   }, [round, question]);
 
-  return outcome;
+  return result?.round === round ? result.outcome : null;
 }
 
 /** 要问网站的算法。lookAgain 看看网站还在不在，再读一次图库，返回能不能再测 */
@@ -64,7 +64,6 @@ export function useWebsiteOutcome<Data>(
   question?: unknown,
 ): Outcome<Data> | null {
   async function testTwice(): Promise<Outcome<Data>> {
-    if (!round?.isRunning) return NOT_TESTED;
     const first = await test().catch(() => null);
     if (first && stateOfChecks(first) === 'ok') return first;
     // 访客一直在点赞，图片也可能刚刚下架，所以读到新的图库以后还是不对，才算有问题

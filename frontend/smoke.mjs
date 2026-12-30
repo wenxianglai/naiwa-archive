@@ -33,8 +33,11 @@ const query = {tag:['经典','艺术'], limit:1}
 const first = await client.list(query)
 assert.equal(first.data[0].id, 9)
 assert.equal((await client.list({...query,cursor:first.next_cursor})).data[0].id, 4)
-assert.equal((await client.tags()).data[0].name, '经典')
-assert.equal((await client.series()).data[0].name, '画廊')
+assert.deepEqual((await client.tags()).data[0], {name:'经典', count:9})
+assert.deepEqual((await client.series()).data[0], {name:'画廊', count:5})
+const categories = await client.categories()
+assert.deepEqual(categories.tags[0], {name:'经典', count:9, covers:[3]})
+assert.deepEqual(categories.series[0], {name:'画廊', count:5, covers:[4,9,21]})
 assert.equal((await client.related(1)).data[0].id, 17)
 await assert.rejects(client.detail(999), e => e instanceof ApiError && e.code === 'NOT_FOUND')
 // The lifecycle test changes passwords and deletes its own disposable user.

@@ -44,6 +44,7 @@ async def artifacts() -> dict[str, bytes]:
         await sample("empty", "memes?q=9999")
         await sample("tags", "tags")
         await sample("series", "series")
+        await sample("categories", "categories")
         await sample("detail", "memes/1")
         await sample("related", "memes/1/related?limit=6")
         await sample("not-found", "memes/9999", status=404)

@@ -10,6 +10,12 @@ export default defineConfig({
   build: {
     outDir: '../../backend/admin/dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        entryFileNames: 'assets/admin-[hash].js',
+        assetFileNames: 'assets/admin-[name]-[hash][extname]',
+      },
+    },
     assetsInlineLimit: 0, // 后台的安全规则不让用写在代码里的图片（data:）
   },
 });
