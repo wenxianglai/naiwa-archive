@@ -25,6 +25,15 @@ export interface WallItem {
 /** 底部拉平时每列最多微调最后几张，避免长列表加载末页时上方画面跳动 */
 export const TAIL_CARDS = 6;
 
+/** 高度相同取最左列，让试排和最终排版的落点一致。 */
+export function shortestColumn(bottoms: readonly number[]): number {
+  let column = 0;
+  for (let i = 1; i < bottoms.length; i++) {
+    if (bottoms[i] < bottoms[column]) column = i;
+  }
+  return column;
+}
+
 function distributeHeights(current: readonly number[], desiredContent: number): number[] {
   const total = current.reduce((sum, h) => sum + h, 0);
   const scale = desiredContent / total;
@@ -73,7 +82,7 @@ export function arrangeWall(
   let isSame = last.count === count;
   const places: WallPlace[] = pictures.map((picture, index) => {
     isSame &&= last.ids[index] === picture.id;
-    const column = isSame ? last.columns[index] : bottoms.indexOf(Math.min(...bottoms));
+    const column = isSame ? last.columns[index] : shortestColumn(bottoms);
     const height = Math.round((width * picture.height) / picture.width);
     const top = bottoms[column];
     bottoms[column] += height + gap;
