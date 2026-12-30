@@ -101,3 +101,17 @@ test('翻页失败后重试原来要看的页', async t => {
   assert.deepEqual(requests, [0, 1, 1]);
   assert.equal(r.desk.get().shown.digest, 'accepted11');
 });
+
+test('刷新审核页保留搜索、筛选、选中图和页码', async t => {
+  const r = await review(t, { pictures: pictures('waiting', 32) });
+  await r.openDesk();
+  await r.filterBy({ ...r.desk.get().filters, state: 'untagged' });
+  await r.searchFor('1');
+  await r.movePage(1);
+  const { shown, tab, group, filters, query } = r.desk.get();
+  await r.openDesk(shown.digest, { tab, group, filters, query });
+  assert.equal(r.desk.get().query, '1');
+  assert.equal(r.desk.get().filters.state, 'untagged');
+  assert.equal(r.desk.get().shown.digest, shown.digest);
+  assert.equal(r.queuePage().start, 10);
+});

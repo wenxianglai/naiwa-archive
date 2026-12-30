@@ -696,12 +696,29 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert response.status_code == 409
         assert response.json()["detail"] == "这张图片已经通过了，要下架请到图片页"
 
+    async def test_takedown_moves_approved_picture_to_rejected_queue(self):
+        raw = _picture(1)
+        self.drop("a.png", raw)
+        await self.inspect_and_import(raw)
+        digest = sha256(raw).hexdigest()
+        response = await self.admin.put(f"/inbox/{digest}", json={"reason": "太模糊", "takedown": True})
+        assert response.status_code == 200 and response.json()["state"] == "rejected"
+        queue = (await self.admin.get(f"/inbox?review=true&focus={digest}")).json()
+        assert queue["accepted_total"] == 0 and not queue["focus_accepted"]
+        assert [(p["digest"], p["reason"]) for p in queue["pictures"]] == [(digest, "太模糊")]
+        assert not (await self.admin.get("/inbox?accepted_page=0")).json()["pictures"]
+
     async def test_rejected_picture_that_reaches_the_library_is_accepted(self):
         raw = _picture(1)
         self.drop("a.jpg", raw, rejected="不是奶蛙")
         imported = await self.inspect_and_import(raw)
         entry = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
         assert (entry["state"], entry["meme"], entry["reason"]) == ("accepted", imported["id"], None)
+        response = await self.admin.put(f"/inbox/{entry['digest']}", json={"reason": "不是奶蛙", "takedown": True})
+        assert response.status_code == 200 and response.json()["state"] == "rejected"
+        with Session(self.engine) as db:
+            assert db.get_one(Item, imported["id"]).deleted_at is not None
+        assert not (await self.admin.get("/inbox?accepted_page=0")).json()["pictures"]
 
     async def test_moves_at_the_same_moment_keep_both_files(self):
         for number in range(10):  # one pair can pass by luck
@@ -1008,6 +1025,9 @@ class TestInbox(IsolatedAsyncioTestCase):
         path = f"/inbox/{sha256(old).hexdigest()}"
         assert (await self.admin.post(path + "/accept", json={})).status_code == 409
         assert (await self.admin.put(path, json={"reason": "太模糊"})).status_code == 409
+        assert (await self.admin.put(path, json={"reason": "太模糊", "takedown": True})).status_code == 409
+        with Session(self.engine) as db:
+            assert db.get_one(Item, item_id).deleted_at is None
         assert (await self.add("same.png", old)).json()["meme"] == item_id
 
 
