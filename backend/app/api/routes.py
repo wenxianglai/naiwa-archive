@@ -11,7 +11,8 @@ from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
-    Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
+    Categories, Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions,
+    SuggestQuery,
 )
 from app.services.archive import Archive
 from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
@@ -136,6 +137,12 @@ def tags(request: Request) -> Facets:
 def series(request: Request) -> Facets:
     with archive(request) as store:
         return store.facets(series=True)
+
+
+@router.get("/categories", summary="标签和系列的馆藏数与封面", tags=["分类"])
+def categories(request: Request) -> Categories:
+    with archive(request) as store:
+        return Categories(tags=store.categories(series=False), series=store.categories(series=True))
 
 
 @router.get("/me/likes", summary="当前用户已点赞的奶蛙", tags=["点赞"], responses=PRIVATE)

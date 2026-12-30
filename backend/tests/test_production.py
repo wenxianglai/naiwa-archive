@@ -48,6 +48,7 @@ def test_edge_boundary(tmp_path, monkeypatch):
             assert data.headers["x-naiwa-revision"] == version[0]
             headers["X-Naiwa-Revision"] = version[0]
             assert client.get(url, headers=headers).status_code == 304
+            assert client.get("/api/v1/categories", headers=headers).status_code == 304
             for credential in ("cookie", "authorization"):
                 private = client.get(url, headers={**headers, credential: "a=b"})
                 assert private.status_code == 200

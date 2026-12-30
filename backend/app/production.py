@@ -17,7 +17,7 @@ from app.api.browser_security import allowed_origins
 from app.main import create_app
 
 SITE = "https://naiwa-archive.com"
-PUBLIC = re.compile(r"/api/v1/(?:memes(?:/[1-9][0-9]*(?:/related)?)?|users/[1-9][0-9]*|tags|series)")
+PUBLIC = re.compile(r"/api/v1/(?:memes(?:/[1-9][0-9]*(?:/related)?)?|users/[1-9][0-9]*|tags|series|categories)")
 CHALLENGE = {"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/reset-password"}
 
 

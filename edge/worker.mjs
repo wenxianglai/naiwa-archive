@@ -32,7 +32,7 @@ function policy(url) {
     ttl = 30
   } else if (/^memes\/[1-9]\d*\/related$/.test(path)) {
     ttl = 120
-  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series'].includes(path))) {
+  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series', 'categories'].includes(path))) {
     ttl = path.startsWith('memes/') ? 120 : 300
   } else return null
   const seen = new Set()

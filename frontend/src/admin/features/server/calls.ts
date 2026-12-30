@@ -25,6 +25,7 @@ export const CALLS: readonly Call[] = [
   { id: 'related', group: '图片', name: '相关奶蛙', method: 'GET', path: '/memes/{id}/related', shows: 'pictures' },
   { id: 'tags', group: '图片', name: '标签', method: 'GET', path: '/tags', shows: 'counts' },
   { id: 'series', group: '图片', name: '合集', method: 'GET', path: '/series', shows: 'counts' },
+  { id: 'categories', group: '图片', name: '分类和封面', method: 'GET', path: '/categories' },
   { id: 'like', group: '点赞', name: '点赞', method: 'PUT', path: '/memes/{id}/like', shows: 'picture' },
   { id: 'unlike', group: '点赞', name: '取消点赞', method: 'DELETE', path: '/memes/{id}/like', shows: 'picture' },
   { id: 'likes', group: '点赞', name: '已点赞', method: 'GET', path: '/me/likes', needsLogin: true, shows: 'pictures' },

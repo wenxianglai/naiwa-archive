@@ -15,7 +15,7 @@ from admin.server import create_app as create_admin
 from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
-from app.models import ArchiveItem, SimilarMeme, UserLike, UserSession
+from app.models import ArchiveItem, MemeTag, SimilarMeme, Tag, UserLike, UserSession
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
@@ -108,6 +108,52 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             response = await self.api.get(path, params={"cursor": first["next_cursor"]})
             assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_CURSOR"
         assert (await self.api.get("memes/2/image")).status_code == 404
+
+    async def test_categories_choose_visible_covers_in_one_query_each(self):
+        self.add_image("1.jpg", tags=["A", "B", "C"], series="合照")
+        self.add_image("2.png", tags=["A"], series="合照")
+        self.add_image("3.jpg", tags=["A", "B"], series="合照")
+        self.add_image("4.png", series="合照")
+        self.add_image("5.jpg", series="独照")
+        self.add_image("6.png", tags=["A", "下架"], series="合照")
+        self.add_image("7.jpg", tags=["B", "合并"], series="合照")
+        with Session(self.engine) as db, db.begin():
+            db.get(ArchiveItem, 1).likes = 1
+            hidden = db.get(ArchiveItem, 6)
+            hidden.deleted_at = hidden.created_at
+            db.get(ArchiveItem, 7).merged_into_id = 2
+
+        counts = self.trace_reads()
+        categories = (await self.api.get("categories")).json()
+        assert len(counts) == 2
+        assert categories["tags"] == [
+            {"name": "A", "count": 3, "covers": [1]},
+            {"name": "B", "count": 2, "covers": [3]},
+            {"name": "C", "count": 1, "covers": [1]},
+        ]
+        assert categories["series"] == [
+            {"name": "合照", "count": 4, "covers": [1, 4, 3]},
+            {"name": "独照", "count": 1, "covers": [5]},
+        ]
+        for path in ("tags", "series"):
+            assert (await self.api.get(path)).json() == {
+                "data": [{"name": row["name"], "count": row["count"]} for row in categories[path]]
+            }
+
+    async def test_all_forty_topics_can_choose_different_covers(self):
+        with self.engine.begin() as conn:
+            conn.execute(insert(ArchiveItem), [
+                dict(sha256=f"{i:064x}", extension="jpg", width=10, height=10, file_size=100)
+                for i in range(41)
+            ])
+            conn.execute(insert(Tag), [dict(name=f"话题{i:02}") for i in range(40)])
+            conn.execute(insert(MemeTag), [
+                dict(meme_id=item, tag_id=tag, position=tag - 1)
+                for item in range(1, 42) for tag in range(1, 41)
+            ])
+        assert (await self.api.get("categories")).json()["tags"] == [
+            {"name": f"话题{i:02}", "count": 41, "covers": [41 - i]} for i in range(40)
+        ]
 
     async def test_public_image_uses_one_query_with_or_without_session(self):
         self.add_image(tags=["经典"], series="画廊")

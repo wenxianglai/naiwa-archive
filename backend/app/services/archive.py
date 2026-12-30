@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.services import search as search_engine
 from app.schemas.archive import (
-    Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
+    Category, Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
 
 
@@ -31,6 +31,7 @@ class MissingMeme(Exception):
 
 MAX_ID = 2**63 - 1
 SUGGESTED = 8
+MOST_TOPICS = 40
 
 
 def digest(value: str) -> str:
@@ -244,6 +245,34 @@ class Archive:
         # Python codepoint order is independent of the PostgreSQL database locale.
         counts = sorted(self.db.execute(stmt.group_by(name)), key=lambda pair: (-pair[1], pair[0]))
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
+
+    def categories(self, *, series: bool) -> list[Category]:
+        name = Series.name if series else Tag.name
+        stmt = select(
+            name, Item.id,
+            func.count().over(partition_by=name).label("total"),
+            func.row_number().over(partition_by=name, order_by=(Item.likes.desc(), Item.id.desc())).label("position"),
+        ).select_from(Item).where(Item.visible())
+        stmt = stmt.join(Item.collection) if series else stmt.join(Item.labels).join(MemeTag.label)
+        ranked = stmt.subquery().c
+        # 分类页最多展示 40 个话题，前面的话题最多占用 39 张候选图。
+        candidate_limit = 3 if series else MOST_TOPICS
+        rows = (select(ranked.name, ranked.total, ranked.id)
+                .where(ranked.position <= candidate_limit).order_by(ranked.position))
+        candidates: dict[tuple[str, int], list[int]] = {}
+        for label, count, item_id in self.db.execute(rows):
+            candidates.setdefault((label, count), []).append(item_id)
+
+        used: set[int] = set()
+        categories = []
+        for label, count in sorted(candidates, key=lambda key: (-key[1], key[0])):
+            covers = candidates[label, count]
+            if not series:
+                cover = next((item_id for item_id in covers if item_id not in used), covers[0])
+                used.add(cover)
+                covers = [cover]
+            categories.append(Category(name=label, count=count, covers=covers))
+        return categories
 
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
         """Model completions must point to a visible item in this archive."""

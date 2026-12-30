@@ -88,9 +88,9 @@ test('公开主页、标签和分类分别设置时效，源站禁用缓存时�
   const {call, entries} = setup(t, req => Response.json({}, {headers: {
     'X-Naiwa-Revision': key, 'Cache-Control': req.url.endsWith('/9') ? 'private, no-store' : 'no-cache',
   }}))
-  for (const path of ['users/10', 'tags', 'series', 'memes/9']) await call('/api/v1/' + path)
+  for (const path of ['users/10', 'tags', 'series', 'categories', 'memes/9']) await call('/api/v1/' + path)
   assert.deepEqual(Array.from(entries.values(), response => response.headers.get('cache-control')),
-    ['public, max-age=30', 'public, max-age=300', 'public, max-age=300'])
+    ['public, max-age=30', 'public, max-age=300', 'public, max-age=300', 'public, max-age=300'])
   assert.equal((await call('/_edge/v1/users/10')).status, 404)
 })
 
