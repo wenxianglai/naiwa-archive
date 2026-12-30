@@ -12,20 +12,23 @@ if ($env:RESTIC_FROM_REPOSITORY -notmatch '^s3:https://' -or
     throw '需要现有的本地仓库和远端 S3 仓库'
 }
 $env:AWS_DEFAULT_REGION = 'auto'
+$tags = 'naiwa-production,naiwa-verified'
 $env:RESTIC_PASSWORD, $localPassword = $env:RESTIC_FROM_PASSWORD, $env:RESTIC_PASSWORD
 try {
-    $raw = & $restic --repo $env:RESTIC_FROM_REPOSITORY snapshots --host naiwa-production --tag naiwa-production --group-by host,tags --latest 1 --json
+    $raw = & $restic --repo $env:RESTIC_FROM_REPOSITORY snapshots --host naiwa-production --tag $tags --group-by host --latest 1 --json
     if ($LASTEXITCODE) { throw '无法列出远端快照' }
     $latest = @($raw | ConvertFrom-Json | ForEach-Object { $_.snapshots })
 } finally {
     $env:RESTIC_PASSWORD = $localPassword
 }
-if ($latest.Count -ne 1 -or $latest[0].id -notmatch '^[0-9a-f]{64}$') { throw '无法确定唯一的最新完整快照' }
+if ($latest.Count -ne 1 -or $latest[0].id -notmatch '^[0-9a-f]{64}$') { throw '无法确定唯一的最新已验证快照' }
 $id = $latest[0].id
+$original = $latest[0].original ?? $id
+if ($original -notmatch '^[0-9a-f]{64}$') { throw '远端快照来源无效' }
 & $restic copy $id --quiet
 if ($LASTEXITCODE) { throw '快照复制失败' }
-$raw = & $restic snapshots --host naiwa-production --tag naiwa-production --json
+$raw = & $restic snapshots --host naiwa-production --tag $tags --json
 if ($LASTEXITCODE) { throw '无法列出本地快照' }
-$found = @($raw | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.original -eq $id -or $_.id -eq $id })
+$found = @($raw | ConvertFrom-Json | Where-Object { ($_.original ?? $_.id) -eq $original })
 if (!$found.Count) { throw '本地快照核对失败' }
 "$(Get-Date -Format o) copied $id"

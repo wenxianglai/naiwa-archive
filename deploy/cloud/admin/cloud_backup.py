@@ -23,6 +23,7 @@ LOG = WORK / "events.jsonl"
 LOCAL = str(WORK / "local-repository")
 REMOTE = os.environ.get("NAIWA_BACKUP_REMOTE", "")
 TAG = "naiwa-production"
+PENDING = "naiwa-pending"
 
 
 def record(event, **values):
@@ -223,7 +224,7 @@ def save_snapshot(repo, stage, tag):
         "--tag",
         tag,
         "--group-by",
-        "host,tags",
+        "host",
         "--json",
         ".",
         cwd=stage,
@@ -239,6 +240,35 @@ def save_snapshot(repo, stage, tag):
     )
     restic(repo, "check")
     record("checked", location=location, snapshot=ident)
+    if tag != PENDING:
+        return
+
+    with tempfile.TemporaryDirectory(dir=WORK, prefix="verify-") as dest:
+        restic(
+            repo,
+            "restore",
+            ident,
+            "--include",
+            "**/archive.dump",
+            "--include",
+            "**/manifest.json",
+            "--target",
+            dest,
+        )
+        (manifest,) = Path(dest).rglob("manifest.json")
+        require(sha(manifest) == sha(stage / "manifest.json"), "restored manifest differs")
+        dump = manifest.parent / "archive.dump"
+        require(
+            sha(dump) == json.loads(manifest.read_text())["hashes"]["archive.dump"], "restored dump differs"
+        )
+        run([str(PG / "pg_restore"), "-f", os.devnull, str(dump)])
+
+    out = restic(repo, "tag", "--set", f"{TAG},naiwa-verified", "--json", ident)
+    # Restic 0.18.1 会先在标准输出打印加锁提示。
+    changes = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    (published,) = [change["new_snapshot_id"] for change in changes if change.get("old_snapshot_id") == ident]
+    require(re.fullmatch("[a-f0-9]{64}", published), "verified snapshot missing")
+    record("restore_verified", location=location, snapshot=published, original=ident)
 
 
 def backup(targets):
@@ -246,7 +276,7 @@ def backup(targets):
     with tempfile.TemporaryDirectory(dir=WORK, prefix="collect-") as folder:
         stage = Path(folder)
         missing = collect(stage)
-        tag = "naiwa-partial" if missing else TAG
+        tag = "naiwa-partial" if missing else PENDING
         for repo in targets:
             try:
                 save_snapshot(repo, stage, tag)
@@ -271,26 +301,3 @@ def backup(targets):
 if __name__ == "__main__":
     WORK.mkdir(exist_ok=True)
     backup([REMOTE])
-    snapshots = json.loads(
-        restic(REMOTE, "snapshots", "--host", TAG, "--tag", TAG, "--latest", "1", "--json")
-    )
-    identifier = snapshots[-1]["id"]
-    with tempfile.TemporaryDirectory(dir=WORK, prefix="verify-") as dest:
-        restic(
-            REMOTE,
-            "restore",
-            identifier,
-            "--include",
-            "**/archive.dump",
-            "--include",
-            "**/manifest.json",
-            "--target",
-            dest,
-        )
-        (manifest,) = Path(dest).rglob("manifest.json")
-        dump = manifest.parent / "archive.dump"
-        require(
-            sha(dump) == json.loads(manifest.read_text())["hashes"]["archive.dump"], "restored dump differs"
-        )
-        run([str(PG / "pg_restore"), "-f", os.devnull, str(dump)])
-        record("restore_verified", snapshot=identifier)

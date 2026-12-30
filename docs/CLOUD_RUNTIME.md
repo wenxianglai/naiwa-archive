@@ -18,13 +18,17 @@
 
 ## 备份与本机镜像
 
-每天纽约时间 03:15 备份，重启时补跑。备份从同一个 PostgreSQL 快照导出 public、naiwa_ops 和计数，校验原图，收集收件箱及通过签名读取的头像。备份依赖同卷硬链接。缺少头像时只保留带 `naiwa-partial` 标签的快照并报告失败。成功后校验 Restic 仓库，恢复数据库导出文件并核对清单及可读性。定期在隔离库实际恢复，并按清单核对表行数、文件摘要和缺失头像列表。
+每天纽约时间 03:15 备份，重启时补跑。备份从同一个 PostgreSQL 快照导出 public、naiwa_ops 和计数，校验原图，收集收件箱及通过签名读取的头像。备份依赖同卷硬链接。缺少头像时只保留带 `naiwa-partial` 标签的快照并报告失败。
+
+其余快照先标为 `naiwa-pending`。Restic 仓库检查通过后，后台按本次快照 ID 恢复清单和数据库导出文件。清单与原件一致、文件摘要匹配且 `pg_restore` 能读取导出文件后，后台才将标签改为 `naiwa-production` 和 `naiwa-verified`。改标签会生成新 ID，恢复时使用 `restore_verified` 记录中的 `snapshot`。定期在隔离库实际恢复，并按清单核对表行数、文件摘要和缺失头像列表。
 
 需要本机镜像时，在安装了 Restic 的 Windows 主机上用 PowerShell 7 独立进程运行 `pwsh -NoProfile -File deploy/cloud/mirror.ps1`。从密钥管理器注入以下变量，避免在命令行传递密码。
 
 - `RESTIC_REPOSITORY` 和 `RESTIC_PASSWORD` 指向已初始化的本地仓库绝对路径及其密码。
 - `RESTIC_FROM_REPOSITORY` 和 `RESTIC_FROM_PASSWORD` 对应远端仓库的 `s3:https://` 地址和密码。
-- `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` 用于访问远端仓库。脚本只选取带 `naiwa-production` 标签的最近完整快照，复制后检查本地快照来源。
+- `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` 用于访问远端仓库。
+
+镜像脚本只复制同时带有上述两个正式标签的最新快照，复制后按原始 ID 核对来源。升级前只有 `naiwa-production` 标签的快照保留在仓库中。首次通过新流程验证前，脚本会报告找不到已验证快照。
 
 ## 离线测试
 
