@@ -15,7 +15,7 @@ from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from pydantic import SecretStr
-from sqlalchemy import Table, select
+from sqlalchemy import Table, event, select
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
@@ -69,6 +69,23 @@ class Accounts(IsolatedAsyncioTestCase):
     async def client(self):
         return await self.enterAsyncContext(AsyncClient(transport=self.transport,
                                             base_url="https://localhost/api/v1/"))
+
+    async def test_me_without_session_skips_database(self):
+        account = await signup(self.a)
+        checkouts = []
+
+        def record(*args):
+            checkouts.append(True)
+
+        event.listen(self.engine, "checkout", record)
+        self.addCleanup(event.remove, self.engine, "checkout", record)
+        for headers in ({}, {"cookie": "naiwa_session=invalid"}):
+            response = await self.b.get("me", headers=headers)
+            assert response.status_code == 401
+            assert response.json()["error"]["code"] == "AUTH_REQUIRED"
+        assert not checkouts
+        assert (await self.a.get("me")).json()["data"] == account["data"]
+        assert checkouts
 
     async def test_upgrade_anonymous_and_guest_access(self):
         self.a.cookies.set("naiwa_visitor", "old")
@@ -154,6 +171,7 @@ class Accounts(IsolatedAsyncioTestCase):
             assert len(sessions) == 2 and self.a.cookies["naiwa_session"] not in sessions
 
     async def test_http_exception_keeps_status_and_header(self):
+        await signup(self.a)
         for status, code in ((413, "INVALID_ARGUMENT"), (503, "INTERNAL_ERROR")):
             error = HTTPException(status, headers={"Retry-After": "12"})
             with patch("app.api.accounts.auth.current", side_effect=error):

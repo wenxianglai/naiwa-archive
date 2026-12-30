@@ -153,6 +153,29 @@ class TestOverview(_AdminCase):
         data = (await self.admin.get("/overview")).json()
         assert data["totals"]["likes"] == 50
 
+    async def test_users_this_month_excludes_older_and_deleted_accounts(self):
+        older = (await signup(self.api, username="older"))["data"]["id"]
+        await signup(self.api, username="recent")
+        deleted = (await signup(self.api, username="deleted"))["data"]["id"]
+        with Session(self.engine) as db, db.begin():
+            db.get_one(User, older).created_at = _local_noon(35)
+            db.get_one(User, deleted).deleted_at = datetime.now(timezone.utc)
+        data = (await self.admin.get("/overview")).json()
+        assert data["totals"]["users"] == 2
+        assert data["users_this_month"] == 1
+        assert sum(day["users"] for day in data["days"]) == 1
+
+    async def test_popular_and_library_keep_one_row_per_picture_and_tag_order(self):
+        ids = [self.ingest_picture(i) for i in range(5)]
+        metadata = Metadata(tag=["大笑", "经典"], series="黑板前")
+        newest = ingest(_picture(5), metadata, self.root, self.engine).id
+        items = (await self.admin.get("/library")).json()["items"]
+        popular = (await self.admin.get("/overview")).json()["popular"]
+        assert [item["id"] for item in items] == [newest, *reversed(ids)]
+        assert popular == items[:5]
+        assert popular[0]["tag"] == ["大笑", "经典"]
+        assert popular[0]["series"] == "黑板前"
+
     async def test_name_reaches_popular_and_changes(self):
         named = ingest(_picture(1), Metadata(name="超能奶蛙"), self.root, self.engine).id
         unnamed = self.ingest_picture(2)

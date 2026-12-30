@@ -5,14 +5,16 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
-    Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions, SuggestQuery,
+    Categories, Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions,
+    SuggestQuery,
 )
-from app.services.archive import Archive
+from app.services.archive import Archive, require_media
 from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
 from app.services.search import can_suggest, model_input
 
@@ -84,7 +86,15 @@ binary = {"schema": {"type": "string", "format": "binary"}}
           "content": {"image/png": binary, "image/jpeg": binary},
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
-def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
+async def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
+    state = request.app.state
+    if getattr(state, "r2", False) and size != "original" and not download:
+        item = require_media(await state.previews.get(state.engine, id))
+        return Response(headers={"X-Naiwa-Media": item.r2_key(size), "Content-Disposition": "inline"})
+    return await run_in_threadpool(_single_image, id, request, size, download)
+
+
+def _single_image(id: int, request: Request, size: Size, download: bool) -> Response:
     if size == "original" or download:
         check_throttle(request, ORIGINAL)
     with transaction(request, write=False) as db:
@@ -127,6 +137,12 @@ def tags(request: Request) -> Facets:
 def series(request: Request) -> Facets:
     with archive(request) as store:
         return store.facets(series=True)
+
+
+@router.get("/categories", summary="标签和系列的馆藏数与封面", tags=["分类"])
+def categories(request: Request) -> Categories:
+    with archive(request) as store:
+        return Categories(tags=store.categories(series=False), series=store.categories(series=True))
 
 
 @router.get("/me/likes", summary="当前用户已点赞的奶蛙", tags=["点赞"], responses=PRIVATE)

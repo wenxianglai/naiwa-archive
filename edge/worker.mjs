@@ -32,7 +32,7 @@ function policy(url) {
     ttl = 30
   } else if (/^memes\/[1-9]\d*\/related$/.test(path)) {
     ttl = 120
-  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series'].includes(path))) {
+  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series', 'categories'].includes(path))) {
     ttl = path.startsWith('memes/') ? 120 : 300
   } else return null
   const seen = new Set()
@@ -137,10 +137,15 @@ async function handle(request, env, ctx) {
     return new Response(null, {status: response.status, headers: {...privateHeaders, Location: location.pathname + location.search}})
   }
   if (picture && response.status === 200) return image(request, env, ctx, response, picture[1])
+  // Starlette 在回源请求不带 Origin 时也会返回 Vary: Origin。
+  const vary = response.headers.get('vary')
   if (rule && response.status === 200 && /^[0-9a-f]{32}$/.test(response.headers.get(revision))
       && response.headers.get('content-type')?.startsWith('application/json')
       && !/private|no-store/i.test(response.headers.get('cache-control') || '')
-      && !response.headers.has('set-cookie') && !response.headers.has('vary')) {
+      && !response.headers.has('set-cookie') && !headers.has('origin')
+      && !response.headers.has('access-control-allow-origin')
+      && !response.headers.has('access-control-allow-credentials')
+      && (vary === null || vary.toLowerCase() === 'origin')) {
     save(ctx, rule.key, response, rule.ttl)
   }
   return deliver(response)

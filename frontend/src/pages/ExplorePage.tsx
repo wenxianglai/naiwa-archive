@@ -1,4 +1,4 @@
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
@@ -7,14 +7,17 @@ import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
 import { useNames } from '../data/categories';
 import { useExploreNeighbors } from '../data/exploreNeighbors';
-import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
+import { allPictures, usePictures, type PictureItem, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
-// 点中的图片和点的地方。x 和 y 是图片宽和高的百分比，tint 是按钮后面的底色
 interface PickedCard {
-  readonly id: number;
-  readonly x: number;
-  readonly y: number;
+  readonly button: HTMLButtonElement;
+  readonly close: () => void;
+}
+
+interface Tap {
+  readonly xPercent: number;
+  readonly yPercent: number;
   readonly tint: string;
 }
 
@@ -62,20 +65,98 @@ function useSettled(text: string): string {
   return text === '' ? '' : settled;
 }
 
+interface ExploreCardProps {
+  readonly picture: PictureItem;
+  readonly image: ReactNode;
+  readonly onPick: (card: PickedCard) => void;
+  readonly putAway: (restoreFocus?: boolean) => void;
+}
+
+function ExploreCard({ picture, image, onPick, putAway }: ExploreCardProps) {
+  const [picked, setPicked] = useState<Tap | null>(null);
+
+  function handlePick(event: ReactMouseEvent<HTMLButtonElement>) {
+    if (picked) {
+      putAway();
+      return;
+    }
+
+    onPick({ button: event.currentTarget, close: () => setPicked(null) });
+    const byKeyboard = event.detail === 0;
+    // 按下时图片会缩小一点，所以量它外面的格子
+    const tile = event.currentTarget.parentElement;
+    const bounds = tile?.getBoundingClientRect();
+    const xPercent = byKeyboard || !bounds ? 50 : ((event.clientX - bounds.left) / bounds.width) * 100;
+    const yPercent = byKeyboard || !bounds ? 50 : ((event.clientY - bounds.top) / bounds.height) * 100;
+    setPicked({ xPercent, yPercent, tint: tintOf(event.currentTarget.querySelector('img')) });
+
+    requestAnimationFrame(() => {
+      // 焦点移到“详细”，所以按两下回车就能打开图片
+      const actions = tile?.querySelector('.actions');
+      actions?.querySelector<HTMLElement>('.action-open')?.focus({ preventScroll: true });
+      // 按钮被底部导航挡住时，页面往上滚一点
+      const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      actions?.scrollIntoView({ block: 'nearest', behavior: lessMotion ? 'auto' : 'smooth' });
+    });
+  }
+
+  return (
+    <>
+      <button
+        className="card"
+        type="button"
+        data-code={picture.code}
+        aria-label={picture.label}
+        onClick={handlePick}
+      >
+        {image}
+      </button>
+
+      {picked && (
+        <div
+          className="actions"
+          role="group"
+          aria-label="图片操作"
+          style={{ '--x': `${picked.xPercent}%`, '--y': `${picked.yPercent}%`, '--tint': picked.tint } as CSSProperties}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) putAway(true);
+          }}
+        >
+          <button
+            className="action action-like label-md number"
+            type="button"
+            aria-label={`点赞，${picture.likeNote ?? picture.likes}`}
+            aria-pressed={picture.liked}
+            onClick={picture.toggleLiked}
+          >
+            <Icon name={picture.heart} />
+            {picture.likeNote ?? picture.likes}
+          </button>
+          <Link className="action action-open label-md" to={picture.href}>
+            <Icon name="info" />
+            详细
+          </Link>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ExplorePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const lastCardRef = useRef<HTMLButtonElement | null>(null);
-
   const rawQuery = searchParams.get('q') ?? '';
-  const [picked, setPicked] = useState<PickedCard | null>(null);
-  const pickedRef = useRef(picked);
-  pickedRef.current = picked;
 
-  // 收起图片上的按钮，焦点回到点过的图片
-  const putAway = useCallback(() => {
-    lastCardRef.current?.focus({ preventScroll: true });
-    setPicked(null);
+  const pickedRef = useRef<PickedCard | null>(null);
+  const putAway = useCallback((restoreFocus = false) => {
+    if (restoreFocus) pickedRef.current?.button.focus({ preventScroll: true });
+    pickedRef.current?.close();
+    pickedRef.current = null;
   }, []);
+
+  function handlePick(card: PickedCard) {
+    putAway();
+    pickedRef.current = card;
+  }
 
   const [submittedQuery, setSubmittedQuery] = useState<string | undefined>(rawQuery);
   const preview = useSettled(rawQuery.trim());
@@ -93,7 +174,7 @@ export function ExplorePage() {
   useEffect(() => {
     const onOutsideClick = (event: MouseEvent) => {
       if (event.target instanceof Element && !event.target.closest('article, dialog')) {
-        setPicked(null);
+        putAway();
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -102,7 +183,7 @@ export function ExplorePage() {
         pickedRef.current &&
         !(event.target instanceof Element && event.target.closest('dialog'))
       ) {
-        putAway();
+        putAway(true);
       }
     };
     window.addEventListener('click', onOutsideClick);
@@ -114,37 +195,10 @@ export function ExplorePage() {
   }, [putAway]);
 
   function handleSearchChange(value: string, submit = false) {
-    setPicked(null);
+    putAway();
     setSubmittedQuery(submit ? value : undefined);
     if (value === rawQuery) return;
     setSearchParams(value ? { q: value } : {}, { replace: true });
-  }
-
-  // 点一张图片，在它上面盖一层按钮。颜色从点中的地方散开，用键盘时从正中散开
-  function handlePick(id: number, event: ReactMouseEvent<HTMLButtonElement>) {
-    // 再次点同一张图片只收起按钮，只有点“详细”才去图片的页面
-    if (id === pickedRef.current?.id) {
-      setPicked(null);
-      return;
-    }
-
-    lastCardRef.current = event.currentTarget;
-    const byKeyboard = event.detail === 0;
-    // 按下时图片会缩小一点，所以量它外面的格子
-    const tile = event.currentTarget.parentElement?.getBoundingClientRect();
-    const x = byKeyboard || !tile ? 50 : ((event.clientX - tile.left) / tile.width) * 100;
-    const y = byKeyboard || !tile ? 50 : ((event.clientY - tile.top) / tile.height) * 100;
-    setPicked({ id, x, y, tint: tintOf(event.currentTarget.querySelector('img')) });
-
-    requestAnimationFrame(() => {
-      // 焦点移到“详细”，所以按两下回车就能打开图片
-      document.querySelector<HTMLElement>('.action-open')?.focus({ preventScroll: true });
-      // 按钮被底部导航挡住时，页面往上滚一点
-      const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      document
-        .querySelector('.actions')
-        ?.scrollIntoView({ block: 'nearest', behavior: lessMotion ? 'auto' : 'smooth' });
-    });
   }
 
   const neighbors = useExploreNeighbors(list.source.text === '');
@@ -168,44 +222,7 @@ export function ExplorePage() {
 
         <PictureWall list={list} neighbors={neighbors} label="奶蛙画廊">
           {(picture, image) => (
-            <>
-              <button
-                className="card"
-                type="button"
-                data-code={picture.code}
-                aria-label={picture.label}
-                onClick={(event) => handlePick(picture.id, event)}
-              >
-                {image}
-              </button>
-
-              {picture.id === picked?.id && (
-                <div
-                  className="actions"
-                  role="group"
-                  aria-label="图片操作"
-                  style={{ '--x': `${picked.x}%`, '--y': `${picked.y}%`, '--tint': picked.tint } as CSSProperties}
-                  onClick={(event) => {
-                    if (event.target === event.currentTarget) putAway();
-                  }}
-                >
-                  <button
-                    className="action action-like label-md number"
-                    type="button"
-                    aria-label={`点赞，${picture.likeNote ?? picture.likes}`}
-                    aria-pressed={picture.liked}
-                    onClick={picture.toggleLiked}
-                  >
-                    <Icon name={picture.heart} />
-                    {picture.likeNote ?? picture.likes}
-                  </button>
-                  <Link className="action action-open label-md" to={picture.href}>
-                    <Icon name="info" />
-                    详细
-                  </Link>
-                </div>
-              )}
-            </>
+            <ExploreCard picture={picture} image={image} onPick={handlePick} putAway={putAway} />
           )}
         </PictureWall>
       </div>

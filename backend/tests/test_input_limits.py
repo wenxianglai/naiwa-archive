@@ -122,9 +122,15 @@ class TestInputLimits(IsolatedAsyncioTestCase):
 
             before = settings()
             conn.rollback()
+            commands = []
+            event.listen(conn, "before_cursor_execute", lambda _, __, sql, *args: commands.append(sql))
             for write in (False, True):
+                commands.clear()
                 with Session(conn) as db, db.begin():
                     begin_api_request(db, write=write)
+                    assert len(commands) == 1
                     assert tuple(settings()) == ("5s", "2s", "off" if write else "on")
+                    if not write:
+                        assert conn.exec_driver_sql("SHOW transaction_isolation").scalar_one() == "repeatable read"
                 assert settings() == before
                 conn.rollback()
