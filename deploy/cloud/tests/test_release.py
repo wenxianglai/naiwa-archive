@@ -179,7 +179,10 @@ class Release(unittest.TestCase):
             ):
                 output = src / name
                 output.parent.mkdir(exist_ok=True, parents=True)
-                output.write_text("app.production:create_production" if name.endswith(".sh") else name)
+                if name.endswith(".sh"):
+                    output.write_bytes("# 初始化头像目录\r\napp.production:create_production".encode())
+                else:
+                    output.write_text(name)
             with patch.object(pack, "ROOT", context):
                 for service in ("api", "publisher", "admin"):
                     folder = root / service
@@ -189,7 +192,7 @@ class Release(unittest.TestCase):
                     self.assertFalse((folder / "unlisted.txt").exists())
             self.assertTrue((root / "admin/supervise.py").is_file())
             self.assertEqual(
-                (root / "api/deploy/start-api.sh").read_text(), "app.cloud_entry:create_app"
+                (root / "api/deploy/start-api.sh").read_bytes(), "# 初始化头像目录\napp.cloud_entry:create_app".encode()
             )
             self.assertEqual((root / "publisher/railway.toml").read_text(), "railway.publisher.toml")
             self.assertFalse((root / "publisher/app/cloud_entry.py").exists())

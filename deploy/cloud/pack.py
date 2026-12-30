@@ -61,17 +61,18 @@ def package(src, target, svc):
         copy(ROOT / svc / name, target / name)
     copy(ROOT / "admin/deploy/prod-ca-2021.crt", target / "deploy/prod-ca-2021.crt")
     if svc != "admin":
-        with (target / ".dockerignore").open("a") as f:
+        with (target / ".dockerignore").open("a", encoding="utf-8", newline="\n") as f:
             f.write("\n!deploy/prod-ca-2021.crt\n")
-        with (target / "Dockerfile.railway").open("a") as f:
+        with (target / "Dockerfile.railway").open("a", encoding="utf-8", newline="\n") as f:
             f.write("\nCOPY deploy/prod-ca-2021.crt deploy/\n")
     if svc == "api":
         launch = target / "deploy/start-api.sh"
-        script = launch.read_text()
+        script = launch.read_text(encoding="utf-8")
         if script.count("app.production:create_production") != 1:
             raise ValueError("API launcher")
         launch.write_text(
-            script.replace("app.production:create_production", "app.cloud_entry:create_app")
+            script.replace("app.production:create_production", "app.cloud_entry:create_app"),
+            encoding="utf-8", newline="\n",
         )
     h = hashlib.sha256()
     for p in sorted(target.rglob("*"), key=lambda path: path.relative_to(target).parts):
