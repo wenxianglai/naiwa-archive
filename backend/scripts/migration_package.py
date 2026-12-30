@@ -100,6 +100,9 @@ def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[i
         revision = db.connection().exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
         if not re.fullmatch(r"pg_[0-9]{4}", revision):
             raise ValueError("无法识别 Alembic Revision")
+    if queue and rows and not (root / "original").is_dir():
+        raise ValueError("找不到原图目录，无法核对待审图片的历史，请检查图库路径")
+    merge_targets = {r.merged_into_id for r in rows if r.merged_into_id is not None}
     visible = {r.id for r in rows if r.deleted_at is None and r.merged_into_id is None and not r.review_pending}
     if ids is not None and ids - visible:
         raise ValueError(f"以下 ID 不存在或未上架：{sorted(ids - visible)}")
@@ -121,6 +124,8 @@ def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[i
         with temp:
             with ZipFile(temp, "w") as archive:
                 for row, path, history, incomplete in migration.originals(root, rows, known):
+                    if queue and incomplete:
+                        raise ValueError(f"图片 #{row.id} 的原图历史不完整，无法对待审图片去重")
                     seen.add(row.sha256)
                     seen.update(history)
                     if row.id not in selected:
@@ -128,7 +133,7 @@ def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[i
                     metadata = Annotation(name=row.name, tag=row.tag, series=row.series)
                     tag_order[row.sha256] = row.tag
                     items.append(write_image(archive, sums, migration.read_file(path), row.sha256, metadata,
-                                             row, history, incomplete))
+                                             row, history, incomplete or row.id in merge_targets))
                 if queue:
                     for digest, raw, _ in migration.queue_files(queue, seen, include_rejected=False):
                         draft = records.get(digest)
