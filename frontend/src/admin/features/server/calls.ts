@@ -111,8 +111,6 @@ export const slowestOf = (runs: readonly Run[]) => Math.max(1, ...runs.filter(({
 export const KEPT_RUNS = 20;
 
 interface Tests {
-  /** 上一次全部测试是什么时候做完的，没有做过是 0 */
-  readonly at: number;
   /** 每个接口最近的 20 次，新的在最后 */
   readonly runs: Readonly<Partial<Record<string, readonly Run[]>>>;
 }
@@ -121,22 +119,19 @@ const isRun = (run: Partial<Run> | null) => typeof run?.code === 'number' && typ
 
 /** 测过的结果只留在这个浏览器里 */
 export const tests = createSavedStore<Tests>('naiwa-admin-tests', (saved) => {
-  const { at, runs } = (saved ?? {}) as { readonly at?: unknown; readonly runs?: object };
+  const { runs } = (saved ?? {}) as { readonly runs?: object };
   const lists = Object.entries(runs ?? {}).filter(([, list]) => Array.isArray(list));
   return {
-    at: typeof at === 'number' ? at : 0,
     runs: Object.fromEntries(lists.map(([id, list]) => [id, list.filter(isRun)])),
   };
 });
 
 export function saveRuns(answers: Readonly<Record<string, Answer>>): void {
-  tests.update(({ at, runs }) => {
+  tests.update(({ runs }) => {
     const added = Object.entries(answers).map(([id, { code, ms }]) => {
-      const run: Run = { code, ms: Math.max(1, Math.round(ms)) };
+      const run: Run = { code, ms };
       return [id, [...(runs[id] ?? []), run].slice(-KEPT_RUNS)] as const;
     });
-    return { at, runs: { ...runs, ...Object.fromEntries(added) } };
+    return { runs: { ...runs, ...Object.fromEntries(added) } };
   });
 }
-
-export const saveTime = () => tests.update(({ runs }) => ({ at: Date.now(), runs }));

@@ -37,9 +37,8 @@ from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
 STAGING = "https://staging.naiwa-archive.com"
-# 目标由部署环境决定。客户端只能选择服务器页提供的只读路径。
 READ_PATH = re.compile(
-    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related)?)?|suggestions|tags|series|"
+    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related)?)?|suggestions|tags|series|categories|"
     r"me(?:/likes|/avatar)?|avatars(?:/[1-9][0-9]*/image)?)"
     r"(?:\?[A-Za-z0-9%+_.~=&*-]*)?"
 )
@@ -100,7 +99,7 @@ class Visitor:
         connection: HTTPConnection
         cloud = self.website in (SITE, STAGING)
         if cloud:
-            if method != "GET" or body is not None or not READ_PATH.fullmatch(path) or len(path) > 4000:
+            if method != "GET" or body is not None or len(path) > 4000 or not READ_PATH.fullmatch(path):
                 raise HTTPException(400, "只能检查指定的只读接口")
             connection = HTTPSConnection(self.website.removeprefix("https://"), timeout=PATIENCE)
         else:
@@ -112,10 +111,9 @@ class Visitor:
             connection.request(method, f"/api/v1{path}", payload, headers)
             response = connection.getresponse()
             kind = response.headers.get_content_type()
-            # 图片只读文件头，不把原图载入内存或通过后台返回。
-            if cloud and kind.startswith("image/"):
+            if kind.startswith("image/"):
                 content = response.read(16)
-                if response.status == 200 and not content.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+                if cloud and response.status == 200 and not content.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
                     return Answer(code=502, ms=milliseconds(start, perf_counter()))
             else:
                 content = response.read(2_000_001)
@@ -131,7 +129,7 @@ class Visitor:
                 self.cookies.load(cookie)
         if response.status == 200 and not keeps_contract(method, path, kind, content):
             return Answer(code=502, ms=ms, body={"error": {"message": "网站回答了 200，但是内容和约定的不一样"}})
-        return Answer(code=response.status, ms=ms, body=as_json(content))
+        return Answer(code=response.status, ms=ms, body=None if kind.startswith("image/") else as_json(content))
 
 
 def is_running(website: str) -> bool:

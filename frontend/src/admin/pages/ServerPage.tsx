@@ -117,11 +117,12 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const [request, setRequest] = useState<Pick<Options, 'size' | 'sort'>>({ size: 640, sort: 'newest' });
   const options: Options = { ...request, picture: picture.id, avatar };
   const calls = useCalls(website, options);
-  const { answers, isRunning, waiting, total } = calls;
-  const { at, runs } = tests.use();
+  const { answers, isRunning, waiting, total, round } = calls;
+  const testing = round.status === 'testing' || waiting.length > 0;
+  const { runs } = tests.use();
   /** 测过的。现在不能测的不算，例如官方头像都停用以后的“头像图片” */
   const runsOf = (entry: Call) => (wayOf(entry, website.writes, avatar) === 'never' ? [] : (runs[entry.id] ?? []));
-  const lastRuns = Object.fromEntries(CALLS.map((entry) => [entry.id, runsOf(entry).at(-1)]));
+  const testAll = () => calls.refresh(onTestAll);
 
   const [filter, setFilter] = useState<Filter>(() => {
     const [series = null] = commonSeries;
@@ -148,7 +149,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     else setRequest({ ...request, ...next });
   }
   /** 只测选着的接口。刚才连不上网站时，别的回答也旧了，所以全部再测一次 */
-  const testCall = () => (isRunning ? calls.testOne(call) : onTestAll());
+  const testCall = () => (isRunning ? calls.testOne(call) : testAll());
   /** 窄屏幕上，回答在所有接口的下面，按一下要能看见它 */
   function showCall({ id }: Call) {
     flushSync(() => show({ call: id }));
@@ -160,22 +161,23 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     algorithmsRef.current?.querySelector('button')?.focus({ preventScroll: true });
   }
 
-  const states = CALLS.map((entry) => stateOf(entry, lastRuns[entry.id], website.writes));
+  const states = CALLS.map((entry) => stateOf(entry, answers[entry.id], website.writes));
   const [broken, slow, fine] = (['down', 'slow', 'ok'] as const).map(
     (wanted) => states.filter((state) => state === wanted).length,
   );
   const isFailing = Object.values(outcomes).some((entry) => stateOfChecks(entry) === 'down');
   const unhealthy = website.checks.filter((entry) => entry.state === 'down').length;
   const warning = website.checks.some((entry) => entry.state === 'slow');
-  function summary(): readonly [State, string] | null {
+  function summary(): readonly [State, string] {
     if (!isRunning) return ['down', '公开 API 暂时不可用'];
+    if (round.status === 'interrupted') return ['down', '接口测试中断，请重试'];
     if (unhealthy) return ['down', `${unhealthy} 项系统检查异常`];
-    if (waiting.length) return ['skip', '正在检测接口'];
+    if (round.status === 'testing') return ['skip', '正在检测接口'];
     if (broken) return ['down', `${broken} 个接口有问题`];
     if (isFailing) return ['down', '算法有问题'];
     if (slow) return ['slow', `${slow} 个接口有点慢`];
     if (warning) return ['slow', '部分系统检查需留意'];
-    return at > 0 ? ['ok', `${fine} 个接口都正常`] : null;
+    return ['ok', `${fine} 个接口都正常`];
   }
   const verdict = summary();
 
@@ -183,19 +185,15 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     <main className="page page-server">
       <div className="top">
         <h1 className="title-large">服务器</h1>
-        <p className="verdict" role="status" data-state={verdict?.[0]}>
-          {verdict && (
-            <>
-              <Mark state={verdict[0]} />
-              {verdict[1]}
-            </>
-          )}
+        <p className="verdict" role="status" data-state={verdict[0]}>
+          <Mark state={verdict[0]} />
+          {verdict[1]}
         </p>
         <span className="when muted number">
-          {waiting.length > 0 ? `${total - waiting.length} / ${total}` : at > 0 && <Ago time={at} />}
+          {waiting.length > 0 ? `${total - waiting.length} / ${total}` : round.status === 'complete' && <Ago time={round.at} />}
         </span>
-        <PressButton className="button button-small" onPress={onTestAll} disabled={waiting.length > 0}>
-          {waiting.length > 0 ? '测试中' : '全部测试'}
+        <PressButton className="button button-small" onPress={testAll} disabled={testing}>
+          {testing ? '测试中' : '全部测试'}
         </PressButton>
       </div>
 
@@ -206,7 +204,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
         {cloud && <p className="muted">仅检查只读接口，已停用账号写入和入库测试。</p>}
         <div className="cols">
           <CallTiles
-            lastRuns={lastRuns}
+            answers={answers}
             waiting={waiting}
             writes={website.writes}
             chosen={call}
