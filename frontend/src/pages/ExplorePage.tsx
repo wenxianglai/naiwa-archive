@@ -147,7 +147,7 @@ export function ExplorePage() {
     });
   }
 
-  const neighbors = useExploreNeighbors(list.source.text === '', list.pictures);
+  const neighbors = useExploreNeighbors(list.source.text === '', list.pictures, list.source.first);
   const shown = readyPages(list, neighbors?.ready);
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
   const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()

@@ -17,17 +17,18 @@ interface Index {
 
 let previous: Index | null = null;
 
-/** 等到整页都能和前面的图片比较，再按原来的分页边界追加。 */
+/** 首屏可先排已核对的连续图片。后续只追加整页，不跨过缺失的编号。 */
 export function readyPages(list: ShownPictures, ready?: ReadonlySet<number>): ShownPictures {
   if (!ready) return list;
   const pending = list.pictures.findIndex(item => !ready.has(item.id));
   if (pending < 0) return list;
-  const count = pending - pending % list.source.first;
+  const count = pending < list.source.first && pending === ready.size
+    ? pending : pending - pending % list.source.first;
   return { ...list, pictures: list.pictures.slice(0, count), status: 'loading', hasMore: true };
 }
 
 /** null 表示等待首次排版，undefined 表示沿用接口顺序。 */
-export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['pictures']) {
+export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['pictures'], pageSize: number) {
   const navigation = useNavigationType();
   const active = enabled && explore;
   const [index, setIndex] = useState(() => active && navigation === 'POP' ? previous : null);
@@ -60,7 +61,7 @@ export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['p
         ready: verified,
       };
       setIndex(previous);
-      if (verified) timer = setTimeout(load, 3000);
+      if (verified) timer = setTimeout(load, verified.size < pageSize ? 750 : 3000);
       else if (data.total > 0 && data.matched === 0) timer = setTimeout(load, 30_000);
     }
     queueMicrotask(load);
@@ -68,6 +69,6 @@ export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['p
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active]);
+  }, [active, pageSize]);
   return active ? index : undefined;
 }

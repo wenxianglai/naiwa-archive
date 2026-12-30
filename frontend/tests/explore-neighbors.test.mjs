@@ -15,7 +15,7 @@ async function gallery(t, mode, data) {
   t.after(() => vite.close())
   const { useExploreNeighbors } = await vite.ssrLoadModule('/src/data/exploreNeighbors.ts')
   const page = await openPage(t)
-  return active => page.show(() => useExploreNeighbors(active, [{ id: 3 }]))
+  return active => page.show(() => useExploreNeighbors(active, [{ id: 3 }], 40))
 }
 
 for (const [mode, data, enabled] of [
@@ -87,17 +87,31 @@ test('重建期间等首批就绪，网络失败保留已验证的图片，完�
   assert.equal(current(), null)
   await act(async () => t.mock.timers.tick(3000))
   assert.deepEqual(current().ready, new Set())
-  await act(async () => t.mock.timers.tick(3000))
+  await act(async () => t.mock.timers.tick(750))
   const provisional = current()
   assert.deepEqual(provisional.ready, new Set([2, 1]))
   assert.deepEqual(provisional.pairs, new Map([[2, new Set([1])]]))
-  await act(async () => t.mock.timers.tick(3000))
+  await act(async () => t.mock.timers.tick(750))
   assert.equal(current(), provisional)
   await act(async () => t.mock.timers.tick(3000))
   assert.deepEqual(current().pairs, new Map([[3, new Set([2])]]))
   assert.equal(current().ready, undefined)
   await act(async () => t.mock.timers.tick(30_000))
   assert.equal(fetch.mock.callCount(), 5)
+})
+
+test('首屏先显示已核实的连续图片，遇到缺失编号或翻页仍等完整分页', async t => {
+  const page = await openPage(t)
+  const { readyPages } = await page.load('data/exploreNeighbors.ts')
+  const pictures = Array.from({ length: 80 }, (_, i) => ({ id: 100 - i }))
+  const list = { pictures, source: { first: 40 }, status: 'ready', hasMore: false }
+  for (const count of [6, 16, 40, 56, 80]) {
+    const ready = new Set(pictures.slice(0, count).map(item => item.id))
+    const shown = readyPages(list, ready)
+    assert.deepEqual(shown.pictures, pictures.slice(0, count === 56 ? 40 : count))
+    assert.equal(shown.hasMore, count < 80)
+  }
+  assert.equal(readyPages(list, new Set([100, 98])).pictures.length, 0)
 })
 
 test('从详情返回多页时按实际编号等待整页，不跳过缺失图片或提前拉平末页', async t => {
@@ -123,7 +137,7 @@ test('尚未翻到下一页时暂停下载相似表，翻页后继续', async t 
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const next = await page.show(() => {
     const [pictures, setPictures] = useState([{ id: 1 }, { id: 2 }])
-    useExploreNeighbors(true, pictures)
+    useExploreNeighbors(true, pictures, 2)
     return () => setPictures([...pictures, { id: 3 }])
   })
   await act(async () => t.mock.timers.tick(9000))

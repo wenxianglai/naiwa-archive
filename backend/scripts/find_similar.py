@@ -28,6 +28,7 @@ from app.services.ingest import lock_writes
 
 STORED = 24  # 多留一些候选图，避免下架后不够一页。
 EXPLORE_BATCH = 40
+FIRST_SCREEN = (6, 16)
 
 
 def open_model(models: Path, looks: Path):
@@ -146,16 +147,20 @@ def _extract_explore(models: Path, cache: Path, recovery: Path, progress: Path |
             import torch  # type: ignore[import-not-found]
 
             torch.set_num_threads(1)
-        batch = EXPLORE_BATCH if progress else len(online)
-        for start in range(0, len(online), batch):
-            page = online[start:start + batch]
+        # 首屏先提供手机和宽屏所需的图片，完整分页仍然以 40 张为界。
+        stops = [n for n in FIRST_SCREEN if n < min(EXPLORE_BATCH, len(online))] if progress else []
+        if progress:
+            stops.extend(range(EXPLORE_BATCH, len(online), EXPLORE_BATCH))
+        start = 0
+        for count in [*stops, len(online)]:
+            page = online[start:count]
+            start = count
             if look_at(page, root, model):
                 raise ValueError("部分原图无法读取，保留原恢复文件")
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
                 if db.execute("SELECT 1 FROM pictures WHERE id IS NOT name LIMIT 1").fetchone() is not None:
                     raise ValueError("原图内容与图库摘要不符，保留原恢复文件")
             groups, retry = _features(path, visible)
-            count = start + len(page)
             if retry or not any(len(group) == count for group in groups.values()):
                 raise ValueError("特征不完整，保留原恢复文件")
             # 验证完整前缀后才公布进度，不能把上一页和新一页的跨页关系漏掉。

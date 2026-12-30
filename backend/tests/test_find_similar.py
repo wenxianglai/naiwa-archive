@@ -152,12 +152,15 @@ def test_explore_only_publishes_complete_features_without_writing_rankings(libra
 
 
 @pytest.mark.parametrize("broken", [False, True])
-def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_path, monkeypatch, broken):
+@pytest.mark.parametrize("early", [False, True])
+def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_path, monkeypatch, broken, early):
     backup = tmp_path / "explore-features.db"
     primary = tmp_path / "absent.db"
     monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
     monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
-    monkeypatch.setattr(find_similar, "EXPLORE_BATCH", 2)
+    monkeypatch.setattr(find_similar, "EXPLORE_BATCH", 4 if early else 2)
+    if early:
+        monkeypatch.setattr(find_similar, "FIRST_SCREEN", (1, 2))
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
     index = ExploreIndex(primary, backup)
     observed = []
@@ -179,7 +182,7 @@ def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_pa
     monkeypatch.setattr(find_similar, "open_model", model)
     monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only", "--if-missing"])
     assert find_similar.main() == (2 if broken else 0)
-    assert observed == [[], [], [5, 4], [5, 4]] + ([] if broken else [[5, 4, 3, 2]])
+    assert observed == [[], [5] if early else [], [5, 4], [5, 4]] + ([] if broken else [[5, 4, 3, 2]])
     assert not backup.with_suffix(".building.db").exists()
     assert not primary.exists()
     (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
