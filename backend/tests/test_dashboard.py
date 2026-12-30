@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -14,6 +15,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
@@ -189,6 +191,36 @@ class TestOverview(_AdminCase):
 
 
 class TestUsers(_AdminCase):
+    async def test_user_views_with_admin_column_grants(self):
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with Session(self.engine) as db, db.begin():
+            user = User(username="小蛙", password_hash="!", created_at=created)
+            db.add(user)
+            db.flush()
+            user_id = user.id
+
+        if self.engine.dialect.name == "sqlite":
+            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at"}
+
+            def authorize(action, table, column, database, source):
+                if action == sqlite3.SQLITE_READ and table == "users" and column not in allowed:
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            @event.listens_for(self.engine, "checkout")
+            def restrict(connection, record, proxy):
+                connection.set_authorizer(authorize)
+
+        with self.subTest("用户列表"):
+            (listed,) = (await self.admin.get("/users")).json()
+            assert datetime.fromisoformat(listed.pop("created_at")) == created
+            assert listed == {
+                "id": user_id, "username": "小蛙", "avatar_id": None, "likes": 0,
+                "last_login_at": None,
+            }
+        with self.subTest("用户点赞"):
+            assert (await self.admin.get(f"/users/{user_id}/likes")).json() == []
+
     async def test_order_counts_deletion_and_likes(self):
         p1 = self.ingest_picture(1)
         p2 = self.ingest_picture(2)

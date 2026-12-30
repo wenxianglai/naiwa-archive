@@ -105,6 +105,35 @@ class TestAdmin(IsolatedAsyncioTestCase):
         missing = await self.client.get("/library/2/image?size=320")
         assert missing.status_code == 404 and missing.json()["detail"] == "图片文件缺失"
 
+    async def test_review_pending_is_not_in_trash(self):
+        await self.insert()
+        with Session(self.engine) as db, db.begin():
+            row = db.get_one(ArchiveItem, 1)
+            row.deleted_at = func.now()
+            row.review_pending = True
+        library = (await self.client.get("/library")).json()
+        assert library["items"] == library["trash"] == []
+
+    async def test_stale_restore_with_pending_review_keeps_entire_batch_hidden(self):
+        await self.insert()
+        with Session(self.engine) as db, db.begin():
+            db.get_one(ArchiveItem, 1).deleted_at = func.now()
+            db.add(ArchiveItem(width=720, height=420, file_size=50, extension="png",
+                               sha256="a" * 64, deleted_at=func.now()))
+        trash = (await self.client.get("/library")).json()["trash"]
+        rows = [{"id": row["id"], "digest": row["digest"],
+                 "previous": {"tag": row["tag"], "series": row["series"]}} for row in trash]
+        assert {row["id"] for row in rows} == {1, 2}
+        with Session(self.engine) as db, db.begin():
+            db.get_one(ArchiveItem, 2).review_pending = True
+        response = await self.client.post("/batch", json={"action": "restore", "rows": rows})
+        assert response.status_code == 409
+        library = (await self.client.get("/library")).json()
+        assert library["items"] == []
+        assert [row["id"] for row in library["trash"]] == [1]
+        with Session(self.engine) as db:
+            assert db.get_one(ArchiveItem, 2).review_pending
+
     async def test_bad_import(self):
         for raw in (b"invalid", b""):
             response = await self.client.post("/inspect", headers=RAW, content=raw)
