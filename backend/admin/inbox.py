@@ -278,9 +278,13 @@ def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
     return item_id if distance <= 6 else None
 
 
-def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
+def _accepted(entry: Entry, meme: Row | None) -> bool:
     # 单独下架不撤销审核记录。下架并退回的图片才按退回原因显示。
-    accepted = meme if meme is not None and (meme.deleted_at is None or not entry.reason) else None
+    return meme is not None and (meme.deleted_at is None or not entry.reason)
+
+
+def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
+    accepted = meme if _accepted(entry, meme) else None
     state = "accepted" if accepted else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
@@ -449,7 +453,6 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     added: dict[str, Added] = {}
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
-
     strip: dict[str, Entry] = {}
 
     def refresh(*, digest_only: bool = False) -> dict[str, Entry]:
@@ -485,15 +488,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             begin_request(db, write=False)
             library = _library(db, root) if entries else {}
             result: dict[str, object] = {"folder": str(inbox)}
-            if not preview and accepted_page is not None:
-                accepted = [e for e in entries if e.digest in library]
-                return _accepted_page(db, accepted, library, accepted_page, q, focus)
-            if review and not preview:
-                # 待审筛选和批量操作需要完整的待审信息，历史图片只统计数量。
-                pending = [e for e in entries if e.digest not in library]
-                result["accepted_total"] = len(entries) - len(pending)
-                result["focus_accepted"] = focus in library and any(e.digest == focus for e in entries)
-                entries = list(_with_hashes(pending))
+            if not preview and (review or accepted_page is not None):
+                accepted = [e for e in entries if _accepted(e, library.get(e.digest))]
+                if accepted_page is not None:
+                    return _accepted_page(db, accepted, library, accepted_page, q, focus)
+                approved = {e.digest for e in accepted}
+                result["accepted_total"] = len(approved)
+                result["focus_accepted"] = focus in approved
+                entries = list(_with_hashes([e for e in entries if e.digest not in approved]))
             if preview:
                 waiting_entries = [e for e in entries if e.digest not in library]
                 entries = waiting_entries[:8]
@@ -745,8 +747,11 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.put("/inbox/{digest}")
     def triage(digest: str, change: Triage):
-        with changing(), Session(engine) as db:
-            begin_request(db, write=False)
+        with changing(), Session(engine) as db, db.begin():
+            if change.takedown:
+                lock_writes(db)
+            else:
+                begin_request(db, write=False)
             copies = [entry for entry in _files(inbox) if entry.digest == digest]
             if not copies:
                 raise HTTPException(404, "找不到这张图片")
@@ -765,19 +770,18 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                     raise HTTPException(409, "退回的副本已改变，请单独复核")
             elif change.reason is None and entry.reason is None:
                 return _view(entry, meme, _shown_hashes(db, root) if meme is None else [])
-            elif entry.reason is None and meme is not None:
-                if not (change.takedown and change.reason):
+            elif change.reason and meme is not None and _accepted(entry, meme):
+                if not change.takedown:
                     raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
-                if meme.deleted_at is None:
-                    with Session(engine) as write_db, write_db.begin():
-                        lock_writes(write_db)
-                        item = write_db.get(Item, meme.id, with_for_update=True)
-                        if item is None or item.merged_into_id is not None:
-                            raise HTTPException(409, "这张图片已合并或不存在，请刷新")
-                        if item.deleted_at is None:
-                            item.deleted_at = datetime.now(timezone.utc)
+                item = db.get(Item, meme.id, with_for_update=True)
+                if (item is None or item.merged_into_id is not None or item.sha256 != digest
+                        or _verified(entry) is None):
+                    raise HTTPException(409, "原图已更换或合并，请到图片页核对")
+                if item.deleted_at is None:
+                    item.deleted_at = datetime.now(timezone.utc)
+                    db.flush()
                     meme = _library(db, root).get(digest)
-                paths = [copy.path for copy in copies]
+                paths = [copy.path for copy in copies if copy.reason != change.reason]
             elif change.reason is None:
                 paths = [copy.path for copy in copies]
             elif entry.reason is not None and any(copy.reason == change.reason for copy in copies):

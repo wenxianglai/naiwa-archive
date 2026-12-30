@@ -1,6 +1,6 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { ReviewDeskSkeleton } from '../components/PageSkeleton';
@@ -52,8 +52,9 @@ const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
 
 export function ReviewPage() {
   const { digest } = useParams();
+  const { state } = useLocation();
   useTitle('图片审核');
-  return <PageData read={() => openDesk(digest)} skeleton="review">{() => <ReviewDesk />}</PageData>;
+  return <PageData read={() => openDesk(digest, state?.review)} skeleton="review">{() => <ReviewDesk />}</PageData>;
 }
 
 function ReviewDesk() {
@@ -71,8 +72,10 @@ function ReviewDesk() {
   useEffect(() => cancelHistory, []);
 
   useEffect(() => {
-    navigate(digest ? `/review/${digest}` : '/review', { replace: true });
-  }, [digest]);
+    navigate(digest ? `/review/${digest}` : '/review', {
+      replace: true, state: { review: { tab, group, filters, query } },
+    });
+  }, [digest, tab, group, filters, query]);
   useLayoutEffect(scrollToRow, [loadingPage, start]);
 
   return (

@@ -101,15 +101,20 @@ function update(change: Partial<Desk>): void {
   flushSync(() => desk.set({ ...desk.get(), ...change }));
 }
 
-/** 打开页面时叫。digest 是地址里的图片，没有就打开最前面的一张 */
-export async function openDesk(digest = ''): Promise<void> {
+export async function openDesk(digest = '', view?: Pick<Desk, 'tab' | 'group' | 'filters' | 'query'>): Promise<void> {
   cancelHistory();
   wanted = undefined;
   lastOpen = {};
   images.clear();
   desk.set({ ...NEW_DESK, accepting: desk.get().accepting });
   await readInbox(digest);
-  await goTo(digest);
+  if (view) {
+    const { tab, group, filters, query } = view;
+    update({ tab, group, filters, query });
+    await draw(digest);
+  } else {
+    await goTo(digest);
+  }
 }
 
 export function entriesIn(tab: EntryState): readonly Entry[] {
