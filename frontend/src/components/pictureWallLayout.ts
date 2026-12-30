@@ -76,8 +76,9 @@ export function arrangeWall(
   { count, width, gap }: WallColumns,
   last: WallPlaced,
   alignBottom: boolean,
+  initialBottoms?: readonly number[],
 ) {
-  const bottoms: number[] = Array(count).fill(0);
+  const bottoms: number[] = initialBottoms?.slice() ?? Array(count).fill(0);
   const colIndices: number[][] = Array.from({ length: count }, () => []);
   let isSame = last.count === count;
   const places: WallPlace[] = pictures.map((picture, index) => {

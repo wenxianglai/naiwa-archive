@@ -1,4 +1,4 @@
-import { arrangeWall, shortestColumn, type WallColumns, type WallItem } from './pictureWallLayout.ts';
+import { arrangeWall, shortestColumn, TAIL_CARDS, type WallColumns, type WallItem } from './pictureWallLayout.ts';
 
 export interface SpacingItem extends WallItem {
   readonly near: ReadonlySet<number>;
@@ -51,8 +51,25 @@ function similar(a: SpacingItem, b: SpacingItem) {
 }
 
 interface VerticalRange {
+  readonly column: number;
   readonly top: number;
   readonly bottom: number;
+}
+
+// 拉平只动每列最后几张。试排从最早可能变化的位置开始，跨过这条线的长图也要保留。
+function alignmentTail(previous: readonly SpacingItem[], ranges: readonly VerticalRange[], columns: WallColumns) {
+  const bottoms: number[] = Array(columns.count).fill(0);
+  // 小数间距下两次排版的加法顺序会影响舍入，保留从头排版的结果。
+  if (!Number.isInteger(columns.gap)) return { items: previous, ranges, bottoms };
+  const tops: number[][] = Array.from({ length: columns.count }, () => []);
+  for (const { column, top } of ranges) tops[column].push(top);
+  const firstTop = Math.min(...tops.map(col => col.at(-TAIL_CARDS) ?? 0));
+  let start = 0;
+  while (start < ranges.length && ranges[start].bottom < firstTop) {
+    const { column, bottom } = ranges[start++];
+    bottoms[column] = bottom + columns.gap;
+  }
+  return { items: previous.slice(start), ranges: ranges.slice(start), bottoms };
 }
 
 // 拉平不改变同列顺序，只需复核相邻列的最终矩形。
@@ -60,8 +77,9 @@ function hasNoNewSideNeighbors(
   items: readonly SpacingItem[],
   columns: WallColumns,
   previousRanges: readonly VerticalRange[],
+  initialBottoms: readonly number[],
 ) {
-  const { places } = arrangeWall(items, columns, { count: 0, ids: [], columns: [] }, true);
+  const { places } = arrangeWall(items, columns, { count: 0, ids: [], columns: [] }, true, initialBottoms);
   const stacks: number[][] = Array.from({ length: columns.count }, () => []);
   for (const [i, place] of places.entries()) {
     const { column, top, height } = place;
@@ -98,11 +116,12 @@ export function spacePage<T extends SpacingItem>(
   for (const item of previous) {
     const c = shortestColumn(next);
     const bottom = next[c] + height(item);
-    if (alignBottom) previousRanges.push({ top: next[c], bottom });
+    if (alignBottom) previousRanges.push({ column: c, top: next[c], bottom });
     next[c] = bottom + gap;
     last[c] = item;
   }
 
+  const tail = alignBottom ? alignmentTail(previous, previousRanges, columns) : null;
   const heights = page.map(height);
   let degree: number[] | undefined;
   const used = page.map(() => false);
@@ -129,9 +148,9 @@ export function spacePage<T extends SpacingItem>(
     function place(k: number): boolean {
       if (--remaining < 0) return false;
       if (k === page.length) {
-        if (!alignBottom) return true;
+        if (!tail) return true;
         endChecks--;
-        return hasNoNewSideNeighbors([...previous, ...chosen], columns, previousRanges);
+        return hasNoNewSideNeighbors([...tail.items, ...chosen], columns, tail.ranges, tail.bottoms);
       }
       // 未拉平时，最短列的落点只会下移。左右各列只有最后一张可能越过落点。
       const c = shortestColumn(next);
