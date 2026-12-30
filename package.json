@@ -19,6 +19,7 @@
     "search:debug": "bun --no-orphans dev.mjs search:debug",
     "migration:restore": "bun --no-orphans dev.mjs migration:restore",
     "migration:verify": "bun --no-orphans dev.mjs migration:verify",
+    "migration:package": "bun --no-orphans dev.mjs migration:package",
     "migration:export": "bun --no-orphans dev.mjs migration:export",
     "migration:preview": "bun --no-orphans dev.mjs migration:preview",
     "backup:preview": "bun --no-orphans dev.mjs backup:preview",

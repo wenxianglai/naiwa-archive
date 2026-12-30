@@ -1,6 +1,7 @@
 """Export shareable catalogs and compare them locally without applying changes."""
 import argparse
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -37,20 +38,25 @@ def read_file(path: Path) -> bytes:
     return raw
 
 
-def library(engine: Engine, root: Path) -> list[Picture]:
-    with Session(engine) as db:
-        begin_request(db, write=False)
-        if engine.dialect.name == "postgresql":
-            db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
-        rows = db.scalars(select(ArchiveItem).options(
-            defer(ArchiveItem.likes), defer(ArchiveItem.legacy_likes)
-        ).order_by(ArchiveItem.id)).all()
-        known: dict[int, set[str]] = defaultdict(set)
-        for digest, owner in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
-            known[owner].add(digest)
-        for item in reserved_files(db):
-            known[item.id].add(item.sha256)
+def library_rows(db: Session) -> tuple[list[ArchiveItem], dict[int, set[str]]]:
+    """Load the library and reserved digests in the caller's read snapshot."""
+    begin_request(db, write=False)
+    if db.get_bind().dialect.name == "postgresql":
+        db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
+    rows = db.scalars(select(ArchiveItem).options(
+        defer(ArchiveItem.likes), defer(ArchiveItem.legacy_likes)
+    ).order_by(ArchiveItem.id)).all()
+    known: dict[int, set[str]] = defaultdict(set)
+    for digest, owner in db.execute(select(RestoreSource.sha256, RestoreSource.meme_id)):
+        known[owner].add(digest)
+    for item in reserved_files(db):
+        known[item.id].add(item.sha256)
+    return list(rows), known
 
+
+def originals(root: Path, rows: list[ArchiveItem], known: dict[int, set[str]]) -> Iterator[
+    tuple[ArchiveItem, Path, list[str], bool]
+]:
     current = {r.media_key("original") for r in rows}
     live: dict[int, set[str]] = defaultdict(set)
     unversioned: set[int] = set()
@@ -76,15 +82,25 @@ def library(engine: Engine, root: Path) -> list[Picture]:
                 Source.read(path)
                 previous[owner].add(checksum(path))
 
-    result = []
     for r in rows:
         key = r.media_key("original")
         if not ORIGINAL.fullmatch(key.removeprefix("original/")):
             raise ValueError(f"图片 #{r.id} 的媒体引用异常")
+        expected = known[r.id] - live[r.id]
+        history = (previous[r.id] | known[r.id]) - live[r.id]
+        incomplete = bool(expected - previous[r.id] or (r.id not in unversioned and not history))
+        yield r, root / key, sorted(history), incomplete
+
+
+def library(engine: Engine, root: Path) -> list[Picture]:
+    with Session(engine) as db:
+        rows, known = library_rows(db)
+    result = []
+    for r, path, history, incomplete in originals(root, rows, known):
         signal = None
         issue: Issue | None = None
         try:
-            raw = read_file(root / key)
+            raw = read_file(path)
         except FileNotFoundError:
             issue = "missing"
         else:
@@ -94,28 +110,24 @@ def library(engine: Engine, root: Path) -> list[Picture]:
                 signal, _, _ = inbox.inspect_picture(raw)
                 if signal is None:
                     issue = "invalid"
-        expected = known[r.id] - live[r.id]
-        history = (previous[r.id] | known[r.id]) - live[r.id]
         result.append(Picture(
             id=r.id, sha256=r.sha256,
             state="merged" if r.merged_into_id else "deleted" if r.deleted_at else "published",
             metadata=Annotation(name=r.name, tag=r.tag, series=r.series),
             width=r.width, height=r.height, dhash=f"{signal:016x}" if signal is not None else None,
             issue=issue, merged_into=r.merged_into_id, media_owner=r.media_owner_id,
-            previous=sorted(history),
-            incomplete_history=bool(expected - previous[r.id] or
-                                    (r.id not in unversioned and not history)),
+            previous=history, incomplete_history=incomplete,
         ))
     return result
 
 
-def add_queue(items: list[Picture], folder: Path, drafts: dict[str, Draft]) -> None:
-    # Match Local Admin precedence: accepted (including previous versions), waiting, rejected.
-    seen = {digest for item in items for digest in (item.sha256, *item.previous)}
+def queue_files(folder: Path, seen: set[str], *, include_rejected: bool) -> Iterator[tuple[str, bytes, bool]]:
     check_root(folder)
-    if os.path.lexists(folder / inbox.REJECTED):
+    if include_rejected and os.path.lexists(folder / inbox.REJECTED):
         check_root(folder / inbox.REJECTED)
-    directories = [folder, *(folder / inbox.REJECTED / reason for reason in inbox.REASONS)]
+    directories = [folder]
+    if include_rejected:
+        directories.extend(folder / inbox.REJECTED / reason for reason in inbox.REASONS)
     for directory in directories:
         if not os.path.lexists(directory):
             continue
@@ -128,18 +140,28 @@ def add_queue(items: list[Picture], folder: Path, drafts: dict[str, Draft]) -> N
             if digest in seen:
                 continue
             seen.add(digest)
-            signal, width, height = inbox.inspect_picture(raw)
-            draft = drafts.get(digest) if directory == folder else None
-            metadata = None
-            if draft:
-                name = draft.name if "name" in draft.model_fields_set else DefaultName(mode="default")
-                metadata = Annotation(name=name, tag=draft.tag, series=draft.series)
-            items.append(Picture(
-                id=None, sha256=digest, state="waiting" if directory == folder else "rejected",
-                metadata=metadata,
-                width=width, height=height, dhash=f"{signal:016x}" if signal is not None else None,
-                issue="invalid" if signal is None else None,
-            ))
+            yield digest, raw, directory == folder
+
+
+def draft_metadata(draft: Draft | None) -> Annotation | None:
+    if not draft:
+        return None
+    name = draft.name if "name" in draft.model_fields_set else DefaultName(mode="default")
+    return Annotation(name=name, tag=draft.tag, series=draft.series)
+
+
+def add_queue(items: list[Picture], folder: Path, drafts: dict[str, Draft]) -> None:
+    # Match Local Admin precedence: accepted (including previous versions), waiting, rejected.
+    seen = {digest for item in items for digest in (item.sha256, *item.previous)}
+    for digest, raw, waiting in queue_files(folder, seen, include_rejected=True):
+        signal, width, height = inbox.inspect_picture(raw)
+        metadata = draft_metadata(drafts.get(digest)) if waiting else None
+        items.append(Picture(
+            id=None, sha256=digest, state="waiting" if waiting else "rejected",
+            metadata=metadata, width=width, height=height,
+            dhash=f"{signal:016x}" if signal is not None else None,
+            issue="invalid" if signal is None else None,
+        ))
 
 
 def export(engine: Engine, root: Path, source: str, queue: Path | None = None,
