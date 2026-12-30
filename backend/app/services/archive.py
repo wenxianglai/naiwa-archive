@@ -6,7 +6,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, or_, select, tuple_
+from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
@@ -114,32 +114,45 @@ class Archive:
         return Detail(data=self.get(item_id).as_meme(), liked_ids=self.liked_ids([item_id]))
 
     def page(self, matches: Select[tuple[Item]], query: PageQuery, scope: str,
-             *rank: SQLColumnExpression, oldest: bool = False) -> MemePage:
+             *rank: SQLColumnExpression, oldest: bool = False, favorites: bool = False) -> MemePage:
         key = cursor_key(query, scope)
         keys = (*rank, -Item.id) if oldest and rank else (*rank, Item.id)
+        if not query.cursor and isinstance(query, SearchQuery) and (query.q or query.ask):
+            # 搜索首页随匹配结果计数，避免为了总数再做一次文字匹配和评分。
+            count: SQLColumnExpression[int] = func.count().over()
+        else:
+            # 普通浏览独立计数，让分页查询按索引取够图片就停。
+            count = select(func.count()).select_from(matches.subquery()).scalar_subquery()
         stmt = matches
         if query.cursor:
             # v1 游标只保存编号，排序值和匹配条件以本次请求的快照为准。
             item_id = cursor_id(key, query.cursor)
-            anchor = self.db.execute(matches.with_only_columns(*keys).where(Item.id == item_id)).one_or_none()
+            # 后续页可能已经没有图片，随游标行一起取筛选后的完整总数。
+            anchor = self.db.execute(matches.with_only_columns(count, *keys).where(Item.id == item_id)).one_or_none()
             if anchor is None:
                 raise InvalidCursor
-            stmt = stmt.where(Item.id > item_id if oldest and not rank else tuple_(*keys) < tuple_(*anchor))
+            total = anchor[0]
+            stmt = stmt.where(Item.id > item_id if oldest and not rank else tuple_(*keys) < tuple_(*anchor[1:]))
 
         order = [Item.id.asc()] if oldest and not rank else [column.desc() for column in keys]
         stmt = stmt.order_by(*order).limit(query.limit + 1).options(
             joinedload(Item.collection), joinedload(Item.labels),
         )
-        rows = self.db.scalars(stmt).unique().all()
+        # 已点赞列表已按账号筛过。其他列表用点赞表的联合主键查每张图片，访客跳过。
+        liked: SQLColumnExpression[bool] = literal(favorites)
+        if self.user_id is not None and not favorites:
+            liked = select(UserLike.meme_id).where(
+                UserLike.user_id == self.user_id, UserLike.meme_id == Item.id,
+            ).correlate(Item).scalar_subquery().is_not(None)
+        counts = () if query.cursor else (count,)
+        rows = self.db.execute(stmt.with_only_columns(Item, liked, *counts)).unique().all()
+        if not query.cursor:
+            total = rows[0][2] if rows else 0
         more = len(rows) > query.limit
         batch = rows[:query.limit]
-        ids = [row.id for row in batch]
-        total = len(batch)
-        if query.cursor or more:
-            total = self.db.execute(select(func.count()).select_from(matches.subquery())).scalar_one()
         return MemePage(
-            data=[row.as_meme() for row in batch], liked_ids=self.liked_ids(ids), total=total,
-            next_cursor=token(key, ids[-1]) if more else None,
+            data=[row[0].as_meme() for row in batch], liked_ids=[row[0].id for row in batch if row[1]], total=total,
+            next_cursor=token(key, batch[-1][0].id) if more else None,
         )
 
     def with_hashes(self, hashes: list[str]) -> list[int]:
@@ -290,7 +303,7 @@ class Archive:
         stmt = select(Item).join(UserLike).where(
             UserLike.user_id == self.user_id, Item.visible()
         )
-        return self.page(stmt, query, f"me/likes/{self.user_id}", UserLike.created_at)
+        return self.page(stmt, query, f"me/likes/{self.user_id}", UserLike.created_at, favorites=True)
 
     def set_like(self, item_id: int, liked: bool) -> LikeResult:
         item = self.get(item_id, lock=True)
