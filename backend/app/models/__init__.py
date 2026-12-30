@@ -91,6 +91,10 @@ class ArchiveItem(Created, Base):
         suffix = f"-{self.media_version}" if self.media_version else ""
         return f"{folder}/{self.media_owner_id or self.id}{suffix}.{self.extension}"
 
+    def r2_key(self, size: Size) -> str:
+        folder = self.media_key(size).partition("/")[0]
+        return f"archive/{self.sha256}/{folder}.{self.extension}"
+
 
 class SimilarMeme(Base):
     """离线计算的相似图片，位置从 0 开始，最相似的排在前面。"""

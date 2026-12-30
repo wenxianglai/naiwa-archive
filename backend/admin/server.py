@@ -1,4 +1,5 @@
 """Loopback-only management API, deliberately separate from the public ASGI app."""
+import asyncio
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -12,7 +13,8 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, raiseload
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
@@ -108,16 +110,23 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
                 data["trash" if row.deleted_at else "items"].append(describe(row))
             return data
 
-    @app.get("/library/{item_id}/image")
-    def image(item_id: int, size: Size = "original"):
+    # 缩略图会同时请求几十张。先在事件循环排队，为其他管理操作留出数据库连接。
+    image_slots = asyncio.Semaphore(3)
+
+    def read_image(item_id: int, size: Size) -> FileResponse:
         with Session(engine) as db:
-            row = db.get(ArchiveItem, item_id)
+            row = db.get(ArchiveItem, item_id, options=[raiseload("*")])
             if row is None or row.merged_into_id is not None:
                 raise HTTPException(404, "找不到这条档案")
             path = root / row.media_key(size)
             if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
                 raise HTTPException(404, "图片文件缺失")
             return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
+
+    @app.get("/library/{item_id}/image")
+    async def image(item_id: int, size: Size = "original"):
+        async with image_slots:
+            return await run_in_threadpool(read_image, item_id, size)
 
     @app.post("/library/{item_id}/restore")
     def restore_picture(item_id: int, digest: str):

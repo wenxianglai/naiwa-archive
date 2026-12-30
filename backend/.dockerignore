@@ -1,5 +1,13 @@
 *
 !requirements.txt
+!requirements-publisher.txt
+!deploy/
+deploy/*
+!deploy/start-api.sh
+!scripts/
+scripts/*
+!scripts/search_worker.py
+!scripts/publish_r2.py
 !app/
 !app/**
 **/__pycache__/

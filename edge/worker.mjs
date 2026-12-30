@@ -1,0 +1,157 @@
+const SITE = 'https://naiwa-archive.com'
+const PREFIX = '/api/v1/'
+const revision = 'x-naiwa-revision'
+const media = 'x-naiwa-media'
+const actions = new Map(['register', 'login', 'reset-password'].map(name => [PREFIX + 'auth/' + name, name]))
+const privateHeaders = {
+  'Cache-Control': 'private, no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Strict-Transport-Security': 'max-age=31536000',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+}
+
+function fail(status, code = 'INTERNAL_ERROR', message = '服务暂时不可用') {
+  return Response.json({error: {code, message}}, {status, headers: privateHeaders})
+}
+
+function anonymous(request) {
+  return request.method === 'GET' && !['authorization', 'cookie', 'range', 'proxy-authorization']
+    .some(name => request.headers.has(name))
+}
+
+function policy(url) {
+  const path = url.pathname.slice(PREFIX.length)
+  const query = url.searchParams
+  const fields = ['limit', 'cursor']
+  let ttl
+  if (path === 'memes') {
+    ttl = query.get('sort') === 'likes' ? 30 : 60
+    fields.push('tag', 'series', 'sort', 'tag_mode', 'mode', 'exclude_tag', 'min_likes', 'max_likes', 'added_before', 'added_after')
+  } else if (/^users\/[1-9]\d*$/.test(path)) {
+    fields.push('tab', 'include_comments')
+    ttl = 30
+  } else if (/^memes\/[1-9]\d*\/related$/.test(path)) {
+    ttl = 120
+  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series'].includes(path))) {
+    ttl = path.startsWith('memes/') ? 120 : 300
+  } else return null
+  const seen = new Set()
+  for (const name of query.keys()) {
+    if (!fields.includes(name) || (seen.has(name) && !['tag', 'exclude_tag'].includes(name))) return null
+    seen.add(name)
+  }
+  // 同名标签保持原顺序，回源和缓存使用同一份查询。
+  query.sort()
+  return { key: new Request(SITE + '/_edge/v1/' + path + url.search), ttl }
+}
+
+async function challenge(request, env, action, ip) {
+  const token = request.headers.get('X-Turnstile-Token')
+  if (!token || token.length > 2048 || !env.TURNSTILE_SECRET) return false
+  const check = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000),
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({secret: env.TURNSTILE_SECRET, response: token, remoteip: ip}),
+  })
+  if (!check.ok) return false
+  const result = await check.json()
+  return result.success === true && result.hostname === 'naiwa-archive.com' && result.action === action
+}
+
+function save(ctx, key, response, ttl) {
+  const copy = new Response(response.clone().body, {headers: response.headers})
+  copy.headers.set('Cache-Control', 'public, max-age=' + ttl)
+  ctx.waitUntil(caches.default.put(key, copy).catch(() => console.warn('缓存写入失败')))
+}
+
+function deliver(response) {
+  const headers = new Headers(response.headers)
+  headers.delete(revision)
+  headers.delete(media)
+  for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value)
+  return new Response(response.body, {status: response.status, headers})
+}
+
+async function image(request, env, ctx, origin, id) {
+  const name = origin.headers.get(media)
+  if (!/^archive\/[a-f0-9]{64}\/(original|320|640)\.(jpg|png)$/.test(name)) return fail(502)
+  const key = new Request(SITE + '/_edge/' + name)
+  const share = anonymous(request)
+  let response = share && await caches.default.match(key)
+  if (!response) {
+    const object = await env.MEDIA.get(name)
+    if (!object) return fail(503, 'INTERNAL_ERROR', '图片正在同步，请稍后再试')
+    response = new Response(object.body, {headers: {'Content-Type': name.endsWith('.jpg') ? 'image/jpeg' : 'image/png'}})
+    if (share) save(ctx, key, response, 86400)
+  }
+  const result = deliver(response)
+  const disposition = origin.headers.get('Content-Disposition') === 'attachment' ? 'attachment' : 'inline'
+  result.headers.set('Content-Disposition', disposition + '; filename="naiwa-' + id + '.' + name.slice(-3) + '"')
+  return result
+}
+
+async function handle(request, env, ctx) {
+  const url = new URL(request.url)
+  if (url.protocol === 'http:') return Response.redirect(SITE + url.pathname + url.search, 308)
+  if (url.origin !== SITE || /^\/(admin|_edge)(?:\/|$)/.test(url.pathname)) return fail(404, 'NOT_FOUND', '找不到页面')
+  if (!url.pathname.startsWith(PREFIX)) {
+    if (/^\/api(?:\/|$)/.test(url.pathname)) return fail(404, 'NOT_FOUND', '找不到接口')
+    return env.ASSETS.fetch(request)
+  }
+  const ip = request.headers.get('CF-Connecting-IP')
+  if (!ip || !/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(env.RAILWAY_ORIGIN)
+      || !/^[A-Za-z0-9_-]{32,128}$/.test(env.ORIGIN_SECRET)) return fail(503)
+  if (url.href.length > 4096 || !/^\/api\/v1\/[a-zA-Z0-9/-]+$/.test(url.pathname)) return fail(400, 'INVALID_ARGUMENT', '网址不合法')
+  const write = !['GET', 'HEAD', 'OPTIONS'].includes(request.method)
+  const picture = url.pathname.match(/^\/api\/v1\/memes\/(\d+)\/image$/)
+  const headers = new Headers({'X-Naiwa-Origin': env.ORIGIN_SECRET, 'X-Naiwa-IP': ip})
+  if (write && request.headers.get('Origin') !== SITE) return fail(403, 'FORBIDDEN', '请求来源不允许')
+  if (!picture && !(await env.LIMIT.limit({key: ip})).success) {
+    const limited = fail(429, 'RATE_LIMITED', '请求过于频繁')
+    limited.headers.set('Retry-After', '60')
+    return limited
+  }
+  const action = actions.get(url.pathname)
+  if (action && request.method === 'POST') {
+    if (!await challenge(request, env, action, ip)) return fail(403, 'CHALLENGE_FAILED', '验证失败，请重试')
+    headers.set('X-Naiwa-Verified', '1')
+  }
+  const rule = anonymous(request) && policy(url)
+  const cached = rule && await caches.default.match(rule.key)
+  if (rule) {
+    headers.set('X-Naiwa-Public', '1')
+    if (cached) headers.set(revision, cached.headers.get(revision))
+  } else {
+    for (const name of ['cookie', 'authorization', 'content-type', 'origin']) {
+      if (request.headers.has(name)) headers.set(name, request.headers.get(name))
+    }
+  }
+  const response = await fetch(env.RAILWAY_ORIGIN + url.pathname + url.search, {
+    method: request.method, headers, body: request.body, redirect: 'manual',
+    cache: 'no-store', signal: AbortSignal.timeout(14000),
+  })
+  if (cached && response.status === 304) return deliver(cached)
+  if (response.status >= 300 && response.status < 400) {
+    const location = new URL(response.headers.get('location') || '/', env.RAILWAY_ORIGIN)
+    if (location.origin !== env.RAILWAY_ORIGIN || !location.pathname.startsWith(PREFIX)) return fail(502)
+    return new Response(null, {status: response.status, headers: {...privateHeaders, Location: location.pathname + location.search}})
+  }
+  if (picture && response.status === 200) return image(request, env, ctx, response, picture[1])
+  if (rule && response.status === 200 && /^[0-9a-f]{32}$/.test(response.headers.get(revision))
+      && response.headers.get('content-type')?.startsWith('application/json')
+      && !/private|no-store/i.test(response.headers.get('cache-control') || '')
+      && !response.headers.has('set-cookie') && !response.headers.has('vary')) {
+    save(ctx, rule.key, response, rule.ttl)
+  }
+  return deliver(response)
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await handle(request, env, ctx)
+    } catch {
+      return fail(502)
+    }
+  },
+}

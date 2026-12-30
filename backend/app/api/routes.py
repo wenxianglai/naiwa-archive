@@ -88,7 +88,12 @@ def get_image(id: ItemId, request: Request, size: Size = "original", download: b
     if size == "original" or download:
         check_throttle(request, ORIGINAL)
     with transaction(request, write=False) as db:
-        path, ext = Archive(db, request.app.state.root, user_id=None).image(id, size)
+        store = Archive(db, request.app.state.root, user_id=None)
+        if getattr(request.app.state, "r2", False):
+            item = store.media(id)
+            return Response(headers={"X-Naiwa-Media": item.r2_key(size),
+                                     "Content-Disposition": "attachment" if download else "inline"})
+        path, ext = store.image(id, size)
     mime = "image/jpeg" if ext == "jpg" else "image/png"
     disposition = "attachment" if download else "inline"
     return FileResponse(path, media_type=mime, headers={

@@ -253,18 +253,22 @@ class Archive:
             item.likes -= 1
         return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked))
 
-    def image(self, item_id: int, size: Size) -> tuple[Path, str]:
+    def media(self, item_id: int) -> Item:
         if item_id > MAX_ID:
             raise MissingMeme
         row = self.db.scalar(select(Item).where(Item.id == item_id, Item.deleted_at.is_(None)).options(
             load_only(Item.id, Item.width, Item.height, Item.media_version, Item.extension,
-                      Item.media_owner_id, Item.merged_into_id),
+                      Item.media_owner_id, Item.merged_into_id, Item.sha256),
             raiseload("*"),
         ))
         if row is None:
             raise MissingMeme
         if row.merged_into_id is not None:
             raise MergedMeme(row.merged_into_id)
+        return row
+
+    def image(self, item_id: int, size: Size) -> tuple[Path, str]:
+        row = self.media(item_id)
         path = self.root / row.media_key(size)
         if not path.is_file() or not path.resolve().is_relative_to(self.root):
             raise MissingMeme
