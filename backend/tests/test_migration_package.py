@@ -7,9 +7,11 @@ from zipfile import ZipFile
 import pytest
 from sqlalchemy.orm import Session
 
+from admin.merges import Manual, ManualCommit, merge
 from app.models import ArchiveItem, User
 from app.services.ingest import Metadata, ingest
 from scripts import migration, migration_package as package
+from scripts.migration_preview import Catalog, compare
 from tests.stores import store
 from tests.test_ingest import sample
 from tests.test_migration import snapshot
@@ -74,6 +76,57 @@ def test_package_round_trip_scope_and_privacy(gallery, tmp_path):
         with pytest.raises(ValueError, match="未上架"):
             package.package(engine, root, "mac", output, ids={1, i})
     assert len(list(output.iterdir())) == 2
+
+
+@pytest.mark.parametrize("ids", [None, {1}])
+def test_merge_target_still_requires_review(gallery, ids):
+    engine, root, output = gallery
+    ingest(sample((52, 50)), Metadata(), root, engine)
+    base = migration.export(engine, root, "base")
+    ingest(sample((21, 22)), Metadata(), root, engine)
+    change = Manual(ids=[1, 2], target_id=1, media_id=1)
+    preview = merge(root, engine, change)
+    merge(root, engine, ManualCommit(**change.model_dump(exclude_unset=True),
+                                    revision=preview["revision"], operation_id="merge-test"))
+
+    path, info = package.package(engine, root, "other", output, ids=ids)
+    with ZipFile(path) as archive:
+        catalog = Catalog.model_validate_json(archive.read("catalog.json"))
+    assert [item.id for item in catalog.items] == [1]
+    assert compare(base, catalog)["rows"][0]["suggestion"] == "review"
+    assert info["withHistory"] == info["incompleteHistory"] == 1
+
+
+@pytest.mark.parametrize("missing", ["storage", "previous"])
+def test_inbox_only_requires_replacement_history(gallery, tmp_path, missing):
+    engine, root, output = gallery
+    queue = tmp_path / "待审"
+    queue.mkdir()
+    old, new = sample((30, 30)), sample((50, 60))
+    (queue / "旧图.png").write_bytes(old)
+    (queue / "新图.png").write_bytes(new)
+    path, info = package.package(engine, root, "source", output, queue=queue, inbox_only=True)
+    assert info["waiting"] == 2
+
+    ingest(sample(), Metadata(), root, engine)
+    with Session(engine) as db, db.begin():
+        row = db.get_one(ArchiveItem, 1)
+        row.media_version = "a" * 32
+        original = root / "original/1.png"
+        original.rename(root / row.media_key("original"))
+        original.write_bytes(old)
+    valid, info = package.package(engine, root, "source", output, queue=queue, inbox_only=True)
+    with ZipFile(valid) as archive:
+        items = json.loads(archive.read("catalog.json"))["items"]
+        assert [item["sha256"] for item in items] == [sha256(new).hexdigest()]
+
+    if missing == "storage":
+        root = tmp_path / "未挂载"
+    else:
+        original.unlink()
+    with pytest.raises(ValueError, match="历史"):
+        package.package(engine, root, "source", output, queue=queue, inbox_only=True)
+    assert set(output.iterdir()) == {path, valid}
 
 
 def test_queue_scope_history_and_draft_matching(gallery, tmp_path):
