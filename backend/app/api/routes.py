@@ -14,7 +14,7 @@ from app.schemas.archive import (
     Categories, Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions,
     SuggestQuery,
 )
-from app.services.archive import Archive
+from app.services.archive import Archive, require_media
 from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
 from app.services.search import can_suggest, model_input
 
@@ -89,7 +89,7 @@ binary = {"schema": {"type": "string", "format": "binary"}}
 async def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
     state = request.app.state
     if getattr(state, "r2", False) and size != "original" and not download:
-        item = await state.previews.get(state.engine, id)
+        item = require_media(await state.previews.get(state.engine, id))
         return Response(headers={"X-Naiwa-Media": item.r2_key(size), "Content-Disposition": "inline"})
     return await run_in_threadpool(_single_image, id, request, size, download)
 

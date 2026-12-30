@@ -27,6 +27,7 @@ from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
+from app.services.previews import PreviewBatch
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -43,6 +44,15 @@ class Edit(BaseModel):
     digest: str
     previous: Metadata
     metadata: Metadata
+
+
+def _admin_images(engine: Engine, ids: set[int]) -> dict[int, ArchiveItem]:
+    with Session(engine) as db:
+        rows = db.scalars(
+            select(ArchiveItem).options(raiseload("*"))
+            .where(ArchiveItem.id.in_(ids), ArchiveItem.merged_into_id.is_(None))
+        )
+        return {row.id: row for row in rows}
 
 
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
@@ -113,23 +123,22 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
                 data["trash" if row.deleted_at else "items"].append(describe(row))
             return data
 
-    # 缩略图会同时请求几十张。先在事件循环排队，为其他管理操作留出数据库连接。
+    previews = PreviewBatch(_admin_images)
     image_slots = asyncio.Semaphore(3)
 
-    def read_image(item_id: int, size: Size) -> FileResponse:
-        with Session(engine) as db:
-            row = db.get(ArchiveItem, item_id, options=[raiseload("*")])
-            if row is None or row.merged_into_id is not None:
-                raise HTTPException(404, "找不到这条档案")
-            path = root / row.media_key(size)
-            if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
-                raise HTTPException(404, "图片文件缺失")
-            return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
+    def read_image(row: ArchiveItem, size: Size) -> FileResponse:
+        path = root / row.media_key(size)
+        if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            raise HTTPException(404, "图片文件缺失")
+        return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
 
     @app.get("/library/{item_id}/image")
     async def image(item_id: int, size: Size = "original"):
+        row = await previews.get(engine, item_id)
+        if row is None:
+            raise HTTPException(404, "找不到这条档案")
         async with image_slots:
-            return await run_in_threadpool(read_image, item_id, size)
+            return await run_in_threadpool(read_image, row, size)
 
     @app.post("/library/{item_id}/restore")
     def restore_picture(item_id: int, digest: str):
