@@ -24,6 +24,7 @@ from admin.manage import describe, routes as manage_routes
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
+from app.services.explore_features import PrecomputeError
 from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
@@ -183,6 +184,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             raise HTTPException(422, "图片名称、合集和标签要写 1 到 40 个字") from exc
         try:
             return ingest(raw, metadata, root, engine)
+        except PrecomputeError as exc:
+            raise HTTPException(503, str(exc)) from exc
         except FileExistsError as exc:
             raise HTTPException(409, "目标文件已存在，请检查 storage") from exc
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,

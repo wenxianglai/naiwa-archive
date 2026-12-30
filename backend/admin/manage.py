@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
 from app.schemas.archive import Label
+from app.services.explore_features import PrecomputeError, precompute
 from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
 
@@ -71,6 +72,8 @@ def describe(row: Item) -> dict:
 def validated_image():
     try:
         yield
+    except PrecomputeError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
             Image.DecompressionBombError) as exc:
         raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
@@ -166,6 +169,8 @@ def routes(root: Path, engine: Engine):
             read_preview(root, x_previous_digest, restored)
         with validated_image():
             new, files = prepare(raw, digest)
+            if engine.dialect.name == "postgresql":
+                precompute(raw, digest, new.extension)
         with Session(engine) as db, db.begin():
             lock_writes(db)
             item = db.get(Item, item_id, with_for_update=True)

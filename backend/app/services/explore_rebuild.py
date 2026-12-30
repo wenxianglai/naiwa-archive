@@ -19,6 +19,18 @@ def model_directory() -> Path:
     return PROJECT / Path(models).expanduser()
 
 
+def run_model(script: str, args: list[str], env: dict[str, str], *, timeout: int | None = None) -> None:
+    python = setting("NAIWA_EXPLORE_PYTHON")
+    runner = [python, "-X", "utf8"] if python else ["uv", "run", "--python", "3.12"]
+    env = {**os.environ, "PYTHONUTF8": "1", "YOLO_OFFLINE": "true", **env}
+    for name in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+        env.pop(name, None)
+    env["PGOPTIONS"] = env.get("PGOPTIONS", "") + " -c default_transaction_read_only=on"
+    subprocess.run([*runner, str(PROJECT / "backend/scripts" / script), *args], cwd=PROJECT, env=env,
+                   check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=timeout,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 class ExploreRebuild:
     def __init__(self, cache: Path, recovery: Path):
         self.cache = cache
@@ -48,18 +60,10 @@ class ExploreRebuild:
                 if not (models / name).is_file():
                     log.warning("探索页缺少模型文件 %s，请检查 NAIWA_EXPLORE_MODELS", models / name)
                     return
-            python = setting("NAIWA_EXPLORE_PYTHON")
-            runner = [python, "-X", "utf8"] if python else ["uv", "run", "--python", "3.12"]
-            script = PROJECT / "backend/scripts/find_similar.py"
-            env = {**os.environ, "PYTHONUTF8": "1", "YOLO_OFFLINE": "true",
-                   "NAIWA_STORAGE": str(root), "NAIWA_EXPLORE_CACHE": str(self.cache),
-                   "NAIWA_EXPLORE_RECOVERY_DIR": str(self.recovery.parent)}
-            for name in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
-                env.pop(name, None)
-            env["PGOPTIONS"] = env.get("PGOPTIONS", "") + " -c default_transaction_read_only=on"
-            subprocess.run([*runner, str(script), "--models", str(models), "--explore-only", "--if-missing"],
-                           cwd=PROJECT, env=env, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            run_model("find_similar.py", ["--models", str(models), "--explore-only", "--if-missing"], {
+                "NAIWA_STORAGE": str(root), "NAIWA_EXPLORE_CACHE": str(self.cache),
+                "NAIWA_EXPLORE_RECOVERY_DIR": str(self.recovery.parent),
+            })
             succeeded = True
         except (OSError, subprocess.CalledProcessError):
             log.exception("探索页自动重建失败，稍后重试")

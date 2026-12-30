@@ -32,5 +32,7 @@ naiwa-preview-*.json
 /图片/
 /.naiwa-search/
 /.naiwa-explore/
+/.naiwa-light/
+/.cache/explore-dual*/
 /.naiwa-duplicates/
 /frontend/src/data/explore-neighbors.generated.json
