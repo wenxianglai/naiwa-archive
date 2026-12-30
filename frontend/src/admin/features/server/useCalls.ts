@@ -75,8 +75,8 @@ export function useCalls(website: Website, options: Options) {
       const kept = Object.fromEntries(Object.entries(found).map(([key, answer]) => [
         key, { ...answer, ms: Math.max(1, Math.round(answer.ms)), asked: options },
       ]));
-      saveRuns(kept);
       if (!isCurrent(id)) return false;
+      saveRuns(kept);
       setAnswers((now) => ({ ...now, ...kept }));
       const isSilent = Object.values(found).some(({ code }) => code === 0);
       if (isSilent && (await isGone(id))) return false;
@@ -132,7 +132,7 @@ export function useCalls(website: Website, options: Options) {
   function lookAgain(): Promise<boolean> {
     if (!isCurrent(round.id)) return Promise.resolve(false);
     looking.current ??= Promise.all([isGone(round.id), readLibrary()])
-      .then(([gone]) => !gone)
+      .then(([gone]) => !gone && isCurrent(round.id))
       .finally(() => {
         if (isCurrent(round.id)) looking.current = null;
       });

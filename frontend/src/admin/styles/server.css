@@ -728,12 +728,10 @@ section + section {
     column-gap: 10px;
   }
 
-  .when {
-    display: none;
-  }
-
-  .top .button {
-    margin-left: auto;
+  .top .verdict {
+    order: 1;
+    flex-basis: 100%;
+    white-space: normal;
   }
 
   .tiles {

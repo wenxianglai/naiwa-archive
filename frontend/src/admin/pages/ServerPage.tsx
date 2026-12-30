@@ -190,7 +190,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           {verdict[1]}
         </p>
         <span className="when muted number">
-          {waiting.length > 0 ? `${total - waiting.length} / ${total}` : round.status === 'complete' && <Ago time={round.at} />}
+          {round.status === 'complete' ? <Ago time={round.at} /> : `${Object.keys(answers).length} / ${total}`}
         </span>
         <PressButton className="button button-small" onPress={testAll} disabled={testing}>
           {testing ? '测试中' : '全部测试'}
