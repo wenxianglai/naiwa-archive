@@ -91,7 +91,11 @@ class Archive:
         self.user_id = user_id
 
     def get(self, item_id: int, *, lock: bool = False) -> Item:
-        item = self.db.get(Item, item_id, with_for_update=lock) if item_id <= MAX_ID else None
+        if item_id > MAX_ID:
+            raise MissingMeme
+        # 点赞只锁图片本身，详情和相似图片则一次读齐标签和系列。
+        options = (raiseload("*"),) if lock else (joinedload(Item.collection), joinedload(Item.labels))
+        item = self.db.get(Item, item_id, options=options, with_for_update=lock)
         if item is None or item.deleted_at is not None:
             raise MissingMeme
         if item.merged_into_id is not None:

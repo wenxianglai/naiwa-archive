@@ -16,6 +16,7 @@ from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
 from app.models import ArchiveItem, MemeTag, SimilarMeme, Tag, UserLike, UserSession
+from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 
@@ -88,6 +89,32 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         assert [(m["id"], m["tag"], m["series"]) for m in last["data"]] == [(1, ["大笑", "经典"], "画廊")]
         assert last["total"] == 3 and last["next_cursor"] is None
         assert len(counts) <= 3
+
+    async def test_picture_lookup_loads_metadata_only_for_reads(self):
+        self.add_image(tags=["经典", "大笑"], series="画廊")
+        self.add_image("2.png", tags=["大笑", "经典"], series="画廊")
+        counts = self.trace_reads()
+        detail = (await self.api.get("memes/2")).json()
+        assert detail["data"]["tag"] == ["大笑", "经典"]
+        assert detail["data"]["series"] == "画廊"
+        assert len(counts) == 1
+
+        counts.clear()
+        page = (await self.api.get("memes/2/related")).json()
+        assert [m["id"] for m in page["data"]] == [1]
+        assert len(counts) <= 3
+
+        counts.clear()
+        with Session(self.engine) as db, db.begin():
+            item = Archive(db, self.root, user_id=None).get(2, lock=True)
+            assert item.likes == 0
+            assert len(counts) == 1
+            item.merged_into_id = 1
+
+        redirect = await self.api.get("memes/2/related?limit=3")
+        assert redirect.status_code == 307
+        assert redirect.headers["location"] == "/api/v1/memes/1/related?limit=3"
+        assert (await self.api.get("memes/3")).status_code == 404
 
     async def test_cursor_must_still_match(self):
         self.add_image()
