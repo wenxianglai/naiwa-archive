@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, or_, select, tuple_
-from sqlalchemy.orm import Session, load_only, raiseload
+from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.services import search as search_engine
@@ -122,7 +122,10 @@ class Archive:
             stmt = stmt.where(Item.id > item_id if oldest and not rank else tuple_(*keys) < tuple_(*anchor))
 
         order = [Item.id.asc()] if oldest and not rank else [column.desc() for column in keys]
-        rows = self.db.scalars(stmt.order_by(*order).limit(query.limit + 1)).all()
+        stmt = stmt.order_by(*order).limit(query.limit + 1).options(
+            joinedload(Item.collection), joinedload(Item.labels),
+        )
+        rows = self.db.scalars(stmt).unique().all()
         more = len(rows) > query.limit
         batch = rows[:query.limit]
         ids = [row.id for row in batch]

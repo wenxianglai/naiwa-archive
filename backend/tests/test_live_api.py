@@ -71,6 +71,24 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
                 if self.engine.dialect.name == "postgresql":
                     assert 0 < max(counts) <= 21
 
+    async def test_pages_load_ordered_tags_and_series_without_extra_reads(self):
+        self.add_image(tags=["大笑", "经典"], series="画廊")
+        self.add_image("2.png")
+        self.add_image("3.jpg", tags=["经典", "大笑"], series="画廊")
+        counts = self.trace_reads()
+        first = (await self.api.get("memes?limit=2")).json()
+        assert [(m["id"], m["tag"], m["series"]) for m in first["data"]] == [
+            (3, ["经典", "大笑"], "画廊"), (2, [], None),
+        ]
+        assert first["total"] == 3 and first["next_cursor"]
+        assert len(counts) <= 2
+
+        counts.clear()
+        last = (await self.api.get("memes", params={"limit": 2, "cursor": first["next_cursor"]})).json()
+        assert [(m["id"], m["tag"], m["series"]) for m in last["data"]] == [(1, ["大笑", "经典"], "画廊")]
+        assert last["total"] == 3 and last["next_cursor"] is None
+        assert len(counts) <= 3
+
     async def test_cursor_must_still_match(self):
         self.add_image()
         self.add_image("2.png")
