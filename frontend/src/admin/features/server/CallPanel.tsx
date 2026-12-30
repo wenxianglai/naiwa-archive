@@ -43,9 +43,8 @@ export function CallPanel(props: CallPanelProps) {
   const { ref, call, writes, problem, options, online, runs, answer, onChange, onTest } = props;
   const path = pathOf(call, options);
   const way = wayOf(call, writes, options.avatar);
-  const run = runs.at(-1);
-  const failure = run && !isFine(call, run, writes)
-    ? problem ?? reasonOf(path, { ...run, body: answer?.body })
+  const failure = answer && !isFine(call, answer, writes)
+    ? problem ?? reasonOf(path, answer)
     : null;
 
   // 换了图片、大小或者排序，手上的回答就是别的地址的，所以再测一次。
@@ -122,18 +121,16 @@ export function CallPanel(props: CallPanelProps) {
         </PressButton>
         <span className="muted">{noteOf(call, way, writes)}</span>
       </div>
-      {run && (
-        <>
-          <p className="code notice-enter" key={`code-${run.code}`} data-state={stateOf(call, run, writes)}>
-            <Mark state={stateOf(call, run, writes)} />
-            <b>{codeText(run)}</b>
-            {run.code > 0 && <span>{run.ms} ms</span>}
-          </p>
-          <PastRuns call={call} runs={runs} writes={writes} />
-          {failure && <p className="problem notice-enter" key={failure}>{failure}</p>}
-          {answer?.code === 200 && <CallAnswer call={call} answer={answer} />}
-        </>
+      {answer && (
+        <p className="code notice-enter" key={answer.code} data-state={stateOf(call, answer, writes)}>
+          <Mark state={stateOf(call, answer, writes)} />
+          <b>{codeText(answer)}</b>
+          {answer.code > 0 && <span>{answer.ms} ms</span>}
+        </p>
       )}
+      {runs.length > 0 && <PastRuns call={call} runs={runs} writes={writes} />}
+      {failure && <p className="problem notice-enter" key={failure}>{failure}</p>}
+      {answer?.code === 200 && <CallAnswer call={call} answer={answer} />}
     </div>
   );
 }

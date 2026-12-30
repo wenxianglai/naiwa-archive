@@ -46,11 +46,9 @@ class Edit(BaseModel):
 
 
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
-               duplicate_review: bool = True, search_diagnostics: bool = False) -> FastAPI:
+               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
-    analyzer = Analyzer(root, inbox)
-    auto_review = AutoReview(root, inbox, engine, analyzer)
 
     analyzer = Analyzer(root, inbox)
     auto_review = AutoReview(root, inbox, engine, analyzer)
@@ -100,7 +98,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     app.include_router(comments.routes(engine))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
-    app.include_router(checks.routes(root, engine))
+    app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
     app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer))
 
     @app.get("/library")

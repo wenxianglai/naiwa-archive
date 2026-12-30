@@ -6,7 +6,7 @@ import { revealInPage } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { Progress } from '../components/Progress';
-import type { Picture, Website } from '../data/api';
+import type { Health, Picture } from '../data/api';
 import { api } from '../data/api';
 import { pictures, readLibrary } from '../data/library';
 import type { Filter } from '../features/server/algorithms';
@@ -24,6 +24,7 @@ import { CallPanel } from '../features/server/CallPanel';
 import type { Call, Options } from '../features/server/calls';
 import { CALLS, stateOf, tests, wayOf } from '../features/server/calls';
 import { CallTiles } from '../features/server/CallTiles';
+import { HealthPanel } from '../features/server/HealthPanel';
 import { GrowthChart } from '../features/server/GrowthChart';
 import { ImportSteps, milliseconds, totalOf } from '../features/server/ImportSteps';
 import type { State } from '../features/server/Mark';
@@ -48,15 +49,23 @@ const ALGORITHMS = [
 const PAGE_SIZES = [5, 10, 20];
 
 interface ServerData {
-  readonly website: Website;
+  readonly website: Health;
+  readonly libraryReady: boolean;
   /** 第一个能选的官方头像，没有时是 null */
   readonly avatar: number | null;
 }
 
 async function readServer(): Promise<ServerData> {
   // readLibrary 不返回什么，它读好的图片在 data/library.ts 里
-  const [website, avatars] = await Promise.all([api.website(), api.avatars(), readLibrary()]);
-  return { website, avatar: avatars.find(({ active }) => active)?.id ?? null };
+  const [website, [avatars, library]] = await Promise.all([
+    api.health(),
+    Promise.allSettled([api.avatars(), readLibrary()]),
+  ]);
+  return {
+    website,
+    libraryReady: library.status === 'fulfilled',
+    avatar: avatars.status === 'fulfilled' ? avatars.value.find(({ active }) => active)?.id ?? null : null,
+  };
 }
 
 export function ServerPage() {
@@ -69,13 +78,22 @@ function Server({ opened }: { readonly opened: ServerData }) {
   const online = pictures.use().filter(({ deleted }) => !deleted);
   // 图片和头像可能在别的窗口改过，网站也可能停了或者刚刚启动，所以每一轮都重新读
   const testAll = async () => setServer(await readServer());
-  if (online.length > 0) return <ServerTests {...server} online={online} onTestAll={testAll} />;
+  if (server.libraryReady && online.length > 0 && server.website.running) {
+    return <ServerTests {...server} online={online} onTestAll={testAll} />;
+  }
+  const problem = !server.website.running
+    ? '公开 API 检查失败，已暂停接口和算法测试'
+    : !server.libraryReady
+      ? '后台无法读取图库，已暂停接口和算法测试'
+      : '图库还没有在架图片，收录图片后即可测试接口和算法';
   return (
     <main className="page page-server">
-      <section className="empty">
-        <h1 className="title-large">还没有图片</h1>
-        <p>接口和算法都要用图片来测，所以先收录一张。</p>
-      </section>
+      <div className="top">
+        <h1 className="title-large">服务器</h1>
+        <PressButton className="button button-small when" onPress={testAll}>重新检查</PressButton>
+      </div>
+      <HealthPanel health={server.website} />
+      <section role="status">{problem}</section>
     </main>
   );
 }
@@ -97,18 +115,21 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const example = online.find(({ series, tag }) => series === commonSeries[0] && tag.length > 0) ?? online[0];
   const picture = online.find(({ id }) => String(id) === params.get('picture')) ?? example;
   const call = CALLS.find(({ id }) => id === params.get('call')) ?? CALLS[0];
-  const algorithm = ALGORITHMS.find(({ id }) => id === params.get('algorithm')) ?? ALGORITHMS[0];
+  const cloud = website.environment === 'Production' || website.environment === 'Staging';
+  const algorithms = ALGORITHMS.filter((entry) => !cloud || entry.id !== 'import');
+  const algorithm = algorithms.find(({ id }) => id === params.get('algorithm')) ?? ALGORITHMS[0];
   const callsRef = useCollectionMotion('.tiles');
   const resultsRef = useCollectionMotion(':scope > div', algorithm.id);
 
   const [request, setRequest] = useState<Pick<Options, 'size' | 'sort'>>({ size: 640, sort: 'newest' });
   const options: Options = { ...request, picture: picture.id, avatar };
   const calls = useCalls(website, options);
-  const { answers, isRunning, waiting, total } = calls;
-  const { at, runs } = tests.use();
+  const { answers, isRunning, waiting, total, round } = calls;
+  const testing = round.status === 'testing' || waiting.length > 0;
+  const { runs } = tests.use();
   /** 测过的。现在不能测的不算，例如官方头像都停用以后的“头像图片” */
   const runsOf = (entry: Call) => (wayOf(entry, website.writes, avatar) === 'never' ? [] : (runs[entry.id] ?? []));
-  const lastRuns = Object.fromEntries(CALLS.map((entry) => [entry.id, runsOf(entry).at(-1)]));
+  const testAll = () => calls.refresh(onTestAll);
 
   const [filter, setFilter] = useState<Filter>(() => {
     const [series = null] = commonSeries;
@@ -121,7 +142,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     search: useWebsiteOutcome(() => testSearch(filter), calls, filter),
     rank: useWebsiteOutcome(testRanking, calls),
     paging: useWebsiteOutcome(() => testPaging(perPage), calls, perPage),
-    import: useOutcome(testImport, calls.round),
+    import: useOutcome(testImport, cloud ? null : calls.round),
   };
   const outcome = outcomes[algorithm.id];
   const steps = outcomes.import?.data;
@@ -135,7 +156,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     else setRequest({ ...request, ...next });
   }
   /** 只测选着的接口。刚才连不上网站时，别的回答也旧了，所以全部再测一次 */
-  const testCall = () => (isRunning ? calls.testOne(call) : onTestAll());
+  const testCall = () => (isRunning ? calls.testOne(call) : testAll());
   /** 窄屏幕上，回答在所有接口的下面，按一下要能看见它 */
   function showCall({ id }: Call) {
     flushSync(() => show({ call: id }));
@@ -147,51 +168,53 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     algorithmsRef.current?.querySelector('button')?.focus({ preventScroll: true });
   }
 
-  const states = CALLS.map((entry) => stateOf(entry, lastRuns[entry.id], website.writes));
+  const states = CALLS.map((entry) => stateOf(entry, answers[entry.id], website.writes));
   const [broken, slow, fine] = (['down', 'slow', 'ok'] as const).map(
     (wanted) => states.filter((state) => state === wanted).length,
   );
   const isFailing = Object.values(outcomes).some((entry) => stateOfChecks(entry) === 'down');
-  const verdict: readonly [State, string] | null = !isRunning
-    ? ['down', '连不上网站']
-    : broken > 0
-      ? ['down', `${broken} 个接口有问题`]
-      : isFailing
-        ? ['down', '算法有问题']
-        : slow > 0
-          ? ['slow', `${slow} 个接口有点慢`]
-          : at > 0
-            ? ['ok', `${fine} 个接口都正常`]
-            : null; // 第一次还没有测完
+  const unhealthy = website.checks.filter((entry) => entry.state === 'down').length;
+  const warning = website.checks.some((entry) => entry.state === 'slow');
+  function summary(): readonly [State, string] {
+    if (!isRunning) return ['down', '公开 API 暂时不可用'];
+    if (round.status === 'interrupted') return ['down', '接口测试中断，请重试'];
+    if (unhealthy) return ['down', `${unhealthy} 项系统检查异常`];
+    if (round.status === 'testing') return ['skip', '正在检测接口'];
+    if (broken) return ['down', `${broken} 个接口有问题`];
+    if (isFailing) return ['down', '算法有问题'];
+    if (slow) return ['slow', `${slow} 个接口有点慢`];
+    if (warning) return ['slow', '部分系统检查需留意'];
+    return ['ok', `${fine} 个接口都正常`];
+  }
+  const verdict = summary();
 
   return (
     <main className="page page-server">
       <div className="top">
         <h1 className="title-large">服务器</h1>
-        <p className="verdict" role="status" data-state={verdict?.[0]}>
-          {verdict && (
-            <>
-              <Mark state={verdict[0]} />
-              <span className={waiting.length ? undefined : 'notice-text'} key={verdict[1]}>
-                {verdict[1]}
-              </span>
-            </>
-          )}
+        <p className="verdict" role="status" data-state={verdict[0]}>
+          <Mark state={verdict[0]} />
+          <span className={waiting.length ? undefined : 'notice-text'} key={verdict[1]}>
+            {verdict[1]}
+          </span>
         </p>
         <span className="when muted number">
-          {waiting.length > 0 ? `${total - waiting.length} / ${total}` : at > 0 && <Ago time={at} />}
+          {round.status === 'complete' ? <Ago time={round.at} /> : `${Object.keys(answers).length} / ${total}`}
         </span>
-        <PressButton className="button button-small" onPress={onTestAll}>
-          {waiting.length > 0 ? '测试中' : '全部测试'}
+        <PressButton className="button button-small" onPress={testAll} disabled={testing}>
+          {testing ? '测试中' : '全部测试'}
         </PressButton>
         {waiting.length > 0 && <Progress label="接口测试进度" completed={total - waiting.length} total={total} />}
       </div>
 
+      <HealthPanel health={website} />
+
       <section>
         <h2 className="title">接口</h2>
+        {cloud && <p className="muted">仅检查只读接口，已停用账号写入和入库测试。</p>}
         <div className="cols" ref={callsRef}>
           <CallTiles
-            lastRuns={lastRuns}
+            answers={answers}
             waiting={waiting}
             writes={website.writes}
             chosen={call}
@@ -201,7 +224,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
             ref={panelRef}
             call={call}
             writes={website.writes}
-            problem={isRunning ? null : `${website.website} 上没有网站，看看它有没有启动`}
+            problem={isRunning ? null : `${website.website} 的公开 API 暂时不可用，请重新检查`}
             options={options}
             online={online}
             runs={runsOf(call)}
@@ -215,7 +238,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
       <section>
         <h2 className="title">算法</h2>
         <div className="algorithms" role="tablist" aria-label="看哪个算法" ref={algorithmsRef}>
-          {ALGORITHMS.map((entry) => (
+          {algorithms.map((entry) => (
             <button
               key={entry.id}
               className="option"
@@ -266,7 +289,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           </div>
           <div>
             <ul className="checks">
-              {calls.round && !outcome && (
+              {round.status !== 'interrupted' && !outcome && (
                 <li className="loading-label">
                   <span className="loading-mark" aria-hidden="true" />
                   正在检查算法…

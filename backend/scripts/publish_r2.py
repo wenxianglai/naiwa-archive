@@ -43,9 +43,10 @@ def upload(client, bucket: str, root: Path | None, item: ArchiveItem) -> None:
 
 
 def publish(engine, client, bucket: str, root: Path | None, limit: int) -> int:
+    # 随机取一批，避免反复失败的任务一直占满批次。
     with engine.connect() as conn:
         jobs = conn.execute(text("""
-            SELECT meme_id, digest FROM naiwa_ops.publish WHERE staged = :staged ORDER BY queued_at, meme_id LIMIT :n
+            SELECT meme_id, digest FROM naiwa_ops.publish WHERE staged = :staged ORDER BY random() LIMIT :n
         """), {"n": limit, "staged": root is None}).all()
     failures = 0
     for item_id, digest in jobs:
@@ -57,14 +58,11 @@ def publish(engine, client, bucket: str, root: Path | None, limit: int) -> int:
             upload(client, bucket, root, item)
             with engine.begin() as conn:
                 done = ("DELETE FROM naiwa_ops.publish" if root is None
-                        else "UPDATE naiwa_ops.publish SET staged=true, queued_at=now()")
+                        else "UPDATE naiwa_ops.publish SET staged=true")
                 conn.execute(text(done + " WHERE meme_id=:id AND digest=:digest AND staged=:staged"),
                              {"id": item_id, "digest": digest, "staged": root is None})
         except Exception as exc:
             failures += 1
-            with engine.begin() as conn:
-                conn.execute(text("UPDATE naiwa_ops.publish SET queued_at=now() WHERE meme_id=:id AND digest=:digest"),
-                             {"id": item_id, "digest": digest})
             print(f"编号 {item_id} 发布失败，保留任务：{type(exc).__name__}")
     print(f"读取 {len(jobs)} 个任务，失败 {failures} 个")
     return int(failures > 0)
