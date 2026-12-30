@@ -65,5 +65,5 @@ def create_portal() -> ASGIApp:
     root = storage_root()
     inbox = root / "inbox"
     inbox.mkdir(exist_ok=True, parents=True)
-    return Access(create_app(root, engine=engine, inbox=inbox), os.environ["NAIWA_ACCESS_TEAM"],
+    return Access(create_app(root, engine=engine, inbox=inbox, cloud=True), os.environ["NAIWA_ACCESS_TEAM"],
                   os.environ["NAIWA_ACCESS_AUD"], os.environ["NAIWA_ACCESS_EMAIL"])

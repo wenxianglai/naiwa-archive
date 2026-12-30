@@ -316,6 +316,16 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         private = (await self.client.get("/admin/checks/call", params={"path": "/me"})).json()
         assert private["code"] == 401
 
+    async def test_large_original_does_not_hit_the_json_size_limit(self):
+        raw = BytesIO()
+        Image.new("RGB", (1024, 1024)).save(raw, "PNG", compress_level=0)
+        picture = ingest(raw.getvalue(), Metadata(), self.root, self.engine).id
+        path = f"/memes/{picture}/image?size=original"
+        direct = await self.client.get("/api/v1" + path)
+        assert direct.status_code == 200 and len(direct.content) > 2_000_000
+        result = (await self.client.get("/admin/checks/call", params={"path": path})).json()
+        assert result["code"] == 200 and result["body"] is None
+
     async def test_login_limit_before_logout_all(self):
         await self.check_login_limit_and_cleanup(prior_logins=10)
 

@@ -28,6 +28,7 @@ from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
 from app.services.ingest import Metadata, decode, lock_writes, matches_image
+from scripts.ask_model import MODELS
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -47,7 +48,7 @@ class Edit(BaseModel):
 
 
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
-               duplicate_review: bool = True, search_diagnostics: bool = False) -> FastAPI:
+               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
@@ -56,9 +57,12 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     if models:
         analyzer = None
         auto_review: LightReview | AutoReview = LightReview(root, inbox, models, engine)
+        student = models / "model/student"
+        model_files: tuple[Path, ...] = (student / "detect.onnx", student / "detect.json")
     else:
         analyzer = Analyzer(root, inbox)
         auto_review = AutoReview(root, inbox, engine, analyzer)
+        model_files = tuple(analyzer.models / "model" / name for name in MODELS)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -103,7 +107,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     app.include_router(manage_routes(root, engine))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
-    app.include_router(checks.routes(root, engine))
+    app.include_router(checks.routes(root, engine, inbox, model_files, cloud=cloud))
     app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer, models=models))
 
     @app.get("/library")
