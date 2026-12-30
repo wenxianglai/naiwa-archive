@@ -52,6 +52,8 @@ bun run db:migrate
 bun run db:status
 ```
 
+使用 `bun run db:schema` 只读检查 PostgreSQL 结构和 Alembic Revision。`bun run db:schema:export` 保存快照，`bun run db:schema:compare` 离线比较两份快照，详见 [Schema Audit 指南](docs/SCHEMA_AUDIT.md)。
+
 专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
 
 ## 启动后看到 401 或 404

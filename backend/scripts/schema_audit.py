@@ -1,0 +1,241 @@
+"""Read-only PostgreSQL schema snapshots and offline comparisons."""
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import os
+import re
+import sys
+from typing import Literal
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from sqlalchemy import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.database import PROJECT, database
+from scripts.schema_catalog import CATALOG, QUERIES
+
+
+class Entry(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: str
+    path: list[str]
+    fields: dict[str, str | bool | int | list[str] | None]
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        return (self.kind, *self.path)
+
+    @model_validator(mode="after")
+    def validate_entry(self):
+        if self.kind not in QUERIES or not self.path or self.path[0] not in ("public", "naiwa_ops"):
+            raise ValueError("invalid catalog entry")
+        lengths = {"schema": 1, "table": 2, "sequence": 2}
+        if self.kind == "grant":
+            if not 5 <= len(self.path) <= 7:
+                raise ValueError("invalid grant path")
+        elif len(self.path) != lengths.get(self.kind, 3):
+            raise ValueError("invalid object path")
+        if not self.fields or any(not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key.endswith("_sql")
+                                  for key in self.fields):
+            raise ValueError("invalid catalog fields")
+        return self
+
+
+class Snapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    format: Literal["naiwa-schema-v1"]
+    captured_at: str
+    postgres: str = Field(pattern=r"^\d+(\.\d+)*$")
+    repository_heads: list[str] = Field(min_length=1)
+    revisions: list[str]
+    revision_status: Literal["ok", "absent", "denied", "empty", "invalid", "multiple"]
+    objects: list[Entry]
+
+    @model_validator(mode="after")
+    def validate_snapshot(self):
+        if self.revisions and not any(o.key == ("table", "public", "alembic_version") for o in self.objects):
+            raise ValueError("missing version table")
+        if len({o.key for o in self.objects}) != len(self.objects):
+            raise ValueError("duplicate catalog entry")
+        if any(not re.fullmatch(r"pg_[0-9]{4}", v) for v in self.revisions + self.repository_heads):
+            raise ValueError("invalid revision")
+        expected = {"ok": 1, "multiple": 2}.get(self.revision_status, 0)
+        if min(2, len(self.revisions)) != expected:
+            raise ValueError("inconsistent revision status")
+        return self
+
+    @property
+    def aligned(self) -> bool:
+        return self.revision_status == "ok" and self.revisions == self.repository_heads
+
+
+def repository_heads() -> list[str]:
+    config = Config(str(PROJECT / "backend" / "alembic.ini"))
+    return sorted(ScriptDirectory.from_config(config).get_heads())
+
+
+def revision(conn: Connection) -> tuple[str, list[str]]:
+    # Only read the known Alembic table. A missing/denied revision must not look like a match.
+    row = conn.exec_driver_sql("""
+        SELECT c.relkind, has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT'),
+               c.relrowsecurity
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname='alembic_version'
+    """).first()
+    if row is None:
+        return "absent", []
+    if row[0] != "r":
+        return "invalid", []
+    if not row[1] or row[2]:
+        return "denied", []
+    versions = list(conn.exec_driver_sql("SELECT version_num FROM ONLY public.alembic_version LIMIT 100").scalars())
+    if not versions:
+        return "empty", []
+    if any(not isinstance(v, str) or not re.fullmatch(r"pg_[0-9]{4}", v) for v in versions):
+        return "invalid", []
+    return ("ok" if len(versions) == 1 else "multiple"), sorted(versions)
+
+
+def capture(engine: Engine) -> Snapshot:
+    if engine.dialect.name != "postgresql":
+        raise ValueError("PostgreSQL required")
+    with engine.connect() as conn, conn.begin():
+        conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        conn.exec_driver_sql("SET LOCAL search_path = pg_catalog")
+        conn.exec_driver_sql("SET LOCAL statement_timeout = '10s'")
+        conn.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+        version = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
+        status, revisions = revision(conn)
+        objects = []
+        for kind, query in QUERIES.items():
+            for row in conn.exec_driver_sql(CATALOG + query).mappings():
+                fields = dict(row)
+                path = fields.pop("path")
+                for name in list(fields):
+                    if name.endswith("_sql"):
+                        value = fields.pop(name)
+                        fields[name[:-4] + "_sha256"] = (
+                            None if value is None else hashlib.sha256(value.encode("utf-8")).hexdigest()
+                        )
+                objects.append(Entry(kind=kind, path=path, fields=fields))
+    return Snapshot.model_validate({
+        "format": "naiwa-schema-v1", "captured_at": datetime.now(timezone.utc).isoformat(),
+        "postgres": f"{version // 10000}.{version % 10000}", "repository_heads": repository_heads(),
+        "revisions": revisions, "revision_status": status, "objects": sorted(objects, key=lambda o: o.key),
+    })
+
+
+def summary(snapshot: Snapshot) -> str:
+    versions = ", ".join(snapshot.revisions) or snapshot.revision_status
+    heads = ", ".join(snapshot.repository_heads)
+    counts = Counter(o.kind for o in snapshot.objects)
+    return (f"PostgreSQL {snapshot.postgres} | Database {versions} | Repository Head {heads}\n"
+            + "  ".join(f"{name}={counts[name]}" for name in QUERIES))
+
+
+def compare(source: Snapshot, target: Snapshot) -> dict:
+    left, right = ({o.key: o for o in snap.objects} for snap in (source, target))
+    changes = []
+    for key in sorted(left.keys() | right.keys()):
+        before, after = left.get(key), right.get(key)
+        if before == after:
+            continue
+        action = "added" if not before else "removed" if not after else "changed"
+        old, new = before.fields if before else {}, after.fields if after else {}
+        fields = sorted(k for k in old.keys() | new.keys() if k not in old or k not in new or old[k] != new[k])
+        changes.append({
+            "action": action, "kind": key[0], "path": list(key[1:]),
+            "scope": "operations" if key[1] == "naiwa_ops" else "application",
+            "before": {k: old[k] for k in fields if k in old},
+            "after": {k: new[k] for k in fields if k in new},
+        })
+    review = (not source.aligned or not target.aligned or source.revisions != target.revisions or bool(changes))
+    return {
+        "format": "naiwa-schema-diff-v1", "review_required": review,
+        "source": source.model_dump(exclude={"objects"}), "target": target.model_dump(exclude={"objects"}),
+        "changes": changes,
+    }
+
+
+def read_snapshot(path: Path) -> Snapshot:
+    if not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError("invalid snapshot")
+    return Snapshot.model_validate_json(path.read_bytes())
+
+
+def save(path: Path, document: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
+        stream.write(payload)
+    print(f"已保存 {path}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="只读 PostgreSQL Schema Audit")
+    commands = parser.add_subparsers(dest="command", required=True)
+    live = commands.add_parser("show", help="显示当前连接的结构摘要")
+    export = commands.add_parser("export", help="保存结构快照，不覆盖已有文件")
+    export.add_argument("path", nargs="?", type=Path)
+    diff = commands.add_parser("compare", help="离线比较 source → target")
+    diff.add_argument("source", type=Path)
+    diff.add_argument("target", type=Path)
+    diff.add_argument("--output", type=Path, help="保存完整 JSON 差异报告")
+    for child in (live, export, diff):
+        child.add_argument("--strict", action="store_true", help="需要复核时退出码为 2")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "compare":
+            source, target = read_snapshot(args.source), read_snapshot(args.target)
+            report = compare(source, target)
+            print(f"Source · {summary(source)}\nTarget · {summary(target)}")
+            changes = report["changes"]
+            for scope, title in (("application", "public"), ("operations", "naiwa_ops · 部署专用")):
+                items = [c for c in changes if c["scope"] == scope]
+                # Owner changes can produce hundreds of grants. Show structural changes first.
+                items.sort(key=lambda c: c["kind"] == "grant")
+                grants = sum(c["kind"] == "grant" for c in items)
+                print(f"{title} · {len(items)} 项差异，其中 {grants} 项授权")
+                for item in items[:30]:
+                    identity = json.dumps(item["path"], ensure_ascii=False)
+                    keys = sorted(item["before"].keys() | item["after"].keys())
+                    print(f"  {item['action']} {item['kind']} {identity} ({', '.join(keys)})")
+                if len(items) > 30:
+                    print("  仅显示前 30 项，使用 --output 导出完整报告")
+            if args.output:
+                save(args.output, report)
+            review = report["review_required"]
+        else:
+            engine = database()
+            try:
+                snapshot = capture(engine)
+            finally:
+                engine.dispose()
+            print(summary(snapshot))
+            for schema in ("public", "naiwa_ops"):
+                tables = [o.path[1] for o in snapshot.objects if o.kind == "table" and o.path[0] == schema]
+                print(f"{schema} · {json.dumps(tables, ensure_ascii=False)}")
+            review = not snapshot.aligned
+            if args.command == "export":
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+                path = args.path or PROJECT / "storage" / "schema" / f"naiwa-schema-{stamp}.json"
+                save(path, snapshot.model_dump())
+        ok = "快照结构一致" if args.command == "compare" else "Revision 与仓库一致，结构差异需比较两份快照"
+        print("REVIEW REQUIRED · 请复核版本与差异" if review else f"OK · {ok}")
+        return 2 if review and args.strict else 0
+    except FileExistsError:
+        print("文件已存在，请使用新的文件名。", file=sys.stderr)
+    except SQLAlchemyError:
+        print("读取 PostgreSQL 失败，请检查连接、权限和超时设置。", file=sys.stderr)
+    except (ValidationError, ValueError, OSError):
+        print("请检查快照格式、文件路径、读写权限和 PostgreSQL 配置。", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

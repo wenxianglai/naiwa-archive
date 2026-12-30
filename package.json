@@ -26,6 +26,9 @@
     "backup:full": "bun --no-orphans dev.mjs backup:full",
     "backup:list": "bun --no-orphans dev.mjs backup:list",
     "backup:verify": "bun --no-orphans dev.mjs backup:verify",
+    "db:schema": "bun --no-orphans dev.mjs db:schema",
+    "db:schema:export": "bun --no-orphans dev.mjs db:schema:export",
+    "db:schema:compare": "bun --no-orphans dev.mjs db:schema:compare",
     "db:status": "bun --no-orphans dev.mjs db:status",
     "db:backup": "bun --no-orphans dev.mjs db:backup",
     "db:migrate": "bun --no-orphans dev.mjs db:migrate"
