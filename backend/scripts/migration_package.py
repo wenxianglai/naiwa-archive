@@ -40,12 +40,7 @@ def encode(data: dict) -> bytes:
     return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def write_image(archive: ZipFile, sums: dict[str, str], raw: bytes, digest: str,
-                metadata: Annotation | None, row: ArchiveItem | None = None,
-                history: list[str] | None = None, incomplete: bool = False) -> Picture:
-    label = f"图片 #{row.id}" if row else f"待审图片 {digest[:12]}"
-    if row and (len(raw) != row.file_size or sha256(raw).hexdigest() != digest):
-        raise ValueError(f"{label} 与数据库的原图大小或 SHA-256 不符")
+def image_details(raw: bytes, label: str) -> tuple[str, int, int, str]:
     try:
         ext, image = decode(raw)
         with image:
@@ -55,6 +50,30 @@ def write_image(archive: ZipFile, sums: dict[str, str], raw: bytes, digest: str,
         raise ValueError(f"{label} 无法解码，请检查静态 JPEG 或 PNG 原图") from exc
     if signal is None:
         raise ValueError(f"{label} 无法读取")
+    return ext, width, height, f"{signal:016x}"
+
+
+def manifest_for(catalog: Catalog, revision: str) -> dict:
+    items = catalog.items
+    published = sum(p.id is not None for p in items)
+    return {
+        "format": "naiwa.migration", "version": 1, "source": catalog.source, "schemaRevision": revision,
+        "exportedAt": catalog.exported_at, "items": len(items), "published": published,
+        "waiting": len(items) - published, "includesInbox": catalog.includes_inbox,
+        "includesDrafts": catalog.includes_drafts,
+        "draftsMatched": sum(p.id is None and p.metadata is not None for p in items),
+        "withHistory": sum(bool(p.previous or p.media_owner or p.incomplete_history) for p in items),
+        "incompleteHistory": sum(p.incomplete_history for p in items),
+    }
+
+
+def write_image(archive: ZipFile, sums: dict[str, str], raw: bytes, digest: str,
+                metadata: Annotation | None, row: ArchiveItem | None = None,
+                history: list[str] | None = None, incomplete: bool = False) -> Picture:
+    label = f"图片 #{row.id}" if row else f"待审图片 {digest[:12]}"
+    if row and (len(raw) != row.file_size or sha256(raw).hexdigest() != digest):
+        raise ValueError(f"{label} 与数据库的原图大小或 SHA-256 不符")
+    ext, width, height, dhash = image_details(raw, label)
     if row and (width, height, ext) != (row.width, row.height, row.extension):
         raise ValueError(f"{label} 与数据库的尺寸或格式不符")
     folder = "originals" if row else "inbox"
@@ -64,7 +83,7 @@ def write_image(archive: ZipFile, sums: dict[str, str], raw: bytes, digest: str,
     archive.writestr(name, raw)
     sums[name] = digest
     return Picture(id=row.id if row else None, sha256=digest, state="published" if row else "waiting",
-                   metadata=metadata, width=width, height=height, dhash=f"{signal:016x}", issue=None,
+                   metadata=metadata, width=width, height=height, dhash=dhash, issue=None,
                    media_owner=row.media_owner_id if row else None, previous=history or [],
                    incomplete_history=incomplete)
 
@@ -151,15 +170,7 @@ def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[i
                 catalog_bytes = encode(document)
                 if len(catalog_bytes) > migration.LIMIT:
                     raise ValueError("清单超过 64 MiB，请分批导出")
-                manifest = {
-                    "format": "naiwa.migration", "version": 1, "source": source, "schemaRevision": revision,
-                    "exportedAt": catalog.exported_at, "items": len(items), "published": len(selected),
-                    "waiting": len(items) - len(selected), "includesInbox": catalog.includes_inbox,
-                    "includesDrafts": catalog.includes_drafts,
-                    "draftsMatched": sum(p.id is None and p.metadata is not None for p in items),
-                    "withHistory": sum(bool(p.previous or p.media_owner or p.incomplete_history) for p in items),
-                    "incompleteHistory": sum(p.incomplete_history for p in items),
-                }
+                manifest = manifest_for(catalog, revision)
                 for key, data in (("catalog.json", catalog_bytes), ("manifest.json", encode(manifest))):
                     archive.writestr(key, data)
                     sums[key] = sha256(data).hexdigest()

@@ -41,3 +41,5 @@ bun run migration:package -- --inbox-only --drafts "$HOME/Downloads/naiwa-drafts
 工具逐张解码并校验原图，写入临时 ZIP 后逐项回读，再发布为正式文件。遇到图片损坏、尺寸或摘要不匹配、空范围、路径异常、文件变化或校验失败时停止，已有 ZIP 保留不变。正常取消会清理临时文件。强制终止可能留下 `.incomplete-naiwa-migration-*`，请勿将其用作迁移包。
 
 ZIP 未加密，包含原图和标注，请妥善保存。它不包含账号、点赞、密码、Session、Database Dump、模型缓存或缩略图。此命令只负责本地导出与写入校验，不上传、分配云端 ID 或改变审核状态。后续 Cloud Admin 仍须独立验证每一项，在管理员确认并满足发布规则后执行导入。
+
+拿到 ZIP 后，可在[独立的本地 PostgreSQL 上演练迁入](MIGRATION_IMPORT.md)。
