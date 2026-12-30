@@ -1,4 +1,6 @@
 from contextlib import ExitStack
+from io import BytesIO
+import json
 from unittest.mock import patch, Mock
 from pathlib import Path
 import sys
@@ -34,12 +36,17 @@ class ReleaseGuard(unittest.TestCase):
 
 class Release(unittest.TestCase):
     stack_healthy = staticmethod(ship.healthy)
+    deploy_service = staticmethod(ship.service)
 
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.state = {"sha": "0" * 40}
         self.new = "a" * 40
+        stack.enter_context(patch.object(ship, "GH", "owner/repo", create=True))
+        self.lookup = stack.enter_context(patch.object(ship.urllib.request, "urlopen"))
+        self.lookup.side_effect = lambda *args, **kwargs: BytesIO(b"[]")
+        self.git = stack.enter_context(patch.object(ship, "run", return_value="Update gallery"))
         for name in ("head", "ci", "build", "remember", "service", "rows", "worker", "healthy"):
             stack.enter_context(patch.object(ship, name))
         ship.head.return_value = self.new
@@ -48,6 +55,42 @@ class Release(unittest.TestCase):
         ship.service.side_effect = lambda n, *_: n
         ship.worker.return_value = "version"
         ship.rows.side_effect = lambda n: [{"id": n, "status": "SUCCESS"}]
+
+    def test_railway_messages_use_merged_pr(self):
+        pr = dict(
+            number=126, title="更新图库\n\x00$(echo hello)", base={"ref": "main"},
+            merged_at="2026-12-30T17:54:40Z", merge_commit_sha=self.new,
+        )
+        self.lookup.side_effect = [BytesIO(json.dumps([
+            dict(pr, number=1, merged_at=None), dict(pr, number=2, base={"ref": "other"}),
+            dict(pr, number=3, merge_commit_sha=self.state["sha"]), pr,
+        ]).encode())]
+        deployment = "01234567-89ab-cdef-0123-456789abcdef"
+        ship.service.side_effect = self.deploy_service
+        ship.rows.side_effect = [[], [{"id": deployment, "status": "SUCCESS"}]] * 3
+        with patch.object(ship, "railway", return_value=deployment) as cli, patch.object(ship.time, "sleep"):
+            ship.update(self.state)
+        self.assertEqual([call.args[-1] for call in cli.call_args_list], [
+            f"PR #126 更新图库 $(echo hello) · {service} · aaaaaaaaaaaa"
+            for service in ("api", "publisher", "admin")
+        ])
+        self.lookup.assert_called_once()
+
+    def test_website_only_logs_pr(self):
+        ship.build.return_value = {}
+        self.lookup.side_effect = TimeoutError
+        self.git.return_value = "Merge pull request #23 from owner/site\n\n图库样式"
+        with patch.object(ship, "out") as log:
+            ship.update(self.state)
+        self.assertTrue(any("PR #23 图库样式" in call.args[0] for call in log.call_args_list))
+        ship.service.assert_not_called()
+        ship.worker.assert_called_once()
+
+    def test_squash_and_direct_push(self):
+        self.git.return_value = "修复分类 (#45)\n\n详情"
+        self.assertEqual(ship.release_label(Path("."), self.new), "PR #45 修复分类")
+        self.git.return_value = "Update gallery"
+        self.assertEqual(ship.release_label(Path("."), self.new), "main Update gallery")
 
     def test_initial(self):
         ship.head.return_value = self.state["sha"]
