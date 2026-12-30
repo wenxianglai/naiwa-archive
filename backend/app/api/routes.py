@@ -149,7 +149,7 @@ def series(request: Request) -> Facets:
 @router.get("/categories", summary="标签和系列的馆藏数与封面", tags=["分类"])
 def categories(request: Request) -> Categories:
     with public_metadata(request) as store:
-        return Categories(tags=store.categories(series=False), series=store.categories(series=True))
+        return store.categories()
 
 
 @router.get("/me/likes", summary="当前用户已点赞的奶蛙", tags=["点赞"], responses=PRIVATE)

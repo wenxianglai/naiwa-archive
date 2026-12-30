@@ -6,13 +6,13 @@ from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, or_, select, tuple_
+from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.services import search as search_engine
 from app.schemas.archive import (
-    Category, Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
+    Categories, Category, Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
 
 
@@ -246,7 +246,8 @@ class Archive:
         counts = sorted(self.db.execute(stmt.group_by(name)), key=lambda pair: (-pair[1], pair[0]))
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
 
-    def categories(self, *, series: bool) -> list[Category]:
+    @staticmethod
+    def _cover_candidates(*, series: bool) -> Select[tuple[bool, str, int, int, int]]:
         name = Series.name if series else Tag.name
         stmt = select(
             name, Item.id,
@@ -257,22 +258,27 @@ class Archive:
         ranked = stmt.subquery().c
         # 分类页最多展示 40 个话题，前面的话题最多占用 39 张候选图。
         candidate_limit = 3 if series else MOST_TOPICS
-        rows = (select(ranked.name, ranked.total, ranked.id)
-                .where(ranked.position <= candidate_limit).order_by(ranked.position))
-        candidates: dict[tuple[str, int], list[int]] = {}
-        for label, count, item_id in self.db.execute(rows):
-            candidates.setdefault((label, count), []).append(item_id)
+        return select(literal(series), ranked.name, ranked.total, ranked.id, ranked.position).where(
+            ranked.position <= candidate_limit
+        )
+
+    def categories(self) -> Categories:
+        rows = self._cover_candidates(series=False).union_all(self._cover_candidates(series=True))
+        candidates: dict[tuple[bool, str, int], list[int]] = {}
+        for series, label, count, item_id, _ in self.db.execute(rows.order_by("position")):
+            candidates.setdefault((series, label, count), []).append(item_id)
 
         used: set[int] = set()
-        categories = []
-        for label, count in sorted(candidates, key=lambda key: (-key[1], key[0])):
-            covers = candidates[label, count]
+        result = Categories(tags=[], series=[])
+        for series, label, count in sorted(candidates, key=lambda key: (-key[2], key[1])):
+            covers = candidates[series, label, count]
             if not series:
                 cover = next((item_id for item_id in covers if item_id not in used), covers[0])
                 used.add(cover)
                 covers = [cover]
-            categories.append(Category(name=label, count=count, covers=covers))
-        return categories
+            group = result.series if series else result.tags
+            group.append(Category(name=label, count=count, covers=covers))
+        return result
 
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
         """Model completions must point to a visible item in this archive."""

@@ -109,8 +109,8 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_CURSOR"
         assert (await self.api.get("memes/2/image")).status_code == 404
 
-    async def test_categories_choose_visible_covers_in_one_query_each(self):
-        self.add_image("1.jpg", tags=["A", "B", "C"], series="合照")
+    async def test_categories_choose_visible_covers_in_one_query(self):
+        self.add_image("1.jpg", tags=["A", "B", "独照"], series="合照")
         self.add_image("2.png", tags=["A"], series="合照")
         self.add_image("3.jpg", tags=["A", "B"], series="合照")
         self.add_image("4.png", series="合照")
@@ -128,11 +128,11 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
 
         counts = self.trace_reads()
         categories = (await self.api.get("categories")).json()
-        assert len(counts) == 2
+        assert len(counts) == 1
         assert categories["tags"] == [
             {"name": "A", "count": 3, "covers": [1]},
             {"name": "B", "count": 2, "covers": [3]},
-            {"name": "C", "count": 1, "covers": [1]},
+            {"name": "独照", "count": 1, "covers": [1]},
         ]
         assert categories["series"] == [
             {"name": "合照", "count": 4, "covers": [1, 4, 3]},
