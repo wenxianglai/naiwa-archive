@@ -21,8 +21,6 @@ export interface Round {
   readonly isRunning: boolean;
 }
 
-const NO_ANSWER: Answer = { code: 0, ms: 0, body: null };
-
 /** 打开页面时全部测一轮。website 每换成新的一份，就再测一轮 */
 export function useCalls(website: Website, options: Options) {
   const [answers, setAnswers] = useState<Answers>({});
@@ -43,10 +41,8 @@ export function useCalls(website: Website, options: Options) {
     setAnswers((now) => ({ ...now, ...Object.fromEntries(kept) }));
   }
 
-  /** 网站不在，所以能测的接口都连不上 */
+  /** 中断时保留实际收到的回答，不给尚未发出的请求填充错误记录。 */
   function giveUp() {
-    keep(Object.fromEntries(testable.map(({ id }) => [id, NO_ANSWER])));
-    saveTime();
     setIsRunning(false);
     setRound({ isRunning: false });
   }
@@ -66,8 +62,8 @@ export function useCalls(website: Website, options: Options) {
           ? await api.callWithAccount(picture, avatar)
           : { [call.id]: await api.call(pathOf(call, options)) };
       const isSilent = Object.values(found).some(({ code }) => code === 0);
-      if (isSilent && (await isGone())) return false;
       keep(found);
+      if (isSilent && (await isGone())) return false;
     } catch (error) {
       if (isOpen.current) throw error;
     }
@@ -91,7 +87,7 @@ export function useCalls(website: Website, options: Options) {
     if (!website.running) return giveUp();
     isTesting.current = true;
     setIsRunning(true);
-    let isDone = true;
+    let isDone = false;
     try {
       isDone = await testInOrder();
     } finally {

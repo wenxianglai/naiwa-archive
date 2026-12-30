@@ -15,3 +15,15 @@
 部署适配器依赖既有生产数据库的 `naiwa_ops.revision` 和 `naiwa_ops.publish`、受限数据库角色、私有媒体桶与独立凭据。它们不会由应用启动过程自动创建。使用 `NAIWA_PRODUCTION=1`、`NAIWA_DB_SSLMODE=verify-full` 和受信任的 CA，分别配置 API、发布器和管理端账号。
 
 Worker 需要 `RAILWAY_ORIGIN`、`TURNSTILE_SECRET` 和 `ORIGIN_SECRET`。最后一项对应 API 的 `NAIWA_ORIGIN_SECRET`。发布进程需要桶名、R2 账号标识和限桶访问密钥。只将这些值保存在部署平台或维护机的加密存储里。
+
+<a id="health"></a>
+## Admin Health Check
+
+部署时同步更新 Admin Backend 与 `npm run build:admin` 的产物。通过 Access 进入 **服务器 → 系统状态**。管理端专用 `GET /checks/health` 返回环境、目标、检查时间和各项结果。原有 `GET /checks` 继续返回 website、running、writes，公开 API Contract 不变。
+
+- 使用 `admin.access:create_portal` 或设置 `NAIWA_PRODUCTION=1` 时，检测目标固定为 `https://naiwa-archive.com`。仅在已准备好独立预发布站点的环境中显式设置 `NAIWA_CHECKS_ENV=staging`，它会将目标切换到 `https://staging.naiwa-archive.com`，不会创建该站点。Production 请留空。
+- 两个云端环境都通过 HTTPS 检查首页和公开 API，不跟随重定向，不转发管理员 Cookie。详细测试仅可读取预设的 GET 接口。账号写操作和入库写盘测试在 Backend 同时禁用。
+- 图片分发检查从列表选取一张真实图片并核对响应类型、文件头，命中 CDN 时不能证明 R2 回源正常。空图库跳过该项。数据库检查读取图库及可用的 Alembic 版本，无权查看版本时会单独注明。
+- 发布队列只读 `naiwa_ops.publish`，显示等待总数与积压情况。无权查看时显示灰色。队列为空不能证明 publisher 进程在线，最近一次实际执行结果仍以 Railway Logs 为准。
+- 可选的部署信息来自 Admin 运行环境。`RAILWAY_GIT_COMMIT_SHA` 为 40 位 Git SHA，`NAIWA_DEPLOYED_AT` 为含时区的 ISO 8601 时间。缺少或格式异常时隐藏，检查时间始终独立显示。
+- 排查时先看哪一项失败。首页正常但 API 失败可核对 Worker 转发与 API 日志。图片单项失败可核对发布队列及图片存储。HTTP 429 表示限流，稍后重试。后台本身无法启动时仍应使用平台日志和 API 的 `/readyz` 诊断。

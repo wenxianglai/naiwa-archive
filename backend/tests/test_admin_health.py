@@ -1,0 +1,111 @@
+"""Exercise the actual admin routes without contacting a remote service."""
+from email.message import Message
+import json
+from unittest.mock import MagicMock, Mock, patch
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.exc import SQLAlchemyError
+
+from admin.health import database_checks
+from admin.server import create_app
+from tests.stores import store
+
+
+def response(data, kind="application/json", status=200):
+    result = Mock(status=status, headers=Message())
+    result.headers["Content-Type"] = kind
+    result.headers["Set-Cookie"] = "discard=yes"
+    result.read.return_value = data if isinstance(data, bytes) else json.dumps(data).encode()
+    return result
+
+
+def listing():
+    return response({"data": [{"id": 3742, "name": None, "likes": 0, "tag": [], "series": None,
+                               "width": 10, "height": 10, "created_at": "2026-12-30T00:00:00Z"}],
+                     "total": 1, "next_cursor": None, "liked_ids": []})
+
+
+@pytest.fixture
+def cloud(tmp_path, monkeypatch):
+    monkeypatch.delenv("NAIWA_CHECKS_ENV", raising=False)
+    monkeypatch.delenv("NAIWA_PRODUCTION", raising=False)
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    with store(tmp_path) as db, patch("admin.checks.HTTPSConnection") as https, \
+            patch("admin.checks.HTTPConnection", side_effect=AssertionError("unexpected local request")):
+        with TestClient(create_app(tmp_path, engine=db, inbox=inbox, cloud=True),
+                        base_url="http://127.0.0.1") as client:
+            yield client, https
+
+
+def test_health_uses_anonymous_https_and_real_sample(cloud):
+    client, https = cloud
+    conn = https.return_value
+    conn.getresponse.side_effect = [listing(), response(b'<div id="root"></div>', "text/html"),
+                                    response(b"\x89PNG\r\n\x1a\n", "image/png"), listing()]
+    report = client.get("/checks/health", headers={"Cookie": "private=yes"}).json()
+    assert report["running"] and not report["writes"]
+    assert report["environment"] == "Production"
+    assert report["website"] == "https://naiwa-archive.com"
+    assert all(item["state"] in ("ok", "slow") for item in report["checks"][:3])
+    assert client.get("/checks").json()["running"]
+    assert all(call.args[0] == "naiwa-archive.com" for call in https.call_args_list)
+    assert [call.args[:2] for call in conn.request.call_args_list] == [
+        ("GET", "/api/v1/memes?limit=1"), ("GET", "/"),
+        ("GET", "/api/v1/memes/3742/image?size=320"), ("GET", "/api/v1/memes?limit=1")]
+    assert not any("Cookie" in str(call) for call in conn.request.call_args_list)
+
+
+@pytest.mark.parametrize("failure, hint", [
+    (TimeoutError(), "超时"), (response({}, status=429), "429"),
+    (response(b"<html>", "text/html"), "502"), (response({}, status=302), "302"),
+])
+def test_failed_api_does_not_hide_other_results(cloud, failure, hint):
+    client, https = cloud
+    https.return_value.getresponse.side_effect = [failure, response(b'<div id="root">', "text/html")]
+    report = client.get("/checks/health").json()
+    assert not report["running"]
+    api, home, media, db = report["checks"][:4]
+    assert api["state"] == "down" and hint in api["detail"]
+    assert home["state"] in ("ok", "slow")
+    assert media["state"] == "skip" and db["state"] == "ok"
+    assert https.call_count == 2
+
+
+def test_cloud_get_and_no_write_or_origin_override(cloud):
+    client, https = cloud
+    https.return_value.getresponse.return_value = response({}, status=401)
+    for path in ["/me/likes", "/suggestions?q=hao", "/memes?tag=%E8%9B%99&limit=10"]:
+        assert client.get("/checks/call", params={"path": path}).json()["code"] == 401
+    for path in ["https://other.invalid", "//other.invalid", "/not-a-check", "/memes/../tags"]:
+        assert client.get("/checks/call", params={"path": path}).status_code == 400
+    for url in ["/checks/account?picture=1", "/checks/import"]:
+        assert client.post(url, headers={"X-Naiwa-Admin": "1"}).status_code == 403
+    assert https.call_count == 3
+
+
+def test_empty_library_and_staging(tmp_path, monkeypatch):
+    monkeypatch.setenv("NAIWA_CHECKS_ENV", "staging")
+    with store(tmp_path) as db, patch("admin.checks.HTTPSConnection") as https:
+        https.return_value.getresponse.side_effect = [
+            response({"data": [], "liked_ids": [], "next_cursor": None, "total": 0}),
+            response(b'<div id="root"></div>', "text/html")]
+        app = create_app(tmp_path, engine=db, inbox=tmp_path / "inbox")
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            report = client.get("/checks/health").json()
+            assert report["environment"] == "Staging" and not report["writes"]
+            assert report["running"] and report["checks"][2]["state"] == "skip"
+            assert all(c.args[0] == "staging.naiwa-archive.com" for c in https.call_args_list)
+
+
+def test_database_failure_redacts_errors_and_queue_delay_is_visible():
+    engine = Mock()
+    engine.connect.side_effect = SQLAlchemyError("private DSN")
+    result = database_checks(engine, True)
+    assert result[0].state == "down" and "private" not in result[0].detail
+    engine = MagicMock()
+    sql = engine.connect.return_value.__enter__.return_value.exec_driver_sql
+    sql.return_value.one.return_value = (5, 2)
+    pending = database_checks(engine, True)[1]
+    assert pending.state == "slow" and "2 项超过" in pending.detail

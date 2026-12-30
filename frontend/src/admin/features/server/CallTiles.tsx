@@ -25,6 +25,7 @@ export function CallTiles({ lastRuns, waiting, writes, chosen, onChoose }: CallT
             {CALLS.filter((call) => call.group === group).map((call) => {
               const run = lastRuns[call.id];
               const state = stateOf(call, run, writes);
+              const skipped = !writes && call.method !== 'GET' ? '只读模式' : STATE_NAMES[state];
               const result = !run ? '' : state === 'down' ? codeText(run) : `${run.ms} ms`;
               return (
                 <button
@@ -34,7 +35,7 @@ export function CallTiles({ lastRuns, waiting, writes, chosen, onChoose }: CallT
                   data-state={state}
                   data-waiting={waiting.includes(call.id)}
                   aria-pressed={call === chosen}
-                  aria-label={[call.name, STATE_NAMES[state], result].filter(Boolean).join('，')}
+                  aria-label={[call.name, skipped, result].filter(Boolean).join('，')}
                   onClick={() => onChoose(call)}
                 >
                   <b>{call.name}</b>
@@ -42,7 +43,7 @@ export function CallTiles({ lastRuns, waiting, writes, chosen, onChoose }: CallT
                   <small>
                     {call.method} {call.path}
                   </small>
-                  <em>{result || STATE_NAMES[state]}</em>
+                  <em>{result || skipped}</em>
                   <span className="tile-bar">{run && <i style={{ width: shareOf(run, slowest) }} />}</span>
                 </button>
               );

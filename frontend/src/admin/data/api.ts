@@ -205,6 +205,19 @@ export interface Website {
   readonly writes: boolean;
 }
 
+export interface Health extends Website {
+  readonly environment: 'Production' | 'Staging' | 'Local' | 'Demo';
+  readonly checked_at: string;
+  readonly deployed_at: string | null;
+  readonly commit: string | null;
+  readonly checks: readonly {
+    name: string;
+    state: 'ok' | 'slow' | 'down' | 'skip';
+    detail: string;
+    ms: number | null;
+  }[];
+}
+
 /** 网站的一个接口回答了什么 */
 export interface Answer {
   /** 0 是没有回答。网站回答了 200，内容却和约定的不一样时，是 502 */
@@ -253,13 +266,13 @@ async function send(path: string, { headers, ...options }: RequestInit = {}): Pr
     response = await fetch(path, { ...options, headers: { 'X-Naiwa-Admin': '1', ...headers } });
   } catch {
     if (options.body instanceof Blob) await checkReadable(options.body);
-    throw new NoConnection('连不上后台服务，看看终端里它还在不在运行');
+    throw new NoConnection('连不上后台，请检查网络或重新登录');
   }
   if (response.ok) return response;
   const answer = (await response.json().catch(() => null)) as { detail?: unknown } | null;
   if (typeof answer?.detail === 'string') throw new Error(answer.detail);
   // 后台的 404 都写着 detail，没有写的就是别的后端，例如 Mock API
-  if (response.status === 404) throw new Error('8000 端口上的后端没有后台。请启动示例图库，正式图库的后台在 8765 端口上');
+  if (response.status === 404) throw new Error('找不到后台接口，请确认后台版本和访问地址');
   throw new Error('没有成功，请刷新页面再试');
 }
 
@@ -409,6 +422,7 @@ export const api = {
   /** 近 12 周所有用户做的事，新的在最后 */
   activity: () => request<readonly Action[]>('activity'),
 
+  health: () => request<Health>('checks/health'),
   website: () => request<Website>('checks'),
   /** 当作没有登录的访客，向网站的接口发一个 GET。path 例如 /memes/42 */
   call: (path: string) => request<Answer>(`checks/call?path=${encodeURIComponent(path)}`),

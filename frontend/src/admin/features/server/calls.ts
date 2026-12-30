@@ -92,11 +92,14 @@ export const codeText = ({ code }: Run) => (code === 0 ? '连不上' : String(co
 /** 为什么没有成功 */
 export function reasonOf(path: string, { code, ms, body }: Answer): string {
   if (code === 0) return ms < 1000 ? '网站没有回答就断开了' : `等了 ${Math.round(ms / 1000)} 秒，网站没有回答`;
+  if (code === 429) return '请求过于频繁，请稍后重试';
+  if (code === 403) return '请求被拒绝，请检查访问策略';
+  if (code === 503) return '服务暂不可用，请检查系统状态';
   if (code === 404 && path.startsWith('/memes/')) {
     return '网站找不到这张图片。它可能刚刚下架了，文件不见了，或者网站用的是另一个图库';
   }
   const { error } = (body ?? {}) as { readonly error?: { readonly message?: string } };
-  return error?.message ?? '网站出错了，看看终端里它写了什么';
+  return error?.message ?? '接口返回异常，请查看服务日志';
 }
 
 /** 画成柱子有多长。most 是最慢的那一次，没有回答的总是最长 */

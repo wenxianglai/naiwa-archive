@@ -1,9 +1,12 @@
 """What 服务器 shows: tests of the website's API and of an import. None of them changes the library."""
 import json
+import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
 from hashlib import sha256
-from http.client import HTTPConnection, HTTPException as BrokenAnswer
+from http.client import HTTPConnection, HTTPException as BrokenAnswer, HTTPSConnection
 from http.cookies import SimpleCookie
 from pathlib import Path
 from secrets import token_urlsafe
@@ -19,6 +22,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from admin.health import Check, database_checks, local_checks
+from app.production import SITE
 from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
 from app.database import begin_request, fixture_database
@@ -31,6 +36,13 @@ from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, 
 from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
+STAGING = "https://staging.naiwa-archive.com"
+# 目标由部署环境决定。客户端只能选择服务器页提供的只读路径。
+READ_PATH = re.compile(
+    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related)?)?|suggestions|tags|series|"
+    r"me(?:/likes|/avatar)?|avatars(?:/[1-9][0-9]*/image)?)"
+    r"(?:\?[A-Za-z0-9%+_.~=&*-]*)?"
+)
 PATIENCE = 10  # seconds without an answer
 CONTRACT = [*archive_routes.routes, *account_routes.routes]
 STEPS = ("hash", "lookup", "decode", "previews", "lock", "labels", "files", "commit")
@@ -85,29 +97,47 @@ class Visitor:
         else:
             headers = {}
             payload = None
-        if self.cookies:
-            headers["Cookie"] = "; ".join(f"{name}={cookie.value}" for name, cookie in self.cookies.items())
-        connection = HTTPConnection(self.website, timeout=PATIENCE)
+        connection: HTTPConnection
+        cloud = self.website in (SITE, STAGING)
+        if cloud:
+            if method != "GET" or body is not None or not READ_PATH.fullmatch(path) or len(path) > 4000:
+                raise HTTPException(400, "只能检查指定的只读接口")
+            connection = HTTPSConnection(self.website.removeprefix("https://"), timeout=PATIENCE)
+        else:
+            if self.cookies:
+                headers["Cookie"] = "; ".join(f"{name}={cookie.value}" for name, cookie in self.cookies.items())
+            connection = HTTPConnection(self.website, timeout=PATIENCE)
         start = perf_counter()
         try:
             connection.request(method, f"/api/v1{path}", payload, headers)
             response = connection.getresponse()
-            content = response.read()
+            kind = response.headers.get_content_type()
+            # 图片只读文件头，不把原图载入内存或通过后台返回。
+            if cloud and kind.startswith("image/"):
+                content = response.read(16)
+                if response.status == 200 and not content.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+                    return Answer(code=502, ms=milliseconds(start, perf_counter()))
+            else:
+                content = response.read(2_000_001)
+                if len(content) > 2_000_000:
+                    return Answer(code=502, ms=milliseconds(start, perf_counter()))
         except (OSError, BrokenAnswer):
             return Answer(code=0, ms=milliseconds(start, perf_counter()))
         finally:
             connection.close()
         ms = milliseconds(start, perf_counter())
-        for cookie in response.headers.get_all("Set-Cookie", []):
-            self.cookies.load(cookie)
-        if response.status == 200 and not keeps_contract(method, path, response.headers.get_content_type(), content):
+        if not cloud:
+            for cookie in response.headers.get_all("Set-Cookie", []):
+                self.cookies.load(cookie)
+        if response.status == 200 and not keeps_contract(method, path, kind, content):
             return Answer(code=502, ms=ms, body={"error": {"message": "网站回答了 200，但是内容和约定的不一样"}})
         return Answer(code=response.status, ms=ms, body=as_json(content))
 
 
 def is_running(website: str) -> bool:
-    """Whether this is the website. Another program may use the port, but only the website answers an unknown
-    address with an error of its own, and it does so even without its database."""
+    """Use a real GET through the Worker. Locally, recognise the API even during database downtime."""
+    if website in (SITE, STAGING):
+        return Visitor(website).send("GET", "/memes?limit=1").code == 200
     try:
         return Failure.model_validate(Visitor(website).send("GET", "/").body).error.code == "NOT_FOUND"
     except ValidationError:
@@ -267,14 +297,53 @@ def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
     return steps
 
 
-def routes(root: Path, engine: Engine) -> APIRouter:
+def homepage(address: str) -> Answer:
+    """Only the deployed site shares an origin with its frontend."""
+    connection = HTTPSConnection(address.removeprefix("https://"), timeout=5)
+    start = perf_counter()
+    try:
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        code = response.status
+        if code == 200 and (response.headers.get_content_type() != "text/html"
+                            or b'id="root"' not in response.read(65536)):
+            code = 502
+    except (OSError, BrokenAnswer):
+        code = 0
+    finally:
+        connection.close()
+    return Answer(code=code, ms=milliseconds(start, perf_counter()))
+
+
+def probe(name: str, answer: Answer) -> Check:
+    if answer.code == 200:
+        return Check(name=name, state="slow" if answer.ms > 500 else "ok", detail="响应符合预期", ms=answer.ms)
+    message = {
+        0: "连接失败或超时，请检查网络和证书",
+        403: "访问被拒绝，请检查访问策略",
+        429: "请求过于频繁，请稍后重试",
+        502: "上游异常或响应格式不符",
+        503: "服务暂不可用",
+    }.get(answer.code, "请检查接口响应")
+    return Check(name=name, state="down", detail=f"HTTP {answer.code} · {message}" if answer.code else message,
+                 ms=answer.ms)
+
+
+def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool = False) -> APIRouter:
     router = APIRouter(prefix="/checks")
+
+    cloud = cloud or os.environ.get("NAIWA_PRODUCTION") == "1"
+    staging = os.environ.get("NAIWA_CHECKS_ENV") == "staging"
 
     def website(request: Request) -> tuple[str, bool]:
         """Where the website is, and whether its library is a temporary one that may be written to.
 
         The demo library runs the website and this admin in one process. The real admin has a process of its own,
         and never sends a write, because the website keeps the row of every account."""
+        if staging:
+            return STAGING, False
+        if cloud:
+            return SITE, False
         if not request.scope.get("root_path"):
             return WEBSITE, False
         host, port = request.scope["server"]
@@ -284,6 +353,36 @@ def routes(root: Path, engine: Engine) -> APIRouter:
     def about(request: Request):
         address, writes = website(request)
         return {"website": address, "running": is_running(address), "writes": writes}
+
+    @router.get("/health")
+    def health(request: Request):
+        address, writes = website(request)
+        remote = address in (SITE, STAGING)
+        environment = "Staging" if staging else "Production" if cloud else "Demo" if writes else "Local"
+        visitor = Visitor(address)
+        page = visitor.send("GET", "/memes?limit=1")
+        checks = [probe("公开 API", page)]
+        if remote:
+            checks.append(probe("网站首页", homepage(address)))
+        data = page.body.get("data") if isinstance(page.body, dict) else None
+        if page.code == 200 and isinstance(data, list) and data and isinstance(data[0], dict):
+            item_id = data[0]["id"]
+            checks.append(probe("图片分发" if not remote else "图片分发 · CDN / R2",
+                                visitor.send("GET", f"/memes/{item_id}/image?size=320")))
+        else:
+            checks.append(Check(name="图片分发", state="skip", detail="没有可用的样本图片"))
+        checks.extend(database_checks(engine, remote))
+        checks.extend(local_checks(root, inbox, models))
+        commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
+        deployed = None
+        with suppress(ValueError):
+            parsed = datetime.fromisoformat(os.environ.get("NAIWA_DEPLOYED_AT", ""))
+            if parsed.tzinfo is not None:
+                deployed = parsed.astimezone(timezone.utc)
+        return {"website": address, "running": page.code == 200, "writes": writes,
+                "environment": environment, "checks": checks, "checked_at": datetime.now(timezone.utc),
+                "deployed_at": deployed,
+                "commit": commit[:8] if re.fullmatch("[a-fA-F0-9]{40}", commit) else None}
 
     @router.get("/call")
     def call(path: str, request: Request) -> Answer:
@@ -317,6 +416,8 @@ def routes(root: Path, engine: Engine) -> APIRouter:
     @router.post("/import")
     def import_pictures():
         """Tests the import in a temporary library, and times it there with the newest pictures of this one."""
+        if cloud or staging:
+            raise HTTPException(403, "云端不执行写盘测试")
         with Session(engine) as db:
             newest = db.scalars(select(Item).where(Item.visible()).order_by(Item.id.desc()).limit(5))
             originals = {item.id: read_original(root, item) for item in newest}
