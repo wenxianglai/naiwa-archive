@@ -250,11 +250,14 @@ def current(db: Session, request: Request, *, write: bool = False, required: boo
     if token := session_token(request):
         stmt = select(UserSession.user_id).where(
             UserSession.token_hash == digest(token), UserSession.expires_at > func.now())
-        owner = db.scalar(stmt)
-        if owner is not None:
-            user = get_user(db, owner, lock=write)
-            # A password reset or logout may have committed while we waited.
-            if user is not None and (not write or db.scalar(stmt) == owner):
+        if not write:
+            user = db.scalar(select(User).where(User.id == stmt.scalar_subquery(), User.deleted_at.is_(None)))
+            if user is not None:
+                return user
+        elif (owner := db.scalar(stmt)) is not None:
+            user = get_user(db, owner)
+            # 等待用户行锁期间，密码可能已重置，或会话已退出。
+            if user is not None and db.scalar(stmt) == owner:
                 return user
     if required:
         raise auth_required()
