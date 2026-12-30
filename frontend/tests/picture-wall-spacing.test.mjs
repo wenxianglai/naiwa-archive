@@ -79,6 +79,18 @@ test('末页拉平后仍要检查前页新增的重叠和跨页重叠', () => {
   }
 })
 
+test('末页试排保留前页两列的高度差和小数间距下的原始顺序', () => {
+  for (const [gap, heights, a, b, expected] of [
+    [10, [150, 60, 60, 60, 60, 150, 150, 150, 60, 100, 60, 150, 100, 100, 150, 100, 150, 150], 17, 15, [17, 16]],
+    [0.3, [60, 150, 100, 60, 100, 100, 100, 150, 150, 100, 150, 60, 60, 60, 100, 60, 150, 100, 150], 14, 10, [16, 18, 17]],
+  ]) {
+    const items = heights.map((height, id) => card(id, height))
+    items[a].near.add(b)
+    const result = spacePage(items.slice(0, 16), items.slice(16), { ...columns, gap }, true)
+    assert.deepEqual(ids(result), expected)
+  }
+})
+
 test('密集相似组在两列和七列都能分散，重复排版保持顺序', () => {
   const group = Array.from({ length: 12 }, (_, i) => i)
   const page = Array.from({ length: 40 }, (_, i) => card(i, 100, i < group.length ? group : []))
