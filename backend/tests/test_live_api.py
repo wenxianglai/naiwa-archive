@@ -92,7 +92,7 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         assert last["total"] == 3 and last["next_cursor"] is None
         assert len(counts) == 2
 
-    async def test_page_loads_only_current_members_likes_without_extra_reads(self):
+    async def test_page_and_detail_load_only_current_members_likes_without_extra_reads(self):
         self.add_image(tags=["经典", "大笑"])
         self.add_image("2.png")
         self.add_image("3.jpg", tags=["大笑", "经典"])
@@ -121,6 +121,11 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             assert len(counts) == 1
             assert Archive(db, self.root, user_id=2).search(query).liked_ids == [2]
             assert Archive(db, self.root, user_id=None).search(query).liked_ids == []
+            for viewer, expected in ((1, [1]), (2, []), (None, [])):
+                counts.clear()
+                detail = Archive(db, self.root, user_id=viewer).detail(1)
+                assert detail.liked_ids == expected and detail.data.likes == 1
+                assert len(counts) == 1
 
     async def test_filtered_total_when_all_items_after_the_cursor_are_removed(self):
         self.add_image(tags=["经典", "大笑"])

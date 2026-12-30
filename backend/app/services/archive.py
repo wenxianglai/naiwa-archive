@@ -2,7 +2,7 @@
 import base64
 import hashlib
 import json
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -90,28 +90,36 @@ class Archive:
         self.root = root
         self.user_id = user_id
 
-    def get(self, item_id: int, *, lock: bool = False) -> Item:
+    def _liked(self) -> SQLColumnExpression[bool]:
+        if self.user_id is None:
+            return false()
+        return select(UserLike.meme_id).where(
+            UserLike.user_id == self.user_id, UserLike.meme_id == Item.id,
+        ).correlate(Item).scalar_subquery().is_not(None)
+
+    def _read(self, item_id: int, *, with_like: bool) -> tuple[Item, bool]:
         if item_id > MAX_ID:
             raise MissingMeme
-        # 点赞只锁图片本身，详情和相似图片则一次读齐标签和系列。
-        options = (raiseload("*"),) if lock else (joinedload(Item.collection), joinedload(Item.labels))
-        item = self.db.get(Item, item_id, options=options, with_for_update=lock)
-        if item is None or item.deleted_at is not None:
+        stmt = select(Item, self._liked() if with_like else false()).where(
+            Item.id == item_id, Item.deleted_at.is_(None),
+        ).options(joinedload(Item.collection), joinedload(Item.labels))
+        row = self.db.execute(stmt).unique().one_or_none()
+        if row is None:
             raise MissingMeme
-        if item.merged_into_id is not None:
-            raise MergedMeme(item.merged_into_id)
-        return item
+        return require_media(row[0]), row[1]
 
-    def liked_ids(self, ids: Sequence[int]) -> list[int]:
-        if not ids or not self.user_id:
-            return []
-        liked = set(self.db.scalars(select(UserLike.meme_id).where(
-            UserLike.user_id == self.user_id, UserLike.meme_id.in_(ids)
-        )))
-        return [i for i in ids if i in liked]
+    def get(self, item_id: int, *, lock: bool = False) -> Item:
+        if not lock:
+            return self._read(item_id, with_like=False)[0]
+        # 点赞只锁图片本身。
+        if item_id > MAX_ID:
+            raise MissingMeme
+        item = self.db.get(Item, item_id, options=(raiseload("*"),), with_for_update=True)
+        return require_media(item if item and item.deleted_at is None else None)
 
     def detail(self, item_id: int) -> Detail:
-        return Detail(data=self.get(item_id).as_meme(), liked_ids=self.liked_ids([item_id]))
+        item, liked = self._read(item_id, with_like=True)
+        return Detail(data=item.as_meme(), liked_ids=[item_id] if liked else [])
 
     def page(self, matches: Select[tuple[Item]], query: PageQuery, scope: str,
              *rank: SQLColumnExpression, oldest: bool = False, favorites: bool = False) -> MemePage:
@@ -138,12 +146,7 @@ class Archive:
         stmt = stmt.order_by(*order).limit(query.limit + 1).options(
             joinedload(Item.collection), joinedload(Item.labels),
         )
-        # 已点赞列表已按账号筛过。其他列表用点赞表的联合主键查每张图片，访客跳过。
-        liked: SQLColumnExpression[bool] = literal(favorites)
-        if self.user_id is not None and not favorites:
-            liked = select(UserLike.meme_id).where(
-                UserLike.user_id == self.user_id, UserLike.meme_id == Item.id,
-            ).correlate(Item).scalar_subquery().is_not(None)
+        liked = literal(True) if favorites else self._liked()
         counts = () if query.cursor else (count,)
         rows = self.db.execute(stmt.with_only_columns(Item, liked, *counts)).unique().all()
         if not query.cursor:
