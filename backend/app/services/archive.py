@@ -191,8 +191,8 @@ class Archive:
     def number_matches(self, number: int):
         if not 0 < number <= MAX_ID:
             return false()
-        target = self.db.scalar(select(Item.merged_into_id).where(Item.id == number))
-        return Item.id == (target or number)
+        target = select(Item.merged_into_id).where(Item.id == number).correlate(None).scalar_subquery()
+        return Item.id == func.coalesce(target, number)
 
     def search_core(self, query: SearchQuery, found: list[str]) -> tuple[MemePage, search_engine.Ranking | None, list[int]]:
         stmt = search_engine.filtered(query)
