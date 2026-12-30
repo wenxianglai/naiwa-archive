@@ -97,11 +97,10 @@ def begin_api_request(db: Session, *, write: bool) -> None:
     """Limit each public API transaction, leaving imports and migrations unaffected."""
     begin_request(db, write=write)
     if db.get_bind().dialect.name == "postgresql":
-        connection = db.connection()
-        if not write:
-            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
-        connection.exec_driver_sql("SET LOCAL statement_timeout = '5s'")
-        connection.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+        read_only = "" if write else "SET TRANSACTION READ ONLY; "
+        db.connection().exec_driver_sql(
+            read_only + "SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '2s'"
+        )
 
 
 def check_runtime_role(engine: Engine) -> None:
