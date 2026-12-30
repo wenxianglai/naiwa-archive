@@ -147,8 +147,10 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
         call("unlike", "DELETE", f"/memes/{picture}/like")
         call("me", "GET", "/me")
         call("edit", "PATCH", "/me", {"username": "改过名字的测试账号"})
-        call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
-        call("my_avatar", "GET", "/me/avatar")
+        avatars = visitor.send("GET", "/avatars")
+        if avatars.code == 200 and isinstance(avatars.body, dict) and avatars.body.get("allow_custom_avatar") is True:
+            call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
+            call("my_avatar", "GET", "/me/avatar")
         created = call("comment", "POST", f"/memes/{picture}/comments", {"text": "临时评论自检"})
         if created.code == 200 and isinstance(created.body, dict) and isinstance(created.body.get("id"), int):
             comment = created.body["id"]
@@ -171,10 +173,15 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
             password = last
 
         login = {"user_id": user, "password": password}
-        call("login", "POST", "/auth/login", login)
+        if call("login", "POST", "/auth/login", login).code != 200:
+            return answers
+        call("logoutAll", "POST", "/me/logout-all")
+        if call("login", "POST", "/auth/login", login).code != 200:
+            return answers
         call("logout", "POST", "/auth/logout")
-        if visitor.send("POST", "/auth/login", login).code == 200:
-            call("remove", "DELETE", "/me", {"current_password": password})
+        if call("login", "POST", "/auth/login", login).code != 200:
+            return answers
+        call("remove", "DELETE", "/me", {"current_password": password})
     except NoAnswer:
         pass
     return answers

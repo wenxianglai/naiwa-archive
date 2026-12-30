@@ -1,0 +1,8 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.railway"
+
+[deploy]
+startCommand = "python -m scripts.publish_r2 --worker --limit 100"
+cronSchedule = "*/5 * * * *"
+restartPolicyType = "NEVER"

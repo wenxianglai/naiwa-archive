@@ -55,16 +55,22 @@ def test_batch_kernel_and_detector(crawl):
     assert result[-1] == pytest.approx(-0.5)
 
 
-def test_invalid_image_detector_and_features(crawl):
+@pytest.mark.parametrize("raw", [b"", b"broken", None])
+def test_invalid_image(crawl, raw):
+    with pytest.raises(ValueError):
+        review_head.ReviewHead(crawl).classify(raw, 0.5, "0b158d0afe04")
+
+
+@pytest.mark.parametrize("score", [None, True, "0.3", -0.01, 1.01, math.nan, math.inf])
+def test_invalid_detector_score(crawl, score):
+    with pytest.raises(ValueError):
+        review_head.ReviewHead(crawl).classify(b"image", score, "0b158d0afe04")
+
+
+def test_invalid_detector_version_and_features(crawl):
     head = review_head.ReviewHead(crawl)
     with pytest.raises(ValueError, match="版本"):
         head.classify(b"image", 0.5, "other")
-    for raw in (b"", b"broken", None):
-        with pytest.raises(ValueError):
-            head.classify(raw, 0.5, "0b158d0afe04")
-    for score in (None, True, "0.3", -0.01, 1.01, math.nan, math.inf):
-        with pytest.raises(ValueError):
-            head.classify(b"image", score, "0b158d0afe04")
     for vectors in (np.zeros((1, DIMENSION)), np.eye(1, 2), np.eye(1, DIMENSION) * math.nan):
         with pytest.raises(ValueError):
             head.score(vectors, [0.5])

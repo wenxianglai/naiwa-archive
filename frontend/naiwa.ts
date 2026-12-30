@@ -17,9 +17,9 @@ export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = {
-  id: number
+  readonly id: number
   username: string
-  login_name?: string | null
+  readonly login_name?: string | null
   readonly display_name: string
   avatar_id: number | null
   custom_avatar?: string | null
@@ -88,7 +88,7 @@ export type Submission = {
   thumbnail: string | null
 }
 export type SubmissionHistory = { data: Submission[]; next_before: number | null }
-export type AvatarList = { data: { id: number; name: string }[] }
+export type AvatarList = { data: { id: number; name: string }[]; allow_custom_avatar?: boolean }
 export type Registration = { username: string; login_name?: string; password: string; avatar_id?: number | null }
 export type UpdateProfile = Partial<Pick<Profile, 'username' | 'avatar_id' | 'bio' | 'profile_public' | 'likes_public'>>
   | { login_name: string; current_password: string }
@@ -135,7 +135,7 @@ export class ApiError extends Error {
 
 const REQUEST_TIMEOUT = 15_000
 
-export function createNaiwa(base = '/api/v1') {
+export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Promise<string>) {
   const root = base.replace(/\/+$/, '')
   async function request<T>(path: string, method = 'GET', params: Search | ProfileOptions | {before?: number; focus?: number} | {order: CommentOrder; offset: number; focus?: number} = {}, payload?: object | Blob | Uint8Array): Promise<T> {
     const qs = new URLSearchParams()
@@ -144,6 +144,8 @@ export function createNaiwa(base = '/api/v1') {
       for (const part of Array.isArray(value) ? value : [value]) qs.append(key, String(part))
     }
     const url = root + path + (qs.toString() ? '?' + qs : '')
+    const action = path.match(/^\/auth\/(login|register|reset-password)$/)?.[1]
+    const proof = action && challenge ? await challenge(action) : undefined
     const controller = new AbortController()
     const isBinary = payload instanceof Blob || payload instanceof Uint8Array
     async function send(): Promise<T> {
@@ -152,7 +154,7 @@ export function createNaiwa(base = '/api/v1') {
         ...(payload
           ? isBinary
             ? { headers: { 'Content-Type': 'application/octet-stream' }, body: payload as BodyInit }
-            : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+            : { headers: { 'Content-Type': 'application/json', ...(proof ? {'X-Turnstile-Token': proof} : {}) }, body: JSON.stringify(payload) }
           : {}),
       })
       const body = await response.json().catch(() => null)
@@ -205,6 +207,7 @@ export function createNaiwa(base = '/api/v1') {
     login: (account: LoginAccount, password: string) =>
       write<Me>('/auth/login', 'POST', {...accountFields(account), password}, 'auth'),
     logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
+    logoutAll: () => write<Success>('/me/logout-all', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
     notifications: (query: NotificationQuery = {}) =>
       request<Inbox>('/me/notifications', 'GET', query),

@@ -1,27 +1,29 @@
 """评论和回复。只有通过审核的内容可以作为回复、投票和公开头像的入口。"""
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import Field, StringConstraints, field_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.models import ArchiveItem, Comment, CommentVote, Notification, User
 from app.schemas.accounts import Success
 from app.schemas.archive import Contract, Failure
 from app.schemas.profiles import PublicPerson
 from app.services import accounts as auth
+from app.services.rate_limits import PUBLISH, VOTES, check_throttle
 from app.services.archive import Archive
 from app.services.ingest import lock_writes
 from app.services.profiles import active_avatars, person
 
-router = APIRouter(prefix="/api/v1", tags=["评论"], max_body_size=16384, responses={
+router = APIRouter(prefix="/api/v1", tags=["评论"], route_class=PublicRoute, responses={
     404: {"model": Failure, "description": "图片或评论不存在"},
     422: {"model": Failure, "description": "评论或参数无效"},
 })
-WRITE = {
+WRITE: dict[int | str, dict[str, Any]] = {
     401: {"model": Failure, "description": "请先登录"},
     403: {"model": Failure, "description": "请求来源不允许"},
 }
@@ -117,7 +119,7 @@ def discussion(id: Record, request: Request, order: Literal["hot", "new"] = "hot
                           .order_by(Comment.id)).all()
         avatars = active_avatars(db, [user for _, user, _, _ in rows])
         names = {row.id: author.username for row, author, _, _ in rows if row.root_id}
-        groups = {key: [] for key in page}
+        groups: dict[int, list[CommentView]] = {key: [] for key in page}
         for row, author, score, vote in rows:
             groups[row.root_id or row.id].append(view(row, author, avatars, score, vote, names.get(row.reply_to_id)))
         return Discussion(data=[entry for group in groups.values() for entry in group], total=total,
@@ -131,17 +133,17 @@ def missing():
 @contextmanager
 def writing(request: Request):
     with Session(request.app.state.engine) as db, db.begin():
-        lock_writes(db)
+        lock_writes(db, api=True)
         yield db, auth.current(db, request, write=True)
 
 
 @router.post("/memes/{id}/comments", summary="提交评论或回复，等待审核", responses={
-    **WRITE, 429: {"model": Failure, "description": "发言过于频繁"},
+    **WRITE, **RATE_LIMIT,
 })
 def send(id: Record, message: Message, request: Request) -> CommentView:
     with auth.transaction(request, write=False) as db:
         owner = auth.current(db, request).id
-    auth.check_throttle(request, target_id=owner)
+    check_throttle(request, PUBLISH, target_id=owner)
     with writing(request) as (db, user):
         Archive(db, request.app.state.root, user.id).get(id)
         parent = None
@@ -173,8 +175,9 @@ def avatar(id: Record, request: Request):
         return Response(path.read_bytes(), media_type="image/png")
 
 
-@router.put("/comments/{id}/vote", summary="赞、踩或取消评论投票", responses=WRITE)
+@router.put("/comments/{id}/vote", summary="赞、踩或取消评论投票", responses={**WRITE, **RATE_LIMIT})
 def react(id: Record, body: Reaction, request: Request) -> ReactionResult:
+    check_throttle(request, VOTES)
     with writing(request) as (db, user):
         author = db.scalar(select(Comment.user_id).join(ArchiveItem).where(
             Comment.id == id, Comment.status == "approved", ArchiveItem.visible()))

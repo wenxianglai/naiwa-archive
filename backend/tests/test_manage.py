@@ -73,7 +73,7 @@ class TestManage(IsolatedAsyncioTestCase):
                      [{k: v for k, v in a.items() if k != "contributor_id"}]):
             assert (await self.admin.post(path, json={"rows": rows})).status_code == 422
         with Session(self.engine) as db, db.begin():
-            user = db.get(User, 1)
+            user = db.get_one(User, 1)
             db.add(User(username="已注销", password_hash="unused", deleted_at=user.created_at))
         for stale in [dict(b, contributor_id=2), dict(b, contributor_id=9999), dict(b, previous=1),
                       dict(b, digest="changed"), dict(b, id=9999)]:
@@ -279,7 +279,7 @@ class TestManage(IsolatedAsyncioTestCase):
             assert im.size == (256,256)
         assert (await self.admin.put("/avatars/1",json={"active":False})).status_code == 200
         assert (await self.admin.get("/avatars")).json()[0]["active"] is False
-        assert (await self.api.get("avatars")).json() == {"data": []}
+        assert (await self.api.get("avatars")).json()["data"] == []
         assert (await self.api.post("avatars")).status_code == 405
         assert (await self.api.put("avatars/1", json={"active": True})).status_code == 404
         for path in ["vocabulary", "batch"]:

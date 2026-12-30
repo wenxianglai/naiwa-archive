@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.database import begin_request
+from app.database import begin_api_request, begin_request
 from app.models import ArchiveItem, MemeMerge, RestoreSource
 from app.services.labels import set_labels
 from app.schemas.archive import Label, Size
@@ -81,8 +81,11 @@ def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
     return item, files
 
 
-def lock_writes(db: Session) -> None:
-    begin_request(db, write=True)
+def lock_writes(db: Session, *, api: bool = False) -> None:
+    if api:
+        begin_api_request(db, write=True)
+    else:
+        begin_request(db, write=True)
     if db.get_bind().dialect.name == "postgresql":
         db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
 

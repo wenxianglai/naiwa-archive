@@ -4,10 +4,12 @@ import type { ReactNode, RefObject } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
 import { api } from '../data/api';
+import type { Neighbors } from '../data/exploreNeighbors';
 import type { PictureItem, ShownPictures } from '../data/pictures';
 import { Icon } from './Icon';
 import { PictureTile, usePictureOverlay } from './PictureTile';
 import { arrangeWall, type WallColumns, type WallPlaced } from './pictureWallLayout.ts';
+import { spaceWall } from './pictureWallSpacing.ts';
 import { Thumbnail } from './Thumbnail';
 
 /** 分成几列、每列多宽，由 layout.css 里的 .gallery 决定。这里量出结果，画到屏幕上之前就量好 */
@@ -56,6 +58,7 @@ export function WallSkeleton() {
 }
 
 interface PictureWallProps {
+  readonly neighbors?: Neighbors | null;
   readonly list: Pick<ShownPictures, 'pictures' | 'status'> & {
     readonly source?: ShownPictures['source'];
     readonly hasMore?: boolean;
@@ -67,23 +70,31 @@ interface PictureWallProps {
   readonly children?: (picture: PictureItem, image: ReactNode) => ReactNode;
 }
 
-export function PictureWall({ list: { pictures, status, source, hasMore }, resetKey, label, children }: PictureWallProps) {
+export function PictureWall({ list: { pictures: input, status, source, hasMore }, neighbors, resetKey, label, children }: PictureWallProps) {
   const navigation = useNavigationType();
   const wallRef = useRef<HTMLElement | null>(null);
   const columns = useColumns(wallRef);
   const overlay = usePictureOverlay(resetKey ?? source?.key);
   const placedRef = useRef<WallPlaced>({ count: 0, ids: [], columns: [] });
+  const orderRef = useRef<ReturnType<typeof spaceWall> | undefined>(undefined);
 
   const previousSource = useRef(source?.key);
-  const wall = columns ? arrangeWall(pictures, columns, placedRef.current, !hasMore) : null;
+  const order = columns && neighbors?.size && source
+    ? spaceWall(input, columns, neighbors, source.first, !hasMore, orderRef.current)
+    : undefined;
+  const pictures = order ? order.items.map(item => input[item.index]) : input;
+  const last = order && order.columns !== orderRef.current?.columns
+    ? { count: 0, ids: [], columns: [] } : placedRef.current;
+  const wall = columns && neighbors !== null ? arrangeWall(pictures, columns, last, !hasMore) : null;
   const isEmpty = pictures.length === 0;
-  const waiting = isEmpty && status === 'loading';
+  const waiting = (isEmpty && status === 'loading') || neighbors === null;
 
   useLayoutEffect(() => {
     const gallery = wallRef.current;
     if (!wall || !gallery) return;
     const previous = placedRef.current.ids;
     const sameList = source && source.key === previousSource.current;
+    orderRef.current = order;
     placedRef.current = wall.placed;
     previousSource.current = source?.key;
 
@@ -106,14 +117,14 @@ export function PictureWall({ list: { pictures, status, source, hasMore }, reset
       image.dataset.reveal = 'enter';
       image.style.setProperty('--entry-delay', Math.min(visible++, 3) * 18 + 'ms');
     }
-  }, [wall, navigation, pictures, source]);
+  }, [wall, navigation, pictures, source, order]);
 
   return (
     <section
       ref={wallRef}
       className={waiting ? 'gallery skeleton' : 'gallery'}
       aria-label={label}
-      aria-busy={status === 'loading'}
+      aria-busy={status === 'loading' || neighbors === null}
       // 还没有量好时先占一大块高度，刷新以后浏览器才回得到原来滚动到的地方
       style={{ height: isEmpty ? undefined : (wall?.height ?? 99999) }}
     >

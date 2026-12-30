@@ -30,7 +30,6 @@ function tintOf(image: HTMLImageElement | null | undefined): string {
 export interface PictureOverlay {
   readonly picked: PickedCard | null;
   readonly actionsRef: React.RefObject<HTMLDivElement | null>;
-  readonly putAway: () => void;
   readonly handleHoverEnter: (id: number, event: ReactPointerEvent<HTMLDivElement>) => void;
   readonly handleHoverLeave: (id: number, event: ReactPointerEvent<HTMLDivElement>) => void;
   readonly handlePick: (id: number, event: ReactMouseEvent<HTMLButtonElement>) => void;
@@ -106,7 +105,7 @@ export function usePictureOverlay(resetKey?: string): PictureOverlay {
   function handlePick(id: number, event: ReactMouseEvent<HTMLButtonElement>) {
     // 再次点同一张图片只收起按钮，只有点“详细”才去图片的页面
     if (id === pickedRef.current?.id && !pickedRef.current.fromHover) {
-      setPicked(null);
+      putAway();
       return;
     }
 
@@ -116,7 +115,7 @@ export function usePictureOverlay(resetKey?: string): PictureOverlay {
     openOverlay(id, event.currentTarget.parentElement, event.clientX, event.clientY, false, byKeyboard);
   }
 
-  return { picked, actionsRef, putAway, handleHoverEnter, handleHoverLeave, handlePick };
+  return { picked, actionsRef, handleHoverEnter, handleHoverLeave, handlePick };
 }
 
 interface PictureTileProps {
@@ -166,9 +165,6 @@ export function PictureTile({ picture, overlay, children }: PictureTileProps) {
           role="group"
           aria-label="图片操作"
           style={{ '--x': `${current.x}%`, '--y': `${current.y}%`, '--tint': current.tint } as CSSProperties}
-          onClick={(event) => {
-            if (isOpen && event.target === event.currentTarget) overlay.putAway();
-          }}
         >
           <button
             className="action action-like label-md number"

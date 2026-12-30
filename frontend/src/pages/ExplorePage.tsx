@@ -5,6 +5,7 @@ import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
 import { SearchResults } from '../components/SearchResults';
 import { useNames } from '../data/categories';
+import { useExploreNeighbors } from '../data/exploreNeighbors';
 import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
@@ -80,6 +81,7 @@ export function ExplorePage() {
   const searching = text !== '' && text === rawQuery.trim() && requested.waitingForFirstPage;
   const emptyPreview = !submitted && text !== '' && requested.status === 'ready' && requested.total === 0;
   const result = searching ? `正在搜索“${text}”…` : emptyPreview ? '没有直接匹配的图片' : describeResult(list);
+  const neighbors = useExploreNeighbors(list.source.text === '');
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
 
   return (
@@ -108,7 +110,7 @@ export function ExplorePage() {
             )}
           </div>
 
-          <PictureWall list={list} resetKey={rawQuery} label="奶蛙画廊" />
+          <PictureWall list={list} neighbors={neighbors} resetKey={rawQuery} label="奶蛙画廊" />
         </div>
 
         {isNothing && list.source.text !== '' && !(submitted && searching) && (

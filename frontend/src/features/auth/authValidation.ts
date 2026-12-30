@@ -32,7 +32,7 @@ export function checkNickname(text: string): string {
   return length < 2 || length > 20 ? '昵称要有 2 到 20 个字' : '';
 }
 
-const MIN_PASSWORD_LENGTH = 15;
+const MIN_PASSWORD_LENGTH = 6;
 const MAX_PASSWORD_LENGTH = 128;
 
 export function checkNewPassword(password: string): string {
@@ -44,7 +44,7 @@ export function checkNewPassword(password: string): string {
 }
 
 export function newPasswordHint(password: string): string {
-  if (!password) return `至少 ${MIN_PASSWORD_LENGTH} 个字符，可以用一句话`;
+  if (!password) return `密码要有 ${MIN_PASSWORD_LENGTH} 到 ${MAX_PASSWORD_LENGTH} 个字符`;
   return checkNewPassword(password) || '密码长度符合要求';
 }
 

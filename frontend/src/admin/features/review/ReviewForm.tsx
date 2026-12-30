@@ -18,7 +18,8 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, numberedSize } from './opinion';
+import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { labelsIn } from '../../labels';
 import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
@@ -77,8 +78,11 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
   const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
   const opinion = [
+    entry.model?.answer === 'yes' && '模型觉得是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
+    isSuggested(entry, labelsIn(form)) &&
+      (entry.model?.tag.length ? '已推荐合集和标签，可以修改' : '已推荐合集，可以修改'),
     progress,
   ].filter(Boolean);
 

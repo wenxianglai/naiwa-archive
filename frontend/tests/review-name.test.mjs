@@ -22,6 +22,8 @@ async function review(t) {
   });
   window.clearTimeout = clearTimeout;
   globalThis.document = { createElement: () => ({}), querySelectorAll: () => [] };
+  const { api } = await page.load('admin/data/api.ts');
+  api.inspect = async ({ name }) => ({ digest: name });
   return page;
 }
 
@@ -64,7 +66,6 @@ test('批量通过时，清单可以只写标签、指定名称或明确留空',
   const files = Object.keys(manifest).map((name) => new File([Uint8Array.of(255, 216, 255)], name));
   files.push(new File([JSON.stringify(manifest)], 'manifest.json'));
   const batch = await prepareBatch({ files, folders: 0 });
-  api.inspect = async ({ name }) => ({ digest: name });
   api.addToInbox = async ({ name }) => ({ digest: name, state: 'waiting', added: true });
   await addToInbox(batch);
   assert.deepEqual(batch.refused, []);
@@ -110,6 +111,6 @@ test('撤销清单补名后恢复先前的标签草稿', async (t) => {
   await add({ tag: ['招手'] });
   const batch = await add({ name: '早上好' });
   assert.equal(labelsFor(entry).name, '早上好');
-  assert.deepEqual(await takeBack(batch), { removed: 0, restored: 1 });
+  assert.deepEqual(await takeBack(batch), { removed: 0, restored: 1, retry: [] });
   assert.deepEqual(labelsFor(entry), { name: '奶蛙娘伸手打招呼', tag: ['招手'], series: null });
 });

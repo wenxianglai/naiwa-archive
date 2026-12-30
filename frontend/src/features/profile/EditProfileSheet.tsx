@@ -3,9 +3,9 @@ import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../naiwa';
 import { Icon, type IconName } from '../../components/Icon';
-import { avatarOf, changePassword, deleteAccount, logOut, renewRecoveryCode, saveProfile, uploadAvatar } from '../../data/account';
+import { avatarOf, changePassword, deleteAccount, logOut, logOutAll, renewRecoveryCode, saveProfile, uploadAvatar, useAvatarChoices } from '../../data/account';
 import { explain, isError } from '../../data/api';
-import { checkLoginName, checkNewPassword, checkNickname } from '../auth/authValidation';
+import { checkLoginName, checkNewPassword, checkNickname, newPasswordHint } from '../auth/authValidation';
 import { PasswordField, Problem, TextField } from '../auth/fields';
 import { RecoveryCard } from '../auth/RecoveryCard';
 import { type Problems, useAuthForm } from '../auth/useAuthForm';
@@ -75,7 +75,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
   const [showLikes, setShowLikes] = useState(profile.likes_public);
   const [bio, setBio] = useState(profile.bio ?? '');
   const [uploadProblem, setUploadProblem] = useState('');
-  const [avatarsVersion, setAvatarsVersion] = useState(0); // 加一就重新取头像列表
+  const { avatars, allowCustomAvatar, reload } = useAvatarChoices(screen === 'avatar');
   const [nextCode, setNextCode] = useState(''); // 换好以后，接口给的新恢复码
   const [isDeleting, setIsDeleting] = useState(false); // 看过说明，还是要注销
   const step = screen === 'recovery' && nextCode ? 'new-code'
@@ -132,7 +132,13 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
 
   function explainProblem(error: unknown): Problems {
     if (isError(error, 'AUTH_REQUIRED')) onLeave('登录已经过期');
-    if (isError(error, 'INVALID_AVATAR')) setAvatarsVersion((version) => version + 1);
+    if (isError(error, 'WEAK_PASSWORD')) return { 'new-password': explain(error) };
+    if (isError(error, 'INVALID_AVATAR')) reload();
+    if (screen === 'avatar' && avatar.kind === 'upload' && isError(error, 'FORBIDDEN')) {
+      setAvatar(initialAvatar(profile));
+      reload();
+      return { other: '目前无法上传图片，请选择官方头像' };
+    }
     if (isError(error, 'LOGIN_NAME_TAKEN')) return { 'login-name': explain(error) };
     return { [isError(error, 'INVALID_CREDENTIALS') ? 'password' : 'other']: explain(error) };
   }
@@ -140,7 +146,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
   function handleAvatarFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || !allowCustomAvatar) return;
     if (file.type && !ALLOWED_AVATAR_TYPES.has(file.type)) {
       setUploadProblem('请选择 PNG、JPEG 或 WebP 格式的图片');
       return;
@@ -178,6 +184,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
             case 'current-custom':
               break;
             case 'upload':
+              if (!allowCustomAvatar) return;
               await uploadAvatar(avatar.file);
               break;
             case 'preset':
@@ -358,28 +365,31 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
             <div className="screen">
               <img className="portrait portrait-large" src={previewOf(avatar)} alt="" />
               <AvatarChoices
-                key={avatarsVersion}
+                avatars={avatars}
+                onRetry={reload}
                 chosenId={avatar.kind === 'preset' ? avatar.id : undefined}
                 onChoose={handleChoosePreset}
               />
-              <div className="avatar-actions">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  hidden
-                  onChange={handleAvatarFile}
-                />
-                <button
-                  className="button avatar-upload label-lg"
-                  type="button"
-                  disabled={isSending}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Icon name="upload" />
-                  <span>上传自己的图片</span>
-                </button>
-              </div>
+              {allowCustomAvatar && (
+                <div className="avatar-actions">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    hidden
+                    onChange={handleAvatarFile}
+                  />
+                  <button
+                    className="button avatar-upload label-lg"
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Icon name="upload" />
+                    <span>上传自己的图片</span>
+                  </button>
+                </div>
+              )}
               <Problem problem={uploadProblem || otherProblem} />
             </div>
           )}
@@ -452,6 +462,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
                   label="新密码"
                   autoComplete="new-password"
                   placeholder=" "
+                  hint={newPasswordHint(valueOf('new-password'))}
                 />
               </div>
               <p className="hint">改好以后，所有设备都要用新密码重新登录。恢复码不变。</p>
@@ -488,7 +499,18 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
               </p>
               {problem}
               <button className="button sheet-main" type="submit" aria-disabled={isSending} aria-busy={isSending}>
-                {isSending ? '正在退出…' : '退出登录'}
+                {isSending ? '正在退出…' : '仅退出当前设备'}
+              </button>
+              <button
+                className="button sheet-main sheet-danger"
+                type="button"
+                aria-disabled={isSending}
+                onClick={() => void submit({}, async () => {
+                  await logOutAll();
+                  onLeave('已退出所有设备');
+                }, explainProblem)}
+              >
+                退出所有设备
               </button>
             </div>
           )}

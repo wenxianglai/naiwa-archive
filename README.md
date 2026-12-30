@@ -43,6 +43,17 @@ cd ..
 
 该选项只影响 WSL 中的 `dev`、`dev:real`、`dev:all`、`admin` 和 `db:status`。备份和迁移仍在 Windows 中运行。使用 Linux 本机的 PostgreSQL 时无需设置此项。
 
+注册时，登录用户名也是初始昵称。登录用户名唯一，设置后不能修改。昵称可以重名，改昵称不影响登录。新密码为 6 到 128 个字符，旧密码仍可登录。默认只提供官方头像。如需开放上传，在根目录 `.env` 中设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API。详见[账号配置与测试](docs/ACCOUNTS.md)。
+
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0017` 后重启服务。
+
+```sh
+uv pip install --python .venv -r backend/requirements-dev.txt
+bun run db:backup
+bun run db:migrate
+bun run db:status
+```
+
 专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
 
 ## 启动后看到 401 或 404
@@ -133,10 +144,13 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 
 已有独立的 Python 环境或想批量处理图片，见[后台操作指南](docs/ADMIN.md#去水印高清)。
 
+`bun run admin` 和 `bun run dev:all` 都不会自动启动[跨站采集](docs/DOWNLOAD.md#跨站采集高清图)。在 **审核 → 爬虫 → 跨站采集** 点击 **采集一轮** 才会开始。采集结果只存入候选缓存，不会自动加入待审或发布。
+
 ## 按任务查文档
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
+| 从奶蛙 Hub 下载原图 | [批量下载原图](docs/DOWNLOAD.md) |
 | 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
 | 检查真实图库和备份 | [Storage Integrity Check 和 Backup Verification](docs/ADMIN.md#integrity) · `bun run storage:check` · `bun run backup:verify` |

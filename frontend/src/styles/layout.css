@@ -843,10 +843,6 @@ html:has(.content textarea:focus) {
   pointer-events: none;
 }
 
-.actions[data-open="true"] {
-  pointer-events: auto;
-}
-
 /* 渐隐底色和模糊一起过渡，离开时也能柔和收起 */
 .actions::before {
   position: absolute;
@@ -883,6 +879,7 @@ html:has(.content textarea:focus) {
 }
 
 .actions[data-open="true"] .action {
+  pointer-events: auto;
   opacity: 1;
   translate: 0 0;
   scale: 1;

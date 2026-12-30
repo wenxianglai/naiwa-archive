@@ -22,6 +22,7 @@ class TestComments(IsolatedAsyncioTestCase):
         for name in ("1.jpg", "2.png"):
             ingest((DOCS / "mock/images" / name).read_bytes(), Metadata(), root, self.engine)
         site = create_app(root, engine=self.engine)
+        site.state.allow_custom_avatar = True
         await self.enterAsyncContext(site.router.lifespan_context(site))
         self.a, self.b, self.guest = [await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=site), base_url="https://localhost/api/v1/")) for _ in range(3)]
@@ -53,7 +54,7 @@ class TestComments(IsolatedAsyncioTestCase):
 
     async def test_inbox_category_unread_pages_and_scoped_read(self):
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).contributor_id = 1
+            db.get_one(ArchiveItem, 1).contributor_id = 1
         top = await self.post(self.a, "自己的评论")
         assert (await self.decide(top)).is_success
         assert (await self.b.put("memes/1/like")).is_success
@@ -132,7 +133,7 @@ class TestComments(IsolatedAsyncioTestCase):
 
     async def test_picture_like_notification_consent_and_undo(self):
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).contributor_id = 1
+            db.get_one(ArchiveItem, 1).contributor_id = 1
         url = "memes/1/like"
         all_types = "?include_likes=true"
         assert (await self.a.put(url)).is_success
@@ -162,7 +163,7 @@ class TestComments(IsolatedAsyncioTestCase):
         assert (await self.b.put(url)).is_success
         assert (await self.inbox(self.a, all_types))["unread"] == 1
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).contributor_id = 2
+            db.get_one(ArchiveItem, 1).contributor_id = 2
         for client in [self.a, self.b]:
             assert not (await self.inbox(client, all_types))["data"]
 
@@ -205,7 +206,7 @@ class TestComments(IsolatedAsyncioTestCase):
 
     async def test_notifications_only_after_approval_and_for_direct_recipient(self):
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).contributor_id = 1
+            db.get_one(ArchiveItem, 1).contributor_id = 1
         assert (await self.guest.get("me/notifications")).status_code == 401
         assert (await self.guest.post("me/notifications/read", json={"id": 1})).status_code == 401
         own = await self.post(self.a, "自己的投稿")
@@ -240,7 +241,7 @@ class TestComments(IsolatedAsyncioTestCase):
 
     async def test_private_read_state_paging_and_visibility(self):
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).contributor_id = 1
+            db.get_one(ArchiveItem, 1).contributor_id = 1
         for text in ["甲", "乙", "丙"]:
             assert (await self.decide(await self.post(self.b, text))).is_success
         assert (await self.inbox(self.a, "?limit=0")) == {"user_id": 1, "data": [], "unread": 3, "next_before": None}
@@ -253,8 +254,8 @@ class TestComments(IsolatedAsyncioTestCase):
         for change in [{"id": latest}, {"through": latest}]:
             assert (await self.b.post(read, json=change)).is_success
         assert (await self.inbox(self.a))["unread"] == 3
-        for change in [{}, {"id": True}, {"id": 0}, {"id": 1, "through": latest}]:
-            assert (await self.a.post(read, json=change)).status_code == 422
+        for invalid in [{}, {"id": True}, {"id": 0}, {"id": 1, "through": latest}]:
+            assert (await self.a.post(read, json=invalid)).status_code == 422
         assert (await self.a.post(read, json={"id": latest}, headers={"Origin": "https://bad.example"})).status_code == 403
         for _ in range(2):
             assert (await self.a.post(read, json={"id": older[0]["id"]})).is_success
@@ -264,10 +265,10 @@ class TestComments(IsolatedAsyncioTestCase):
         box = await self.inbox(self.a)
         assert box["unread"] == 1 and [n["read"] for n in box["data"]] == [False, True, True, True]
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).contributor_id = None
+            db.get_one(ArchiveItem, 1).contributor_id = None
         assert not (await self.inbox(self.a))["data"]
         with Session(self.engine) as db, db.begin():
-            item = db.get(ArchiveItem, 1)
+            item = db.get_one(ArchiveItem, 1)
             item.contributor_id = 1
             item.deleted_at = item.created_at
         assert (await self.inbox(self.a))["unread"] == 0
@@ -291,7 +292,7 @@ class TestComments(IsolatedAsyncioTestCase):
         await self.a.patch("me", json={"profile_public": True})
         await self.a.put("memes/1/like")
         with Session(self.engine) as db, db.begin():
-            db.get(Comment, nested).created_at = db.get(Comment, top).created_at
+            db.get_one(Comment, nested).created_at = db.get_one(Comment, top).created_at
         for client in (self.guest, self.a):
             data = (await client.get(feed)).json()["data"]
             assert [row["comment_id"] for row in data] == [nested, top]
@@ -312,7 +313,7 @@ class TestComments(IsolatedAsyncioTestCase):
         reply = next(row for row in data if row.get("comment_id") == nested)
         assert reply["is_reply"] and reply["reply_to"] is None
         with Session(self.engine) as db, db.begin():
-            item = db.get(ArchiveItem, 1)
+            item = db.get_one(ArchiveItem, 1)
             item.deleted_at = item.created_at
         assert not (await self.guest.get(feed)).json()["data"]
 
@@ -404,7 +405,7 @@ class TestComments(IsolatedAsyncioTestCase):
     async def test_hidden_picture(self):
         key = await self.post(self.a, "待审核")
         with Session(self.engine) as db, db.begin():
-            item = db.get(ArchiveItem, 1)
+            item = db.get_one(ArchiveItem, 1)
             item.deleted_at = item.created_at
         assert (await self.decide(key)).status_code == 409
         assert (await self.a.get(self.url)).status_code == 404

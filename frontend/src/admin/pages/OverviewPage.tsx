@@ -17,6 +17,20 @@ export function OverviewPage() {
     <PageData read={api.overview} skeleton="overview">
       {(overview) => (
         <main className="page page-overview" ref={overviewRef}>
+          <section aria-label="在架图库">
+            <div className="head">
+              <h1 className="title-large">{count(overview.totals.pictures)} 张图片在展示</h1>
+              <Link className="button button-small" to="/pictures">管理图片</Link>
+            </div>
+            <div className="gallery-preview">
+              {overview.popular.map(({ id, name, digest }) => (
+                <Link key={id} to={`/pictures/${codeOf(id)}`}>
+                  <img src={imageOf(id, 320, digest)} alt="" />
+                  <span>{nameOf({ id, name })}</span>
+                </Link>
+              ))}
+            </div>
+          </section>
           <Waiting />
           <div className="cols">
             <DayChart days={overview.days} />
@@ -39,7 +53,7 @@ function Waiting() {
   if (preview?.total === 0) {
     return (
       <section className="empty" id="waiting-none" aria-label="待审核">
-        <h1 className="title-large">没有图片在等审核</h1>
+        <h2 className="title">没有图片在等审核</h2>
         <p id="waiting-folder">新图片放进 {preview.folder} 文件夹，就会出现在这里。</p>
       </section>
     );
@@ -47,9 +61,9 @@ function Waiting() {
   return (
     <section id="waiting-some" aria-label="待审核">
       <div className="head">
-        <h1 className="title-large" id="waiting-heading">
+        <h2 className="title" id="waiting-heading">
           {preview ? `${count(preview.total)} 张图片在等审核` : '待审核图片'}
-        </h1>
+        </h2>
         <Link className="button button-small" to="/review">
           去审核
         </Link>

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient
 
 from app.main import create_app
-from tests.auth_helpers import USERNAME, signup
+from tests.auth_helpers import PASSWORD, USERNAME, signup
 from tests.stores import store
 
 SITE = "https://gallery.example"
@@ -47,16 +47,15 @@ class LoginSecurity(IsolatedAsyncioTestCase):
             assert (await client.post("auth/logout")).status_code == 403
             client.headers["Origin"] = SITE
             assert (await client.post("auth/login", content=b"{}")).status_code == 415
-            await signup(client, password=token_urlsafe(24))
+            await signup(client)
             assert (await client.get("me")).status_code == 200
             result = await client.post("auth/logout")
             assert "Path=/gallery/api/v1" in result.headers["set-cookie"]
             assert not client.cookies
 
     async def test_origin_and_transport_checks_precede_session_changes(self):
-        password = token_urlsafe(24)
-        account = await signup(self.api, password=password)
-        payload = {"user_id": account["data"]["id"], "password": password}
+        account = await signup(self.api)
+        payload = {"user_id": account["data"]["id"], "password": PASSWORD}
         del self.api.headers["Origin"]
         for headers in ({}, {"Origin": "null"}, {"Origin": "https://other.example"},
                         [("Origin", SITE), ("Origin", "https://other.example")]):
@@ -74,7 +73,7 @@ class LoginSecurity(IsolatedAsyncioTestCase):
         assert (await self.api.get("me")).status_code == 401
 
     async def test_new_password_rules_and_session_rotation(self):
-        password = token_urlsafe(12)[:15]
+        password = token_urlsafe(12)[:6]
         short = password[:-1]
         invalid = await self.api.post("auth/register", json={"username": USERNAME, "password": short})
         assert invalid.status_code == 422 and short not in invalid.text
@@ -89,10 +88,12 @@ class LoginSecurity(IsolatedAsyncioTestCase):
         for invalid_password in (short, "🐸" * 129):
             result = await self.api.post("auth/reset-password", json={**reset, "new_password": invalid_password})
             assert result.status_code == 422 and account["recovery_code"] not in result.text
-        new = token_urlsafe(24) + "🐸" * 96
+        new = "🐸" * 6
         assert (await self.api.post("auth/reset-password", json={**reset, "new_password": new})).status_code == 200
         assert (await self.api.get("me")).status_code == 401
         assert (await self.api.post("auth/login", json={"user_id": reset["user_id"], "password": new})).status_code == 200
+        updated = await self.api.put("me/password", json={"current_password": new, "new_password": password})
+        assert updated.status_code == 200 and (await self.api.get("me")).status_code == 401
 
     async def test_credentials_require_bounded_json_and_never_echo_extra_fields(self):
         for mime in ("", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"):
@@ -104,10 +105,10 @@ class LoginSecurity(IsolatedAsyncioTestCase):
         assert bad.status_code == 422 and secret not in bad.text
 
         async def stream():
-            for _ in range(17):
+            for _ in range(33):
                 yield b" " * 1024
 
-        for content in (b" " * 16385, stream()):
+        for content in (b" " * 32769, stream()):
             response = await self.api.post("auth/login", content=content, headers={"Content-Type": "application/json"})
             assert response.status_code == 413 and response.json()["error"]["code"] == "INVALID_ARGUMENT"
             assert "no-store" in response.headers["cache-control"]

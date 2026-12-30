@@ -7,12 +7,11 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass, replace
+from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
@@ -23,21 +22,26 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
-from PIL import Image
-from pydantic import BaseModel, ConfigDict
+from PIL import Image, ImageOps
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, raiseload
 
-from admin import restore
-from admin.analysis import Analyzer
+from admin import crawler, restore
+from admin.downloads import (
+    Download, Downloads, Preview, dimensions, source_folder, source_records, source_titles, static_png,
+)
 from admin.manage import validated_image
+from admin.analysis import Analyzer
 from admin.opinions import add_opinions, current_review_version, save_opinion
 from app.database import begin_request
 from app.models import ArchiveItem as Item, MemeTag, RestoreSource, Series, Tag
 from app.services.ingest import Metadata, decode, ingest, lock_writes, reserved_media
 from scripts.import_images import natural_key
-from scripts.inbox_files import checked_file, move_copies, move_without_overwrite, review_lock
+from scripts import crawl_store
+from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, review_lock
+from scripts.naiwahub import Candidate
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REVIEW_PAGE_SIZE = 10
@@ -77,6 +81,10 @@ class Selection(BaseModel):
     digests: list[str]
 
 
+class UndoAdd(Selection):
+    undo_tokens: dict[str, str] = Field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Entry:
     digest: str
@@ -89,6 +97,7 @@ class Entry:
     height: int
     imported_at: float
     other_reasons: tuple[str, ...] = ()
+    source_title: str | None = None
 
 
 def _is_picture(entry: os.DirEntry) -> bool:
@@ -157,7 +166,8 @@ def _fingerprint(path: Path) -> Fingerprint:
     return value
 
 
-def _fingerprints(files: list[tuple[Path, os.stat_result, T]]) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
+def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
+                  skip_unreadable: bool = True) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
     # 状态栏和审核页会同时扫描。共享进行中的读取，按原顺序返回以保留审核优先级。
     pending = []
     for path, stat, label in files:
@@ -175,6 +185,8 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]]) -> Iterator[tuple
                 with _CACHE_LOCK:
                     if _CACHE.get(key) is result:
                         del _CACHE[key]
+                if not skip_unreadable:
+                    raise
                 continue
             with _CACHE_LOCK:
                 if _CACHE.get(key) is result:
@@ -182,6 +194,13 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]]) -> Iterator[tuple
         else:
             value = result
         yield path, stat, label, value
+
+
+def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
+    # 采集和入队查重需要完整的原图清单，读取失败时不能当作没有重复图。
+    files = [(path, path.stat(), None) for path in paths]
+    for path, _, _, picture in _fingerprints(files, skip_unreadable=False):
+        yield path, picture[0]
 
 
 def _files(folder: Path, *, pending_only: bool = False, digest_only: bool = False) -> Iterator[Entry]:
@@ -259,48 +278,17 @@ def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
     return item_id if distance <= 6 else None
 
 
-@lru_cache(maxsize=8192)
-def _read_title(path: Path, modified_ns: int, size: int) -> str | None:
-    record = json.loads(path.read_text(encoding="utf-8"))
-    title = record["title"]
-    if record["sha256"] == path.stem and isinstance(title, str) and title.strip():
-        return title.strip()
-    return None
-
-
-def _source_titles(inbox: Path, digest: str | None = None) -> dict[str, str]:
-    """只读取爬虫为对应图片保存的标题，不向审核页面返回来源网址。"""
-    folder = inbox / ".sources"
-    try:
-        if folder.resolve() != inbox.resolve() / ".sources":
-            return {}
-        files = [folder / f"{digest}.json"] if digest else list(folder.glob("*.json"))
-    except (OSError, RuntimeError):
-        return {}
-    titles = {}
-    for path in files:
-        try:
-            info = path.lstat()
-            if not S_ISREG(info.st_mode) or not re.fullmatch("[a-f0-9]{64}", path.stem):
-                continue
-            if title := _read_title(path, info.st_mtime_ns, info.st_size):
-                titles[path.stem] = title
-        except (OSError, KeyError, TypeError, ValueError):
-            continue
-    return titles
-
-
-def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]], titles: dict[str, str]) -> dict:
+def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     # 单独下架不撤销审核记录。下架并退回的图片才按退回原因显示。
     accepted = meme if meme is not None and (meme.deleted_at is None or not entry.reason) else None
     state = "accepted" if accepted else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
-        **({"source_title": titles[entry.digest]} if entry.digest in titles else {}),
         "width": entry.width, "height": entry.height, "imported_at": entry.imported_at,
         "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not accepted else None,
         "meme": accepted.id if accepted else None, "title": accepted.name if accepted else None,
         "similar": _similar(entry.dhash, shown) if state == "waiting" else None,
+        **({"source_title": entry.source_title} if entry.source_title else {}),
     }
 
 
@@ -319,14 +307,49 @@ def _file_name(name: str, extension: str) -> str:
     return f"{stem or '图片'}{suffix}"
 
 
-def _write(raw: bytes, target: Path, digest: str) -> tuple[Path, os.stat_result]:
+@dataclass(frozen=True)
+class Added:
+    path: Path
+    image: os.stat_result
+    source: os.stat_result | None
+    token: str = field(default_factory=lambda: uuid4().hex)
+
+    def remove_source(self, digest: str):
+        if self.source:
+            with suppress(OSError):
+                info = source_folder(self.path.parent) / f"{digest}.json"
+                if os.path.samestat(self.source, info.lstat()):
+                    info.unlink()
+
+
+def _write(raw: bytes, target: Path, digest: str, source: Candidate | None = None) -> Added:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=target.parent, prefix=".upload-") as folder:
             part = Path(folder) / "image"
             part.write_bytes(raw)
             identity = part.stat()
-            return move_without_overwrite(part, target, digest), identity
+            metadata = None
+            if source is not None:
+                sources = source_folder(target.parent)
+                sources.mkdir(exist_ok=True)
+                record = {**(source.asset or {}), "title": source.title, "page": source.page,
+                          "url": source.url, "sha256": digest}
+                if source.asset and source.asset["format"] == "webp":
+                    record["original_sha256"] = source.asset["sha256"]
+                    record["stored_format"] = "png"
+                info = Path(folder) / "source.json"
+                info.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+                identity_before_move = info.stat()
+                with suppress(FileExistsError):
+                    move_exclusive(info, sources / f"{digest}.json")
+                    metadata = identity_before_move
+            upload = Added(target, identity, metadata)
+            try:
+                return replace(upload, path=move_without_overwrite(part, target, digest))
+            except OSError:
+                upload.remove_source(digest)
+                raise
     except OSError as exc:
         raise HTTPException(409, "存不进 inbox 文件夹，请检查磁盘空间和写入权限") from exc
 
@@ -335,7 +358,9 @@ def _forget(path: Path):
     # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
     stat = path.stat()
     with _CACHE_LOCK:
-        _CACHE.pop((str(path), stat.st_size, stat.st_mtime_ns), None)
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        _CACHE.pop(key, None)
+        _DIGESTS.pop(key, None)
 
 
 def _verified(entry: Entry) -> bytes | None:
@@ -359,15 +384,20 @@ def _relocate(paths: list[Path], digest: str, reason: str | None, inbox: Path) -
 
 
 def _with_hashes(entries: list[Entry]) -> Iterator[Entry]:
-    # 文件有变化时不把新图的提示贴到旧图上。
+    files = []
+    for entry in entries:
+        if not entry.reason:
+            with suppress(OSError):
+                files.append((entry.path, entry.path.stat(), entry))
+    checked = {}
+    for _, _, entry, (digest, dhash, width, height) in _fingerprints(files):
+        if digest == entry.digest:
+            checked[digest] = replace(entry, dhash=dhash, width=width, height=height)
     for entry in entries:
         if entry.reason:
             yield entry
-            continue
-        with suppress(OSError):
-            digest, dhash, width, height = _fingerprint(entry.path, entry.path.stat())
-            if digest == entry.digest:
-                yield replace(entry, dhash=dhash, width=width, height=height)
+        elif entry.digest in checked:
+            yield checked[entry.digest]
 
 
 def _accepted_page(db: Session, entries: list[Entry], library: dict[str, Row],
@@ -392,7 +422,7 @@ def _accepted_page(db: Session, entries: list[Entry], library: dict[str, Row],
     if focus:
         page = next((i // size for i, entry in enumerate(entries) if entry.digest == focus), 0)
     offset = min(page, max(0, len(entries) - 1) // size) * size
-    pictures = [{**_view(entry, library[entry.digest], [], {}), "model": None, "twin": None}
+    pictures = [{**_view(entry, library[entry.digest], []), "model": None, "twin": None}
                 for entry in entries[offset:offset + size]]
     return {"pictures": pictures, "offset": offset, "total": len(entries), "accepted_total": total}
 
@@ -410,15 +440,24 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     router = APIRouter()
     light_models = analyzer.light_models if analyzer else None
     jobs = restore.Jobs(root)
+    downloads = Downloads(root)
+    collection = crawler.Jobs(root, inbox)
+    router.get("/inbox/crawl")(collection.status)
+    router.post("/inbox/crawl")(collection.start)
+    router.post("/inbox/crawl/stop")(collection.stop)
     moving = Lock()
-    added: dict[str, tuple[Path, os.stat_result]] = {}
+    added: dict[str, Added] = {}
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
+
     strip: dict[str, Entry] = {}
 
     def refresh(*, digest_only: bool = False) -> dict[str, Entry]:
         nonlocal previews
         entries = _scan(inbox, digest_only=digest_only)
+        for digest, title in source_titles(inbox).items():
+            if digest in entries:
+                entries[digest] = replace(entries[digest], source_title=title)
         previews = entries
         return entries
 
@@ -465,8 +504,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 entries = list(_with_hashes(entries))
             waiting = any(entry.reason is None and entry.digest not in library for entry in entries)
             shown = _shown_hashes(db, root) if waiting else []
-            titles = {} if preview else _source_titles(inbox)
-            pictures = [_view(entry, library.get(entry.digest), shown, titles) for entry in entries]
+            pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
             add_opinions(pictures, inbox, originals, root=root, light_models=light_models)
@@ -476,44 +514,123 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             restore.add_reports(root, pictures)
             return {**result, "pictures": pictures}
 
-    @router.post("/inbox")
-    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
+    def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
+             request: Download | None = None):
         with validated_image():
             extension, picture = decode(raw)
+            actual = picture.size
             picture.close()
-        digest = hashlib.sha256(raw).hexdigest()
+        expected = dimensions(source) if source else (0, 0)
+        if expected != (0, 0) and sorted(actual) != sorted(expected):
+            raise HTTPException(422, "图片尺寸与原件索引不符")
         with changing(), Session(engine) as db:
-            entry = _scan(inbox).get(digest)
-            item = _library(db, root).get(digest)
+            entries = _scan(inbox)
+            library = _library(db, root)
+            if source and source.asset and digest not in entries and digest not in library:
+                files = {d: e.path for d, e in entries.items()}
+                for path, key in file_digests(Path(entry.path) for entry in _listing(root / "original")):
+                    if key in library:
+                        files.setdefault(key, path)
+                similar = crawl_store.Similar()
+                with closing(crawl_store.open_store(downloads.folder)) as cache, validated_image():
+                    similar.index(cache, files)
+                    match = similar.match(*crawl_store.sample(raw))
+                    larger = match and similar.larger(match, *actual)
+                    if request and request.decision:
+                        if (not larger or request.existing != match
+                                or hashlib.sha256(files[match].read_bytes()).hexdigest() != match):
+                            raise HTTPException(409, "相似图片已变化，请重新预览")
+                        if request.decision == "skip":
+                            with cache:
+                                cache.execute("INSERT OR REPLACE INTO dismissed VALUES(?,?)",
+                                              (source.asset["sha256"], match))
+                            digest = match
+                    elif larger:
+                        width, height = similar.size(match)
+                        return {"state": "larger", "added": False, "digest": digest,
+                                "width": actual[0], "height": actual[1],
+                                "existing": {"digest": match, "width": width, "height": height}}
+                    elif match:
+                        if isinstance(source, crawl_store.Cached):
+                            with cache:
+                                cache.execute("INSERT OR REPLACE INTO matches VALUES(?,?)",
+                                              (source.asset["sha256"], match))
+                        digest = match
+            entry = entries.get(digest)
+            item = library.get(digest)
             if item is not None:
                 return {"digest": digest, "state": "accepted", "added": False,
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = _write(raw, inbox / _file_name(name, extension), digest)
-            return {"digest": digest, "state": "waiting", "added": True}
+            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
+            return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
+
+    @router.post("/inbox")
+    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
+        return save(name, raw, hashlib.sha256(raw).hexdigest())
+
+    @router.post("/inbox/download/preview")
+    def preview_download(request: Preview):
+        with Session(engine) as db:
+            known = _scan(inbox).keys() | _library(db, root).keys()
+        originals = {record["original_sha256"] for digest, record in source_records(inbox)
+                     if digest in known and isinstance(record.get("original_sha256"), str)}
+        known.update(originals)
+        known.update(crawl_store.dismissed(downloads.folder, known))
+        return downloads.preview(request, known)
+
+    @router.post("/inbox/download")
+    def download(request: Download):
+        if (request.decision is None) != (request.existing is None):
+            raise HTTPException(422, "请同时提供处理方式和相似图片摘要")
+        item, raw, digest = downloads.download(request.token)
+        if item.asset and item.asset["format"] == "webp":
+            with validated_image():
+                raw = static_png(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+        name = digest
+        if isinstance(item, crawl_store.Cached):
+            name = item.title + (".png" if raw.startswith(b"\x89PNG") else ".jpg")
+        return save(name, raw, digest, item, request)
+
+    @router.get("/inbox/download/{token}/thumbnail")
+    def thumbnail(token: str):
+        _, raw, _ = downloads.download(token, cached_only=True)
+        with validated_image(), Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
+            image.thumbnail((192, 192))
+            with ImageOps.exif_transpose(image).convert("RGBA") as small:
+                buf = BytesIO()
+                small.save(buf, "PNG")
+                return Response(buf.getvalue(), media_type="image/png")
 
     @router.post("/inbox/undo")
-    def undo(change: Selection):
-        """Deletes copies that `add` made. A file that came here another way stays, and so does a decided one."""
+    def undo(change: UndoAdd):
+        """只撤销本次加入且仍在待审的文件。同一张图重新加入后，旧请求失效。"""
         removed = []
+        retry = []
         with changing(), Session(engine) as db:
             begin_request(db, write=False)
             accepted = _library(db, root).keys()
             for digest in (added.keys() & change.digests) - accepted:
-                path, uploaded = added[digest]
+                uploaded = added[digest]
+                if change.undo_tokens.get(digest) != uploaded.token:
+                    continue
                 try:
-                    _forget(path)
-                    with checked_file(path, digest) as staged:
-                        if not os.path.samestat(uploaded, staged.stat()):
+                    _forget(uploaded.path)
+                    with checked_file(uploaded.path, digest) as staged:
+                        if not os.path.samestat(uploaded.image, staged.stat()):
                             del added[digest]
                             continue
                         staged.unlink()
+                    uploaded.remove_source(digest)
                     del added[digest]
                     removed.append(digest)
+                except PermissionError:
+                    retry.append(digest)
                 except OSError:
-                    continue  # Moved to 退回, or in use by another program.
-        return {"removed": removed}
+                    continue
+        return {"removed": removed, "retry": retry} if retry else {"removed": removed}
 
     @router.post("/inbox/restore-jobs")
     def start_restore(selection: Selection):
@@ -537,7 +654,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             raise HTTPException(404, "找不到这张图片")
         return Response(raw, media_type=_media_type(entry.path))
 
-    def waiting_image(digest: str, expected: tuple[int | None, str | None] | None = None) -> bytes:
+    def waiting_image(digest: str, expected: tuple[int | None, str | None, bool] | None = None) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
         entries = _scan(inbox)
         entry = entries.get(digest)
@@ -552,12 +669,12 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 shown = _shown_hashes(db, root)
                 ids = {item_id for item_id, _ in shown}
                 originals = {key: row.id for key, row in library.items() if row.id in ids}
-                view = _view(entry, None, shown, {})
+                view = _view(entry, None, shown)
                 waiting = [view if item.digest == digest else dict(digest=item.digest, state="waiting", similar=None)
                            for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
                            if not item.reason and item.digest not in library]
                 add_opinions(waiting, inbox, originals, root=root, light_models=light_models)
-                if (view["similar"], view["twin"]) != expected:
+                if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
         raw = _verified(entry)
         if raw is None:
@@ -608,9 +725,11 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/{digest}/accept")
     def accept(digest: str, metadata: Metadata, restored: str | None = None, bulk: bool = False,
-               expected_similar: int | None = None, expected_twin: str | None = None):
+               expected_similar: int | None = None, expected_twin: str | None = None,
+               expected_indexing: bool = False):
         with changing():
-            raw = waiting_image(digest, (expected_similar, expected_twin) if bulk else None)
+            expected = (expected_similar, expected_twin, expected_indexing) if bulk else None
+            raw = waiting_image(digest, expected)
             if bulk:
                 jobs.check_bulk(digest)
             with validated_image():
@@ -633,7 +752,6 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 raise HTTPException(404, "找不到这张图片")
             entry = copies[0]
             meme = _library(db, root).get(digest)
-            titles = _source_titles(inbox, entry.digest)
             if change.waiting_only and (not change.reason or entry.reason or meme):
                 raise HTTPException(409, "图片已离开待审队列，请刷新")
             if change.expected_reason or change.undo_token is not None:
@@ -646,7 +764,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                         not os.path.samestat(path.stat(), record.files[path]) for path in paths):
                     raise HTTPException(409, "退回的副本已改变，请单独复核")
             elif change.reason is None and entry.reason is None:
-                return _view(entry, meme, _shown_hashes(db, root) if meme is None else [], titles)
+                return _view(entry, meme, _shown_hashes(db, root) if meme is None else [])
             elif entry.reason is None and meme is not None:
                 if not (change.takedown and change.reason):
                     raise HTTPException(409, "这张图片已经通过了，要下架请到图片页")
@@ -676,7 +794,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             if moved is None or (moved.reason is None) != (change.reason is None):
                 raise HTTPException(409, "文件已变化，请刷新审核列表后再试")
             shown = _shown_hashes(db, root) if change.reason is None and meme is None else []
-            result = _view(moved, meme, shown, titles)
+            result = _view(moved, meme, shown)
             if change.waiting_only:
                 result["undo_token"] = rejections[digest].token
             return result

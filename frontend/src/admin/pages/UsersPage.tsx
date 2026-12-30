@@ -66,7 +66,7 @@ function Users({ users, firstAvatars }: UsersProps) {
             <input
               id="search"
               type="search"
-              placeholder="搜索用户名、ID"
+              placeholder="搜索昵称或用户 ID"
               aria-label="搜索用户"
               value={words}
               onChange={(event) => setWords(event.target.value)}
@@ -94,7 +94,6 @@ interface UserTableProps {
 }
 
 function UserTable({ users, words, onOpen }: UserTableProps) {
-  // 网站上显示的是 用户名#ID，所以这样搜也找得到
   const found = users.filter(({ username, id }) => `${username}#${id}`.toLowerCase().includes(words));
 
   if (users.length === 0) {
@@ -109,7 +108,7 @@ function UserTable({ users, words, onOpen }: UserTableProps) {
     return (
       <section className="empty notice-enter" id="not-found">
         <h2 className="title-large">没有找到这个人</h2>
-        <p>换个用户名或 ID 试试。</p>
+        <p>换个昵称或用户 ID 试试。</p>
       </section>
     );
   }

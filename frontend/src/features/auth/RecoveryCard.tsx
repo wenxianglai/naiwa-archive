@@ -69,7 +69,7 @@ export function RecoveryCard({ userId, loginName, code, continueLabel, onContinu
           <Icon name="download" />下载账号和恢复码
         </button>
         <button className="button label-lg" type="button" disabled={status === 'copying'} onClick={handleCopy}>
-          {status === 'copied' ? '已复制' : '复制两项'}
+          {status === 'copied' ? '已复制' : '复制备份'}
         </button>
       </div>
       <p className="recovery-note body-md" role="status">{feedback[status]}</p>

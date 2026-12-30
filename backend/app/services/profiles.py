@@ -108,7 +108,7 @@ def profile_page(store: Archive, user_id: int, query: ProfileQuery) -> ProfilePa
             .outerjoin(User, User.id == target.user_id)
             .where(Comment.id.in_(ids), Comment.status == "approved")
         )}
-    data = []
+    data: list[ProfileEvent | ProfileComment] = []
     for item, when, code, event_id in batch:
         time = when.astimezone(timezone.utc) if when.tzinfo else when.replace(tzinfo=timezone.utc)
         if code == "c":

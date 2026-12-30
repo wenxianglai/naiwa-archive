@@ -234,6 +234,25 @@
   }
 }
 
+.turnstile-dialog {
+  padding: 20px;
+  border-radius: 18px;
+  color: var(--ink);
+  text-align: center;
+}
+
+.turnstile-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+.turnstile-dialog button {
+  min-height: 44px;
+  width: 100%;
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--panel);
+}
+
 /* ---------- 系统设置了“减少动态效果” ---------- */
 
 @media (prefers-reduced-motion: reduce) {

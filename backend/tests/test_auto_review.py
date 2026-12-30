@@ -38,7 +38,7 @@ def job(tmp_path):
     inbox, root = tmp_path / "inbox", tmp_path / "library"
     inbox.mkdir()
     with store(root) as engine:
-        (root / "crawl").mkdir()
+        (root / "crawl").mkdir(parents=True)
         (root / "crawl/review.json").write_bytes(b"{}")
         analyzer = Mock(spec=Analyzer, light_models=None)
         analyzer.request.side_effect = ready

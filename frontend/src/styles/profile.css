@@ -137,6 +137,7 @@
 
 .who-id {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   padding: 3px 8px;
   border: 1px solid var(--line-soft);
@@ -731,6 +732,7 @@
 }
 
 .account-card-id {
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 18px;
   color: var(--muted);

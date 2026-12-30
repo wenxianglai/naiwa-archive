@@ -28,10 +28,24 @@ class TestMockAccount(IsolatedAsyncioTestCase):
             assert (await api.get("me")).status_code == 401
             assert (await api.get("https://localhost/api/v1/me")).status_code == 200
 
+    async def test_https_origins_require_https_and_secure_cookie(self):
+        with patch.dict(os.environ, NAIWA_SECURE_COOKIE="0", NAIWA_ORIGINS="https://archive.example"):
+            app = create_fixture_app()
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://localhost/api/v1/",
+            headers={"Origin": "https://archive.example"},
+        ) as api:
+            await signup(api)
+            assert (await api.get("http://localhost/api/v1/me")).status_code == 403
+            assert (await api.get("me")).status_code == 200
+            assert all(cookie.secure for cookie in api.cookies.jar)
+            response = await api.post("auth/logout")
+            assert "secure" in response.headers["set-cookie"].lower()
+
     def test_optional_credentials_and_redacted_errors(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD=""):
             assert configured_account() is None
-        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 10)]:
+        for username, password in [(USERNAME, ""), ("", PASSWORD), (USERNAME, PASSWORD * 129)]:
             with patch.dict(os.environ, NAIWA_MOCK_USERNAME=username, NAIWA_MOCK_PASSWORD=password):
                 with self.assertRaises(ValueError) as error:
                     configured_account()
@@ -74,7 +88,8 @@ class TestMockAccount(IsolatedAsyncioTestCase):
 
 class TestContract(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        with patch.dict(os.environ, NAIWA_ORIGINS="http://localhost:5173", NAIWA_SECURE_COOKIE="0"):
+        with patch.dict(os.environ, NAIWA_ORIGINS="http://localhost:5173", NAIWA_SECURE_COOKIE="0",
+                        NAIWA_ALLOW_CUSTOM_AVATAR="1"):
             self.app = create_fixture_app()
         await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
         self.transport = ASGITransport(app=self.app)
@@ -84,7 +99,7 @@ class TestContract(IsolatedAsyncioTestCase):
 
     async def test_openapi_and_fixtures(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1",
-                        NAIWA_ORIGINS="https://gallery.example"):
+                        NAIWA_ORIGINS="https://gallery.example", NAIWA_ALLOW_CUSTOM_AVATAR="1"):
             files = await artifacts()
         for filename, contents in files.items():
             if filename.endswith(".json"):
@@ -106,7 +121,7 @@ class TestContract(IsolatedAsyncioTestCase):
         await self.api.patch("me", json={"profile_public": True})
         calls: list[tuple[str, str, dict[str, str | int] | bytes | None]] = [
             (path, method, None) for path, handlers in spec["paths"].items()
-            if "/auth/" not in path and path != "/api/v1/me/avatar" and "/comments/" not in path
+            if "/auth/" not in path and path != "/api/v1/me/avatar" and "/comments/" not in path and not path.endswith("/logout-all")
             for method in handlers if "requestBody" not in handlers[method]
         ]
         calls.extend([
@@ -126,6 +141,8 @@ class TestContract(IsolatedAsyncioTestCase):
             ("/api/v1/me/password","put",{"current_password":PASSWORD,"new_password":NEW}),
             ("/api/v1/auth/reset-password","post",{"user_id":2,"new_password":PASSWORD}),
             ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
+            ("/api/v1/me/logout-all","post",None),
+            ("/api/v1/auth/login","post",{"user_id":2,"password":PASSWORD}),
             ("/api/v1/me","delete",{"current_password":PASSWORD}),
         ])
         assert {(p,m) for p,m,_ in calls} == {(p,m) for p,v in spec["paths"].items() for m in v}
@@ -135,7 +152,7 @@ class TestContract(IsolatedAsyncioTestCase):
             with self.subTest(path=path, method=method):
                 if path.endswith("/vote"):
                     with Session(self.app.state.engine) as db, db.begin():
-                        db.get(Comment, 1).status = "approved"
+                        db.get_one(Comment, 1).status = "approved"
                 if path.endswith("reset-password"):
                     assert isinstance(body, dict) and recovery_code is not None
                     body["recovery_code"] = recovery_code

@@ -1,11 +1,12 @@
 """只展示仍可见的原文和有效点赞。每次读取时重新核对点赞人的公开设置。"""
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 
 from fastapi import APIRouter, Query, Request
 from pydantic import Field
-from sqlalchemy import false, func, or_, select, update
+from sqlalchemy import ColumnElement, false, func, or_, select, update
 
+from app.api.input_limits import PublicRoute
 from app.models import ArchiveItem, Comment, CommentVote, Notification, Submission, User, UserLike
 from app.schemas.accounts import Success
 from app.schemas.archive import Contract, Failure, Id
@@ -13,7 +14,7 @@ from app.schemas.profiles import PublicPerson
 from app.services import accounts as auth
 from app.services.profiles import active_avatars, person
 
-router = APIRouter(prefix="/api/v1/me/notifications", tags=["消息"], max_body_size=16384, responses={
+router = APIRouter(prefix="/api/v1/me/notifications", tags=["消息"], route_class=PublicRoute, responses={
     401: {"model": Failure, "description": "请先登录"},
     422: {"model": Failure, "description": "参数无效"},
 })
@@ -79,7 +80,7 @@ def messages(owner: int, category: Category | None, include_likes: bool = False,
     if category is not None:
         include_likes = category in ("all", "likes")
         include_reviews = category in ("all", "reviews")
-    visible = false()
+    visible: ColumnElement[bool] = false()
     if category in (None, "all", "comments"):
         visible = (Notification.comment_id.is_not(None) & (Comment.status == "approved") & or_(
             (Comment.root_id.is_(None) & (ArchiveItem.contributor_id == owner)),
@@ -112,16 +113,24 @@ def messages(owner: int, category: Category | None, include_likes: bool = False,
             .where(Notification.user_id == owner, visible))
 
 
+class MessageFields(TypedDict):
+    id: int
+    name: str | None
+    created_at: datetime
+    read: bool
+
+
 def describe(item: Notification, comment: Comment | None, actor: User | None, name: str | None,
              submission: Submission | None, picture: int | None, avatars: set[int]):
-    common = dict(id=item.id, name=name, read=item.read_at is not None,
-                  created_at=item.created_at if item.created_at.tzinfo else item.created_at.replace(tzinfo=timezone.utc))
+    created = item.created_at
+    common = MessageFields(id=item.id, name=name, read=item.read_at is not None,
+                           created_at=created if created.tzinfo else created.replace(tzinfo=timezone.utc))
     if submission is not None:
         return ReviewMessage(**common, kind="submission_review", submission_id=submission.id,
                              outcome="approved" if submission.status == "accepted" else "rejected",
                              reason=submission.reason, meme_id=picture, comment_id=None, text=None)
     if item.review_comment_id is not None:
-        assert comment is not None
+        assert comment is not None and comment.status != "pending"
         return ReviewMessage(**common, kind="reply_review" if comment.root_id else "comment_review",
                              submission_id=None, outcome=comment.status, reason=comment.reason,
                              meme_id=picture, comment_id=comment.id, text=comment.text)
@@ -156,7 +165,8 @@ def inbox(request: Request, before: int | None = Query(None, gt=0, le=2**63 - 1)
         batch = rows[:limit]
         avatars = active_avatars(db, [author for item, _, author, *_ in batch
                                      if author and (item.comment_id or (author.profile_public and author.likes_public))])
-        data = [describe(*row, avatars) for row in batch]
+        data = [describe(item, comment, actor, name, submission, picture, avatars)
+                for item, comment, actor, name, submission, picture in batch]
         return Inbox(user_id=owner, unread=unread, data=data,
                      next_before=batch[-1][0].id if len(rows) > limit else None)
 

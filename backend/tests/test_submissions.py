@@ -98,7 +98,7 @@ class TestSubmissions(IsolatedAsyncioTestCase):
         assert (await self.a.get(self.path + "?focus=1")).json()["data"][0] == mine
         assert not await self.queue()
         with Session(self.engine) as db:
-            assert db.get(Submission, 1).payload is None
+            assert db.get_one(Submission, 1).payload is None
         assert (await self.send()).is_success
         assert (await self.a.request("DELETE", "me", json={"current_password": PASSWORD})).is_success
         assert not await self.queue()
@@ -117,7 +117,7 @@ class TestSubmissions(IsolatedAsyncioTestCase):
         assert (await self.admin.get("/library")).json()["items"][0]["contributor_id"] is None
 
     async def test_concurrent_decisions_and_pending_limit(self):
-        with patch("app.api.submissions.auth.check_throttle"):
+        with patch("app.api.submissions.check_throttle"):
             for i in range(10):
                 assert (await self.send(png((0, 0, i)))).is_success
             assert (await self.send(png("yellow"))).status_code == 429

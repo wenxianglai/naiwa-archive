@@ -35,7 +35,7 @@ export function LoginPage() {
   const login = parseLogin(valueOf('user-id'));
   const accountHint = login !== null && login === remembered
     ? '已填入上次登录的账号，可以修改'
-    : undefined;
+    : '也可以粘贴带用户 ID 的昵称，例如小蛙#12';
 
   let screen: 'login' | 'welcome' | 'recovery' | 'new-code';
   if (isRecovery) screen = backup ? 'new-code' : 'recovery';

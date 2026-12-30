@@ -26,7 +26,7 @@ async function review(t, data) {
 test('本地队列按 10 张翻页，末项不提前加载下一页，搜索、返回和深链接定位到选中图', async t => {
   const r = await review(t, { pictures: [...pictures('waiting', 42), ...approved] });
   await r.openDesk();
-  assert.equal(r.queuePage().rows.length, 10);
+  assert.deepEqual(r.queuePage().rows, pictures('waiting', 10));
   await r.openEntry(r.desk.get().list[9]);
   assert.ok(!r.loaded.includes('inbox/waiting11/image'));
   await r.movePage(1);
@@ -41,6 +41,15 @@ test('本地队列按 10 张翻页，末项不提前加载下一页，搜索、�
   assert.equal(r.queuePage().rows.length, 3);
   await r.switchTab('waiting');
   assert.equal(r.queuePage().start, 10);
+  await r.openEntry(r.desk.get().list[19]);
+  await r.walk(1);
+  assert.equal(r.queuePage().start, 20);
+  assert.equal(r.desk.get().shown.digest, 'waiting21');
+  await r.movePage(1);
+  await r.movePage(1);
+  assert.deepEqual(r.queuePage().rows, pictures('waiting', 42).slice(40));
+  await r.movePage(1);
+  assert.equal(r.desk.get().shown.digest, 'waiting41');
   await r.searchFor('42.png');
   assert.equal(r.queuePage().start, 0);
   assert.equal(r.desk.get().shown.digest, 'waiting42');

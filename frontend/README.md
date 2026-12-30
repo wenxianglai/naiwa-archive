@@ -60,7 +60,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 | 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/tags` 和 `/series` |
 | 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
 | 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
-| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/avatars` 和 `/auth/logout` |
+| 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/me/avatar`、`/avatars`、`/auth/logout` 和 `/me/logout-all` |
 | 我的投稿 | `/profile?tab=submissions` | [Submissions.tsx](./src/features/profile/Submissions.tsx) | `GET /me/submissions`、`POST /me/submissions` |
 | 消息通知 | `/profile?tab=notifications` | [Notifications.tsx](./src/features/profile/Notifications.tsx) | `GET /me/notifications?category=all`、`POST /me/notifications/read`。网址保留 `category` 和 `unread_only`，批量已读仅影响当前分类。已收录投稿打开图片，退回投稿跳到 `/profile?tab=submissions&submission=123`，评论和回复用 `?comment=` 定位。退回时在通知和原记录显示原因 |
 | 公开主页 | `/user/123` | [UserPage.tsx](./src/pages/UserPage.tsx) | `/users/123` 和 `/users/123/avatar`。示例评论还支持 `/user/yumi` 等示例地址 |
@@ -84,7 +84,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 - **在示例图库里看他人主页。** 点图片详情中评论或回复的头像、昵称即可查看对方的动态、投稿和喜欢。比如打开 [向日葵奶蛙](http://127.0.0.1:5173/picture/NW-000051)，点「玉米地里」。`?tab=post` 打开投稿，`?tab=like` 打开喜欢。点自己写的评论中的头像或昵称会回到「我的」。
 - **真实账号的公开主页。** 在「我的 → 编辑资料 → 公开主页」设置简介和公开范围。保存后点「查看公开主页」即可分享。图片详情用 `/memes/{id}/people` 显示愿意公开的投稿人和最近点赞用户。点赞记录默认不公开。公开页用 `/users/{id}` 按栏目分页，动态带 `include_comments=true`。点击评论或回复进入 `/picture/NW-000029?comment=123`，用 `focus=123` 置顶所在主评论，自动展开并高亮目标。动态按评论编号去重。
 - **登录用用户名。** 注册时一次填写用户名和密码，昵称默认与用户名相同。改昵称不影响登录。旧账号仍可输入数字或“小蛙#12”，进入“编辑资料”后可以验证密码并设置一次用户名。登录页会填好这台设备上次用的账号。登录后直接去探索，从点赞或评论来的访客回到原处。
-- **恢复码只在生成时提供。** 注册、重置密码和更换恢复码后，访客可以下载或复制含用户名、数字账号和恢复码的备份。备份是明文，请妥善保管。找回密码时，粘贴整份备份就能填入这两项，旧版写着“用户 ID”的备份也能用。
+- **恢复码只在生成时提供。** 注册、重置密码和更换恢复码后，访客可以下载或复制含用户名、数字账号和恢复码的备份。备份是明文，请妥善保管。找回密码时，粘贴整份备份就能填入这两项，旧版写着“数字账号”的备份也能用。
 - **点赞要登录。** 访客点赞时，页面请他登录。登录以后替他点上，再回到原来的地方。
 - **趋势和分类合集就是图库里的标签和系列。** 图片多的排在前面，封面是点赞最多的图片。要改它们，就在后端改图片的标签和系列。
 - **搜索看编号、名字、标签和系列。** 访客会写“第 15 号”或“圣诞节快乐”，所以 `src/data/search.ts` 先换成接口找得到的。页面不知道所有图片的名字，所以先找访客写的整句话。一张也没有时再放宽：先去掉“奶蛙”“表情包”这样的词。剩下几个词，就找每个词都符合的。只剩一个词，还找不到时从末尾去掉几个字。原话也一起给接口，后端开着[搜索模型](../docs/SEARCH.md)时，图里看得出这个意思的图片排在最前面。个人主页的搜索只在自己点过赞的图片里找，不用模型。
@@ -221,4 +221,6 @@ frontend/
 
 Phase 3.2 注册、登录、Recovery Code 及头像参见 [User System](../docs/ACCOUNTS.md)。未登录时三个点赞操作均返回 401。
 
-账号展示用 `data.display_name`（如 `小蛙#2`），编辑时用原始 `username`，登录用 `login_name` 或数字账号。注册、改密、重置的新密码为 15 到 128 个字符，登录和当前密码输入框需兼容旧密码（最长 128 个字符）。
+登录用唯一的登录用户名 `login_name` 或用户 ID `id`。登录用户名设置后不能修改。注册时将登录用户名用作初始昵称 `username`。昵称可以重复、可以修改，展示用 `display_name`（如 `小蛙#2`）。注册、改密、重置的新密码为 6 到 128 个字符。登录和验证当前密码时仍接受最长 128 个字符的旧密码。
+
+编辑头像时，从 `GET /avatars` 读取官方头像列表。仅在 `allow_custom_avatar` 为 `true` 时允许上传。开关由后端的 `NAIWA_ALLOW_CUSTOM_AVATAR` 控制，无需重新构建网站。

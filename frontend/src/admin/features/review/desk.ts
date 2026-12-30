@@ -2,7 +2,7 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Analysis, Entry, EntryState, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, restoredImageOf, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
@@ -12,8 +12,8 @@ import { codeOf, count, mention } from '../../format';
 import type { LabelField, LabelForm } from '../../labels';
 import { focusedField, formOf, labelsIn } from '../../labels';
 import { afterMessage, dismiss, say, tell } from '../../messages';
-import type { Batch } from './intake';
-import { addToInbox, describeBatch, prepareBatch, takeBack } from './intake';
+import type { Batch, ChooseLarger, FileBatch } from './intake';
+import { addToInbox, describeBatch, downloadPictures, prepareBatch, takeBack } from './intake';
 import { defaults, filterEntries, type Filters } from './filters';
 import type { Group } from './opinion';
 import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
@@ -367,6 +367,7 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
   const checked: Entry = {
     ...current,
     model: result.model ?? current.model,
+    indexing: result.indexing ?? current.indexing,
     similar,
     twin: !similar && twin && twin !== digest && entryWith(twin)?.state === 'waiting' ? twin : null,
   };
@@ -610,17 +611,36 @@ export async function takeFiles(selection: FileSelection): Promise<void> {
   await enqueue(async () => addBatch(await prepareBatch(selection)));
 }
 
-/** 加一批文件，再打开新来的第一张 */
-async function addBatch(batch: Batch): Promise<void> {
+export function takeDownloads(items: readonly DownloadItem[], choose: ChooseLarger): Promise<void> {
+  dismiss();
+  return enqueue(async () => {
+    const before = wanted;
+    const batch = await downloadPictures(items, choose);
+    await showBatch(batch, before);
+  });
+}
+
+async function addBatch(batch: FileBatch): Promise<void> {
   const before = wanted;
   try {
     await addToInbox(batch);
-    await readInbox();
   } catch (error) {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => addBatch(batch)) };
     const text = `${describeBatch(batch)}。${error.message}`;
     afterMessage(() => tell(text, { buttons: [goOn], isProblem: true }));
+    return;
+  }
+  await showBatch(batch, before);
+}
+
+async function showBatch(batch: Batch, before?: string): Promise<void> {
+  try {
+    await readInbox();
+  } catch (error) {
+    const retry = { label: '刷新队列', action: () => enqueue(() => showBatch(batch, before)) };
+    const text = `${describeBatch(batch)}。队列还没刷新。${(error as Error).message}`;
+    afterMessage(() => tell(text, { buttons: [retry], isProblem: true }));
     return;
   }
 
@@ -639,20 +659,23 @@ async function addBatch(batch: Batch): Promise<void> {
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */
 async function undoBatch(batch: Batch, before?: string): Promise<void> {
-  const { removed, restored } = await takeBack(batch);
+  const { removed, restored, retry } = await takeBack(batch);
   await readInbox();
   await draw(wanted, before);
   keepFocus(OPEN_ROW);
 
   const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest)).length;
+  const left = entriesIn('waiting').filter(({ digest }) => added.includes(digest));
+  const blocked = left.filter(({ digest }) => retry.includes(digest)).length;
+  const kept = left.length - blocked;
   const text = [
     added.length && `从队列里拿走了 ${count(removed)} 张`,
     restored && `已撤销 ${count(restored)} 条清单标注`,
+    kept && `已保留 ${count(kept)} 张无法确认属于本批的图片`,
   ].filter(Boolean).join('，') || '标注已更改，保留了当前内容';
-  if (left === 0) say(text);
+  if (!blocked) say(text);
   else {
-    tell(`${text}，还有 ${count(left)} 张没有拿走。可以再试一次，或者从 inbox 文件夹里删除`, {
+    tell(`${text}，还有 ${count(blocked)} 张暂时无法移除，请检查文件占用和权限后重试`, {
       buttons: [{ label: '再试一次', action: () => undoBatch(batch, before) }],
       isProblem: true,
     });

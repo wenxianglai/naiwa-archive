@@ -37,6 +37,7 @@ export const CALLS: readonly Call[] = [
   { id: 'register', group: '账号', name: '注册', method: 'POST', path: '/auth/register', shows: 'face' },
   { id: 'login', group: '账号', name: '登录', method: 'POST', path: '/auth/login', shows: 'face' },
   { id: 'logout', group: '账号', name: '退出', method: 'POST', path: '/auth/logout' },
+  { id: 'logoutAll', group: '账号', name: '退出所有设备', method: 'POST', path: '/me/logout-all' },
   { id: 'reset', group: '账号', name: '重置密码', method: 'POST', path: '/auth/reset-password' },
   { id: 'me', group: '账号', name: '当前账号', method: 'GET', path: '/me', needsLogin: true, shows: 'face' },
   { id: 'public_profile', group: '账号', name: '公开主页', method: 'GET', path: '/users/{id}' },

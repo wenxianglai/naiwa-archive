@@ -35,7 +35,7 @@ def _load(path: Path):
         raise ValueError("每张图片需要一个整数分组编号")
     if detector.shape != (len(x),) or (detector < 0).any() or (detector > 1).any():
         raise ValueError("每张图片需要一个 0 到 1 之间的检测分数")
-    seen = {}
+    seen: dict[bytes, tuple[int, int]] = {}
     for row, group, label in zip(x, groups, y):
         # 加零消除正负零在字节表示上的差异。
         key = sha256(row + 0.0).digest()

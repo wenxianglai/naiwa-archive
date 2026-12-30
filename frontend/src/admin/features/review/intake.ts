@@ -1,4 +1,4 @@
-import type { AddedEntry, EntryState } from '../../data/api';
+import type { AddedEntry, DownloadItem, EntryState, LargerCandidate } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
 import { readStoredDraft, replaceDraft } from '../../data/drafts';
@@ -12,21 +12,26 @@ interface AddedPicture extends AddedEntry {
 }
 
 export interface Batch {
-  readonly left: File[];
-  readonly folders: number;
+  readonly left: readonly File[] | readonly DownloadItem[];
+  readonly folders?: number;
   readonly pictures: AddedPicture[];
   readonly refused: { readonly name: string; readonly reason: string }[];
-  staged?: { digest: string; draft: NonNullable<AddedPicture['draft']> };
-  readonly labels: ReadonlyMap<string, Draft>;
 }
 
-export async function prepareBatch({ files, folders }: FileSelection): Promise<Batch> {
+/** 一起选来的一批文件。加的时候会改它，所以连不上后台时可以接着加 */
+export interface FileBatch extends Batch {
+  readonly left: File[];
+  readonly labels: ReadonlyMap<string, Draft>;
+  staged?: { digest: string; draft: NonNullable<AddedPicture['draft']> };
+}
+
+export async function prepareBatch({ files, folders }: FileSelection): Promise<FileBatch> {
   const sorted = await sortFiles(files);
   return { left: [...sorted.files], labels: sorted.labels, folders, pictures: [], refused: [] };
 }
 
 // 先保存清单，避免存储空间不足时把明确留空的名称误填成文件名。
-async function stageDraft(batch: Batch, file: File) {
+async function stageDraft(batch: FileBatch, file: File) {
   const labels = batch.labels.get(file.name);
   if (!labels || batch.staged) return;
   if (labels.name === undefined && !labels.tag.length && !labels.series) return;
@@ -47,7 +52,7 @@ function restoreDraft(digest: string, { before, after }: NonNullable<AddedPictur
 }
 
 /** 一张一张地放进 inbox/，一张收不了不会挡住别的。连不上后台时停在那里，再叫一次就接着加 */
-export async function addToInbox(batch: Batch): Promise<void> {
+export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
@@ -69,19 +74,50 @@ export async function addToInbox(batch: Batch): Promise<void> {
   });
 }
 
+export type ChooseLarger = (item: DownloadItem, match: LargerCandidate) => Promise<'keep' | 'skip' | null>;
+
+/** 下载遇错就停，把成功的部分交给审核台。 */
+export async function downloadPictures(items: readonly DownloadItem[], choose: ChooseLarger): Promise<Batch> {
+  const pictures: AddedEntry[] = [];
+  try {
+    await doEach(items, '正在下载', async item => {
+      let result = await api.downloadToInbox(item.token);
+      if (result.state === 'larger') {
+        const decision = await choose(item, result);
+        if (!decision) throw new Error('未选择是否保留大图，已停止本批下载');
+        result = await api.downloadToInbox(item.token, { decision, existing: result.existing.digest });
+        if (result.state === 'larger') throw new Error('相似图片已变化，请重新预览');
+      }
+      pictures.push(result);
+    });
+  } catch (error) {
+    const name = items[pictures.length].title;
+    const reason = (error as Error).message;
+    return { pictures, refused: [{ name, reason }], left: items.slice(pictures.length + 1) };
+  }
+  return { pictures, refused: [], left: [] };
+}
+
 export async function takeBack(batch: Batch) {
-  const added = batch.pictures.filter((picture) => picture.added).map(({ digest }) => digest);
-  const removed = new Set(added.length ? (await api.undoAdd(added)).removed : []);
+  const added = batch.pictures.filter((picture) => picture.added);
+  const tokens = new Map<string, string>();
+  for (const { digest, undo_token } of added) {
+    if (undo_token) tokens.set(digest, undo_token);
+  }
+  const result = tokens.size ? await api.undoAdd(tokens) : { removed: [] };
+  const removed = new Set(result.removed);
+  // 同批的重复图片共用草稿，未能移除时也要保留后续补写的标注。
+  const kept = new Set(added.map(({ digest }) => digest).filter((digest) => !removed.has(digest)));
   let restored = 0;
-  for (const { digest, draft, added: isNew } of [...batch.pictures].reverse()) {
-    if (!draft || (isNew && !removed.has(digest))) continue;
+  for (const { digest, draft } of [...batch.pictures].reverse()) {
+    if (!draft || kept.has(digest)) continue;
     if (restoreDraft(digest, draft)) restored += 1;
   }
-  return { removed: removed.size, restored };
+  return { removed: removed.size, restored, retry: result.retry ?? [] };
 }
 
 /** 把一批文件的结果说成一句话，没有的就不说 */
-export function describeBatch({ left, folders, pictures, refused }: Batch): string {
+export function describeBatch({ left, folders = 0, pictures, refused }: Batch): string {
   const known = (state: EntryState) => pictures.filter((picture) => !picture.added && picture.state === state);
   const added = pictures.filter((picture) => picture.added);
   const annotated = pictures.filter((picture) => !picture.added && picture.draft);

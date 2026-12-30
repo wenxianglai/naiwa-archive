@@ -1,16 +1,24 @@
+import asyncio
+from hashlib import sha256
 import json
 import sys
 import time
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
+from app.database import fixture_database
+from app.main import create_app
+from app.models import Base
+from app.services.images import placeholder
 from app.services import hybrid_search
 from app.services.finder import Finder
 from app.services.hybrid_search import HybridFinder, local_finder
+from app.services.ingest import Metadata, ingest
 
 
 @pytest.fixture
-def finder(tmp_path, monkeypatch):
+def demo_index(tmp_path, monkeypatch):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "suggest.py").write_text("""
@@ -38,7 +46,15 @@ for line in sys.stdin:
     index.parent.mkdir()
     rows = [dict(text="好累", sha256=["a" * 64], likely=4)]
     index.with_suffix(".json").write_text(json.dumps(dict(rows=rows, simple={}, emoji={"😫": "好累"})), "utf8")
-    engine = HybridFinder(index, sys.executable)
+    monkeypatch.setenv("NAIWA_SEARCH_URL", "")
+    monkeypatch.setenv("NAIWA_SEARCH_MODELS", str(tmp_path))
+    monkeypatch.setenv("NAIWA_SEARCH_PYTHON", sys.executable)
+    return index
+
+
+@pytest.fixture
+def finder(demo_index):
+    engine = HybridFinder(demo_index, sys.executable)
     try:
         yield engine
     finally:
@@ -108,3 +124,54 @@ def test_missing_suggestion_loader_falls_back(tmp_path, monkeypatch):
     index.with_suffix(".json").write_text(json.dumps(dict(rows=[], simple={}, emoji={})), "utf8")
     monkeypatch.setattr(hybrid_search, "spec_from_file_location", lambda name, path: None)
     assert isinstance(local_finder(index, sys.executable), Finder)
+
+
+def test_demo_api_suggests_then_searches_and_closes_worker(demo_index, tmp_path):
+    root = tmp_path / "library"
+    engine = fixture_database(root)
+    Base.metadata.create_all(engine)
+    raw = placeholder(1, "original")[0]
+    picture = ingest(raw, Metadata(name="窗外"), root, engine)
+    data = demo_index.with_suffix(".json")
+    index = json.loads(data.read_text("utf8"))
+    index["rows"][0]["sha256"] = [sha256(raw).hexdigest()]
+    data.write_text(json.dumps(index), "utf8")
+
+    app = create_app(root, engine=engine, demo=True)
+
+    async def check_api():
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost/api/v1/",
+        ) as client:
+            async def get(path, **params):
+                response = await client.get(path, params=params)
+                response.raise_for_status()
+                return response.json()
+
+            model = app.state.finder.model
+            assert (await get("suggestions", q="haol"))["data"] == ["好累"]
+            assert (await get("memes", q="好累"))["total"] == 0
+            found = (await get("memes", ask="好累"))["data"]
+            assert [row["id"] for row in found] == [picture.id]
+            assert model.process is None
+            assert (await get("memes", ask="词表外", q="窗外"))["total"] == 1
+            child = model.process
+            assert child is not None and child.poll() is None
+        assert child.poll() is not None
+
+    asyncio.run(check_api())
+
+
+def test_demo_index_is_isolated_and_http_takes_priority(demo_index, tmp_path, monkeypatch):
+    # 只检查配置，不启动正式数据库。
+    assert isinstance(create_app().state.finder, Finder)
+    engine = fixture_database(tmp_path / "fixture")
+    try:
+        assert isinstance(create_app(engine=engine).state.finder, Finder)
+        demo_index.with_suffix(".json").rename(demo_index.with_name("search_index.json"))
+        assert isinstance(create_app().state.finder, HybridFinder)
+        assert isinstance(create_app(engine=engine, demo=True).state.finder, Finder)
+        monkeypatch.setenv("NAIWA_SEARCH_URL", "http://127.0.0.1:8770")
+        assert create_app().state.finder.url == "http://127.0.0.1:8770"
+    finally:
+        engine.dispose()

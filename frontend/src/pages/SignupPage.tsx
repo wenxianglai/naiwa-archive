@@ -87,7 +87,7 @@ export function SignupPage() {
                 label="设置密码"
                 autoComplete="new-password"
                 placeholder="输入密码"
-                hint={valueOf('password') ? newPasswordHint(valueOf('password')) : undefined}
+                hint={newPasswordHint(valueOf('password'))}
               />
 
               <button className="pill solid" type="submit" aria-disabled={isSending} aria-busy={isSending}>

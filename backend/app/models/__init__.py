@@ -92,6 +92,10 @@ class ArchiveItem(Created, Base):
         suffix = f"-{self.media_version}" if self.media_version else ""
         return f"{folder}/{self.media_owner_id or self.id}{suffix}.{self.extension}"
 
+    def r2_key(self, size: Size) -> str:
+        folder = self.media_key(size).partition("/")[0]
+        return f"archive/{self.sha256}/{folder}.{self.extension}"
+
 
 class SimilarMeme(Base):
     """离线计算的相似图片，位置从 0 开始，最相似的排在前面。"""
@@ -190,7 +194,7 @@ class Comment(Created, Base):
     root_id: Mapped[int | None] = mapped_column(ID, ForeignKey("comments.id", ondelete="CASCADE"), index=True)
     reply_to_id: Mapped[int | None] = mapped_column(ID, ForeignKey("comments.id", ondelete="SET NULL"), index=True)
     text: Mapped[str] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(12))
+    status: Mapped[Literal["pending", "approved", "rejected"]] = mapped_column(String(12))
     reason: Mapped[str | None] = mapped_column(String(120))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -234,6 +238,9 @@ class Notification(Created, Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+SubmissionStatus = Literal["pending", "accepted", "rejected"]
+
+
 class Submission(Created, Base):
     __tablename__ = "submissions"
     __table_args__ = (
@@ -247,7 +254,7 @@ class Submission(Created, Base):
     )
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    status: Mapped[str] = mapped_column(String(12))
+    status: Mapped[SubmissionStatus] = mapped_column(String(12))
     source_digest: Mapped[str] = mapped_column(String(64))
     digest: Mapped[str] = mapped_column(String(64))
     payload: Mapped[bytes | None] = mapped_column(deferred=True)

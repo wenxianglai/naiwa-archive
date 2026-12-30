@@ -1,8 +1,10 @@
 # 奶蛙档案馆 · 前端 API 接入指南
 
-**v1.2.0 · Phase 3.3.2 E1–E6**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
+**v1.3.0 · Phase 4.1D**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 35 个操作。本文介绍图库和公开主页，另见 [账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本人点赞、取消点赞和查看自己的完整点赞记录均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 36 个操作。本文介绍图库和公开主页，另见 [账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本人点赞、取消点赞和查看自己的完整点赞记录均需登录。Mock 提供 24 张示例图片和 2 个头像。
+
+公开 API 写请求的 JSON 仅接受单层对象，正文最大 32 KiB。查询字符串编码后最大 16 KiB，重复筛选可用 `tag`、`exclude_tag`，其他参数各传一次。详见 [Input Validation 与数据库权限](SECURITY.md)。
 
 ## 1. 选择接入方式
 
@@ -41,7 +43,9 @@ const hotTags = tags.data.slice(0, 5)
 
 ## 2. 页面与接口速查
 
-正式服务只接受 HTTPS。写请求须携带允许的 `Origin`。账号请求体使用 JSON，最大 16 KiB。注册、改密和重置时新密码为 15 到 128 个字符。详见[账号配置和限流](ACCOUNTS.md#配置及上线边界)。
+正式服务只接受 HTTPS。写请求须携带允许的 `Origin`。账号表单使用 JSON，最大 32 KiB。注册、改密和重置时新密码为 6 到 128 个字符，旧密码仍可用于登录和身份验证。详见[账号配置和限流](ACCOUNTS.md#配置及上线边界)。
+
+`GET /avatars` 的 `data` 列出可选的官方头像。仅当同级字段 `allow_custom_avatar` 为 `true` 时，客户端才显示上传入口。上传使用二进制，最大 5 MiB。默认关闭上传，`PUT /me/avatar` 返回 `403 FORBIDDEN`。
 
 以下路径一律相对于 `/api/v1`。成功返回 `200`。除图片文件外，响应都是 UTF-8 JSON。下表的图库请求都无需请求体，路径中的 `{id}` 替换为正整数。
 
@@ -328,7 +332,7 @@ async function copyOnClick(id: number) {
 
 ## 6. 账号点赞
 
-网站注册时把自选用户名同时传入 `login_name` 和初始昵称 `username`。登录及重置密码时使用 `login_name` 或 `user_id`，两者选一。修改昵称不影响登录。用户名已被使用时返回 409 `LOGIN_NAME_TAKEN`。
+网站注册时把自选的登录用户名同时传入 `login_name` 和初始昵称 `username`。登录及重置密码时使用 `login_name` 或 `user_id`，两者选一。修改昵称不影响登录。登录用户名已被使用时返回 409 `LOGIN_NAME_TAKEN`。
 
 ### PUT /memes/{id}/like 和 DELETE /memes/{id}/like
 
@@ -377,10 +381,14 @@ await api.setLiked(1, false)
 | HTTP | code | 触发示例 | 建议 |
 | --- | --- | --- | --- |
 | 400 | `INVALID_ARGUMENT` | 账号请求体包含无法解码的字节 | 使用 UTF-8 编码发送 JSON |
+| 403 | `FORBIDDEN` | 连接或来源不允许 | 核对[运行模式、HTTPS 与 Origin](SECURITY.md#browser-security) |
 | 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
 | 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
+| 413 | `INVALID_ARGUMENT` | 请求正文超过 32 KiB | 缩小请求后再提交 |
+| 415 | `INVALID_ARGUMENT` | 写入的 Body 缺少正确的 Content-Type | 使用 application/json，退出和点赞可省略 Body |
 | 422 | `INVALID_ARGUMENT` | `limit=51`、`size=400`、`id=0` | 修正参数，不连续重试 |
 | 422 | `INVALID_CURSOR` | 游标过期或筛选条件变化 | 从第一页重取 |
+| 429 | `RATE_LIMITED` | 超过[对应操作的额度](SECURITY.md#rate-limits) | 读取 `Retry-After` 秒数，暂停请求，不自动重发写入 |
 | 500 | `INTERNAL_ERROR` | 服务异常 | 保留已加载内容并提供重试 |
 
 网络中断、跨域被拒或网关返回非 JSON 时可能拿不到上述结构。示例客户端将应用错误包装为 `ApiError`，非 JSON 响应使用客户端代码 `HTTP_ERROR`，连接失败则抛出原始网络异常。

@@ -13,6 +13,54 @@
   padding-bottom: 0;
 }
 
+.gallery-preview {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gallery-preview img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.gallery-preview span {
+  display: block;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+#waiting-none,
+#waiting-some {
+  margin-top: 28px;
+  border-top: 1px solid var(--line-soft);
+  padding: 20px 0 0;
+}
+
+.head .button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .gallery-preview {
+    grid-template-columns: repeat(5, 38%);
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    padding: 4px 4px 10px;
+  }
+
+  .gallery-preview a {
+    scroll-snap-align: start;
+  }
+}
+
 /* 等审核的图片，最多 8 张，一行 8 张；窄屏幕的列数在文件末尾改 */
 .strip {
   display: grid;

@@ -1,4 +1,4 @@
-import { checkNewPassword } from './authValidation';
+import { checkNewPassword } from './authValidation.ts';
 
 export interface StrengthResult {
   /** 亮起几格 */

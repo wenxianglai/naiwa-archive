@@ -16,12 +16,26 @@ const BAR_HEIGHT = 56; // 手机上顶栏的高度，见 picture.css
 /** 优先展示画面相似的图片，电脑上最多 15 张，手机上最多 12 张。 */
 function RelatedPictures({ id }: { id: number }) {
   const { pictures, status } = usePictures(relatedPictures(id));
-  const most = window.matchMedia('(max-width: 767px)').matches ? 12 : 15;
+  const [isPhone, setIsPhone] = useState(() => window.matchMedia('(max-width: 767px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setIsPhone(media.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const most = isPhone ? 12 : 15;
   if (pictures.length === 0 && status !== 'loading') return null;
   return (
     <div className="picture-related">
       <h2 className="headline-md">相似的奶蛙</h2>
-      <PictureWall list={{ pictures: pictures.slice(0, most), status }} resetKey={String(id)} label="相似的奶蛙" />
+      <PictureWall list={{ pictures: pictures.slice(0, most), status }} label="相似的奶蛙">
+        {(picture, image) => (
+          <Link className="card" to={picture.href} aria-label={picture.label}>
+            {image}
+          </Link>
+        )}
+      </PictureWall>
     </div>
   );
 }

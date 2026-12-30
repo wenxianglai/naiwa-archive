@@ -2,8 +2,11 @@
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
+import { localPostgres } from './scripts/start-postgres.mjs'
 
-const mode = process.argv[2] ?? 'dev'
+const requested = process.argv[2] ?? 'dev'
+const mode = requested === 'dev' && localPostgres() ? 'dev:real' : requested
+let windowsDb
 const host = '127.0.0.1'
 const vite = resolve('frontend/node_modules/vite/bin/vite.js')
 const wsl = process.platform === 'linux' && Boolean(process.env.WSL_INTEROP)
@@ -42,7 +45,10 @@ function start(command, cwd, extra = {}) {
 }
 
 const python = (...args) => start([...pythonCommand(), '-m', ...args], 'backend',
-  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : { NAIWA_DEV_PYTHON: modelPython })
+  mode === 'test' ? { NAIWA_TEST_POSTGRES: '0' } : {
+    NAIWA_DEV_PYTHON: modelPython,
+    ...(windowsDb && { NAIWA_DB_HOST: windowsDb.directory }),
+  })
 
 async function stop() {
   if (stopping) return
@@ -120,6 +126,12 @@ async function serve() {
       }
       if (stopping) return
     }
+    if (withWeb && existsSync('inbox/.similar.db') && existsSync('../naiwa-yolo-model/model/similar.pt')) {
+      if (await python('scripts.explore_neighbors').exited !== 0) {
+        console.warn('探索页相似图片索引更新失败，继续使用上次生成的索引。')
+      }
+      if (stopping) return
+    }
     if (withAdmin && await start(['bun', 'run', 'build:admin'], 'frontend').exited !== 0) {
       throw Error('管理后台构建失败')
     }
@@ -129,7 +141,7 @@ async function serve() {
   if (withWeb) {
     const app = demo ? ['library:create_demo_app', '--factory', '--app-dir', resolve('frontend/demo')]
       : mock ? ['app.mock:create_mock_app', '--factory'] : ['app.main:app']
-    services.push(['API', python('uvicorn', ...app, '--host', host, '--port', '8000', '--timeout-keep-alive', '35')])
+    services.push(['API', python('uvicorn', ...app, '--no-proxy-headers', '--host', host, '--port', '8000', '--timeout-keep-alive', '35')])
     services.push(['Frontend', start([node, vite, '--host', host, '--port', '5173', '--strictPort', ...(demo ? ['--mode', 'demo'] : [])],
       'frontend', { VITE_NAIWA_DATA: data })])
   }
@@ -151,6 +163,13 @@ function checkFrontend() {
 }
 
 async function main() {
+  if (wsl && process.env.NAIWA_WSL_WINDOWS_DB === '1' &&
+      (process.env.NAIWA_DB_HOST || host) === host &&
+      ['dev', 'dev:real', 'dev:all', 'admin', 'db:status'].includes(mode)) {
+    const { windowsPostgres } = await import('./scripts/wsl-postgres.mjs')
+    windowsDb = await windowsPostgres()
+    console.log('通过 WSL 连接 Windows 本机 PostgreSQL')
+  }
   const args = process.argv.slice(3)
   if (args[0] === '--') args.shift()
   switch (mode) {
@@ -203,4 +222,5 @@ try {
   }
 } finally {
   await shutdownAll()
+  await windowsDb?.close()
 }

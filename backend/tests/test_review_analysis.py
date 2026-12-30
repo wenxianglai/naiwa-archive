@@ -111,6 +111,35 @@ def test_automatic_opinion_is_advisory_and_idempotent(review, monkeypatch):
     assert client.post(f"/inbox/{b}/analyze").status_code == 409
 
 
+def test_incomplete_index_blocks_bulk_accept_until_complete(review, monkeypatch):
+    client, inbox = review
+    digest = photo(inbox / "a.png", "red")
+    url = f"/inbox/{digest}"
+    result = answer(digest)
+    result["model"]["answer"] = result["row"]["answer"] = "yes"
+    monkeypatch.setattr(Analyzer, "request", lambda *_: result)
+
+    for indexing in (True, False):
+        result["indexing"] = result["row"]["indexing"] = indexing
+        assert client.post(url + "/analyze").json()["indexing"] is indexing
+        entry = client.get("/inbox").json()["pictures"][0]
+        assert entry["model"]["answer"] == "yes" and not entry["similar"] and not entry["twin"]
+        response = client.post(url + "/accept?bulk=true", json={})
+        assert response.status_code == (409 if indexing else 200)
+        assert entry["indexing"] is indexing
+        if indexing:
+            assert not client.get("/library").json()["items"]
+
+
+@pytest.mark.parametrize("query", ["", "?bulk=true&expected_indexing=true"])
+def test_pending_index_allows_explicit_manual_review(review, query):
+    client, inbox = review
+    digest = photo(inbox / "a.png", "red")
+    row = dict(digest=digest, answer="yes", indexing=True)
+    (inbox / ".model.jsonl").write_text(json.dumps(row), "utf8")
+    assert client.post(f"/inbox/{digest}/accept{query}", json={}).status_code == 200
+
+
 def test_stale_result_cannot_modify_replacement(review, monkeypatch):
     client, inbox = review
     path = inbox / "a.png"
@@ -155,7 +184,7 @@ class Checker:
     old = json.dumps(dict(digest=digest, answer="yes", tag=["变身"])).encode()
     (inbox / ANSWERS).write_bytes(old)
     with store(root) as engine:
-        (root / "crawl").mkdir()
+        (root / "crawl").mkdir(parents=True)
         (root / "crawl/review.json").write_bytes(b"invalid")
         app = create_app(root, engine=engine, inbox=inbox)
         with TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Naiwa-Admin": "1"}) as client:
