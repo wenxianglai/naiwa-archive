@@ -118,10 +118,13 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         self.add_image("6.png", tags=["A", "下架"], series="合照")
         self.add_image("7.jpg", tags=["B", "合并"], series="合照")
         with Session(self.engine) as db, db.begin():
-            db.get(ArchiveItem, 1).likes = 1
+            popular = db.get(ArchiveItem, 1)
             hidden = db.get(ArchiveItem, 6)
+            merged = db.get(ArchiveItem, 7)
+            assert popular is not None and hidden is not None and merged is not None
+            popular.likes = 1
             hidden.deleted_at = hidden.created_at
-            db.get(ArchiveItem, 7).merged_into_id = 2
+            merged.merged_into_id = 2
 
         counts = self.trace_reads()
         categories = (await self.api.get("categories")).json()

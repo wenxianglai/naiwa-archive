@@ -55,8 +55,8 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 | 页面 | 路由 | 组件 | 接口 |
 | --- | --- | --- | --- |
 | 首页 | `/` | [LandingPage.tsx](./src/pages/LandingPage.tsx) | 没有，图片和视频在 `public/` 里 |
-| 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/suggestions`、`/tags` 和 `/series` |
-| 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/tags`、`/series`、`/memes` |
+| 探索 | `/explore` | [ExplorePage.tsx](./src/pages/ExplorePage.tsx) | `/memes`，搜索时还有 `/suggestions` 和 `/categories` |
+| 分类 | `/categories` | [CategoriesPage.tsx](./src/pages/CategoriesPage.tsx) | `/categories`、`/memes` |
 | 排行 | `/ranking` | [RankingPage.tsx](./src/pages/RankingPage.tsx) | `/memes?sort=likes` |
 | 个人主页 | `/profile` | [ProfilePage.tsx](./src/pages/ProfilePage.tsx) | `/me/likes`，编辑资料时有 `/me`、`/me/password`、`/me/recovery-code`、`/me/avatar`、`/avatars` 和 `/auth/logout` |
 | 登录 | `/login` | [LoginPage.tsx](./src/pages/LoginPage.tsx) | `/auth/login`、`/auth/logout` |
