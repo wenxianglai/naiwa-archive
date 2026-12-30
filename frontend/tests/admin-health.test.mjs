@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { openPage } from './page.mjs'
 
@@ -49,7 +49,7 @@ test('正式环境只发访客 GET，未登录的接口允许 401', async t => {
   await act(async () => gate.resolve())
   assert.equal(call.mock.callCount(), CALLS.filter(c => c.method === 'GET').length)
   assert.equal(account.mock.callCount(), 0)
-  assert.equal(read().round.isRunning, true)
+  assert.equal(read().round.status, 'complete')
   for (const c of CALLS) {
     assert.equal(stateOf(c, read().answers[c.id], false), c.method === 'GET' ? 'ok' : 'skip')
   }
@@ -64,6 +64,54 @@ test('中途断开只记录已测接口，不把整页标红', async t => {
   t.mock.method(api, 'website', async () => ({ ...production, running: false }))
   const read = await page.show(() => useCalls(production, { picture: 1, avatar: 2, sort: 'newest', size: 320 }))
   await act(async () => gate.resolve({ code: 0, ms: 5000 }))
-  assert.equal(read().round.isRunning, false)
+  assert.equal(read().round.status, 'interrupted')
+  assert.equal(read().isRunning, false)
   assert.deepEqual(Object.keys(read().answers), ['list'])
+})
+
+test('全部测试中断后只留下本轮已收到的回答，重试可以跑完', async t => {
+  const page = await openPage(t)
+  const { api } = await page.load('admin/data/api.ts')
+  const { useCalls } = await page.load('admin/features/server/useCalls.ts')
+  const { useOutcome } = await page.load('admin/features/server/algorithms.ts')
+  const { tests } = await page.load('admin/features/server/calls.ts')
+  globalThis.document = { querySelectorAll: () => [] }
+  t.after(() => { delete globalThis.document })
+  Object.assign(window, { clearTimeout })
+  let round = 1
+  const gate = Promise.withResolvers()
+  t.mock.method(api, 'call', async path => {
+    await gate.promise
+    if (round === 2 && path.startsWith('/suggestions')) throw new Error('模拟检查中断')
+    return { code: path.startsWith('/me/') || path === '/me' ? 401 : 200, ms: 10 * round }
+  })
+  const options = { picture: 1, avatar: 2, sort: 'newest', size: 320 }
+  const read = await page.show(() => {
+    const [website, setWebsite] = useState(production)
+    const calls = useCalls(website, options)
+    const outcome = useOutcome(async () => ({ checks: [], data: round }), calls.round)
+    return { ...calls, outcome, history: tests.use().runs, retry: () => setWebsite({ ...website }) }
+  })
+  await act(async () => gate.resolve())
+  assert.equal(read().answers.suggestions.ms, 10)
+  assert.equal(read().outcome?.data, 1)
+
+  round = 2
+  await act(async () => read().retry())
+  assert.deepEqual(Object.keys(read().answers), ['list'])
+  assert.equal(read().answers.list.ms, 20)
+  assert.equal(read().round.status, 'interrupted')
+  assert.equal(read().outcome, null)
+  assert.equal(read().history.suggestions.at(-1).ms, 10)
+
+  round = 3
+  await act(async () => read().retry())
+  assert.equal(read().round.status, 'complete')
+  assert.equal(read().answers.suggestions.ms, 30)
+  assert.equal(read().outcome?.data, 3)
+
+  await act(async () => assert.rejects(read().refresh(async () => { throw new Error('无法刷新系统状态') })))
+  assert.equal(read().round.status, 'interrupted')
+  assert.deepEqual(read().answers, {})
+  assert.equal(read().outcome, null)
 })

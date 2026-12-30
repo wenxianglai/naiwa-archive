@@ -85,6 +85,25 @@ def test_cloud_get_and_no_write_or_origin_override(cloud):
     assert https.call_count == 3
 
 
+def test_cloud_category_check_reaches_only_the_read_endpoint(cloud):
+    client, https = cloud
+    conn = https.return_value
+    conn.getresponse.return_value = response({}, status=429)
+    result = client.get("/checks/call", params={"path": "/categories"})
+    assert result.status_code == 200 and result.json()["code"] == 429
+    assert client.get("/checks/call", params={"path": "/categories/merge"}).status_code == 400
+    conn.request.assert_called_once_with("GET", "/api/v1/categories", None, {})
+
+
+def test_cloud_rejects_invalid_images_and_oversize_json(cloud):
+    client, https = cloud
+    https.return_value.getresponse.side_effect = [
+        response(b"not an image", "image/png"), response(listing().read() + b" " * 2_000_001),
+    ]
+    for path in ["/memes/1/image", "/memes"]:
+        assert client.get("/checks/call", params={"path": path}).json()["code"] == 502
+
+
 def test_empty_library_and_staging(tmp_path, monkeypatch):
     monkeypatch.setenv("NAIWA_CHECKS_ENV", "staging")
     with store(tmp_path) as db, patch("admin.checks.HTTPSConnection") as https:
