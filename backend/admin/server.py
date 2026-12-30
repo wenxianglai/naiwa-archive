@@ -13,7 +13,7 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, raiseload
+from sqlalchemy.orm import Session, joinedload, raiseload
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -104,7 +104,10 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         data: Library
         with Session(engine) as db:
             begin_request(db, write=False)
-            rows = db.scalars(select(ArchiveItem).where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc()))
+            rows = db.scalars(
+                select(ArchiveItem).options(joinedload(ArchiveItem.collection), joinedload(ArchiveItem.labels))
+                .where(ArchiveItem.merged_into_id.is_(None)).order_by(ArchiveItem.id.desc())
+            ).unique()
             data = {"items": [], "trash": []}
             for row in rows:
                 data["trash" if row.deleted_at else "items"].append(describe(row))
