@@ -153,10 +153,13 @@ export function ExplorePage() {
     pickedRef.current = null;
   }, []);
 
-  function handlePick(card: PickedCard) {
-    putAway();
-    pickedRef.current = card;
-  }
+  const renderCard = useCallback((picture: PictureItem, image: ReactNode) => {
+    function handlePick(card: PickedCard) {
+      putAway();
+      pickedRef.current = card;
+    }
+    return <ExploreCard picture={picture} image={image} onPick={handlePick} putAway={putAway} />;
+  }, [putAway]);
 
   const [submittedQuery, setSubmittedQuery] = useState<string | undefined>(rawQuery);
   const preview = useSettled(rawQuery.trim());
@@ -221,9 +224,7 @@ export function ExplorePage() {
         <div role="status">{result && <p className="search-status title-md">{result}</p>}</div>
 
         <PictureWall list={list} neighbors={neighbors} label="奶蛙画廊">
-          {(picture, image) => (
-            <ExploreCard picture={picture} image={image} onPick={handlePick} putAway={putAway} />
-          )}
+          {renderCard}
         </PictureWall>
       </div>
 
