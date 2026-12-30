@@ -46,8 +46,23 @@ const adminRules: Plugin = {
   },
 };
 
+// 只缓存这次构建的带哈希文件。通配符可能让旧地址回退到的首页也被长期缓存。
+const bundleCache: Plugin = {
+  name: 'bundle-cache',
+  apply: 'build',
+  enforce: 'post',
+  generateBundle(_, bundle) {
+    const source = Object.keys(bundle)
+      .filter(name => /^assets\/[\w-]+-[\w-]{8}\.(js|css)$/.test(name))
+      .sort()
+      .map(name => `/${name}\n  Cache-Control: public, max-age=31536000, immutable\n`)
+      .join('');
+    this.emitFile({ type: 'asset', fileName: '_headers', source });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), adminRules],
+  plugins: [react(), adminRules, bundleCache],
   server: { host: '127.0.0.1', port: 5173, proxy },
   preview: { host: '127.0.0.1', port: 5173, proxy },
 });
