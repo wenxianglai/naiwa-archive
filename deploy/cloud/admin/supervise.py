@@ -86,6 +86,9 @@ def main():
             seed[k] = E[k]
     subprocess.run([sys.executable, "-m", "bootstrap"], env=seed, check=True)
     admin = db("naiwa_admin") | env("NAIWA_ACCESS_TEAM", "NAIWA_ACCESS_AUD", "NAIWA_ACCESS_EMAIL")
+    for k in ("NAIWA_CHECKS_ENV", "RAILWAY_GIT_COMMIT_SHA", "NAIWA_DEPLOYED_AT"):
+        if k in E:
+            admin[k] = E[k]
     processes = {}
 
     def start(key, args, settings):
