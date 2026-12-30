@@ -1,6 +1,6 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
@@ -50,13 +50,14 @@ const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
 
 export function ReviewPage() {
   const { digest } = useParams();
+  const { state } = useLocation();
   useTitle('审核');
-  return <PageData read={() => openDesk(digest)}>{() => <ReviewDesk />}</PageData>;
+  return <PageData read={() => openDesk(digest, state?.review)}>{() => <ReviewDesk />}</PageData>;
 }
 
 function ReviewDesk() {
   const state = desk.use();
-  const { tab, query, list, shown, images, filters, entries, accepting } = state;
+  const { tab, group, query, list, shown, images, filters, entries, accepting } = state;
   const { rows, start, total } = queuePage();
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
@@ -68,8 +69,10 @@ function ReviewDesk() {
   useDrop(takeFiles);
 
   useEffect(() => {
-    navigate(shown ? `/review/${shown.digest}` : '/review', { replace: true });
-  }, [shown]);
+    navigate(shown ? `/review/${shown.digest}` : '/review', {
+      replace: true, state: { review: { tab, group, filters, query } },
+    });
+  }, [shown, tab, group, filters, query]);
   useLayoutEffect(scrollToRow, []); // 队列刚画出来
 
   return (

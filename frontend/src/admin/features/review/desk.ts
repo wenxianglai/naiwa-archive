@@ -86,14 +86,26 @@ function update(change: Partial<Desk>): void {
   flushSync(() => desk.set({ ...desk.get(), ...change }));
 }
 
-/** 打开页面时叫。digest 是地址里的图片，没有就打开最前面的一张 */
-export async function openDesk(digest = ''): Promise<void> {
+/** 刷新或返回时按历史记录恢复筛选，页码仍由选中图决定。 */
+export async function openDesk(digest = '', view?: Pick<Desk, 'tab' | 'group' | 'filters' | 'query'>): Promise<void> {
   wanted = undefined;
   lastOpen = {};
   images.clear();
   desk.set({ ...NEW_DESK, accepting: desk.get().accepting });
   await readInbox();
-  await goTo(digest);
+  if (view) {
+    const { tab, group, filters, query } = view;
+    update({ tab, group, filters, query });
+    const left = entriesIn('waiting');
+    waiting.set(left.length);
+    const current = left.find(entry => entry.digest === digest);
+    const list = listShown();
+    const selected = tab === 'waiting' ? current : list.find(entry => entry.digest === digest);
+    update(withSelection(list, selected));
+    await openEntry(selected ?? list[0]);
+  } else {
+    await goTo(digest);
+  }
 }
 
 export function entriesIn(tab: EntryState, { entries, accepting } = desk.get()): readonly Entry[] {
@@ -170,9 +182,13 @@ export function applyScan(before: readonly Entry[], scan: InboxScan): void {
 
   const current = shown && next.find((entry) => entry.digest === shown.digest);
   const list = listShown({ ...state, entries: next });
-  const pinned = current && !list.includes(current) ? current : undefined;
-  update({ entries: next, shown: current, list: pinned ? [pinned, ...list] : list, pinned: pinned?.digest });
+  update({ entries: next, shown: current, ...withSelection(list, current) });
   if (!current && list.length) void openEntry(list[0]);
+}
+
+function withSelection(list: readonly Entry[], current?: Entry) {
+  const pinned = current && !list.includes(current) ? current : undefined;
+  return { list: pinned ? [pinned, ...list] : list, pinned: pinned?.digest };
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
@@ -255,7 +271,7 @@ export async function openEntry(entry?: Entry): Promise<void> {
   update({
     shown: entry,
     images: loading,
-    ...(isNew && pinned && { pinned: undefined, list: batchEntries() }),
+    ...(isNew && pinned && entry?.digest !== pinned && { pinned: undefined, list: batchEntries() }),
     ...((isNew || (!edited && !labels.wasWriting)) && labels),
     ...(isNew && { isAsking: false, reason: usualReason(entry), problem: '' }),
   });
