@@ -1,6 +1,6 @@
 // 图片，和页面上的图片列表。每个页面都从这里拿图片，内容来自接口，见 docs/API.md。
 // 每张图片只存一份，所以在详情里点赞，卡片和排行里的数字也一起变
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
 import type { MemeResponse, Page, Pagination, Search } from '../../naiwa';
 import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
@@ -324,7 +324,7 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
 
   return {
     source: shown,
-    pictures: list.ids.flatMap((id) => pictures.get(id) ?? []),
+    pictures: useMemo(() => list.ids.flatMap((id) => pictures.get(id) ?? []), [list.ids, pictures]),
     total: list.total,
     hasMore: list.cursor !== null,
     waitingForFirstPage: isWaiting,
