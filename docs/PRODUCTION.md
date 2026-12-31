@@ -38,7 +38,7 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 
 后台「服务器」页沿用 Health API 的 commit 字段，显示当前 Admin 镜像对应的 Git SHA 前 8 位。Release Service 在校验 main、生成服务内容摘要后写入只读版本文件。只改其他服务时，Admin 可继续显示上次实际构建的版本。平台提供 Git SHA 时需与镜像标记一致。两者冲突或标记异常时隐藏版本，其他健康检查照常运行。
 
-当 Release Service 提示 deployment configuration or migration needs review，先核对上次基线以来的受保护文件和数据库变更。确认两套 main CI 均通过，再从干净的 main 使用 deploy/cloud/prepare.py 和已核验的公共 CA 生成发布目录，单独更新 release 服务。不要手写版本文件或修改已发布的 SHA 来消除告警。若同一提交已耗尽三次重试，更新基线后需核对 pending 与当前 main 一致，仅重置该次重试计数。确认日志出现 release complete 后，复查实际服务版本和后台健康状态。
+当 Release Service 提示 deployment configuration or migration needs review，先核对上次基线以来的受保护文件和数据库变更。确认两套 main CI 均通过，再从干净的 main 使用 deploy/cloud/prepare.py 和已核验的公共 CA 生成发布目录，单独更新 release 服务。不要手写版本文件或修改已发布的 SHA 来消除告警。新版会记录等待复核的基线（review_anchor）。目标和基线均未变化时暂停重复构建，不消耗失败次数。任一变化后仍须重新通过 CI 和受保护路径检查。真正的构建或发布失败仍以三次为限。若旧版已耗尽同一提交的三次重试，人工确认原因已消除且 pending 仍等于当前 main 后，才可只重置该次重试计数。确认日志出现 release complete 后，复查实际服务版本和后台健康状态。
 
 ## 运行配置
 

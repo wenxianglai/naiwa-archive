@@ -115,6 +115,10 @@ def stamp_admin(folder: Path, sha: str) -> None:
     marker.chmod(0o444)
 
 
+class ReviewRequired(RuntimeError):
+    """A protected diff needs a reviewed release image, not another build retry."""
+
+
 def build(root, sha, last):
     repo = root / "source"
     work = root / "work"
@@ -157,7 +161,7 @@ def build(root, sha, last):
         "backend/requirements*.txt",
     )
     if blocked:
-        raise RuntimeError("deployment configuration or migration needs review")
+        raise ReviewRequired("deployment configuration or migration needs review")
     git("checkout", "--detach", sha)
     if git("status", "--porcelain") or git("rev-parse", "HEAD") != sha:
         raise RuntimeError("dirty source")
@@ -345,6 +349,9 @@ def update(state):
     if sha == state["sha"] and not state.get("initial_release"):
         out("main unchanged " + sha[:12])
         return
+    if state.get("pending") == sha and "review_anchor" in state and state["review_anchor"] == ANCHOR:
+        out(f"waiting for deployment review {sha[:12]} (baseline {ANCHOR[:12]})")
+        return
     if state.get("pending") == sha and state.get("tries", 0) >= 3:
         out("needs review after 3 attempts " + sha[:12])
         return
@@ -353,11 +360,21 @@ def update(state):
         return
     if state.get("pending") != sha:
         state.update(pending=sha, tries=0)
+    state.pop("review_anchor", None)
     state["tries"] += 1
     remember(state)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        hashes = build(root, sha, state["sha"])
+        try:
+            hashes = build(root, sha, state["sha"])
+        except ReviewRequired:
+            # Keep real failures for this SHA. A protected diff is deterministic
+            # until the reviewed baseline or the target commit changes.
+            state["tries"] -= 1
+            state["review_anchor"] = ANCHOR
+            remember(state)
+            out(f"deployment configuration or migration needs review {sha[:12]} (baseline {ANCHOR[:12]})")
+            return
         if head() != sha:
             out("newer version queued")
             return
