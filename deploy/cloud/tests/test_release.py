@@ -14,6 +14,22 @@ import unittest
 
 
 class ReleaseGuard(unittest.TestCase):
+    def test_release_revision_is_exact_and_not_replaced(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "deploy").mkdir()
+            with self.assertRaises(ValueError):
+                ship.stamp_admin(root, "a" * 12)
+            ship.stamp_admin(root, "a" * 40)
+            marker = root / "deploy/release-commit.txt"
+            try:
+                self.assertEqual(marker.read_bytes(), b"a" * 40 + b"\n")
+                self.assertFalse(marker.stat().st_mode & 0o222)
+                with self.assertRaises(FileExistsError):
+                    ship.stamp_admin(root, "b" * 40)
+            finally:
+                marker.chmod(0o600)
+
     def test_database_script_change_requires_review(self):
         sha = "b" * 40
 

@@ -104,3 +104,25 @@ def test_failed_preview_blocks_r2_and_redacts_provider_error(tmp_path, monkeypat
     assert "private-provider-error" not in json.dumps(report.result())
     client.head_object.assert_called_once_with(Bucket="a" * 32, Key=row.r2_key("320"))
     client.close.assert_called_once_with()
+
+
+def test_release_marker_agrees_with_platform_or_blocks(monkeypatch):
+    marker = Mock()
+    marker.stat.return_value = SimpleNamespace(st_uid=0, st_mode=0o444, st_size=41)
+    marker.read_bytes.return_value = b"a" * 40 + b"\n"
+    monkeypatch.setattr(cloud, "RELEASE_COMMIT", marker)
+    monkeypatch.setattr(cloud.os.path, "lexists", lambda path: path is marker)
+    monkeypatch.setattr(cloud, "check_root", lambda *a, **kw: None)
+    monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA", raising=False)
+    assert cloud.deployed_commit() == "a" * 40
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "a" * 40)
+    assert cloud.deployed_commit() == "a" * 40
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "b" * 40)
+    with pytest.raises(ValueError):
+        cloud.deployed_commit()
+    monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA")
+    for owner, mode, value in [(1, 0o444, b"a"), (0, 0o644, b"a"), (0, 0o444, b"X")]:
+        marker.stat.return_value = SimpleNamespace(st_uid=owner, st_mode=mode, st_size=41)
+        marker.read_bytes.return_value = value * 40 + b"\n"
+        with pytest.raises(ValueError):
+            cloud.deployed_commit()

@@ -105,6 +105,16 @@ def deployment_message(label: str, name: str, sha: str) -> str:
     return f"{label} · {name} · {sha[:12]}"
 
 
+def stamp_admin(folder: Path, sha: str) -> None:
+    """Bind a railway up build to the exact checkout verified by build()."""
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("invalid source revision")
+    marker = folder / "deploy" / "release-commit.txt"
+    with marker.open("x", encoding="ascii", newline="\n") as stream:
+        stream.write(sha + "\n")
+    marker.chmod(0o444)
+
+
 def build(root, sha, last):
     repo = root / "source"
     work = root / "work"
@@ -199,6 +209,9 @@ def build(root, sha, last):
     hashes = {svc: package(repo / "backend", root / svc, svc) for svc in ("api", "publisher", "admin")}
     if git("diff", "--name-only", "HEAD"):
         raise RuntimeError("tracked source changed during build")
+    # Preserve the content digest for unchanged services. The marker identifies
+    # the commit that built a deployed Admin, not the latest unrelated main change.
+    stamp_admin(root / "admin", sha)
     out("verified " + " ".join(k + "=" + v[:12] for k, v in hashes.items()))
     return hashes
 

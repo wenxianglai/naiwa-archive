@@ -50,6 +50,8 @@ C3 通过 `EXISTS (SELECT meme_id FROM public.visitor_likes WHERE meme_id = ...)
 
 ## 云端运行条件
 
+参见 [C4.2 已上架批次的加密交接和构建版本核对](MIGRATION_TRANSFER.md)。
+
 本阶段不触发部署。以下入口供后续完成 review、部署和运行授权后使用。在 Railway Admin 容器中使用 Python，容器不依赖 Bun。仅在受信任的运行环境填入独立核对过的目标 ID、DB Ref、Bucket 名称及完整部署 SHA。不要在参数里传入密码、密钥或连接串。
 
 ```sh
