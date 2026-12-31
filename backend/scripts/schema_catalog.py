@@ -8,6 +8,10 @@ RELATIONS = """
 CATALOG = f"""
 WITH rel AS (
     SELECT c.*, n.nspname {RELATIONS}
+), enums AS (
+    SELECT t.oid, t.typname, t.typowner, t.typacl, n.nspname
+    FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+    WHERE n.nspname IN ('public','naiwa_ops') AND t.typtype='e'
 ), routines AS (
     SELECT p.*, n.nspname, oidvectortypes(p.proargtypes) AS signature
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -22,27 +26,54 @@ QUERIES = {
         SELECT ARRAY[nspname] AS path, pg_get_userbyid(nspowner) AS owner
         FROM pg_namespace WHERE nspname IN ('public','naiwa_ops')
     """,
+    "enum": """
+        SELECT ARRAY[t.nspname,t.typname] AS path, pg_get_userbyid(t.typowner) AS owner,
+               array_to_json(ARRAY(
+                   SELECT e.enumlabel FROM pg_enum e WHERE e.enumtypid=t.oid ORDER BY e.enumsortorder
+               ))::text AS labels_sql
+        FROM enums t
+    """,
     "table": """
         SELECT ARRAY[nspname, relname] AS path, relkind AS kind, relpersistence AS persistence,
+               relreplident AS replica_identity,
                pg_get_userbyid(relowner) AS owner, relrowsecurity AS rls, relforcerowsecurity AS force_rls,
                CASE WHEN relkind IN ('v','m') THEN pg_get_viewdef(oid) END AS view_sql,
                CASE WHEN relkind = 'v' THEN coalesce((
                    SELECT option_value::boolean FROM pg_options_to_table(reloptions)
                    WHERE option_name = 'security_invoker'
                ), false) END AS security_invoker,
+               CASE WHEN relkind = 'v' THEN coalesce((
+                   SELECT option_value::boolean FROM pg_options_to_table(reloptions)
+                   WHERE option_name = 'security_barrier'
+               ), false) END AS security_barrier,
+               CASE WHEN relkind = 'v' THEN (
+                   SELECT lower(option_value) FROM pg_options_to_table(reloptions)
+                   WHERE option_name = 'check_option'
+               ) END AS check_option,
+               ARRAY(
+                   SELECT quote_ident(n.nspname) || '.' || quote_ident(p.relname)
+                   FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent
+                   JOIN pg_namespace n ON n.oid=p.relnamespace
+                   WHERE i.inhrelid=r.oid ORDER BY i.inhseqno
+               ) AS parents,
                pg_get_partkeydef(oid) AS partition_key_sql,
                pg_get_expr(relpartbound,oid) AS partition_bound_sql
-        FROM rel WHERE relkind <> 'S'
+        FROM rel r WHERE relkind <> 'S'
     """,
     "column": """
         SELECT ARRAY[r.nspname,r.relname,a.attname] AS path,
                row_number() OVER (PARTITION BY r.oid ORDER BY a.attnum) AS position,
                format_type(a.atttypid,a.atttypmod) AS type, NOT a.attnotnull AS nullable,
+               coalesce(NOT nn.convalidated, false) AS not_null_pending,
+               coalesce(nn.connoinherit, false) AS not_null_no_inherit,
                a.attidentity AS identity, a.attgenerated AS generated,
                a.attcollation::regcollation::text AS collation,
                pg_get_expr(d.adbin,d.adrelid) AS default_sql
         FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid
         LEFT JOIN pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum
+        -- PostgreSQL 18 can mark NOT NULL as unvalidated or non-inheritable.
+        -- Compare those flags by column without adding generated constraint names.
+        LEFT JOIN pg_constraint nn ON nn.conrelid=r.oid AND nn.contype='n' AND nn.conkey[1]=a.attnum
         WHERE r.relkind <> 'S' AND a.attnum > 0 AND NOT a.attisdropped
     """,
     "constraint": """
@@ -55,7 +86,7 @@ QUERIES = {
     """,
     "index": """
         SELECT ARRAY[r.nspname,r.relname,c.relname] AS path, i.indisunique AS unique_index,
-               i.indisvalid AS valid, i.indisprimary AS primary_key,
+               i.indisvalid AS valid, i.indisprimary AS primary_key, i.indisreplident AS replica_identity,
                pg_get_indexdef(i.indexrelid) AS definition_sql
         FROM rel r JOIN pg_index i ON i.indrelid=r.oid JOIN pg_class c ON c.oid=i.indexrelid
     """,
@@ -63,7 +94,7 @@ QUERIES = {
         SELECT ARRAY[r.nspname,r.relname] AS path, s.seqtypid::regtype::text AS type,
                s.seqstart AS start_value, s.seqincrement AS increment, s.seqmin AS minimum,
                s.seqmax AS maximum, s.seqcache AS cache, s.seqcycle AS cycle,
-               pg_get_userbyid(r.relowner) AS owner,
+               r.relpersistence AS persistence, pg_get_userbyid(r.relowner) AS owner,
                d.refobjid::regclass::text AS owned_table, a.attname AS owned_column
         FROM rel r JOIN pg_sequence s ON r.oid=s.seqrelid
         LEFT JOIN pg_depend d ON d.classid='pg_class'::regclass AND d.objid=r.oid
@@ -97,6 +128,9 @@ QUERIES = {
         FROM (
             SELECT ARRAY[nspname::text,'schema'] AS obj, coalesce(nspacl,acldefault('n',nspowner)) AS acl
             FROM pg_namespace WHERE nspname IN ('public','naiwa_ops')
+            UNION ALL
+            SELECT ARRAY[nspname::text,'enum',typname], coalesce(typacl,acldefault('T',typowner))
+            FROM enums
             UNION ALL
             SELECT ARRAY[nspname::text,'relation',relname],
                    coalesce(relacl,acldefault(CASE WHEN relkind='S' THEN 's' ELSE 'r' END::"char",relowner))

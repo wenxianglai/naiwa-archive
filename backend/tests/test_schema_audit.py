@@ -81,6 +81,8 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
     assert baseline.aligned
     with engine.begin() as conn:
         conn.exec_driver_sql("CREATE SCHEMA naiwa_ops")
+        conn.exec_driver_sql("CREATE TYPE public.audit_state AS ENUM ('private-a', 'private-c')")
+        conn.exec_driver_sql("CREATE TYPE naiwa_ops.audit_state AS ENUM ('private-ops')")
         conn.exec_driver_sql("CREATE TABLE naiwa_ops.publish (id bigint PRIMARY KEY)")
         conn.exec_driver_sql("""CREATE TABLE public.audit_example (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label text DEFAULT 'private-default',
@@ -97,6 +99,7 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
         conn.exec_driver_sql("GRANT SELECT (label) ON public.audit_example TO audit_reader")
         conn.exec_driver_sql("CREATE SCHEMA ignored")
         conn.exec_driver_sql("CREATE TABLE ignored.private_table (x text)")
+        conn.exec_driver_sql("CREATE TYPE ignored.audit_state AS ENUM ('private-ignored')")
 
     statements = []
 
@@ -124,7 +127,29 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
     assert any(c["kind"] == "grant" and "audit_reader" in c["path"] for c in changes)
     assert any(c["kind"] == "constraint" and c["after"].get("kind") == "f" for c in changes)
     assert any(c["kind"] == "sequence" and c["after"]["owned_column"] == "id" for c in changes)
+    assert [c["path"] for c in changes if c["kind"] == "enum"] == [
+        ["naiwa_ops", "audit_state"], ["public", "audit_state"],
+    ]
     assert not audit.compare(snapshot, audit.capture(engine))["review_required"]
+    with engine.begin() as conn:
+        conn.exec_driver_sql("REVOKE USAGE ON TYPE public.audit_state FROM PUBLIC")
+    change, = audit.compare(snapshot, audit.capture(engine))["changes"]
+    assert change["kind"] == "grant" and change["action"] == "removed"
+    assert change["path"][:-1] == ["public", "enum", "audit_state", "PUBLIC", "USAGE"]
+    with engine.begin() as conn:
+        conn.exec_driver_sql("GRANT USAGE ON TYPE public.audit_state TO PUBLIC")
+        conn.exec_driver_sql("ALTER TYPE public.audit_state ADD VALUE 'private-b' BEFORE 'private-c'")
+    extended = audit.capture(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DROP TYPE public.audit_state")
+        conn.exec_driver_sql("CREATE TYPE public.audit_state AS ENUM ('private-a', 'private-c', 'private-b')")
+    reordered = audit.capture(engine)
+    for before, after in ((snapshot, extended), (extended, reordered)):
+        assert "private-" not in after.model_dump_json()
+        change, = audit.compare(before, after)["changes"]
+        assert change["kind"] == "enum" and change["path"] == ["public", "audit_state"]
+        assert set(change["before"]) == set(change["after"]) == {"labels_sha256"}
+    snapshot = reordered
     with engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE public.audit_example ALTER label SET DEFAULT 'private-change'")
         conn.exec_driver_sql("ALTER TABLE public.audit_example ALTER label SET NOT NULL")
@@ -147,22 +172,117 @@ def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
     assert audit.capture(engine).revision_status == "absent"
 
 
-def test_view_security_invoker(local_postgres):
+def test_view_security_options(local_postgres):
     with local_postgres.begin() as conn:
         conn.exec_driver_sql("CREATE VIEW public.audit_view AS SELECT version_num FROM public.alembic_version")
+    for option in ("security_invoker", "security_barrier"):
+        baseline = audit.capture(local_postgres)
+        with local_postgres.begin() as conn:
+            conn.exec_driver_sql(f"ALTER VIEW public.audit_view SET ({option} = false)")
+        assert not audit.compare(baseline, audit.capture(local_postgres))["review_required"]
+
+        with local_postgres.begin() as conn:
+            conn.exec_driver_sql(f"ALTER VIEW public.audit_view SET ({option} = on)")
+        report = audit.compare(baseline, audit.capture(local_postgres))
+        assert report["review_required"]
+        change, = report["changes"]
+        assert change["path"] == ["public", "audit_view"]
+        assert change["before"] == {option: False}
+        assert change["after"] == {option: True}
+
+    for before, after in ((None, "local"), ("local", "cascaded")):
+        baseline = audit.capture(local_postgres)
+        with local_postgres.begin() as conn:
+            conn.exec_driver_sql(f"ALTER VIEW public.audit_view SET (check_option = '{after}')")
+        change, = audit.compare(baseline, audit.capture(local_postgres))["changes"]
+        assert change["path"] == ["public", "audit_view"]
+        assert change["before"] == {"check_option": before}
+        assert change["after"] == {"check_option": after}
+
+
+def test_relation_identity_and_persistence(local_postgres):
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE public.a (id int) PARTITION BY LIST (id)")
+        conn.exec_driver_sql("CREATE TABLE public.b (id int) PARTITION BY LIST (id)")
+        conn.exec_driver_sql("CREATE TABLE public.child PARTITION OF public.a FOR VALUES IN (1)")
+        conn.exec_driver_sql("CREATE SEQUENCE public.counter")
+        conn.exec_driver_sql("CREATE TABLE public.replica (x int NOT NULL, y int NOT NULL)")
+        conn.exec_driver_sql("CREATE UNIQUE INDEX by_x ON public.replica (x)")
+        conn.exec_driver_sql("CREATE UNIQUE INDEX by_y ON public.replica (y)")
     baseline = audit.capture(local_postgres)
     with local_postgres.begin() as conn:
-        conn.exec_driver_sql("ALTER VIEW public.audit_view SET (security_invoker = false)")
-    assert not audit.compare(baseline, audit.capture(local_postgres))["review_required"]
+        conn.exec_driver_sql("ALTER TABLE public.a DETACH PARTITION public.child")
+        conn.exec_driver_sql("ALTER TABLE public.b ATTACH PARTITION public.child FOR VALUES IN (1)")
+        conn.exec_driver_sql("ALTER SEQUENCE public.counter SET UNLOGGED")
+        conn.exec_driver_sql("ALTER TABLE public.replica REPLICA IDENTITY FULL")
+    changes = audit.compare(baseline, audit.capture(local_postgres))["changes"]
+    assert {tuple(c["path"]): c["after"] for c in changes} == {
+        ("public", "child"): {"parents": ["public.b"]},
+        ("public", "counter"): {"persistence": "u"},
+        ("public", "replica"): {"replica_identity": "f"},
+    }
 
     with local_postgres.begin() as conn:
-        conn.exec_driver_sql("ALTER VIEW public.audit_view SET (security_invoker = on)")
-    report = audit.compare(baseline, audit.capture(local_postgres))
+        conn.exec_driver_sql("ALTER TABLE public.replica REPLICA IDENTITY USING INDEX by_x")
+    by_x = audit.capture(local_postgres)
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE public.replica REPLICA IDENTITY USING INDEX by_y")
+    changes = audit.compare(by_x, audit.capture(local_postgres))["changes"]
+    assert {tuple(c["path"]): c["after"] for c in changes} == {
+        ("public", "replica", "by_x"): {"replica_identity": False},
+        ("public", "replica", "by_y"): {"replica_identity": True},
+    }
+
+
+def test_timestamp_default_session_settings(local_postgres):
+    def capture_with(options):
+        engine = create_engine(local_postgres.url, connect_args={"options": options})
+        try:
+            with engine.connect() as conn:
+                zone = conn.exec_driver_sql("SHOW TimeZone").scalar_one()
+            result = audit.capture(engine)
+            with engine.connect() as conn:
+                assert conn.exec_driver_sql("SHOW TimeZone").scalar_one() == zone
+            return result
+        finally:
+            engine.dispose()
+
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("""CREATE TABLE public.events (
+            at_time timestamptz DEFAULT '2026-02-03 04:05:06+00',
+            duration interval DEFAULT '1 day 02:03', value bytea DEFAULT 'example',
+            measurement double precision DEFAULT 1.23456789123456)""")
+    baseline = capture_with("-c TimeZone=UTC -c DateStyle=ISO,MDY")
+    shanghai = ("-c TimeZone=Asia/Shanghai -c DateStyle=SQL,DMY -c IntervalStyle=iso_8601 "
+                "-c bytea_output=escape -c quote_all_identifiers=on -c extra_float_digits=-2")
+    assert not audit.compare(baseline, capture_with(shanghai))["review_required"]
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE public.events ALTER at_time SET DEFAULT '2026-02-03 04:05:07+00'")
+    report = audit.compare(baseline, capture_with(shanghai))
     assert report["review_required"]
     change, = report["changes"]
-    assert change["path"] == ["public", "audit_view"]
-    assert change["before"] == {"security_invoker": False}
-    assert change["after"] == {"security_invoker": True}
+    assert change["path"] == ["public", "events", "at_time"]
+    assert set(change["after"]) == {"default_sha256"}
+
+
+def test_not_null_validation_on_postgres_18(local_postgres):
+    with local_postgres.begin() as conn:
+        if int(conn.exec_driver_sql("SHOW server_version_num").scalar_one()) < 180000:
+            pytest.skip("NOT NULL NOT VALID requires PostgreSQL 18")
+        conn.exec_driver_sql("CREATE TABLE public.pending (x int)")
+        conn.exec_driver_sql("ALTER TABLE public.pending ADD CONSTRAINT x_nn NOT NULL x NOT VALID")
+    pending = audit.capture(local_postgres)
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE public.pending VALIDATE CONSTRAINT x_nn")
+    validated = audit.capture(local_postgres)
+    change, = audit.compare(pending, validated)["changes"]
+    assert change["path"] == ["public", "pending", "x"]
+    assert change["before"] == {"not_null_pending": True}
+    assert change["after"] == {"not_null_pending": False}
+    with local_postgres.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE public.pending ALTER CONSTRAINT x_nn NO INHERIT")
+    change, = audit.compare(validated, audit.capture(local_postgres))["changes"]
+    assert change["after"] == {"not_null_no_inherit": True}
 
 
 def test_visible_column_order(local_postgres):

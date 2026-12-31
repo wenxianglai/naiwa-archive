@@ -34,7 +34,7 @@ class Entry(BaseModel):
     def validate_entry(self):
         if self.kind not in QUERIES or not self.path or self.path[0] not in ("public", "naiwa_ops"):
             raise ValueError("invalid catalog entry")
-        lengths = {"schema": 1, "table": 2, "sequence": 2}
+        lengths = {"schema": 1, "table": 2, "sequence": 2, "enum": 2}
         if self.kind == "grant":
             if not 5 <= len(self.path) <= 7:
                 raise ValueError("invalid grant path")
@@ -119,7 +119,16 @@ def capture(engine: Engine) -> Snapshot:
         raise ValueError("PostgreSQL required")
     with engine.connect() as conn, conn.begin():
         conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        conn.exec_driver_sql("SET LOCAL search_path = pg_catalog")
+        # PostgreSQL deparses expressions using the caller's session settings.
+        # Keep these local to the snapshot, including on pooled connections.
+        conn.exec_driver_sql("SET LOCAL search_path = pg_catalog, pg_temp")
+        conn.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
+        conn.exec_driver_sql("SET LOCAL DateStyle = 'ISO, YMD'")
+        conn.exec_driver_sql("SET LOCAL IntervalStyle = 'postgres'")
+        conn.exec_driver_sql("SET LOCAL bytea_output = 'hex'")
+        conn.exec_driver_sql("SET LOCAL extra_float_digits = 3")
+        conn.exec_driver_sql("SET LOCAL quote_all_identifiers = off")
+        conn.exec_driver_sql("SET LOCAL standard_conforming_strings = on")
         conn.exec_driver_sql("SET LOCAL statement_timeout = '10s'")
         conn.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
         version = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
