@@ -38,9 +38,9 @@ MODELS = ("gallery.json", "naiwa.pt", "similar.pt", "tags.pt", "collections.pt")
 RETURNED = Path("退回", "不是奶蛙")  # admin/inbox.py moves a picture there when somebody returns it for this reason.
 
 
-def version_of(models: Path) -> str:
+def version_of(models: Path, names: tuple[str, ...] = MODELS) -> str:
     """Differs after every change of a model. A new version looks at all pictures again."""
-    return sha256(b"".join(sha256((models / "model" / name).read_bytes()).digest() for name in MODELS)).hexdigest()[:12]
+    return sha256(b"".join(sha256((models / "model" / name).read_bytes()).digest() for name in names)).hexdigest()[:12]
 
 
 def digest_of(path: Path) -> str | None:
@@ -92,16 +92,14 @@ def send_back(paths: list[Path], digest: str, originals: Path | None = None) -> 
     return True
 
 
-def load(models: Path, looks: Path, indexed: set[str] | None = None):
-    """Opens the four models. The first function remembers what a library picture looks like. The second one asks about
-    a new picture, and compares it with the ones in `known`, by digest."""
+def load_classifier(models: Path, *, people: Path | None = None):
+    """共享检测、标签和合集推理。独立使用时无需查重模型或相似图片索引。"""
     os.environ.setdefault("YOLO_OFFLINE", "true")  # Without it, ultralytics reports how it is used.
     sys.path.insert(0, str(models / "scripts"))
     import collect  # type: ignore[import-not-found]
     import tag  # type: ignore[import-not-found]
     import torch  # type: ignore[import-not-found]
     from gallery_check import Checker  # type: ignore[import-not-found]
-    from similar import Similar  # type: ignore[import-not-found]
 
     # The tag model and the collection model start with the same steps, which take nearly all the time.
     encode = tag.encode
@@ -115,9 +113,27 @@ def load(models: Path, looks: Path, indexed: set[str] | None = None):
     tag.encode = collect.encode = encode_once
     checker = Checker()
     checker.check = lru_cache(maxsize=1)(checker.check)
-    tagger = tag.Tagger(checker=checker)
+    tagger = tag.Tagger(checker=checker) if people is None else tag.Tagger(checker=checker, people=people)
     collector = collect.Collector(tagger=tagger)
-    similar = Similar(db=looks, device=tagger.device)
+
+    def predict(path: Path) -> dict:
+        checker.check.cache_clear()
+        seen = checker.check(path)
+        answer = {"answer": seen["answer"], "score": seen["score"]}
+        if seen["score"] is None:
+            return answer
+        return {**answer, "tag": tagger.tag(path)["tag"], "series": collector.collect(path)["title"]}
+
+    return checker, tagger.device, predict
+
+
+def load(models: Path, looks: Path, indexed: set[str] | None = None):
+    """Opens the four models. The first function remembers what a library picture looks like. The second one asks about
+    a new picture, and compares it with the ones in `known`, by digest."""
+    checker, device, predict = load_classifier(models)
+    from similar import Similar  # type: ignore[import-not-found]
+
+    similar = Similar(db=looks, device=device)
     similar.checker = checker
     if indexed is not None:
         names, ids, _, _ = similar.load()
@@ -139,13 +155,10 @@ def load(models: Path, looks: Path, indexed: set[str] | None = None):
 
     @lru_cache(maxsize=128)
     def classify(digest: str, path: Path) -> dict:
-        checker.check.cache_clear()
-        seen = checker.check(path)
-        answer = {"answer": seen["answer"], "score": seen["score"]}
-        if seen["score"] is None:
-            return answer
+        row = predict(path)
+        if row["score"] is None:
+            return row
         similar.add(path, digest)
-        row = {**answer, "tag": tagger.tag(path)["tag"], "series": collector.collect(path)["title"]}
         if indexed is not None and digest_of(path) != digest:
             raise ValueError("推理期间图片已改变")
         return row
