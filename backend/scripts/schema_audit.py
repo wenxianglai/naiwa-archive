@@ -9,6 +9,7 @@ import os
 import re
 import sys
 from tempfile import NamedTemporaryFile
+from types import UnionType
 from typing import Literal
 
 from alembic.config import Config
@@ -19,6 +20,37 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from app.database import PROJECT, database
 from scripts.schema_catalog import CATALOG, QUERIES
+
+
+# Types after SQL definitions have been replaced by their digests. In particular,
+# bool and int must stay distinct even though False == 0 and True == 1 in Python.
+FIELDS: dict[str, dict[str, type | UnionType]] = {
+    "schema": dict(owner=str),
+    "enum": dict(owner=str, labels_sha256=str),
+    "table": dict(kind=str, persistence=str, replica_identity=str, owner=str, rls=bool, force_rls=bool,
+                  security_invoker=bool | None, security_barrier=bool | None, check_option=str | None,
+                  parents=list, view_sha256=str | None, partition_key_sha256=str | None,
+                  partition_bound_sha256=str | None),
+    "column": dict(position=int, type=str, nullable=bool, not_null_pending=bool, not_null_no_inherit=bool,
+                   identity=str, generated=str, collation=str, default_sha256=str | None),
+    "constraint": dict(kind=str, validated=bool, deferrable=bool, deferred=bool, definition_sha256=str),
+    "index": dict(unique_index=bool, valid=bool, primary_key=bool, replica_identity=bool, definition_sha256=str),
+    "sequence": dict(type=str, start_value=int, increment=int, minimum=int, maximum=int, cache=int, cycle=bool,
+                     persistence=str, owner=str, owned_table=str | None, owned_column=str | None),
+    "trigger": dict(enabled=str, definition_sha256=str),
+    "function": dict(kind=str, owner=str, security_definer=bool, definition_sha256=str),
+    "policy": dict(command=str, permissive=bool, roles=list, using_sha256=str | None, check_sha256=str | None),
+    "grant": dict(grantable=bool),
+}
+
+# Older v1 snapshots are still readable. Missing observations require review
+# even when both snapshots came from the same earlier collector.
+ADDED_FIELDS = {
+    "table": {"security_invoker", "security_barrier", "check_option", "parents", "replica_identity"},
+    "column": {"position", "not_null_pending", "not_null_no_inherit"},
+    "index": {"replica_identity"},
+    "sequence": {"persistence"},
+}
 
 
 class Entry(BaseModel):
@@ -37,13 +69,22 @@ class Entry(BaseModel):
             raise ValueError("invalid catalog entry")
         lengths = {"schema": 1, "table": 2, "sequence": 2, "enum": 2}
         if self.kind == "grant":
-            if not 5 <= len(self.path) <= 7:
+            grants = {"schema": 5, "relation": 6, "enum": 6, "column": 7, "function": 7, "default": 7}
+            if len(self.path) < 2 or len(self.path) != grants.get(self.path[1]):
                 raise ValueError("invalid grant path")
         elif len(self.path) != lengths.get(self.kind, 3):
             raise ValueError("invalid object path")
-        if not self.fields or any(not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key.endswith("_sql")
-                                  for key in self.fields):
-            raise ValueError("invalid catalog fields")
+        expected = FIELDS[self.kind]
+        if not (expected.keys() - self.fields.keys()) <= ADDED_FIELDS.get(self.kind, set()):
+            raise ValueError("missing catalog fields")
+        for key, value in self.fields.items():
+            if key not in expected or not isinstance(value, expected[key]):
+                raise ValueError("invalid catalog field")
+            if expected[key] is int and type(value) is not int:
+                raise ValueError("invalid integer field")
+            if key.endswith("_sha256") and value is not None:
+                if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value):
+                    raise ValueError("invalid definition digest")
         return self
 
 
@@ -59,6 +100,8 @@ class Snapshot(BaseModel):
 
     @model_validator(mode="after")
     def validate_snapshot(self):
+        if datetime.fromisoformat(self.captured_at).tzinfo is None:
+            raise ValueError("missing capture time zone")
         if self.revisions and not any(o.key == ("table", "public", "alembic_version") for o in self.objects):
             raise ValueError("missing version table")
         if len({o.key for o in self.objects}) != len(self.objects):
@@ -73,6 +116,10 @@ class Snapshot(BaseModel):
     @property
     def aligned(self) -> bool:
         return self.revision_status == "ok" and self.revisions == self.repository_heads
+
+    @property
+    def incomplete(self) -> bool:
+        return any(o.fields.keys() != FIELDS[o.kind].keys() for o in self.objects)
 
 
 def repository_heads() -> list[str]:
@@ -157,8 +204,9 @@ def summary(snapshot: Snapshot) -> str:
     versions = ", ".join(snapshot.revisions) or snapshot.revision_status
     heads = ", ".join(snapshot.repository_heads)
     counts = Counter(o.kind for o in snapshot.objects)
+    notice = "\n旧快照缺少检查字段，请用同一版本重新采集两侧快照。" if snapshot.incomplete else ""
     return (f"PostgreSQL {snapshot.postgres} | Database {versions} | Repository Head {heads}\n"
-            + "  ".join(f"{name}={counts[name]}" for name in QUERIES))
+            + "  ".join(f"{name}={counts[name]}" for name in QUERIES) + notice)
 
 
 def compare(source: Snapshot, target: Snapshot) -> dict:
@@ -177,10 +225,12 @@ def compare(source: Snapshot, target: Snapshot) -> dict:
             "before": {k: old[k] for k in fields if k in old},
             "after": {k: new[k] for k in fields if k in new},
         })
-    review = (not source.aligned or not target.aligned or source.revisions != target.revisions or bool(changes))
+    review = (not source.aligned or not target.aligned or source.incomplete or target.incomplete
+              or source.revisions != target.revisions or bool(changes))
     return {
         "format": "naiwa-schema-diff-v1", "review_required": review,
-        "source": source.model_dump(exclude={"objects"}), "target": target.model_dump(exclude={"objects"}),
+        "source": {**source.model_dump(exclude={"objects"}), "incomplete": source.incomplete},
+        "target": {**target.model_dump(exclude={"objects"}), "incomplete": target.incomplete},
         "changes": changes,
     }
 
@@ -270,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
             for schema in ("public", "naiwa_ops"):
                 tables = [o.path[1] for o in snapshot.objects if o.kind == "table" and o.path[0] == schema]
                 print(f"{schema} · {json.dumps(tables, ensure_ascii=False)}")
-            review = not snapshot.aligned
+            review = not snapshot.aligned or snapshot.incomplete
             if args.command == "export":
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
                 path = args.path or PROJECT / "storage" / "schema" / f"naiwa-schema-{stamp}.json"

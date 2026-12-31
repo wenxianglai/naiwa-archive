@@ -11,11 +11,19 @@ from scripts import schema_audit as audit
 from tests.test_restore_drill import local_postgres as local_postgres, project as project
 
 
+def table_entry(schema, name, rls=False):
+    return audit.Entry(kind="table", path=[schema, name], fields=dict(
+        kind="r", persistence="p", replica_identity="d", owner="fixture", rls=rls,
+        force_rls=False, security_invoker=None, security_barrier=None, check_option=None,
+        parents=[], view_sha256=None, partition_key_sha256=None, partition_bound_sha256=None,
+    ))
+
+
 def sample():
     return audit.Snapshot(
         format="naiwa-schema-v1", captured_at="2026-01-01T00:00:00Z", postgres="17.12",
         repository_heads=["pg_0011"], revisions=["pg_0011"], revision_status="ok",
-        objects=[audit.Entry(kind="table", path=["public", "alembic_version"], fields={"rls": False})],
+        objects=[table_entry("public", "alembic_version")],
     )
 
 
@@ -23,7 +31,7 @@ def test_offline_compare_and_no_overwrite(tmp_path, monkeypatch, capsys):
     first = sample()
     second = sample()
     second.objects[0].fields["rls"] = True
-    second.objects.append(audit.Entry(kind="table", path=["naiwa_ops", "publish"], fields={"rls": True}))
+    second.objects.append(table_entry("naiwa_ops", "publish", rls=True))
     left, right, report = (tmp_path / name for name in ("A.json", "B.json", "report.json"))
     audit.save(left, first.model_dump())
     audit.save(right, second.model_dump())
@@ -73,6 +81,53 @@ def test_connection_error_is_sanitized(capsys):
     with patch.object(audit, "database", side_effect=SQLAlchemyError("private-connection-value")):
         assert audit.main(["show"]) == 1
     assert "private-connection-value" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fields", [
+    {"rls": 0}, {"parents": "public.a"}, {"view_sha256": "private-definition"},
+    {"extension": "private-value"},
+])
+def test_invalid_catalog_fields_never_pass_or_reach_report(tmp_path, capsys, fields):
+    source, target, report = (tmp_path / name for name in ("A.json", "B.json", "diff.json"))
+    document = sample().model_dump()
+    audit.save(source, document)
+    document["objects"][0]["fields"].update(fields)
+    audit.save(target, document)
+    assert audit.main(["compare", str(source), str(target), "--strict", "--output", str(report)]) == 1
+    assert not report.exists()
+    captured = capsys.readouterr()
+    assert "private-" not in captured.out + captured.err
+
+
+def test_legacy_snapshots_require_recapture_even_when_identical(tmp_path, capsys):
+    document = sample().model_dump()
+    for key in ("replica_identity", "parents", "security_barrier", "check_option"):
+        del document["objects"][0]["fields"][key]
+    path = tmp_path / "older.json"
+    audit.save(path, document)
+    args = ["compare", str(path), str(path)]
+    assert audit.main(args) == 0
+    report = tmp_path / "report.json"
+    assert audit.main([*args, "--strict", "--output", str(report)]) == 2
+    assert "重新采集" in capsys.readouterr().out
+    result = json.loads(report.read_bytes())
+    assert result["review_required"] and not result["changes"]
+    assert result["source"]["incomplete"] and result["target"]["incomplete"]
+
+    # Owner was present even in the earliest v1 files. Its absence is a format error.
+    del document["objects"][0]["fields"]["owner"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert audit.main(args) == 1
+
+
+def test_boolean_cannot_stand_in_for_a_column_position(tmp_path):
+    document = sample().model_dump()
+    column = dict(position=True, type="text", nullable=False, identity="", generated="", collation="default",
+                  default_sha256=None, not_null_pending=False, not_null_no_inherit=False)
+    document["objects"].append(dict(kind="column", path=["public", "alembic_version", "version_num"], fields=column))
+    path = tmp_path / "snapshot.json"
+    audit.save(path, document)
+    assert audit.main(["compare", str(path), str(path)]) == 1
 
 
 def test_live_snapshot_drift_and_privacy(local_postgres, tmp_path, capsys):
