@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, Base, User
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts import migration
 from scripts.migration_preview import Catalog, compare
 from tests.stores import store

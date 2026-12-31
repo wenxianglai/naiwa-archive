@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -35,8 +35,9 @@ from admin.manage import validated_image
 from admin.analysis import Analyzer
 from admin.opinions import add_opinions, current_review_version, light_answers, save_opinion
 from app.database import begin_request
+from app.light_models import light_models
 from app.models import ArchiveItem as Item, RestoreSource
-from app.services.ingest import Metadata, _store_approved, decode, reserved_media
+from app.services.ingest import Metadata, Result, decode, reserved_media
 from scripts import crawl_store
 from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, natural_key, review_lock
 from scripts.naiwahub import Candidate
@@ -291,7 +292,23 @@ def save_pending(inbox: Path, name: str, raw: bytes, digest: str, extension: str
                 raise ValueError("待审核草稿目录无效")
             draft = Path(folder) / "draft.json"
             draft.write_text(metadata.model_dump_json(exclude_unset=True), encoding="utf-8")
-            draft.replace(drafts / f"{digest}.json")
+            record = drafts / f"{digest}.json"
+            previous = Path(folder) / "previous.json"
+            if os.path.lexists(record):
+                if not S_ISREG(record.lstat().st_mode):
+                    raise ValueError("待审核草稿文件无效")
+                os.link(record, previous)
+            try:
+                draft.replace(record)
+                return move_without_overwrite(part, target, digest), identity
+            except (OSError, KeyboardInterrupt):
+                # POSIX 可能在创建硬链接后、移除临时文件前中断。已入队的图片应保留新草稿。
+                if part.exists() and part.stat().st_nlink == 1 and not draft.exists():
+                    if previous.exists():
+                        previous.replace(record)
+                    else:
+                        record.unlink(missing_ok=True)
+                raise
         return move_without_overwrite(part, target, digest), identity
 
 
@@ -393,10 +410,13 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
         return len(waiting - _library(db, root).keys())
 
 
-def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None = None,
-           models: Path | None = None) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Result],
+           analyzer: Analyzer | None = None, cloud: bool = False) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
+    light = None if cloud else light_models()
+    if light:
+        analyzer = None
     downloads = Downloads(root)
     collection = crawler.Jobs(root, inbox)
     router.get("/inbox/crawl")(collection.status)
@@ -406,6 +426,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     added: dict[str, Added] = {}
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
+
+    @router.get("/inbox/scan")
+    def scan_results():
+        """轮询只读缓存，审核页只合并仍在待审列表中的摘要。"""
+        version, answers = light_answers(inbox, light)
+        if light is not None and version is None:
+            return {"version": None, "answers": {}, "unavailable": True}
+        return {"version": version, "answers": answers}
 
     def refresh() -> dict[str, Entry]:
         nonlocal previews
@@ -427,16 +455,9 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
         except OSError as exc:
             raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
 
-    @router.get("/inbox/scan")
-    def scan_results():
-        """轮询只读缓存，审核页只合并仍在待审列表中的摘要。"""
-        version, answers = light_answers(inbox, models)
-        if models is not None and version is None:
-            return {"version": None, "answers": {}, "unavailable": True}
-        return {"version": version, "answers": answers}
-
     @router.get("/inbox")
     def listing():
+        flags: dict[str, bool | str] = {}
         with Session(engine) as db:
             begin_request(db, write=False)
             entries = sorted(refresh().values(), key=lambda e: natural_key(e.path))
@@ -446,10 +467,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
-            add_opinions(pictures, inbox, originals, root=root, models=models)
+            add_opinions(pictures, inbox, originals, root=root, models=light)
             _add_drafts(inbox, pictures)
+            if light:
+                flags["light"] = True
             restore.add_reports(root, pictures)
-            return {"folder": str(inbox), "pictures": pictures, **({"light": True} if models else {})}
+        if pictures and analyzer and not cloud:
+            flags["allow_local_analysis"] = True
+        return {"folder": str(inbox), "pictures": pictures, **flags}
 
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
              request: Download | None = None, operation_id: str | None = None):
@@ -506,8 +531,9 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                         if os.path.samestat(previous.image, entry.path.stat()):
                             return {"digest": digest, "state": "waiting", "added": True, "undo_token": previous.token}
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            uploaded = _write(raw, inbox / _file_name(name, extension), digest, source)
-            added[digest] = replace(uploaded, operation_id=operation_id)
+            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
+            if operation_id:
+                added[digest] = replace(added[digest], operation_id=operation_id)
             return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
 
     @router.post("/inbox")
@@ -579,6 +605,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/restore-jobs")
     def start_restore(selection: Selection):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型，请直接人工审核")
         with changing(), Session(engine) as db:
             selected = set(selection.digests) - _library(db, root).keys()
             files = {digest: entry.path.absolute() for digest, entry in _scan(inbox).items()
@@ -618,7 +646,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 waiting = [view if item.digest == digest else dict(digest=item.digest, state="waiting", similar=None)
                            for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
                            if not item.reason and item.digest not in library]
-                add_opinions(waiting, inbox, originals, root=root, models=models)
+                add_opinions(waiting, inbox, originals, root=root, models=light)
                 if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
         raw = _verified(entry)
@@ -628,6 +656,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/{digest}/analyze")
     def analyze(digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行审核模型")
         conflict = "图片已经处理过或已改变，请刷新审核列表"
         if not re.fullmatch("[0-9a-f]{64}", digest):
             raise HTTPException(404, "找不到这张图片")
@@ -663,6 +693,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/{digest}/restore")
     def restore_waiting(digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型，请直接人工审核")
         with jobs.checking(digest):
             with changing():
                 raw = waiting_image(digest)
@@ -675,18 +707,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
         with changing():
             expected = (expected_similar, expected_twin, expected_indexing) if bulk else None
             raw = waiting_image(digest, expected)
-            jobs.check_idle(digest)
             if restored is not None and bulk:
                 raise HTTPException(409, "修复图请单独审核")
-            if restored is None:
-                restore.require_scan(root, digest, bulk=bulk)
-                with validated_image():
-                    result = _store_approved(raw, metadata, root, engine)
-            else:
-                preview = restore.read_preview(root, digest, restored)
-                restore.check_new_file(root, preview)
-                with validated_image():
-                    result = _store_approved(preview, metadata, root, engine, previous=raw)
+            with validated_image():
+                if restored is None:
+                    result = approve(raw, metadata, root, engine)
+                else:
+                    preview = restore.read_preview(root, digest, restored)
+                    result = approve(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
             added.pop(digest, None)

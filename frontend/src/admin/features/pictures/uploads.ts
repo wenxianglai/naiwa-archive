@@ -1,26 +1,28 @@
-// 图片页的上传：每个文件一行，写好名称、合集和标签，然后一起送审。画面在 UploadDialog.tsx。
-// 送审几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
+// 图片页的上传：每个文件一行，可先写草稿，再加入待审队列。关上弹窗后继续上传。
 import { createStore } from '../../../data/store';
 import type { Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
-import { editedAt, readDraft, readStoredDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
+import { readDraft, readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
 import { names } from '../../data/library';
 import { count } from '../../format';
 import { splitTags } from '../../labels';
 import { attempt, dismiss, doEach, tell } from '../../messages';
+import { stageManifest, submitFile, type AddedPicture } from '../review/intake';
 
 const CHECKED_TOGETHER = 4;
 
 /** 一个文件 */
 export interface UploadRow {
   readonly key: number;
-  /** 回包丢失时，重试沿用同一次送审的标识 */
+  /** 重试时沿用同一次送审的标识和清单记录。 */
   readonly operationId: string;
+  readonly staged?: ReturnType<typeof stageManifest>;
   readonly file: File;
   readonly url: string;
+  readonly manifest?: Draft;
   /** manifest.json 或者草稿里的名称、合集和标签 */
   readonly labels: Labels;
   /** 名称的输入框里写着的 */
@@ -33,6 +35,8 @@ export interface UploadRow {
   readonly newSeries: string | null;
   /** 在这里写过名称、合集或标签 */
   readonly isEdited: boolean;
+  /** 编辑保存失败时记住旧值，重试前核对其他窗口有没有改过。 */
+  readonly unsaved?: string;
   /** 检查过才有 */
   readonly digest: string;
   /** locked 是怎么改也收不了 */
@@ -53,7 +57,7 @@ interface UploadState {
 
 export type Upload = ReturnType<typeof createUpload>;
 
-/** 打开着的上传弹窗。上一个还在送审时，可以再开一个 */
+/** 打开着的上传弹窗。上一个还在上传时，可以再开一个 */
 export const openUploads = createStore<readonly Upload[]>([]);
 
 export const showUpload = (upload: Upload) => {
@@ -88,12 +92,13 @@ const withLabels = (labels: Labels) => ({
 
 let nextKey = 1;
 
-const newRow = (file: File, labels: Draft = { tag: [], series: null }): UploadRow => ({
+const newRow = (file: File, manifest?: Draft): UploadRow => ({
   key: nextKey++,
   operationId: crypto.randomUUID(),
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
-  ...withLabels({ ...labels, name: labels.name ?? null }),
+  manifest,
+  ...withLabels({ tag: [], series: null, ...manifest, name: manifest?.name ?? null }),
   newSeries: null,
   isEdited: false,
   digest: '',
@@ -110,9 +115,6 @@ function createUpload() {
     isSending: false,
   });
   const find = (key: number) => state.get().rows.find((row) => row.key === key);
-  // 断网重试时，仍要认得本行临时写入的草稿。编辑保存失败时，记住当时的旧值。
-  const staged = new Map<number, number>();
-  const unsaved = new Map<number, string>();
 
   function addSeries(...added: string[]) {
     const { series } = state.get();
@@ -123,20 +125,17 @@ function createUpload() {
     state.set({ ...state.get(), rows: rows.map((row) => (row.key === key ? { ...row, ...next } : row)) });
   }
   function remove(key: number) {
-    staged.delete(key);
-    unsaved.delete(key);
     state.set({ ...state.get(), rows: state.get().rows.filter((row) => row.key !== key) });
   }
 
   function saveEdit(row: UploadRow, digest: string) {
-    staged.delete(row.key);
-    if (replaceDraft(digest, labelsIn(row))) unsaved.delete(row.key);
-    else unsaved.set(row.key, JSON.stringify(readStoredDraft(digest)));
+    const saved = replaceDraft(digest, labelsIn(row));
+    change(row.key, { unsaved: saved ? undefined : JSON.stringify(readStoredDraft(digest)) });
   }
 
   /** 用户在这一行里写了什么。每改一下就存成草稿，关掉窗口再选这个文件时还在 */
   function edit(key: number, next: Partial<UploadRow>) {
-    change(key, { ...next, isEdited: true });
+    change(key, { ...next, isEdited: true, staged: undefined });
     const row = find(key);
     if (row?.digest) saveEdit(row, row.digest);
   }
@@ -177,7 +176,7 @@ function createUpload() {
     try {
       await Promise.all(Array.from({ length: CHECKED_TOGETHER }, checkNext));
     } finally {
-      // 连不上后台时，还有没检查的。让它们也能按“送审”，那时再检查
+      // 连不上后台时，还有没检查的。按“加入待审核”时再检查
       const keys = new Set(added.map(({ key }) => key));
       const { rows } = state.get();
       if (rows.some((row) => row.state === 'checking' && keys.has(row.key))) {
@@ -200,63 +199,54 @@ function createUpload() {
     void attempt(() => checkAll(added));
   }
 
-  /** 送审一行。成功时返回送审凭据，这一行就不见了。连不上后台时，这一行什么也不改 */
+  /** 仅在写过标注时保存草稿，空白上传仍能接收模型建议。 */
   async function sendRow(key: number) {
     if (!find(key)!.digest) await check(find(key)!);
     const row = find(key);
     if (!row || !row.digest || row.state === 'locked') return null;
-    const labels = labelsIn(row);
     change(key, { isSending: true });
     try {
-      const draft = readStoredDraft(row.digest);
-      const previous = unsaved.get(key);
-      if (previous !== undefined && previous !== JSON.stringify(draft)) {
-        throw new Error('草稿已在别处修改，请核对后重新编辑');
-      }
-      if (previous !== undefined || draft?.name === undefined) {
-        const next = draft && !row.isEdited ? { ...draft, name: labels.name } : labels;
-        if (!replaceDraft(row.digest, next)) throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
-        unsaved.delete(key);
-        if (!draft && !row.isEdited) staged.set(key, editedAt(row.digest));
-      }
-      const result = await api.addToInbox(row.file, row.operationId);
-      if (result.digest !== row.digest) throw new Error('文件已改变，请到审核页核对图片');
-      if (!result.added) {
-        const stagedAt = staged.get(key);
-        if (stagedAt !== undefined && stagedAt === editedAt(row.digest) &&
-            JSON.stringify(labels) === JSON.stringify(readStoredDraft(row.digest))) {
-          takeAwayDraft(row.digest);
+      if (row.unsaved !== undefined) {
+        if (row.unsaved !== JSON.stringify(readStoredDraft(row.digest))) {
+          throw new Error('草稿已在别处修改，请核对后重新编辑');
         }
-        if (result.meme != null) {
-          change(key, { state: 'locked', known: { id: result.meme, deleted: result.deleted } });
-        } else {
-          change(key, { state: 'locked', problem: result.state === 'rejected' ? '已退回，请到审核页查看' : '已在待审核队列' });
-        }
+        if (!replaceDraft(row.digest, labelsIn(row))) throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
+        change(key, { unsaved: undefined });
+      }
+      const staged = row.staged ?? (!row.isEdited && row.manifest ? stageManifest(row.digest, row.manifest) : undefined);
+      if (staged) change(key, { staged });
+      const picture = await submitFile(row.file, row.operationId, staged, row.digest);
+      if (picture.state === 'accepted') {
+        change(key, { state: 'locked', known: { id: picture.meme!, deleted: picture.deleted } });
+        return null;
+      }
+      if (picture.state === 'rejected') {
+        change(key, { state: 'locked', problem: '这张图片已退回，可在审核页重新审核' });
         return null;
       }
       remove(key);
-      return result;
+      return picture;
     } catch (error) {
       if (error instanceof NoConnection) throw error;
-      change(key, { problem: (error as Error).message });
+      change(key, { problem: (error as Error).message, staged: undefined });
       return null;
     } finally {
       change(key, { isSending: false });
     }
   }
 
-  /** 一起送审。返回送审好的，还有几张没有，和做到一半连不上后台时的错误 */
+  /** 返回成功加入的图片、未完成的张数和网络错误。 */
   async function send() {
     const sending = state.get().rows.filter((row) => row.state === 'ready');
-    const uploaded = new Map<string, string>();
+    const uploaded: AddedPicture[] = [];
     let lost: NoConnection | undefined;
     dismiss();
     state.set({ ...state.get(), isSending: true });
     try {
-      await doEach(sending, '正在送审', async ({ key }) => {
+      await doEach(sending, '正在加入待审核', async ({ key }) => {
         if (!find(key)) return; // 还没有轮到它，就被移除了
         const picture = await sendRow(key);
-        if (picture?.undo_token) uploaded.set(picture.digest, picture.undo_token);
+        if (picture) uploaded.push(picture);
       });
     } catch (error) {
       if (!(error instanceof NoConnection)) throw error;
@@ -264,7 +254,7 @@ function createUpload() {
     } finally {
       state.set({ ...state.get(), isSending: false });
     }
-    const left = sending.filter(({ key }) => find(key)); // 送审好的那些行已经不见了
+    const left = sending.filter(({ key }) => find(key)); // 已上传的行已经不见了
     return { uploaded, failed: left.length, lost };
   }
 

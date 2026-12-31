@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, Avatar, Series, Tag, User
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.stores import store
 

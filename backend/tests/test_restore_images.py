@@ -80,19 +80,24 @@ def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("output", [".restore", ".restore/light"])
-def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output):
+@pytest.mark.parametrize(("scene", "issues"), [("keep", []), ("enhance", ["unclear"])])
+def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, scene, issues):
     source = tmp_path / "待审.png"
     digest = picture(source, 128)
     folder = tmp_path / ".restore"
     folder.mkdir()
-    review = {"scene": "keep"}
+    review = {"scene": scene}
     (folder / "scenes.json").write_text(json.dumps({digest: review}))
     monkeypatch.setattr(sys, "argv", ["restore_images.py", "--source", str(source), "--light",
                                       "--out", str(tmp_path / output), "--scan-only"])
-    monkeypatch.setattr(restore_images, "load_light", lambda _: (lambda rgb: rgb.copy(), None))
+
+    def unexpected_erase(rgb):
+        pytest.fail("manual keep/enhance must not erase")
+
+    monkeypatch.setattr(restore_images, "load_light", lambda _: (unexpected_erase, None))
     assert restore_images.main() == 0
     report = json.loads((folder / "light" / f"{digest}.json").read_bytes())
-    assert report == {"version": 4, "review": review, "issues": ["watermark"]}
+    assert report == {"version": 4, "review": review, "issues": issues}
     assert not list(folder.rglob("*.png"))
 
 
@@ -280,7 +285,14 @@ def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
     reviews.write_text(json.dumps({digest: {"scene": "keep"}}))
     assert run(path, mark=True) == 0
     report = out / f"{digest}.json"
-    assert json.loads(report.read_bytes())["issues"] == ["watermark"]
+    assert json.loads(report.read_bytes())["issues"] == []
+    assert not report.with_suffix(".png").exists()
+    reviews.write_text(json.dumps({digest: {"scene": "enhance"}}))
+    assert run(path, mark=True) == 0
+    assert json.loads(report.read_bytes())["issues"] == ["unclear"]
+    with Image.open(report.with_suffix(".png")) as preview:
+        assert preview.size == (512, 512)
+        assert preview.convert("RGB").getpixel((1, 1)) == (0, 0, 0)
     box = [32, 32, 230, 230]
     review = {"scene": "both", "box": box}
     reviews.write_text(json.dumps({digest: review}))

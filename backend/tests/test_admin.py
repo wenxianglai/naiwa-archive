@@ -4,14 +4,13 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
-from tests.stores import store, clean_scan, record_scan
+from tests.stores import store
 from app.models import ArchiveItem
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -22,7 +21,6 @@ CHANGE = {"tag": ["艺术", "艺术", " 经典 "], "series": None}
 
 class TestAdmin(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -44,7 +42,6 @@ class TestAdmin(IsolatedAsyncioTestCase):
         if digest is None:
             digest = (await self.inspect())["digest"]
         await self.client.post("/inbox?name=test.png", content=self.raw, headers=RAW)
-        record_scan(self.root, self.digest)
         return await self.client.post(f"/inbox/{digest}/accept", json=metadata)
 
     async def test_admin_is_separate_and_local(self):

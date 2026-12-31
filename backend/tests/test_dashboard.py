@@ -19,9 +19,9 @@ from sqlalchemy.orm import Session
 from admin.server import create_app
 from app.main import create_app as public
 from app.models import ArchiveItem as Item, User, UserLike
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.inbox_files import review_lock
-from tests.stores import store, clean_scan, record_scan
+from tests.stores import store
 from tests.auth_helpers import PASSWORD, signup
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -239,7 +239,6 @@ class TestActivity(_AdminCase):
 
 class TestInbox(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         tmp = Path(self.enterContext(TemporaryDirectory()))
         self.root = tmp / "storage"
         self.inbox = tmp / "inbox"
@@ -267,7 +266,6 @@ class TestInbox(IsolatedAsyncioTestCase):
         row = (await self.admin.get("/inbox")).json()["pictures"][0]
         assert row["similar"] is None
         other = await self.inspect_and_import(_picture(2))
-        record_scan(self.root, row["digest"])
         path = f"/inbox/{row['digest']}/accept?bulk=true"
         assert (await self.admin.post(path, json={})).status_code == 409
         assert (await self.admin.post(path + f"&expected_similar={other['id']}", json={})).status_code == 200
@@ -277,7 +275,6 @@ class TestInbox(IsolatedAsyncioTestCase):
         self.drop("b.png", _picture(2))
         a, b = (row["digest"] for row in (await self.queue()).values())
         self.answer({"digest": a, "answer": "yes"}, {"digest": b, "answer": "yes", "copy_of": a})
-        record_scan(self.root, b)
         path = f"/inbox/{b}/accept?bulk=true"
         assert (await self.admin.post(path, json={})).status_code == 409
         assert (await self.admin.post(path + f"&expected_twin={a}", json={})).status_code == 200
@@ -341,7 +338,6 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert (await self.admin.post(path + "/accept", json={})).status_code == 409
         assert not (await self.admin.get("/library")).json()["items"]
         assert (await self.admin.put(path, json={"reason": None})).status_code == 200
-        record_scan(self.root, path.split("/")[-1])
         assert (await self.admin.post(path + "/accept", json={"name": "通过"})).status_code == 200
         assert (await self.admin.post(path + "/accept", json={})).status_code == 409
         assert (await self.admin.put(path, json={"reason": "不合适"})).status_code == 409
@@ -352,8 +348,6 @@ class TestInbox(IsolatedAsyncioTestCase):
             self.drop(f"{n}.png", _picture(n))
         pictures = (await self.admin.get("/inbox")).json()["pictures"]
         paths = [f"/inbox/{entry['digest']}" for entry in pictures]
-        for entry in pictures:
-            record_scan(self.root, entry["digest"])
         assert (await self.admin.post(paths[0] + "/accept", json={})).status_code == 200
         assert (await self.admin.put(paths[1], json={"reason": "带广告"})).status_code == 200
         assert (await self.admin.post(paths[1] + "/accept", json={})).status_code == 409
@@ -370,18 +364,19 @@ class TestInbox(IsolatedAsyncioTestCase):
             transport=ASGITransport(app=app), base_url=ORIGIN, headers=WRITE_HEADERS))
         started, competing, release = Event(), Event(), Event()
 
+        from app.services.ingest import prepare
+
         def pause_before_commit(*args):
             started.set()
             assert release.wait(10)
-            return ingest(*args)
+            return prepare(*args)
 
         def observe_lock(folder):
             if started.is_set():
                 competing.set()
             return review_lock(folder)
 
-        record_scan(self.root, sha256(raw).hexdigest())
-        with patch("admin.inbox._store_approved", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
+        with patch("app.services.ingest.prepare", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
             accepted = asyncio.create_task(self.admin.post(path + "/accept", json={}))
             assert await asyncio.to_thread(started.wait, 5)
             rejected = asyncio.create_task(other.put(path, json={"reason": "不合适"}))

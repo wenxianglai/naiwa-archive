@@ -76,20 +76,19 @@ def test_light_suggestions_do_not_publish_or_reject(runtime, tmp_path, monkeypat
         assert {r["digest"]: r["model"]["answer"] for r in rows} == answers
         assert all(r["state"] == "waiting" for r in rows)
         path = f"/inbox/{digest}"
-        for bulk in (False, True):
-            assert client.post(path + "/accept", params={"bulk": bulk}, json={}).status_code == 409
         report = client.post(path + "/restore").raise_for_status().json()
         assert "unclear" in report["issues"]
         assert client.get("/status").json()["waiting"] == 2
-        assert client.post(path + "/accept?bulk=true", json={}).status_code == 409
+        blank_path = f"/inbox/{sha256(before[blank]).hexdigest()}"
+        assert client.post(blank_path + "/accept?bulk=true", json={}).status_code == 200
         restored = report["restored"]
         png = client.get(f"/restored/{digest}/{restored}").raise_for_status().content
         assert sha256(png).hexdigest() == restored
         with Image.open(BytesIO(png)) as output:
             assert output.format == "PNG" and output.size == size
         result = client.post(path + "/accept", params={"restored": restored}, json={}).raise_for_status()
-        assert (root / ".restore/light" / f"{restored}.json").is_file()
+        assert not (root / ".restore/light" / f"{restored}.json").exists()
         assert client.get(f"/library/{result.json()['id']}/image").content == png
-        assert client.get("/status").json()["waiting"] == 1
+        assert client.get("/status").json()["waiting"] == 0
     assert {p: p.read_bytes() for p in inbox.glob("*.png")} == before
     assert not (inbox / "退回").exists()

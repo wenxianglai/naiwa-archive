@@ -34,7 +34,7 @@ export function BatchPreview({ preview, close, confirm }: {
               key={text} onClick={() => setReason(text)}>{text}</button>)}
           </div>
         ) : <p className="muted">{kind === 'edit' ? '仅更新待审草稿，图片不会通过。' :
-          '确认后将收录原图。请核对名称、标签与重复提示。待修复图片需单独审核。撤销通过会下架图片。'}</p>}
+          '确认后将收录原图。请核对名称、标签、重复和修复提示。模型建议仅供参考。撤销通过会下架图片。'}</p>}
         <div className="batch-preview">
           {plan.map(({ entry, before, after }) => (
             <div key={entry.digest}>

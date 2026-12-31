@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { PressButton } from '../../components/PressButton';
 import type { RestoreJob } from '../../data/api';
 import { api } from '../../data/api';
+import { canRestore } from '../../data/status';
 import { count } from '../../format';
 import { batchEntries, desk, refreshAfterRestore } from './desk';
 
@@ -16,6 +17,7 @@ const titles = {
 };
 
 export function useRestoreJob() {
+  const enabled = canRestore.use();
   const [job, setJob] = useState<RestoreJob>();
   const [problem, setProblem] = useState('');
   const [sending, setSending] = useState(false);
@@ -26,7 +28,7 @@ export function useRestoreJob() {
   }
 
   useEffect(() => {
-    if (sending || problem || (job && !active(job))) return;
+    if (!enabled || sending || problem || (job && !active(job))) return;
     let closed = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -40,7 +42,7 @@ export function useRestoreJob() {
       closed = true;
       window.clearTimeout(timer);
     };
-  }, [job, sending, problem]);
+  }, [enabled, job, sending, problem]);
 
   async function dispatch() {
     setSending(true);
@@ -55,7 +57,12 @@ export function useRestoreJob() {
     }
   }
 
-  return { job, problem, dispatch, retry: () => setProblem(''), blocked: sending || !job || active(job) || !!problem };
+  return {
+    job: enabled ? job : undefined,
+    problem: enabled ? problem : '',
+    dispatch,
+    retry: () => setProblem(''),
+  };
 }
 
 export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeof useRestoreJob>) {

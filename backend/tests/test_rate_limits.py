@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.main import create_app
 from app.models import AuthThrottle
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from app.services.rate_limits import Limits
 from scripts.export_contract import DOCS
 from tests.auth_helpers import PASSWORD, NEW, signup

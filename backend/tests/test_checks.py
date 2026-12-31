@@ -25,7 +25,7 @@ from app.main import create_app as create_public
 from app.models import ArchiveItem as Item, SimilarMeme
 from app.schemas.archive import Size
 from app.services.images import placeholder
-from app.services.ingest import Metadata, Result, _store_approved as ingest
+from app.services.ingest import Metadata, Result, ingest
 from scripts.export_contract import DOCS
 from tests.auth_helpers import PASSWORD
 from tests.stores import store
@@ -179,7 +179,7 @@ class TestImportPromises(TestCase):
     """A test that always says yes is worth nothing, so here every promise is broken once."""
 
     def broken_promises(self, faulty) -> list[str]:
-        with patch("admin.checks._store_approved", faulty):
+        with patch("admin.checks.ingest", faulty):
             return [name for name, is_kept in try_import().items() if not is_kept]
 
     def test_a_duplicate_is_imported(self):

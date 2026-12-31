@@ -27,8 +27,7 @@ from app.light_models import light_models
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.ingest import Metadata, decode, lock_writes, matches_image
-from scripts.ask_model import MODELS
+from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
 PAGES = Path(__file__).parent / "dist"
@@ -52,28 +51,25 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
-    duplicate_jobs = duplicates.Jobs(root, engine)
-    models = light_models()
+    analyzer = Analyzer(root, inbox)
+    models = None if cloud else light_models()
+    auto_review: AutoReview | LightReview
     if models:
-        analyzer = None
-        auto_review: LightReview | AutoReview = LightReview(root, inbox, models, engine)
-        student = models / "model/student"
-        model_files: tuple[Path, ...] = (student / "detect.onnx", student / "detect.json")
+        auto_review = LightReview(root, inbox, models, engine)
     else:
-        analyzer = Analyzer(root, inbox)
         auto_review = AutoReview(root, inbox, engine, analyzer)
-        model_files = tuple(analyzer.models / "model" / name for name in MODELS)
+    duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             check_schema(engine)
-            auto_review.start()
+            if not cloud:
+                auto_review.start()
             yield
         finally:
             auto_review.close()
-            if analyzer:
-                analyzer.close()
+            analyzer.close()
             duplicate_jobs.close()
             engine.dispose()
 
@@ -88,6 +84,9 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             own = f"{request.base_url.scheme}://{request.base_url.netloc}"
             if request.headers.get("x-naiwa-admin") != "1" or (origin and origin != own):
                 return JSONResponse({"detail": "仅限本机管理页面操作"}, 403)
+            # 旧版图片页直接发布。即使在挂载的管理端也应要求刷新后重新送审。
+            if cloud and request.url.path.removeprefix(request.scope.get("root_path", "")) == "/import":
+                return JSONResponse({"detail": "请刷新后台，把新图片加入待审队列后再通过"}, 409)
         result = await call_next(request)
         result.headers.update({
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
@@ -106,9 +105,10 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(duplicates.routes(duplicate_jobs))
     app.include_router(manage_routes(root, engine))
     app.include_router(category_merge.routes(engine))
-    app.include_router(dashboard.routes(root, engine, inbox))
-    app.include_router(checks.routes(root, engine, inbox, model_files, cloud=cloud))
-    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer, models=models))
+    app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))
+    app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
+    app.include_router(inbox_routes.routes(root, engine, inbox, approve=ingest,
+                                           analyzer=None if cloud else analyzer, cloud=cloud))
 
     @app.get("/library")
     def library():
@@ -141,6 +141,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     @app.post("/library/{item_id}/restore")
     def restore_picture(item_id: int, digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型")
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
             if row is None or row.merged_into_id is not None or row.deleted_at is not None:

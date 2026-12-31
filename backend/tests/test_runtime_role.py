@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.database import check_runtime_role
 from app.main import create_app
 from app.models import Avatar
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts import db_status
 from scripts.export_contract import DOCS
 from tests.auth_helpers import PASSWORD, signup

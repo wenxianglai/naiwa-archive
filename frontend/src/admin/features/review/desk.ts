@@ -2,9 +2,10 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Analysis, DownloadItem, Entry, EntryState, InboxScan, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
+import type { InboxScan } from '../../data/api';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
 import { waiting } from '../../data/status';
@@ -26,7 +27,7 @@ interface Desk {
   /** inbox/ 里的所有图片，三个标签页的都在里面 */
   readonly entries: readonly Entry[];
   readonly folder: string;
-  readonly light?: boolean;
+  readonly analysis: 'off' | 'local' | 'light' | 'cloud';
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
@@ -59,6 +60,7 @@ interface Desk {
 const NEW_DESK: Desk = {
   entries: [],
   folder: '',
+  analysis: 'off',
   tab: 'waiting',
   group: 'all',
   filters: reviewDefaults,
@@ -149,20 +151,6 @@ export async function filterBy(filters: Filters): Promise<void> {
   await draw(wanted);
 }
 
-/** 存疑优先时回到队首，其余顺序按相邻项继续。 */
-function neighborOf({ digest }: Entry): Entry | undefined {
-  const { list, tab, filters } = desk.get();
-  if (tab === 'waiting' && filters.order === 'priority') return undefined;
-  const at = list.findIndex((entry) => entry.digest === digest);
-  return list[at + 1] ?? list[at - 1];
-}
-
-export async function readInbox(): Promise<void> {
-  const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
-  names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
-  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder, light: inbox.light });
-}
-
 /** 快照只更新模型判断。读快照时可能已重载队列，或正在等另一张图解码。 */
 export function applyScan(before: readonly Entry[], scan: InboxScan): void {
   const state = desk.get();
@@ -189,6 +177,23 @@ export function applyScan(before: readonly Entry[], scan: InboxScan): void {
 function withSelection(list: readonly Entry[], current?: Entry) {
   const pinned = current && !list.includes(current) ? current : undefined;
   return { list: pinned ? [pinned, ...list] : list, pinned: pinned?.digest };
+}
+
+/** 存疑优先时回到队首，其余顺序按相邻项继续。 */
+function neighborOf({ digest }: Entry): Entry | undefined {
+  const { list, tab, filters } = desk.get();
+  if (tab === 'waiting' && filters.order === 'priority') return undefined;
+  const at = list.findIndex((entry) => entry.digest === digest);
+  return list[at + 1] ?? list[at - 1];
+}
+
+export async function readInbox(): Promise<void> {
+  const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
+  names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
+  // 只使用后台明确启用的通道。没有模型配置时，仍可直接人工审核。
+  const analysis = inbox.inbox_revision !== undefined ? 'cloud' : inbox.light ? 'light'
+    : inbox.allow_local_analysis === true ? 'local' : 'off';
+  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder, analysis });
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
@@ -304,7 +309,7 @@ function formFor(entry?: Entry) {
 export function changeForm(form: LabelForm): void {
   update({ form, edited: true });
   const shown = desk.get().shown!;
-  keepDraft(shown.digest, labelsIn(form), suggestionFor(shown)); // 模型选的都去掉了，也要记住，不然它们又会回来
+  keepDraft(shown.digest, labelsIn(form));
 }
 
 /** 只更新正在看的待审图。保留手写的内容、输入焦点和选好的退回原因。 */
@@ -333,8 +338,7 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
   };
   const replace = (entry: Entry) => (entry.digest === digest ? checked : entry);
   const saved = readDraft(digest);
-  // 等结果时清空的输入原来和空表单相同，没有草稿。现在要记住，切回来也不能再填。
-  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form), suggestionFor(checked));
+  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form));
   // 新建议让这张图离开当前组时，仍在原图上继续审核。
   const regroup = !isIn(group, checked);
   update({

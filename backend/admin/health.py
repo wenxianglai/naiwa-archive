@@ -63,7 +63,9 @@ def local_checks(root: Path, inbox: Path, model_files: tuple[Path, ...]) -> list
             results.append(Check(name=label, state="ok" if free >= 1024**3 else "slow", detail=detail))
         except OSError:
             results.append(Check(name=label, state="down", detail="目录不存在或无法读取"))
-    if all(path.is_file() for path in model_files):
+    if not model_files:
+        results.append(Check(name="审核模型", state="skip", detail="云端不运行审核模型，仍可人工审核"))
+    elif all(path.is_file() for path in model_files):
         results.append(Check(name="审核模型", state="ok", detail="模型文件齐全 · 未执行推理"))
     else:
         results.append(Check(name="审核模型", state="skip", detail="模型文件不全，仍可人工审核"))

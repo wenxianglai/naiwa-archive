@@ -5,7 +5,8 @@ import { LabelEditor, Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry, Names } from '../../data/api';
-import { codeOf, sizeOf, weightOf } from '../../format';
+import { canRestore } from '../../data/status';
+import { codeOf, restoreReason, sizeOf, weightOf } from '../../format';
 import { labelsIn } from '../../labels';
 import {
   accept,
@@ -19,7 +20,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { canApproveOriginal, doubtAbout, isModelsReason, isSuggested, modelDoubt, numberedSize } from './opinion';
+import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
@@ -61,12 +62,14 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
 }
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
-  const { images, form, formNumber, wasWriting, isAsking, light } = desk.use();
-  const progress = useAnalysis(entry.digest, !light);
+  const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const restoreEnabled = canRestore.use();
+  const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
   const opinion = [
-    (entry.similar || entry.twin) && modelDoubt(entry)?.text,
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
+    (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
+    (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
     isSuggested(entry, labelsIn(form)) &&
       (entry.model?.tag.length ? '已推荐合集和标签，可以修改' : '已推荐合集，可以修改'),
     progress,
@@ -107,7 +110,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <dd className="number" id="fact-bytes">
           {numberedSize(entry) ?? weightOf(entry.bytes)}
         </dd>
-        {!isAsking && (
+        {!isAsking && restoreEnabled && (
           <>
             <dt>修复</dt>
             <dd>
@@ -117,11 +120,9 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         )}
       </dl>
 
-      {!isAsking && !canApproveOriginal(entry) && (
+      {!isAsking && !!entry.restore_issues?.length && (
         <p className="muted" role="status">
-          {entry.restore_issues
-            ? '原图疑似有水印，不能通过。可检查修复效果，修复图通过复检后才能发布。'
-            : '请先点「去水印高清」检测水印，再审核通过。'}
+          疑似{restoreReason(entry.restore_issues)}。{restoreEnabled && '可先查看修复效果。'}核对后可直接通过原图。
         </p>
       )}
       {isAsking ? (
@@ -131,7 +132,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
           <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
             退回
           </button>
-          <PressButton className="button" id="accept" disabled={!canApproveOriginal(entry)} onPress={accept}>
+          <PressButton className="button" id="accept" onPress={accept}>
             通过
           </PressButton>
         </div>

@@ -22,6 +22,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.light_models import light_models
+from scripts.ask_model import MODELS
 from admin.health import Check, database_checks, local_checks
 from app.production import SITE
 from app.api.accounts import router as account_routes
@@ -32,7 +34,7 @@ from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
 from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
-from app.services.ingest import Metadata, decode, _store_approved, lock_writes, prepare, publish
+from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
 from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
@@ -237,7 +239,7 @@ def try_import() -> dict[str, bool]:
     """Imports made-up pictures and says whether each promise was kept."""
     picture, other = placeholder(1, "original")[0], placeholder(2, "original")[0]
     with empty_library() as (root, engine):
-        first, second = (_store_approved(picture, Metadata(), root, engine) for _ in range(2))
+        first, second = (ingest(picture, Metadata(), root, engine) for _ in range(2))
         with Session(engine) as db:
             item = db.get_one(Item, first.id)
             previews = [root / item.media_key(size) for size in ("320", "640")]
@@ -246,7 +248,7 @@ def try_import() -> dict[str, bool]:
         broken.mkdir()
         (broken / "640").touch()  # a file in the place of a folder, so the last preview can't be written
         try:
-            _store_approved(other, Metadata(), broken, engine)
+            ingest(other, Metadata(), broken, engine)
         except OSError:
             with Session(engine) as db:
                 is_undone = db.scalar(select(func.count()).select_from(Item)) == 1
@@ -326,10 +328,17 @@ def probe(name: str, answer: Answer) -> Check:
                  ms=answer.ms)
 
 
-def routes(root: Path, engine: Engine, inbox: Path, model_files: tuple[Path, ...], *, cloud: bool = False) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool = False) -> APIRouter:
     router = APIRouter(prefix="/checks")
 
     cloud = cloud or os.environ.get("NAIWA_PRODUCTION") == "1"
+    active = None if cloud else light_models()
+    model_files: tuple[Path, ...] = ()
+    if active:
+        student = active / "model/student"
+        model_files = (student / "detect.onnx", student / "detect.json")
+    elif not cloud:
+        model_files = tuple(models / "model" / name for name in MODELS)
     staging = os.environ.get("NAIWA_CHECKS_ENV") == "staging"
 
     def website(request: Request) -> tuple[str, bool]:

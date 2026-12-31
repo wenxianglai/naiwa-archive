@@ -33,7 +33,7 @@ async function review(t, answer, first = picture('a'), rest = [picture('b')]) {
   });
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') return Response.json({ pictures: [first, ...rest] });
+    if (path === 'inbox') return Response.json({ pictures: [first, ...rest], light: true });
     if (path === 'vocabulary') return Response.json({ series: [], tag: [] });
     requests.push({ path, ...options });
     const data = await answer(requests.length);
@@ -41,6 +41,7 @@ async function review(t, answer, first = picture('a'), rest = [picture('b')]) {
   });
   const actions = await page.load('admin/features/review/desk.ts');
   const { desk, openDesk, openEntry, entryWith, changeForm } = actions;
+  const { useAnalysis } = await page.load('admin/features/review/useAnalysis.ts');
   const { useInboxScan } = await page.load('admin/features/review/useInboxScan.ts');
   const { isIn, remarkOn } = await page.load('admin/features/review/opinion.ts');
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -51,7 +52,11 @@ async function review(t, answer, first = picture('a'), rest = [picture('b')]) {
     ids: () => desk.get().list.map((row) => row.digest),
     watch: async () => {
       await openDesk();
-      return page.show(() => useInboxScan(desk.use().tab === 'waiting'));
+      return page.show(() => {
+        const { analysis, tab, shown } = desk.use();
+        useInboxScan(analysis === 'light' && tab === 'waiting');
+        useAnalysis(shown?.digest);
+      });
     },
     move: (digest) => act(() => openEntry(entryWith(digest))),
     edit: (change) => act(() => changeForm({ ...desk.get().form, ...change })),

@@ -11,11 +11,11 @@ from sqlalchemy import event, func, insert, select
 from sqlalchemy.orm import Session
 
 from admin.server import create_app as create_admin
-from tests.stores import store, record_scan
+from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
 from app.models import ArchiveItem, SimilarMeme, UserLike, UserSession
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from scripts.import_images import run
 
@@ -142,8 +142,6 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             entry, = (await manager.get("/inbox")).json()["pictures"]
             assert entry["state"] == "waiting" and entry["draft"] == before
             path = f"/inbox/{digest}/accept"
-            assert (await manager.post(path, json=before)).status_code == 409
-            record_scan(self.root, digest)
             assert (await self.api.get("memes")).json()["total"] == 0
             response = await manager.post(path, json=before)
             assert response.json()["id"] == 1

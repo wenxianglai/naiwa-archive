@@ -48,13 +48,13 @@ def test_health_checks_active_light_weights(tmp_path, monkeypatch):
     (student / "detect.onnx").touch()
     inbox = tmp_path / "inbox"
     inbox.mkdir()
-    with store(tmp_path) as db, patch("admin.checks.HTTPSConnection") as https, patch("admin.server.LightReview.start"):
-        https.return_value.getresponse.side_effect = TimeoutError()
-        app = create_app(tmp_path, engine=db, inbox=inbox, cloud=True)
+    with store(tmp_path) as db, patch("admin.checks.HTTPConnection") as http, patch("admin.server.LightReview.start"):
+        http.return_value.getresponse.side_effect = TimeoutError()
+        app = create_app(tmp_path, engine=db, inbox=inbox)
         with TestClient(app, base_url="http://127.0.0.1") as client:
             def model_state():
                 report = client.get("/checks/health").json()
-                assert report["environment"] == "Production" and not report["writes"]
+                assert report["environment"] == "Local" and not report["writes"]
                 return next(item["state"] for item in report["checks"] if item["name"] == "审核模型")
 
             assert client.get("/inbox").json()["light"] is True
@@ -74,11 +74,42 @@ def test_health_uses_anonymous_https_and_real_sample(cloud):
     assert report["website"] == "https://naiwa-archive.com"
     assert all(item["state"] in ("ok", "slow") for item in report["checks"][:3])
     assert client.get("/checks").json()["running"]
+    assert client.get("/status").json()["cloud"] is True
     assert all(call.args[0] == "naiwa-archive.com" for call in https.call_args_list)
     assert [call.args[:2] for call in conn.request.call_args_list] == [
         ("GET", "/api/v1/memes?limit=1"), ("GET", "/"),
         ("GET", "/api/v1/memes/3742/image?size=320"), ("GET", "/api/v1/memes?limit=1")]
     assert not any("Cookie" in str(call) for call in conn.request.call_args_list)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_cloud_can_publish_without_any_model(tmp_path, monkeypatch, bulk):
+    from tests.test_ingest import sample
+
+    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(tmp_path / "configured"))
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    unexpected = AssertionError("cloud attempted local inference")
+    with store(tmp_path) as db, patch("admin.server.AutoReview.start", side_effect=unexpected), \
+            patch("admin.restore.preview", side_effect=unexpected), patch("admin.restore.Jobs.start", side_effect=unexpected):
+        app = create_app(tmp_path, engine=db, inbox=inbox, cloud=True)
+        with TestClient(app, base_url="http://127.0.0.1", headers={"X-Naiwa-Admin": "1"}) as client:
+            upload = client.post("/inbox?name=test.png", content=sample(),
+                                 headers={"Content-Type": "application/octet-stream"})
+            assert upload.json()["state"] == "waiting"
+            digest = upload.json()["digest"]
+            url = f"/inbox/{digest}"
+            queue = client.get("/inbox").json()
+            assert not queue.get("light") and not queue["pictures"][0].get("suggestion")
+            assert not client.get("/library").json()["items"]
+            assert client.post(url + "/analyze").status_code == 403
+            assert client.post(url + "/restore").status_code == 403
+            assert client.post("/inbox/restore-jobs", json={"digests": [digest]}).status_code == 403
+            result = client.post(url + "/accept", params={"bulk": bulk}, json={"name": "人工发布", "tag": []})
+            assert result.status_code == 200
+            item, = client.get("/library").json()["items"]
+            assert item["name"] == "人工发布" and not item["tag"] and not item["series"]
+            assert client.post(f"/library/{item['id']}/restore?digest={digest}").status_code == 403
 
 
 @pytest.mark.parametrize("failure, hint", [

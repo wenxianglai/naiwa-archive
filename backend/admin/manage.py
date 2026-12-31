@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
 from app.schemas.archive import Label
+from app.services.duplicates import fingerprint
 from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
 
@@ -76,6 +77,20 @@ def validated_image():
         raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
 
 
+def _original(root: Path, item: Item, *, verify: bool) -> tuple[Path, int, int, int, int]:
+    path = root / item.media_key("original")
+    try:
+        if (path.parent != root / "original" or path.parent.is_symlink() or path.is_symlink()
+                or not path.is_file()):
+            raise ValueError
+        stat = path.stat()
+        if verify and fingerprint(path) != item.sha256:
+            raise ValueError
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "原图缺失或已改变，请刷新后重试") from exc
+    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def routes(root: Path, engine: Engine):
     router = APIRouter()
 
@@ -88,17 +103,13 @@ def routes(root: Path, engine: Engine):
                 or (change.action != "edit" and change.model_fields_set - {"action", "rows"})):
             raise HTTPException(422, "请检查重复编号、冲突的标签或多余的操作")
         if change.action == "restore":
-            from admin.restore import check_original, require_scan
-
+            # Hash large batches outside the write lock, then recheck the files and rows under it.
             with Session(engine) as db:
-                originals = [(row.sha256, root / row.media_key("original")) for row in
-                             db.scalars(select(Item).where(Item.id.in_(previous), Item.deleted_at.is_not(None),
-                                                           Item.merged_into_id.is_(None)))
-                             if row.sha256 == previous[row.id].digest]
-            if len(originals) != len(previous):
+                trashed = db.scalars(select(Item).where(Item.id.in_(previous), Item.deleted_at.is_not(None),
+                                                        Item.merged_into_id.is_(None))).all()
+            if len(trashed) != len(previous) or any(row.sha256 != previous[row.id].digest for row in trashed):
                 raise HTTPException(409, "档案已改变，请刷新后重试")
-            for digest, path in originals:
-                check_original(root, path, digest)
+            originals = {row.id: _original(root, row, verify=True) for row in trashed}
         with Session(engine) as db, db.begin():
             lock_writes(db)
             items = db.scalars(select(Item).where(Item.id.in_(previous)).order_by(Item.id)
@@ -111,8 +122,8 @@ def routes(root: Path, engine: Engine):
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
                     raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
-                if change.action == "restore":
-                    require_scan(root, row.sha256)
+                if change.action == "restore" and _original(root, row, verify=False) != originals[row.id]:
+                    raise HTTPException(409, "原图已改变，请刷新后重试")
             now = datetime.now(timezone.utc)
             if change.action == "edit":
                 labels = resolve(db, Tag, list(set(change.add)))
@@ -171,16 +182,11 @@ def routes(root: Path, engine: Engine):
     @router.put("/library/{item_id}/image")
     def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
                 raw: bytes = Body(media_type="application/octet-stream")):
-        from admin.restore import check_new_file, read_preview
-
         digest = sha256(raw).hexdigest()
-        if restored is not None:
-            if restored != digest:
-                raise HTTPException(409, "修复图已改变，请重新预览")
-            read_preview(root, x_previous_digest, restored)
+        if restored is not None and restored != digest:
+            raise HTTPException(409, "修复图已改变，请重新预览")
         with validated_image():
             new, files = prepare(raw, digest)
-        check_new_file(root, raw)
         with Session(engine) as db, db.begin():
             lock_writes(db)
             item = db.get(Item, item_id, with_for_update=True)
@@ -188,6 +194,11 @@ def routes(root: Path, engine: Engine):
                 raise HTTPException(404, "找不到这张图片")
             if item.sha256 != x_previous_digest:
                 raise HTTPException(409, "图片已被替换，请刷新后重试")
+            if restored is not None:
+                from admin.restore import read_preview
+
+                _original(root, item, verify=True)
+                read_preview(root, x_previous_digest, restored)
             reserved = reserved_media().subquery()
             if (digest == item.sha256
                     or db.scalar(select(reserved.c.target_id).where(reserved.c.digest == digest))

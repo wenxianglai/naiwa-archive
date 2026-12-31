@@ -14,7 +14,7 @@ from admin.auto_review import AutoReview, BACKOFF, INTERVAL
 from admin.inbox import count_waiting
 from admin.opinions import ANSWERS, save_opinion
 from admin.server import create_app
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.inbox_files import review_lock
 from tests.stores import store
 

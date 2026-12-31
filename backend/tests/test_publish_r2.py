@@ -6,7 +6,7 @@ import pytest
 from app.database import fixture_database
 from app.models import Base
 from app.services.images import placeholder
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.publish_r2 import publish
 
 

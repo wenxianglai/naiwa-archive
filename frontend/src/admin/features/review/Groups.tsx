@@ -12,14 +12,15 @@ export function Groups() {
   const batch = useRestoreJob();
   const [isOpen, setIsOpen] = useState(false);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // 不小心关掉弹窗，再打开时还是留下的
-  const entries = entriesIn('waiting');
-  const scanned = entries.filter(({ model }) => model).length;
-  const doubtful = entries.filter(({ model }) => model?.answer === 'no').length;
-  const unsure = entries.filter(({ model }) => model?.answer === 'unsure').length;
   const list = batchEntries(state);
-  const clear = list.filter((entry) => isIn('clear', entry));
+  const entries = entriesIn('waiting');
+  const unseen = entries.filter(({ model, suggestion }) => !model && !suggestion).length;
+  const clear = list.filter((entry) => isIn('clear', entry)); // 正在搜索时，只有找到的
   const hasRestore = entries.some((entry) => isIn('restore', entry));
   if (!entries.length) return <RestoreBatch {...batch} />;
+  const scanned = entries.length - unseen;
+  const doubtful = entries.filter((entry) => (entry.suggestion ?? entry.model)?.answer === 'no').length;
+  const unsure = entries.filter((entry) => (entry.suggestion ?? entry.model)?.answer === 'unsure').length;
 
   return (
     <div className="groups">
@@ -29,7 +30,7 @@ export function Groups() {
         <progress aria-label="待审核图片扫描进度" value={scanned} max={entries.length} />
         <span>可能不是奶蛙 {count(doubtful)}</span>
         <span>存疑 {count(unsure)}</span>
-        <span className="muted">结果仅供参考，通过或退回由你决定。</span>
+        <span className="muted">无需等待模型，随时可以人工通过或退回。</span>
       </div>
       <div className="picks" role="group" aria-label="待审核分类">
         {GROUPS.map(([name, text]) => {
@@ -52,7 +53,7 @@ export function Groups() {
           className="button button-small"
           type="button"
           id="open-accept-many"
-          disabled={batch.blocked || accepting.size > 0}
+          disabled={accepting.size > 0}
           onClick={() => setIsOpen(true)}
         >
           一起通过 {count(clear.length)} 张

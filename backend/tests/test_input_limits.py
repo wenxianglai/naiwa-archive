@@ -14,7 +14,7 @@ from app.api.input_limits import MAX_BODY, MAX_QUERY
 from app.database import begin_api_request
 from app.main import create_app
 from app.models import ArchiveItem, User, UserLike
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.auth_helpers import signup
 from tests.stores import store

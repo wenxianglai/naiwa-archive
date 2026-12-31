@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from tests.stores import store, record_scan
 from app.models import ArchiveItem
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.import_images import run
 
 

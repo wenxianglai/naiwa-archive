@@ -8,8 +8,8 @@ export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
-  ['clear', '可直接通过'],
-  ['rest', '需人工复核'],
+  ['clear', '模型建议通过'],
+  ['rest', '其他待审'],
   ['restore', '待修复'],
 ];
 
@@ -23,7 +23,8 @@ interface Doubt {
   readonly reason: string | null;
 }
 
-export function modelDoubt({ model }: Entry): Doubt | null {
+function modelDoubt({ model, suggestion }: Entry): Doubt | null {
+  if (suggestion) return null; // 云端建议不预选退回原因
   if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
   if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
   return null;
@@ -36,15 +37,10 @@ export function doubtAbout(entry: Entry): Doubt | null {
   return modelDoubt(entry);
 }
 
-export const canApproveOriginal = (entry: Entry) =>
-  entry.restore_issues?.every(issue => issue === 'unclear') === true;
-
-export const scanPassed = (entry: Entry) => entry.restore_issues?.length === 0;
-
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
   if (entry.restore_issues?.length) return group === 'restore';
-  const clear = scanPassed(entry) && entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
+  const clear = !entry.suggestion && entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
 }
 
@@ -68,13 +64,18 @@ function filenameSuggestion(name: string): string | null {
   return /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem) ? null : limited(stem);
 }
 
-/** 待审核图片的默认名称，以及模型选的合集和标签 */
-export const suggestionFor = ({ model, name, state, draft, source_title }: Entry): Labels => ({
-  name: state === 'waiting' ? limited(source_title?.trim() || '') ?? filenameSuggestion(name) : null,
-  tag: model?.tag ?? [],
-  series: model?.series ?? null,
-  ...(state === 'waiting' && draft),
-});
+/** 清单和人工草稿优先。只有没有指定名称时，才依次尝试来源、模型建议和文件名。 */
+export function suggestionFor({ model, suggestion, name, state, draft, source_title }: Entry): Labels {
+  const advice = suggestion ?? model;
+  return {
+    name: state === 'waiting'
+      ? limited(source_title?.trim() || '') ?? limited(suggestion?.name?.trim() || '') ?? filenameSuggestion(name)
+      : null,
+    tag: advice?.tag ?? [],
+    series: advice?.series ?? null,
+    ...(state === 'waiting' && draft),
+  };
+}
 
 /** 合集和标签都还是模型选的，没有改过 */
 export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>
@@ -96,7 +97,7 @@ export const isModelsReason = ({ reason, model }: Entry) => reason === '不是�
 export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
-  const action = entry.restore_issues ? restoreAction(entry.restore_issues) : '待检测水印';
+  const action = entry.restore_issues && restoreAction(entry.restore_issues);
   const duplicate = (entry.similar || entry.twin) && '可能重复';
   return [action, modelDoubt(entry)?.note, duplicate, entry.indexing && '查重中'].filter(Boolean).join(' · ');
 }

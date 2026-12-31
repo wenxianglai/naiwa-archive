@@ -54,10 +54,3 @@ def record_scan(root, digest, issues=()):
     folder = root / ".restore"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{digest}.json").write_text(json.dumps({"version": REPORT_VERSION, "issues": issues}))
-
-
-def clean_scan(root, raw, *, scan_only):
-    from hashlib import sha256
-
-    assert scan_only
-    return record_scan(root, sha256(raw).hexdigest())

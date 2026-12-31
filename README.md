@@ -35,7 +35,7 @@ npm run dev
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 
-首次审核前请[安装轻量推理环境](docs/ADMIN.md#light)。管理端在后台识别待审图片并将存疑项排在前面。水印检测与管理员确认仍是发布的必要步骤。
+管理员可直接审核和发布原图。需要本机识别或修复预览时再[安装轻量推理环境](docs/ADMIN.md#light)。[人工审核与云端协作](docs/REVIEW_112.md)说明了模型缺失、误报和重试时的处理。
 
 **Windows 本机数据库自动启动（可选）**　如果已在项目的 `storage/pg-local/data` 初始化独立实例，PostgreSQL 安装在 Windows 默认目录中，可在根目录的 `.env.local` 加入 `NAIWA_PG_AUTOSTART=1`。确认 `.env` 中的 `NAIWA_DB_HOST=127.0.0.1` 和 `NAIWA_DB_PORT` 与数据库配置一致，实例只监听该回环地址。系统服务和远程数据库无需开启此项。
 
@@ -89,7 +89,7 @@ bun run db:status
 - **搜索时**，React 前端请求 `/api/v1/memes`，Vite 将请求转给 FastAPI。后端从 PostgreSQL 查出匹配的图片编号和标签。
 - **显示图片时**，前端按编号请求图片。后端从 `storage/postgres/` 读取缩略图或原图，返回给浏览器。
 - **点赞时**，后端验证登录状态，把谁赞了哪张图记入 PostgreSQL，再把最新赞数返回给前端。
-- **收录新图时**，上传窗口和批量脚本只将图片送审。完成水印检测并由管理员确认通过后，后台才分配编号、保存原图和缩略图并公开展示。
+- **收录新图时**，上传窗口和批量脚本只将图片送审。管理员确认通过后，后台才分配编号、保存原图和缩略图并公开展示。
 
 示例图库使用同一套接口，后端改用临时 SQLite 数据库和临时图片目录。重启示例图库不会改动真实图库。
 
@@ -113,7 +113,7 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 ### 导入第一张图
 
 1. 在本机安装并启动 PostgreSQL，默认端口为 `5432`。按 [PostgreSQL 配置指南](docs/POSTGRES.md) 运行 `Naiwa: Setup PostgreSQL`。
-2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图并按 **送审**，在 **审核** 页点 **去水印高清**，核对后按 **通过**。后台只供本机使用，别把端口开放到公网。
+2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图并按 **加入待审核**，在 **审核** 页核对后按 **通过**。后台只供本机使用，别把端口开放到公网。
 3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
 4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
 

@@ -62,7 +62,7 @@ function ReviewDesk() {
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
-  useInboxScan(!!state.light && tab === 'waiting' && pending.length > 0);
+  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
