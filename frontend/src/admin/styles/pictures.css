@@ -1,25 +1,25 @@
 .page-pictures {
-/* 图片页：按合集筛选的图标、表格、批量操作条、编辑和批量修改的弹窗。上传弹窗在 upload.css 里 */
+.tools { justify-content: flex-start; gap: 12px; }
+.tools .search { flex: 1 1 200px; margin-left: auto; }
+.tools .tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.tools .tabs button[aria-pressed='true'] { background: var(--panel); color: var(--ink); }
+.tools .tabs button[aria-pressed='true'] .badge { background: var(--page); }
 
 .chips {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 36px;
+  margin-bottom: 16px;
+  padding: 4px 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  background: none;
 }
 
-/* 搜索框和状态 */
-.filters {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.filters .search {
-  min-width: 0;
-}
+.chips .chip { flex: none; height: 58px; text-align: left; line-height: 18px; }
+.chips .chip small { display: block; margin: 0; font-size: 13px; }
+.chips .chip:focus-visible { outline-offset: -2px; }
+.chips .chip:first-child img { object-fit: contain; padding: 5px; }
+.chips .chip:not(:has(img)) { padding-left: 16px; }
 
 #open-upload {
   flex: none;
@@ -61,10 +61,6 @@
 
   .dropdown-menu li:hover:where(:not([aria-disabled='true'], [aria-busy='true'])) {
     background: var(--panel);
-  }
-
-  .sort:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
-    color: var(--ink);
   }
 }
 
@@ -140,98 +136,78 @@
   font-weight: 500;
 }
 
-/* 表头和每一行最前面的勾选框，点击范围比框本身大 */
-.hit {
+.picture-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 48px;
+  align-items: start;
+}
+
+.picture-browser:not(:has(.edit-layout)) { grid-template-columns: minmax(0, 1fr); }
+
+.wall-bar {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  width: 44px;
-  height: 44px;
-  margin: -13px 0;
-  user-select: none; /* 按住 Shift 勾选时，不要选中文字 */
+  justify-content: space-between;
+  margin-bottom: 8px;
+  min-height: 40px;
+  color: var(--muted);
 }
 
-/* 这一列的表头是 th，每行是 td；base.css 只给 th:first-child 清零左边距，这里给 td 补上，两边才对得齐 */
-.pictures td:first-child {
-  padding-left: 0;
-}
-
-/* 名称最长 40 个字。列宽不固定的话，一个长名称会把整张表撑宽。图片那一列没有写宽度，剩下的都是它的 */
-.pictures {
-  table-layout: fixed;
-}
-
-/* 放得下整个点击范围，不然它的右边会被图片的按钮盖住 */
-.pictures th:nth-child(1) {
-  width: 64px;
-}
-
-.pictures th:nth-child(3) {
-  width: 16%;
-}
-
-.pictures th:nth-child(4),
-.pictures th:nth-child(5) {
-  width: 14%;
-}
-
-.pictures th:nth-child(6) {
-  width: 10%;
-}
-
-.pictures .row-button img {
-  width: 56px;
-  height: 56px;
-  border-radius: 8px;
-  object-fit: cover;
-  object-position: 50% 20%;
-}
-
-/* 下架的图片，小图变淡 */
-.pictures tr[data-deleted='true'] .row-button img {
-  opacity: .4;
-}
-
-.pictures tbody tr:has(input:checked) > * {
-  background: #ECECF1;
-}
-
-.pictures tbody tr:has(input:checked) > :first-child {
-  border-radius: 12px 0 0 12px;
-}
-
-.pictures tbody tr:has(input:checked) > :last-child {
-  border-radius: 0 12px 12px 0;
-}
-
-.pictures thead th:first-child,
-.pictures tbody td:first-child {
-  padding-left: 12px;
-}
-
-/* 排序按钮，选中的那个变成墨色，箭头跟着方向转 */
-.sort {
+.wall-bar select { font-size: 14px; height: 40px; color: var(--ink); }
+.hit {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  color: var(--muted);
-  font-weight: 500;
-  transition: color var(--control-fade);
+  gap: 8px;
+  min-width: 44px;
+  height: 44px;
+  cursor: pointer;
+  user-select: none;
 }
 
-th[aria-sort]:not([aria-sort='none']) .sort {
-  color: var(--ink);
+.picture-wall ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+  gap: 20px 12px;
 }
 
-.sort .icon {
-  width: 16px;
-  height: 16px;
-  transition: rotate 180ms, scale 200ms var(--press-ease), filter 180ms ease-out;
+.picture-wall li { position: relative; min-width: 0; }
+.picture-wall .row-button { display: block; border-radius: 16px; }
+.picture-wall b { padding: 0 2px; margin-top: 6px; }
+.wall-photo {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--panel);
+  transition: translate var(--control-fade);
 }
 
-th[aria-sort='ascending'] .icon {
-  rotate: 180deg;
+.wall-photo img { width: 100%; aspect-ratio: 4 / 5; object-position: 50% 20%; }
+.picture-wall [aria-pressed='true'] .wall-photo { box-shadow: var(--ring); }
+.picture-wall [data-deleted='true'] img { filter: grayscale(1); opacity: .5; }
+.picture-wall li .hit { position: absolute; top: 0; left: 0; justify-content: center; }
+.picture-wall input:not(:checked, :indeterminate) { background-color: var(--page); }
+
+.likes, .off {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 5px 9px;
+  border-radius: 20px;
+  background: var(--page);
+  font: 600 12px/18px var(--latin);
+}
+
+.likes .icon { width: 16px; height: 16px; }
+.off { top: 8px; bottom: auto; color: var(--muted); }
+
+@media (hover: hover) and (pointer: fine) {
+  .picture-wall:not(:has(li input:checked)) li:not(:hover, :focus-within) .hit { opacity: 0; }
+  .picture-wall .row-button:hover .wall-photo { translate: 0 -2px; }
 }
 
 .more {
@@ -266,50 +242,57 @@ th[aria-sort='ascending'] .icon {
   white-space: nowrap;
 }
 
-/* ---------- 编辑弹窗：左边图片，右边名称、合集、标签和信息 ---------- */
-
-.dialog-picture {
-  max-width: 880px;
-}
-
+/* 图片墙旁的编辑器 */
 .edit-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 32px;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+  margin: -4px;
 }
 
-.edit-picture {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
+.edit-layout:focus:not(:focus-visible) { outline: none; }
+.edit-picture { position: relative; }
 .picture-actions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  align-items: center;
   gap: 8px;
+  padding: 0 12px;
+  border-radius: 24px;
+  background: var(--page);
 }
 
 .shot {
   display: flex;
-  width: 100%;
   align-items: center;
   justify-content: center;
+  height: 280px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: var(--panel);
+  cursor: zoom-in;
 }
 
-.shot img {
-  max-height: 460px;
+.shot img { height: 100%; object-fit: contain; }
+.edit-side { display: grid; gap: 12px; }
+.editor-meta { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
+.label-editor { gap: 8px; }
+.label-editor summary {
+  padding: 12px 16px;
+  border: 1px solid var(--edge);
   border-radius: 16px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
-.edit-side {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
+.label-editor details > [role="group"] { padding: 12px; background: var(--panel); border-radius: 16px; }
+.edit-side .facts { font-size: 13px; gap: 4px 0; }
+.edit-side .button-save { color: var(--page); background: var(--ink); }
 
 /* 下架的图片不能保存，只剩一个按钮时让它占满整行 */
 .edit-side .button-pair .button:only-child {
@@ -398,49 +381,25 @@ th[aria-sort='ascending'] .icon {
   gap: 20px;
 }
 
-@media (max-width: 860px) {
-  .pictures {
-    min-width: 760px;
-  }
-
-  .filters {
-    flex: 1 0 100%;
-    gap: 8px;
-  }
-
-  .edit-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* 高度固定，图片读好的时候和换到下一张的时候，下面的按钮才不会跳 */
-  .shot {
-    height: 272px;
-  }
-
-  .shot img {
-    max-height: 240px;
-  }
+@media (max-width: 1100px) {
+  .picture-browser { gap: 20px; grid-template-columns: minmax(0, 1fr) 280px; }
+  .picture-wall ul { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 16px 8px; }
+  .tools .search { max-width: none; }
 }
 
-/* 手机上一排放不下，搜索框自己一行 */
-@media (max-width: 480px) {
-  .filters {
-    flex-wrap: wrap;
-  }
+@media (max-width: 900px) {
+  .picture-browser { display: flex; flex-direction: column-reverse; align-items: stretch; }
+  .edit-layout { position: static; max-height: none; overflow: visible; scroll-margin-top: 120px; }
+  .batch { flex-wrap: nowrap; overflow-x: auto; }
+  .batch > * { flex: none; }
+}
 
-  .filters .search {
-    flex: 1 0 100%;
-  }
+@media (max-width: 620px) {
+  .tools .tabs { order: 2; width: 100%; }
+  .tools .search { order: 3; flex-basis: 100%; }
+  .tools .tabs button { padding-inline: 12px; }
+  #open-upload { margin-left: auto; }
 }
 }
 
-/* 有操作条时，提示在它的上面，不然按不到条上的按钮 */
-.page-pictures:has(.batch) ~ .message {
-  bottom: 92px;
-}
-
-@media (max-width: 860px) {
-  .page-pictures:has(.batch) ~ .message {
-    bottom: 184px;
-  }
-}
+.admin-frame:has(.page-pictures .batch) ~ .message { bottom: 92px; }

@@ -1,4 +1,4 @@
-// 图片：所有图片的表格，筛选、排序、选中很多张一起改，和上传。
+// 图片：图片墙，筛选、排序、选中很多张一起改，和上传。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -14,8 +14,8 @@ import { ContributorDialog } from '../features/pictures/ContributorDialog';
 import type { Filter, Sort } from '../features/pictures/filter';
 import { isFound, NO_FILTER, readFilter, sortPictures, writeFilter } from '../features/pictures/filter';
 import { SeriesChips, StatusFilter } from '../features/pictures/FilterBar';
-import { PictureDialog } from '../features/pictures/PictureDialog';
-import { PictureTable } from '../features/pictures/PictureTable';
+import { PictureEditor } from '../features/pictures/PictureEditor';
+import { PictureWall } from '../features/pictures/PictureWall';
 import { startUpload } from '../features/pictures/uploads';
 import { codeOf, count } from '../format';
 import { useDrop, useTitle } from '../hooks';
@@ -33,7 +33,7 @@ export function PicturesPage() {
 /** 画好以后，把键盘的焦点交给一张图片的那一行 */
 interface FocusGoal {
   readonly id: number;
-  /** 表格原来的顺序。这张图片不在筛选里了，就用它后面的一张代替，没有就用前面的 */
+  /** 图片墙原来的顺序。这张图片不在筛选里了，就用它后面的一张代替，没有就用前面的 */
   readonly ids: readonly number[];
   readonly on: 'input' | '.row-button';
 }
@@ -52,10 +52,10 @@ function Library() {
   const [params] = useSearchParams();
   const filter = useMemo(() => readFilter(params), [params]);
   const [words, setWords] = useState(filter.q); // 搜索框里的字，地址里的去掉了两边的空格
-  const [sort, setSort] = useState<Sort>({ key: 'date', direction: -1 });
+  const [sort, setSort] = useState<Sort>({ key: 'likes', direction: -1 });
   const [shown, setShown] = useState(PAGE);
-  const tableRef = useCollectionMotion(
-    'tbody > tr',
+  const wallRef = useCollectionMotion(
+    '.picture-wall li',
     JSON.stringify([filter.series, filter.tag, filter.status.value, sort.key, sort.direction]),
   );
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
@@ -73,11 +73,23 @@ function Library() {
   const chosen = all.filter(({ id }) => selected.has(id));
   const isExpanded = shown > PAGE && rows.length > PAGE;
 
-  // 弹窗里的图片，和打开它时表格的顺序。地址里可以写着一张，例如 #/pictures/NW-000042
-  const [open, setOpen] = useState(() => openWith(Number(code?.replace('NW-', ''))));
-  function openWith(id: number) {
-    const picture = pictureWith(id);
-    return picture ? { picture, ids } : null;
+  const [collapsed, setCollapsed] = useState(false);
+  const current = collapsed ? undefined : pictureWith(Number(code?.replace('NW-', ''))) ?? rows[0];
+  const editor = useRef<{ changed: boolean }>(null);
+
+  function canLeave() {
+    return !editor.current?.changed || window.confirm('放弃这张图片尚未保存的修改？');
+  }
+  function show(id: number) {
+    setCollapsed(false);
+    writeAddress(filter, codeOf(id));
+    const at = ids.indexOf(id);
+    if (at >= shown) setShown(at + 1);
+  }
+  function openPicture(id: number) {
+    if (id !== current?.id && !canLeave()) return;
+    flushSync(() => show(id));
+    document.querySelector<HTMLElement>('.page-pictures .edit-layout')?.focus();
   }
 
   // 筛不中的图片不能还选着，不然会跟着一起下架。改了名称、合集或标签以后，也可能不在筛选里了
@@ -107,13 +119,15 @@ function Library() {
     navigate({ pathname, search: writeFilter(next).toString() }, { replace: true });
   }
   /** 筛选变了以后，从头翻页 */
-  function changeFilter(change: Partial<Filter>) {
+  function changeFilter(change: Partial<Filter>, input?: string) {
+    if (!canLeave()) return;
+    if (input !== undefined) setWords(input);
+    setCollapsed(false);
     setShown(PAGE);
     writeAddress({ ...filter, ...change });
   }
   function clearFilter() {
-    setWords('');
-    changeFilter(NO_FILTER);
+    changeFilter(NO_FILTER, '');
     firstChipRef.current?.focus(); // 刚按的按钮马上就不见了，会把键盘的焦点一起带走
   }
 
@@ -145,32 +159,27 @@ function Library() {
   }
 
   return (
-    <main className="page page-pictures" data-drop="松手，上传这些图片" ref={tableRef}>
+    <main className="page page-pictures" data-drop="松手，上传这些图片" ref={wallRef}>
+      <header className="tools">
+        <h1 className="title-large">图片</h1>
+        <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
+        <label className="search">
+          <Icon name="search" />
+          <input
+            id="search"
+            type="search"
+            placeholder="名称、编号、标签、合集或投稿人#7"
+            aria-label="搜索图片"
+            value={words}
+            onChange={(event) => changeFilter({ q: event.target.value.trim() }, event.target.value)}
+          />
+        </label>
+        <button className="button button-quiet" type="button" id="open-upload" onClick={() => startUpload()}>
+          上传图片
+          <Icon name="plus" />
+        </button>
+      </header>
       <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
-
-      <div className="tools">
-        <div className="filters">
-          <label className="search">
-            <Icon name="search" />
-            <input
-              id="search"
-              type="search"
-              placeholder="名称、编号、标签、合集或投稿人#7"
-              aria-label="搜索图片"
-              value={words}
-              onChange={(event) => {
-                setWords(event.target.value);
-                changeFilter({ q: event.target.value.trim() });
-              }}
-            />
-          </label>
-          <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
-          <button className="button button-quiet" type="button" id="open-upload" onClick={() => startUpload()}>
-            上传图片
-            <Icon name="plus" />
-          </button>
-        </div>
-      </div>
 
       {filter.tag && (
         <div className="active-tag" id="active-tag">
@@ -191,62 +200,82 @@ function Library() {
         </div>
       )}
 
-      {found.length > 0 && (
-        <PictureTable
-          rows={rows}
-          sort={sort}
-          selected={selected}
-          onSort={setSort}
-          onSelect={select}
-          onOpen={(id) => setOpen(openWith(id))}
-        />
-      )}
-
-      {(found.length > rows.length || isExpanded) && (
-        <div className="more">
-          {found.length > rows.length && (
-            <button
-              className="button button-quiet button-small"
-              type="button"
-              id="more"
-              onClick={() => setShown(shown + PAGE)}
-            >
-              查看更多
-              <Icon name="chevron-down" />
-            </button>
+      <div className="picture-browser">
+        <div>
+          {found.length > 0 && (
+            <PictureWall
+              current={current?.id}
+              rows={rows}
+              sort={sort}
+              selected={selected}
+              onSort={(next) => { if (code || canLeave()) setSort(next); }}
+              onSelect={select}
+              onOpen={openPicture}
+            />
           )}
-          {isExpanded && (
-            <button
-              className="button button-quiet button-small back-top"
-              type="button"
-              id="back-top"
-              onClick={backToTop}
-            >
-              跳转上方
-              <Icon name="chevron-down" />
-            </button>
+
+          {(found.length > rows.length || isExpanded) && (
+            <div className="more">
+              {found.length > rows.length && (
+                <button
+                  className="button button-quiet button-small"
+                  type="button"
+                  id="more"
+                  onClick={() => setShown(shown + PAGE)}
+                >
+                  查看更多
+                  <Icon name="chevron-down" />
+                </button>
+              )}
+              {isExpanded && (
+                <button
+                  className="button button-quiet button-small back-top"
+                  type="button"
+                  id="back-top"
+                  onClick={backToTop}
+                >
+                  跳转上方
+                  <Icon name="chevron-down" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {all.length === 0 && (
+            <section className="empty" id="library-empty">
+              <h2 className="title-large">还没有图片</h2>
+              <p>上传的图片会马上在网站上展示。</p>
+              <button className="button" type="button" onClick={() => startUpload()}>
+                上传图片
+              </button>
+            </section>
+          )}
+          {all.length > 0 && found.length === 0 && (
+            <section className="empty notice-enter" id="no-results">
+              <h2 className="title-large">没有找到图片</h2>
+              <p>换个词，或者清除筛选再试试。</p>
+              <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>
+                清除筛选
+              </button>
+            </section>
           )}
         </div>
-      )}
-
-      {all.length === 0 && (
-        <section className="empty" id="library-empty">
-          <h2 className="title-large">还没有图片</h2>
-          <p>上传的图片会马上在网站上展示。</p>
-          <button className="button" type="button" onClick={() => startUpload()}>
-            上传图片
-          </button>
-        </section>
-      )}
-      {all.length > 0 && found.length === 0 && (
-        <section className="empty notice-enter" id="no-results">
-          <h2 className="title-large">没有找到图片</h2>
-          <p>换个词，或者清除筛选再试试。</p>
-          <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>
-            清除筛选
-          </button>
-        </section>
-      )}
+        {current && (
+          <PictureEditor
+            ref={editor}
+            key={current.id}
+            picture={current}
+            ids={ids}
+            onShow={show}
+            onClosed={() => {
+              if (!canLeave()) return;
+              setCollapsed(true);
+              writeAddress(filter);
+              setGoal({ id: current.id, ids, on: '.row-button' });
+            }}
+          />
+        )}
+      </div>
 
       {visible.length > 0 && (
         <BatchBar
@@ -267,18 +296,6 @@ function Library() {
           selected={visible}
           onSaved={() => finishBatch(readLibrary)}
           onClosed={() => setEditing(null)}
-        />
-      )}
-      {open && (
-        <PictureDialog
-          first={open.picture}
-          ids={open.ids}
-          onShow={(id) => writeAddress(filter, codeOf(id))}
-          onClosed={(id) => {
-            setOpen(null);
-            writeAddress(filter);
-            setGoal({ id, ids: open.ids, on: '.row-button' });
-          }}
         />
       )}
     </main>

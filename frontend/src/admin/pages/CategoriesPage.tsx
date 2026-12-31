@@ -43,13 +43,14 @@ function Categories({ kind }: { kind: Kind }) {
   const [undoChange, setUndoChange] = useState<{ source: string; run: () => Promise<void> } | null>(null);
   const visible = categories.filter(({ name, total }) =>
     (!unused || !total) && name.toLowerCase().includes(query.trim().toLowerCase()));
+  const topCount = Math.max(1, categories[0]?.total ?? 0);
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const galleryRef = useRef<HTMLElement>(null);
   const cancelScroll = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => cancelScroll.current?.(), [kind]);
-  const listRef = useCollectionMotion('.category-list > li, .chips > .chip');
+  const listRef = useCollectionMotion('.category-list > li, .tag-row');
   // 打开的名字。'' 是正在新建，还没有保存过，null 是一个名字也没有
   const [open, setOpen] = useState(() => {
     const isKnown = categories.some(({ name }) => name === params.get(kind));
@@ -75,8 +76,7 @@ function Categories({ kind }: { kind: Kind }) {
     if (name) navigate({ search: `?${kind}=${encodeURIComponent(name)}` }, { replace: true });
   }
   function handleOpen(name: string) {
-    if (name === open) return; // 已经打开了，不要打断正在打的字
-    flushSync(() => show(name));
+    if (name !== open) flushSync(() => show(name));
     if (formRef.current) cancelScroll.current = revealInPage(formRef.current);
   }
   function handleCreate() {
@@ -148,27 +148,27 @@ function Categories({ kind }: { kind: Kind }) {
         setUndoChange(null);
         await finish(undoChange.source, '已还原');
       }}>撤销上次整理 · {undoChange.source}</PressButton>}
+      <header className="tools">
+        <h1 className="title-large">{TITLE[kind]}</h1>
+        <label className="search">
+          <Icon name="search" />
+          <input type="search" value={query} placeholder={`搜索${word}`} aria-label={`搜索${word}`}
+            onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <button type="button" className="chip" aria-pressed={unused} onClick={() => setUnused(!unused)}>
+          未使用 {count(categories.filter((item) => !item.total).length)}
+        </button>
+        <button className="button button-small" type="button" id="create" onClick={handleCreate}>
+          <Icon name="plus" />
+          新建{word}
+        </button>
+      </header>
       <div className="split" ref={listRef}>
         <section aria-label={TITLE[kind]}>
-          <div className="head">
-            <h1 className="title">{TITLE[kind]}</h1>
-            <button className="button button-small button-quiet" type="button" id="create" onClick={handleCreate}>
-              <Icon name="plus" />
-              新建{word}
-            </button>
-          </div>
-          <div className="category-filter">
-            <input type="search" className="input" value={query} placeholder={`搜索${word}`} aria-label={`搜索${word}`}
-              onChange={(e) => setQuery(e.target.value)} />
-            <button type="button" className="chip" aria-pressed={unused} onClick={() => setUnused(!unused)}>
-              未使用 {count(categories.filter((item) => !item.total).length)}
-            </button>
-          </div>
           {categories.length > 0 && !visible.length && <p className="muted">没有符合条件的{word}</p>}
-          {categories.length === 0 && <p className="muted">还没有{word}</p>}
           {visible.length > 0 && kind === 'series' && (
             <ul className="category-list">
-              {visible.map(({ name, total, covers }) => (
+              {visible.map(({ name, total, covers, shown }) => (
                 <li key={name}>
                   <button
                     className="category-row"
@@ -177,13 +177,14 @@ function Categories({ kind }: { kind: Kind }) {
                     onClick={() => handleOpen(name)}
                   >
                     <span className="trio">
+                      {covers.length === 0 && <Icon name="categories" />}
                       {covers.map((picture) => (
                         <Cover key={picture.id} picture={picture} />
                       ))}
                     </span>
                     <span className="category-name">
                       <b>{name}</b>
-                      <small>{count(total)} 项</small>
+                      <small>{count(total)} 张 · 在架 {count(shown.length)} 张</small>
                     </span>
                   </button>
                 </li>
@@ -191,17 +192,20 @@ function Categories({ kind }: { kind: Kind }) {
             </ul>
           )}
           {visible.length > 0 && kind === 'tag' && (
-            <div className="chips">
-              {visible.map(({ name, total, covers: [first] }) => (
+            <div className="trend-list">
+              {visible.map(({ name, total, shown, covers: [first] }, index) => (
                 <button
-                  className="chip"
+                  className="tag-row"
                   key={name}
                   type="button"
                   aria-pressed={name === open}
                   onClick={() => handleOpen(name)}
                 >
-                  {first && <Cover picture={first} />}
-                  <span>{name}</span><small>{count(total)}</small>
+                  <span className="rank">{index + 1}</span>
+                  {first ? <Cover picture={first} /> : <Icon name="hash" />}
+                  <b>{name}</b>
+                  <span className="meter" aria-hidden="true"><i style={{ width: `${total / topCount * 100}%` }} /></span>
+                  <small className="muted">{count(total)} 张 · 在架 {count(shown.length)} 张</small>
                 </button>
               ))}
             </div>
@@ -246,7 +250,7 @@ function Categories({ kind }: { kind: Kind }) {
             </div>
 
             <div>
-              <span className="label">封面</span>
+              <span className="label">封面　<span className="muted">仅本机预览</span></span>
               <div className="covers" ref={coversRef}>
                 {Array.from({ length: COVER_COUNT[kind] }, (_, index) => {
                   const picture = covers[index];
@@ -262,6 +266,7 @@ function Categories({ kind }: { kind: Kind }) {
                       onClick={() => setSlot(index)}
                     >
                       <Cover key={picture.id} picture={picture} />
+                      <span>更换</span>
                     </button>
                   );
                 })}
@@ -269,19 +274,20 @@ function Categories({ kind }: { kind: Kind }) {
             </div>
 
             {category && (
-              <div className="category-usage">
-                <span className="muted">使用 {count(category.total)} 张 · 在架 {count(category.shown.length)} 张</span>
-                {categories.length > 1 && <button type="button" className="text-button" onClick={() => setOrganizing(true)}>
-                  {kind === 'tag' ? '合并标签' : '合并或移动'}
-                </button>}
-              </div>
+              <button className="category-usage" id="view-link" type="button" ref={showRef} onClick={handleShowGallery}>
+                <span>
+                  <b>{count(category.total)} 张 · 在架 {count(category.shown.length)} 张</b>
+                  <small className="muted">查看这个{word}的图片</small>
+                </span>
+                <Icon name="chevron-down" />
+              </button>
+            )}
+            {category && categories.length > 1 && (
+              <button type="button" className="text-button" onClick={() => setOrganizing(true)}>
+                {kind === 'tag' ? '合并标签' : '合并或移动'}
+              </button>
             )}
             <div className="form-actions">
-              {open && (
-                <button className="text-button" id="view-link" type="button" ref={showRef} onClick={handleShowGallery}>
-                  查看这个{word}的图片
-                </button>
-              )}
               {category?.total === 0 && (
                 <PressButton className="text-button" id="delete" onPress={remove}>
                   删除
@@ -291,7 +297,7 @@ function Categories({ kind }: { kind: Kind }) {
                 <button className="button button-quiet button-small" type="button" id="revert" onClick={handleRevert}>
                   还原
                 </button>
-                <PressButton className="button button-quiet button-small" type="submit" id="save" onPress={save}>
+                <PressButton className="button button-small button-save" type="submit" id="save" onPress={save}>
                   保存
                 </PressButton>
               </div>

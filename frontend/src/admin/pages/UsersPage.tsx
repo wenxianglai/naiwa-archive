@@ -1,6 +1,6 @@
 // 用户：谁注册了，点了多少赞。官方头像在第二个标签页。昵称和密码只有用户自己能改，账号也只有自己能注销。
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { Avatar } from '../components/Avatar';
 import { PageData } from '../components/PageData';
@@ -8,7 +8,7 @@ import { PressButton } from '../components/PressButton';
 import type { OfficialAvatar, User } from '../data/api';
 import { api, avatarOf } from '../data/api';
 import { AvatarDialog } from '../features/users/AvatarDialog';
-import { UserDialog } from '../features/users/UserDialog';
+import { UserDetails } from '../features/users/UserDetails';
 import { count, dateOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
 import { say } from '../messages';
@@ -33,14 +33,13 @@ interface UsersProps {
 
 function Users({ users, firstAvatars }: UsersProps) {
   const isAvatars = useParams().tab === 'avatars';
-  const listRef = useCollectionMotion(isAvatars ? '.avatar-card' : 'tbody > tr');
+  const listRef = useCollectionMotion(isAvatars ? '.avatar-card' : '.user-row');
   const navigate = useNavigate();
   const [avatars, setAvatars] = useState(firstAvatars);
-  const [words, setWords] = useState('');
-  const [open, setOpen] = useState<{ user: User; liked: readonly number[] } | null>(null);
+  const [params] = useSearchParams();
+  const [words, setWords] = useState(params.get('q') ?? '');
   const [isAdding, setIsAdding] = useState(false);
 
-  const openUser = async (user: User) => setOpen({ user, liked: await api.likedBy(user) });
   const reloadAvatars = async () => setAvatars(await api.avatars());
   // 换标签页时不留历史，所以用 ← 回不到上一个标签页
   const showTab = (address: string) => navigate(address, { replace: true });
@@ -48,6 +47,7 @@ function Users({ users, firstAvatars }: UsersProps) {
   return (
     <main className="page page-users" ref={listRef}>
       <div className="tools">
+        <h1 className="title-large">用户</h1>
         <div className="tabs" role="tablist" aria-label="用户">
           <button type="button" role="tab" aria-selected={!isAvatars} onClick={() => showTab('/users')}>
             用户<span className="badge">{count(users.length)}</span>
@@ -78,10 +78,9 @@ function Users({ users, firstAvatars }: UsersProps) {
       {isAvatars ? (
         <Avatars avatars={avatars} reload={reloadAvatars} onAdd={() => setIsAdding(true)} />
       ) : (
-        <UserTable users={users} words={words.trim().toLowerCase()} onOpen={openUser} />
+        <UserTable users={users} words={words.trim().toLowerCase()} />
       )}
 
-      {open && <UserDialog user={open.user} liked={open.liked} onClosed={() => setOpen(null)} />}
       {isAdding && <AvatarDialog reload={reloadAvatars} onClosed={() => setIsAdding(false)} />}
     </main>
   );
@@ -90,10 +89,11 @@ function Users({ users, firstAvatars }: UsersProps) {
 interface UserTableProps {
   readonly users: readonly User[];
   readonly words: string;
-  readonly onOpen: (user: User) => Promise<void>;
 }
 
-function UserTable({ users, words, onOpen }: UserTableProps) {
+function UserTable({ users, words }: UserTableProps) {
+  const [chosen, setChosen] = useState<User>();
+  const details = useRef<HTMLDivElement>(null);
   const found = users.filter(({ username, id }) => `${username}#${id}`.toLowerCase().includes(words));
 
   if (users.length === 0) {
@@ -112,36 +112,38 @@ function UserTable({ users, words, onOpen }: UserTableProps) {
       </section>
     );
   }
+  const current = chosen && found.includes(chosen) ? chosen : found[0]!;
   return (
-    <div className="scroll" id="found">
-      <table className="table users">
-        <thead>
-          <tr>
-            <th scope="col">用户</th>
-            <th scope="col">点赞</th>
-            <th scope="col">加入时间</th>
-            <th scope="col">上次登录</th>
-          </tr>
-        </thead>
-        <tbody id="rows">
-          {found.map((user) => (
-            <tr key={user.id} data-id={user.id}>
-              <th scope="row">
-                <PressButton className="row-button" onPress={() => onOpen(user)}>
-                  <Avatar user={user} />
-                  <span>
-                    <b>{user.username}</b>
-                    <small>#{user.id}</small>
-                  </span>
-                </PressButton>
-              </th>
-              <td className="number">{count(user.likes)}</td>
-              <td className="number muted">{dateOf(user.created_at)}</td>
-              <td className="number muted">{user.last_login_at ? timeOf(user.last_login_at) : '还没有登录过'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="user-browser" id="found">
+      <section aria-label="用户列表">
+        <div className="user-head" aria-hidden="true">
+          <span>用户</span><span>点赞</span><span>加入时间</span><span>上次登录</span>
+        </div>
+        {found.map((user) => (
+          <button
+            className="user-row"
+            type="button"
+            key={user.id}
+            aria-pressed={user === current}
+            onClick={() => {
+              setChosen(user);
+              details.current?.focus();
+            }}
+          >
+            <span className="identity">
+              <Avatar user={user} />
+              <b>{user.username}</b>
+              <span className="muted">#{user.id}</span>
+            </span>
+            <b aria-label={`${user.likes} 个赞`}>{count(user.likes)}</b>
+            <span className="muted">{dateOf(user.created_at)}</span>
+            <span className="muted">{user.last_login_at ? timeOf(user.last_login_at) : '还没有登录过'}</span>
+          </button>
+        ))}
+      </section>
+      <div ref={details} tabIndex={-1} className="user-details">
+        <UserDetails key={current.id} user={current} />
+      </div>
     </div>
   );
 }
@@ -174,6 +176,10 @@ function Avatars({ avatars, reload, onAdd }: AvatarsProps) {
 
   return (
     <div className="avatar-grid" id="avatars">
+      <button className="avatar-card avatar-add" type="button" onClick={onAdd}>
+        <Icon name="plus" />
+        添加头像
+      </button>
       {avatars.map((avatar) => (
         <div className="avatar-card" key={avatar.id} data-id={avatar.id} data-active={avatar.active}>
           <span className="avatar avatar-large" aria-hidden="true">

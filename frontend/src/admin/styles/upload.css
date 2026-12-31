@@ -47,8 +47,8 @@ max-width: 720px;
   width: 100%;
   height: 160px;
   padding: 0 16px;
-  border: 1px dashed var(--line);
-  border-radius: 16px;
+  border: 1px dashed var(--edge);
+  border-radius: 20px;
   background: var(--panel);
   text-align: center;
   transition: border-color var(--control-fade), opacity var(--control-fade);
@@ -176,6 +176,11 @@ max-width: 720px;
 
 .upload-row .problem a:is(:active, [data-press]):not([aria-disabled='true'], [aria-busy='true']) {
   color: var(--ink);
+}
+
+@media (max-width: 480px) {
+  .drop-grid { grid-template-columns: minmax(0, 1fr); }
+  .drop { height: 116px; }
 }
 
 @media (max-width: 860px) {

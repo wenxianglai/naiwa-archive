@@ -79,8 +79,7 @@ function Chip({ ref, name, cover, total, isChosen, onClick }: ChipProps) {
   return (
     <button className="chip" type="button" ref={ref} aria-pressed={isChosen} onClick={onClick}>
       {cover && <img src={cover} alt="" />}
-      <span>{name}</span>
-      <small>{count(total)}</small>
+      <span>{name}<small>{count(total)}</small></span>
     </button>
   );
 }
@@ -91,34 +90,45 @@ interface StatusFilterProps {
 }
 
 export function StatusFilter({ status, onChange }: StatusFilterProps) {
+  const all = pictures.use();
   const menu = useMenu(STATUSES, onChange, STATUSES.indexOf(status));
 
   return (
-    <div className="dropdown" id="status">
-      <button
-        className="dropdown-trigger"
-        type="button"
-        id="status-btn"
-        aria-haspopup="listbox"
-        aria-label={`状态：${status.name}`}
-        onClick={(event) => {
-          event.currentTarget.focus(); // Safari 按了按钮不给焦点，那样按别的地方时选单不会收起来
-          menu.setOpen(!menu.isOpen);
-        }}
-        onBlur={() => menu.setOpen(false)}
-        onKeyDown={menu.handleKeyDown}
-        {...menu.trigger}
-      >
-        <span>{status.name}</span>
-        <Icon name="chevron-down" />
-      </button>
-      <OptionList className="dropdown-menu" aria-label="状态" {...menu.list}>
-        {menu.isOpen && STATUSES.map((option, index) => (
-          <li key={option.value} aria-selected={option === status} {...menu.optionAt(index)}>
-            {option.name}
-          </li>
+    <>
+      <div className="tabs" role="group" aria-label="图片状态">
+        {STATUSES.slice(0, 3).map((option) => (
+          <button type="button" key={option.value} aria-pressed={status === option} onClick={() => onChange(option)}>
+            {option.value ? option.name : '全部'}
+            {option.value && <span className="badge">{count(all.filter(option.isIn).length)}</span>}
+          </button>
         ))}
-      </OptionList>
-    </div>
+      </div>
+      <div className="dropdown" id="status">
+        <button
+          className="dropdown-trigger"
+          type="button"
+          id="status-btn"
+          aria-haspopup="listbox"
+          aria-label={`状态：${status.name}`}
+          onClick={(event) => {
+            event.currentTarget.focus(); // Safari 按了按钮不给焦点，那样按别的地方时选单不会收起来
+            menu.setOpen(!menu.isOpen);
+          }}
+          onBlur={() => menu.setOpen(false)}
+          onKeyDown={menu.handleKeyDown}
+          {...menu.trigger}
+        >
+          <span>{STATUSES.indexOf(status) < 3 ? '更多筛选' : status.name}</span>
+          <Icon name="chevron-down" />
+        </button>
+        <OptionList className="dropdown-menu" aria-label="状态" {...menu.list}>
+          {menu.isOpen && STATUSES.map((option, index) => (
+            <li key={option.value} aria-selected={option === status} {...menu.optionAt(index)}>
+              {option.name}
+            </li>
+          ))}
+        </OptionList>
+      </div>
+    </>
   );
 }

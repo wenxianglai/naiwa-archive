@@ -1,56 +1,52 @@
 .page-users {
-/* 用户页：用户的表格、官方头像和它们的弹窗 */
+.tools { flex-wrap: wrap; justify-content: flex-start; padding-bottom: 24px; }
+.tools .search { flex: 1 1 180px; margin-left: auto; }
+.tools #add-avatar { margin-left: auto; }
+.tools .tabs { max-width: 100%; overflow-x: auto; }
 
-.users th:first-child {
-  width: 40%;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .table tr:hover .row-button:not(:disabled, [aria-disabled='true'], [aria-busy='true']) .avatar {
-    background: var(--page);
-  }
-
-  .avatar-pick:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
-    text-decoration-color: currentColor;
-  }
-}
-
-.user {
+.user-browser {
   display: grid;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+  gap: 48px;
 }
 
-.profile {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.profile h3 {
-  overflow-wrap: anywhere;
-}
-
-/* 最近点赞的三张图片，连成一块 */
-.liked {
+.user-head, .user-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
-  overflow: hidden;
-  border-radius: 20px;
-}
-
-.liked img {
   width: 100%;
-  aspect-ratio: 4 / 5;
-  object-fit: cover;
-  object-position: 50% 20%;
+  grid-template-columns: minmax(0, 1fr) 64px 104px 120px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  text-align: right;
 }
+
+.user-head { height: 44px; color: var(--muted); }
+.user-head > :first-child { text-align: left; }
+.user-row { min-height: 64px; border-top: 1px solid var(--line-soft); }
+.user-row:is(:hover, [aria-pressed='true']) { background: var(--panel); }
+.user-row[aria-pressed='true'] { box-shadow: inset 3px 0 var(--hl); }
+.identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.identity b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; font-size: 15px; }
+.identity .avatar { flex: none; }
+
+.user-details { position: sticky; top: 12px; scroll-margin-top: 114px; }
+.user { display: grid; gap: 24px; overflow-wrap: anywhere; }
+.profile { display: flex; align-items: center; gap: 16px; }
+.profile .avatar { flex: none; }
+.profile small, .profile p { font-size: 13px; font-weight: 400; }
+.user-activity, .liked { display: flex; align-items: center; gap: 12px; }
+.user-activity { justify-content: space-between; margin-bottom: 12px; }
+.liked { min-height: 60px; border-radius: 12px; }
+.liked img { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; }
+.liked:hover { background: var(--panel); }
+.user > .text-button { justify-self: end; }
 
 /* 官方头像 */
 .avatar-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
 }
 
 .avatar-card {
@@ -59,7 +55,8 @@
   align-items: center;
   gap: 8px;
   padding: 20px 16px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 20px;
   text-align: center;
 }
@@ -85,7 +82,7 @@
 /* 添加头像：圆形预览和下面的字是同一个按钮，按下去选图片 */
 .avatar-form {
   display: grid;
-  gap: 16px;
+  gap: 12px;
 }
 
 .avatar-pick {
@@ -109,9 +106,20 @@
   width: 100%;
 }
 
-@media (max-width: 860px) {
-  .users {
-    min-width: 620px;
-  }
+.avatar-card .avatar { width: 88px; height: 88px; }
+.avatar-add { justify-content: center; border: 1px dashed var(--edge); background: var(--page); }
+.avatar-card[data-active='false'] img { filter: grayscale(1); }
+.avatar-pick:hover { text-decoration-color: currentColor; }
+
+@media (max-width: 1180px) {
+  .user-browser { grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; }
+  .user-head, .user-row { grid-template-columns: minmax(0, 1fr) 50px; }
+  :is(.user-head, .user-row) > :nth-child(n+3) { display: none; }
+}
+
+@media (max-width: 900px) {
+  .user-browser { display: flex; flex-direction: column-reverse; align-items: stretch; }
+  .user-details { position: static; }
+  .tools .search { max-width: none; }
 }
 }

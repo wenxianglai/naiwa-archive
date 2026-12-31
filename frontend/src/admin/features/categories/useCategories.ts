@@ -29,7 +29,7 @@ export function useCategories(kind: Kind, online: readonly Picture[]): readonly 
         const shown = online.filter(({ tag, series }) => (kind === 'tag' ? tag.includes(name) : series === name));
         const covers = coversAmong(kind, chosenCovers(savedCovers, kind, name), online, shown);
         return { name, total, shown, covers };
-      }),
+      }).sort((a, b) => b.total - a.total),
     [online, allNames, savedCovers, kind],
   );
 }

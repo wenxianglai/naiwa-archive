@@ -59,12 +59,17 @@ export function isFound(picture: Picture, { q, tag, series, status }: Filter): b
 }
 
 export interface Sort {
-  readonly key: 'date' | 'likes';
+  readonly key: 'date' | 'likes' | 'name';
   /** -1 是新的或多的在前，1 反过来 */
   readonly direction: 1 | -1;
 }
 
 export function sortPictures(pictures: readonly Picture[], { key, direction }: Sort): readonly Picture[] {
+  if (key === 'name') {
+    const collator = new Intl.Collator('zh-CN', { numeric: true });
+    return [...pictures].sort((a, b) =>
+      (collator.compare(a.name ?? codeOf(a.id), b.name ?? codeOf(b.id)) || a.id - b.id) * direction);
+  }
   const valueOf = (picture: Picture) => (key === 'likes' ? picture.likes : Date.parse(picture.created_at));
   return [...pictures].sort((a, b) => (valueOf(a) - valueOf(b) || a.id - b.id) * direction);
 }
