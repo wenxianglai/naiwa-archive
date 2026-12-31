@@ -147,7 +147,7 @@ async function serve() {
 async function main() {
   if (wsl && process.env.NAIWA_WSL_WINDOWS_DB === '1' &&
       (process.env.NAIWA_DB_HOST || host) === host &&
-      ['dev:real', 'dev:all', 'admin', 'db:status', 'migration:package'].includes(mode)) {
+      ['dev:real', 'dev:all', 'admin', 'db:status', 'db:schema', 'db:schema:export', 'migration:package'].includes(mode)) {
     const { windowsPostgres } = await import('./scripts/wsl-postgres.mjs')
     windowsDb = await windowsPostgres()
     console.log('通过 WSL 连接 Windows 本机 PostgreSQL')
@@ -173,6 +173,12 @@ async function main() {
       // Python runs in backend/. Resolve paths typed in the repo root before changing cwd.
       const paths = args.map(arg => arg.startsWith('-') ? arg : resolve(arg))
       return python('scripts.backup', 'verify', ...paths).exited
+    }
+    case 'db:schema': case 'db:schema:export': case 'db:schema:compare': {
+      const action = mode.split(':')[2] ?? 'show'
+      const paths = args.map(arg => arg.startsWith('--output=') ? '--output=' + resolve(arg.slice(9))
+        : arg.startsWith('-') ? arg : resolve(arg))
+      return python('scripts.schema_audit', action, ...paths).exited
     }
     case 'db:status': return python('scripts.db_status').exited
     case 'db:backup': return python('scripts.backup', 'create').exited
