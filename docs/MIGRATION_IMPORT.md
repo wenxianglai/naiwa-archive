@@ -71,7 +71,7 @@ report='替换为本次的报告目录/result.json'
 bun run migration:verify-import -- "$file" --sandbox "$work" --report "$report"
 ```
 
-`migration:verify-import` 只读检查原始 ZIP、批次报告和实际数据。已有的 `migration:verify` 仍用于 Restore 演练。新版 Apply 在 sandbox 的 `.migration-receipts` 中另存批次记录，用于核对报告摘要、目标 ID、时间和待审文件身份。请保留该目录。若旧报告显示 `trustedBatch: false`，只能做只读核验。
+`migration:verify-import` 只读检查原始 ZIP、批次报告和实际数据。已有的 `migration:verify` 仍用于 Restore 演练。新版 Apply 在 sandbox 的 `.migration-receipts` 中另存批次记录，用于核对报告摘要、目标 ID、时间和待审文件身份。请保留该目录。旧报告缺少凭据时，工具会交叉检查计划、进度、草稿和结果，缺失或不一致时停止。核验通过仍显示 `trustedBatch: false`，仅供只读核对，无法证明批次归属或执行回滚。
 
 | verification | 含义 |
 | --- | --- |

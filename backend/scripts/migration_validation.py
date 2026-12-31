@@ -4,12 +4,47 @@ import json
 import stat
 from zipfile import ZIP_STORED, ZipFile
 
+from PIL import Image
+
+from admin.inbox import inspect_picture
+from app.services.ingest import decode
 from scripts.migration import LIMIT, unique_fields
-from scripts.migration_package import encode, image_details, manifest_for
 from scripts.migration_preview import Catalog, Picture
 
 REVISION = "pg_0019"
+TOTAL_LIMIT = 4 * 1024**3
 DOCUMENTS = {"catalog.json", "manifest.json", "checksums.json"}
+
+
+def encode(data: dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def image_details(raw: bytes, label: str) -> tuple[str, int, int, str]:
+    try:
+        ext, image = decode(raw)
+        with image:
+            width, height = image.size
+        signal, _, _ = inspect_picture(raw)
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ValueError(f"{label} 无法解码，请检查静态 JPEG 或 PNG 原图") from exc
+    if signal is None:
+        raise ValueError(f"{label} 无法读取")
+    return ext, width, height, f"{signal:016x}"
+
+
+def manifest_for(catalog: Catalog, revision: str) -> dict:
+    items = catalog.items
+    published = sum(p.id is not None for p in items)
+    return {
+        "format": "naiwa.migration", "version": 1, "source": catalog.source, "schemaRevision": revision,
+        "exportedAt": catalog.exported_at, "items": len(items), "published": published,
+        "waiting": len(items) - published, "includesInbox": catalog.includes_inbox,
+        "includesDrafts": catalog.includes_drafts,
+        "draftsMatched": sum(p.id is None and p.metadata is not None for p in items),
+        "withHistory": sum(bool(p.previous or p.media_owner or p.incomplete_history) for p in items),
+        "incompleteHistory": sum(p.incomplete_history for p in items),
+    }
 
 
 def image_bytes(archive: ZipFile, item: Picture) -> tuple[bytes, str]:
@@ -26,12 +61,12 @@ def image_bytes(archive: ZipFile, item: Picture) -> tuple[bytes, str]:
     raise ValueError(f"缺少原图：{item.sha256[:12]}")
 
 
-def validate(archive: ZipFile) -> Catalog:
+def validate(archive: ZipFile, *, written: dict[str, str] | None = None) -> Catalog:
     entries = archive.infolist()
     names = {info.filename for info in entries}
     if len(names) != len(entries) or not DOCUMENTS <= names:
         raise ValueError("迁移包缺少清单或含重复条目")
-    if len(names) > 100_003 or sum(info.file_size for info in entries) > 4 * 1024**3:
+    if len(names) > 100_003 or sum(info.file_size for info in entries) > TOTAL_LIMIT:
         raise ValueError("迁移包超过 10 万张或 4 GiB，请分批导出")
     for info in entries:
         if (info.filename != info.orig_filename or info.flag_bits & 1 or info.compress_type != ZIP_STORED
@@ -64,4 +99,9 @@ def validate(archive: ZipFile) -> Catalog:
         expected[f"{folder}/{item.sha256}.{ext}"] = item.sha256
     if names != expected.keys() | {"checksums.json"} or data["checksums.json"] != expected:
         raise ValueError("迁移包文件列表或 SHA-256 清单不匹配")
+    if written is not None:
+        # The exporter can additionally check the checksum document against its in-memory copy.
+        expected["checksums.json"] = sha256(docs["checksums.json"]).hexdigest()
+        if expected != written:
+            raise ValueError("写入的内容与导出时的 SHA-256 不符")
     return catalog

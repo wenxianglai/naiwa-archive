@@ -28,9 +28,8 @@ from scripts import migration
 from scripts.backup import project_path
 from scripts.backup_bundle import Source, check_root, checksum, destination
 from scripts.inbox_files import review_lock
-from scripts.migration_package import encode, manifest_for
 from scripts.migration_preview import Catalog, DefaultName, Picture
-from scripts.migration_validation import REVISION, image_bytes, validate
+from scripts.migration_validation import REVISION, encode, image_bytes, manifest_for, validate
 
 
 @dataclass
@@ -149,19 +148,25 @@ def save(path: Path, record: dict) -> None:
         staged.unlink(missing_ok=True)
 
 
-def apply_items(archive: ZipFile, catalog: Catalog, decisions: list[Decision], target: Path,
-                engine: Engine, folder: Path) -> dict:
-    # Persist matching drafts before publishing any Inbox file, including on interrupted runs.
+def drafts_for(catalog: Catalog, queued: set[str]) -> dict | None:
     drafts = []
-    for item, decision in zip(catalog.items, decisions, strict=True):
-        if decision.status == "queue" and item.metadata:
+    for item in catalog.items:
+        if item.sha256 in queued and item.metadata:
             draft = {"digest": item.sha256, **item.metadata.model_dump()}
             if isinstance(item.metadata.name, DefaultName):
                 del draft["name"]
             drafts.append(draft)
+    if not drafts:
+        return None
+    return dict(format="naiwa.drafts", version=1, exportedAt=catalog.exported_at, records=drafts)
+
+
+def apply_items(archive: ZipFile, catalog: Catalog, decisions: list[Decision], target: Path,
+                engine: Engine, folder: Path) -> dict:
+    # Persist matching drafts before publishing any Inbox file, including on interrupted runs.
+    drafts = drafts_for(catalog, {d.sha256 for d in decisions if d.status == "queue"})
     if drafts:
-        save(folder / "drafts.json", dict(format="naiwa.drafts", version=1,
-                                           exportedAt=catalog.exported_at, records=drafts))
+        save(folder / "drafts.json", drafts)
 
     queued = {}
     with (folder / "progress.jsonl").open("xb") as journal:

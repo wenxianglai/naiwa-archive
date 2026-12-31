@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from admin.merges import Manual, ManualCommit, merge
 from app.models import ArchiveItem, User
 from app.services.ingest import Metadata, ingest
-from scripts import migration, migration_package as package
+from scripts import migration, migration_package as package, migration_validation as validation
 from scripts.migration_preview import Catalog, compare
 from tests.stores import store
 from tests.test_ingest import sample
@@ -205,6 +205,42 @@ def test_validate_cli_before_connecting(monkeypatch):
         with pytest.raises(SystemExit) as exc:
             package.main(args)
         assert exc.value.code == 2
+
+
+def test_export_refuses_unsupported_source_revision(gallery):
+    engine, root, output = gallery
+    ingest(sample(), Metadata(), root, engine)
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE alembic_version SET version_num='pg_0018'")
+    with pytest.raises(ValueError, match="pg_0019"):
+        package.package(engine, root, "local", output)
+    assert not output.exists() or not list(output.iterdir())
+
+
+@pytest.mark.parametrize("limit", ["member", "total"])
+def test_export_enforces_same_size_boundaries_as_import(gallery, tmp_path, monkeypatch, limit):
+    engine, root, output = gallery
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    raw = sample((62, 62), compress_level=0)
+    (queue / "picture.png").write_bytes(raw)
+    original, _ = package.package(engine, root, "local", output, queue=queue)
+    with ZipFile(original) as archive:
+        total = sum(i.file_size for i in archive.infolist())
+    # Exercise both sides of the limit with small fixtures. Total includes all three JSON files.
+    field, boundary = ("LIMIT", len(raw)) if limit == "member" else ("TOTAL_LIMIT", total)
+    monkeypatch.setattr(validation, field, boundary)
+    with ZipFile(original) as archive:
+        assert len(validation.validate(archive).items) == 1
+    monkeypatch.setattr(validation, field, boundary - 1)
+    with ZipFile(original) as archive, pytest.raises(ValueError):
+        validation.validate(archive)
+    if limit == "total":
+        # The next export may have a shorter fractional timestamp.
+        monkeypatch.setattr(validation, field, total - 100)
+    with pytest.raises(ValueError):
+        package.package(engine, root, "local", output, queue=queue)
+    assert list(output.iterdir()) == [original]
 
 
 def test_zip_validation_rejects_bad_checksum_and_unexpected_member(tmp_path):

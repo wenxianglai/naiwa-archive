@@ -22,10 +22,13 @@ from scripts.backup import project_path
 from scripts.backup_bundle import Source, check_root, copy_source
 from scripts.inbox_files import review_lock
 from scripts.migration import read_file, rows_in_transaction, unique_fields
-from scripts.migration_import import TargetMedia, checksum_checked, sandbox, save, target_media, utc
+from scripts.migration_import import TargetMedia, checksum_checked, drafts_for, sandbox, save, target_media, utc
 from scripts.migration_integrity import inspect_imported
 from scripts.migration_preview import Catalog, Picture
-from scripts.migration_validation import REVISION, image_bytes, validate
+from scripts.migration_validation import REVISION, encode, image_bytes, validate
+
+WITH_TARGET = {"imported", "duplicate", "conflict", "merged", "review_pending", "deleted", "damaged"}
+WITHOUT_TARGET = {"queued", "waiting", "rejected", "history", "source_history"}
 
 
 def document(path: Path) -> tuple[dict, str]:
@@ -35,6 +38,42 @@ def document(path: Path) -> tuple[dict, str]:
     if not isinstance(data, dict):
         raise ValueError("批次文件格式无效")
     return data, sha256(raw).hexdigest()
+
+
+def check_legacy(folder: Path, report: dict, catalog: Catalog) -> None:
+    """C2 has no ownership receipt. Reconcile the local records for read-only verification."""
+    progress = folder / "progress.jsonl"
+    if not progress.exists() or not (folder / "plan.json").exists():
+        raise ValueError("旧批次缺少计划或进度记录，无法核验")
+    plan, _ = document(folder / "plan.json")
+    planned = plan.get("items")
+    if (not isinstance(planned, list) or len(planned) != len(report["items"])
+            or any(not isinstance(r, dict) or not isinstance(r.get("status"), str) for r in planned)
+            or plan.get("counts") != dict(Counter(r["status"] for r in planned))
+            or any(plan.get(k) != report.get(k) for k in ("source", "packageSha256", "mode", "reportDirectory",
+                                                           "startedAt", "newTags", "newSeries"))):
+        raise ValueError("旧批次计划与报告不匹配")
+    check_root(progress, directory=False)
+    with progress.open("rb") as journal:
+        for original, final in zip(planned, report["items"], strict=True):
+            status = final["status"]
+            if original == final and status not in ("imported", "queued"):
+                continue
+            # A concurrent insert can turn a planned publish into a duplicate.
+            action = "queue" if status == "queued" else "publish"
+            if (status not in ("imported", "queued", "duplicate")
+                    or (action == "publish" and final["sourceId"] is None)
+                    or original != {**final, "status": action, "targetId": None}
+                    or journal.readline() != encode({**original, "status": "applying"}) + b"\n"
+                    or journal.readline() != encode(final) + b"\n"):
+                raise ValueError("旧批次进度、计划与报告不匹配")
+        if journal.read(1):
+            raise ValueError("旧批次含多余进度记录")
+    drafts = drafts_for(catalog, {r["sha256"] for r in report["items"] if r["status"] == "queued"})
+    file = folder / "drafts.json"
+    saved_drafts = document(file)[0] if os.path.lexists(file) else None
+    if saved_drafts != drafts:
+        raise ValueError("旧批次草稿与迁移包不匹配")
 
 
 def check_report(path: Path, catalog: Catalog, digest: str, target: Path) -> tuple[dict, str, dict | None]:
@@ -48,16 +87,23 @@ def check_report(path: Path, catalog: Catalog, digest: str, target: Path) -> tup
             or not isinstance(items, list) or len(items) != len(catalog.items)):
         raise ValueError("报告与迁移包或目标目录不匹配")
     for item, record in zip(catalog.items, items, strict=True):
-        if (not isinstance(record, dict) or record.get("sourceId") != item.id or record.get("sha256") != item.sha256
-                or not isinstance(record.get("status"), str) or "targetId" not in record
-                or (record["targetId"] is not None and type(record["targetId"]) is not int)
-                or (record["status"] == "imported" and (not item.id or not record["targetId"]))
-                or (record["status"] == "queued" and (item.id or record["targetId"] is not None))):
+        if (not isinstance(record, dict) or "sourceId" not in record or "targetId" not in record
+                or type(record["sourceId"]) is not type(item.id) or record["sourceId"] != item.id
+                or record.get("sha256") != item.sha256):
             raise ValueError("报告条目与 ZIP 不匹配")
-    if report.get("counts") != dict(Counter(r["status"] for r in items)):
+        status, key = record.get("status"), record["targetId"]
+        if (not isinstance(status, str) or status not in WITH_TARGET | WITHOUT_TARGET
+                or (status in WITH_TARGET and (type(key) is not int or key <= 0))
+                or (status in WITHOUT_TARGET and key is not None)
+                or (status == "imported" and item.id is None)
+                or (status == "queued" and item.id is not None)):
+            raise ValueError("报告状态与来源或目标 ID 不匹配")
+    if (report.get("counts") != dict(Counter(r["status"] for r in items))
+            or any(type(n) is not int for n in report["counts"].values())):
         raise ValueError("报告条目数量不一致")
     receipt = target / ".migration-receipts" / (folder.name + ".json")
     if not os.path.lexists(receipt):
+        check_legacy(folder, report, catalog)
         return report, token, None
     evidence, _ = document(receipt)
     files = evidence["files"]

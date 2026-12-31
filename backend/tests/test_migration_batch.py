@@ -1,4 +1,5 @@
 """Exercise the CLI's verification and rollback paths with mixed C1 batches."""
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -132,6 +133,55 @@ def test_old_report_cannot_rollback(mixed):
     with pytest.raises(ValueError, match="只能进行只读验证"):
         batch.run(*mixed, rollback=True, confirm=checksum(report))
     assert snapshot(target, right) == before
+
+
+@pytest.mark.parametrize("change", ["unknown", "wrong_kind", "missing_id", "negative_id", "spurious_id",
+                                     "missing_progress", "skipped_import"])
+def test_legacy_report_rejects_inconsistent_results(mixed, change):
+    _, report, target, right = mixed
+    (target / ".migration-receipts" / (report.parent.name + ".json")).unlink()
+    data = json.loads(report.read_bytes())
+    imported, queued = data["items"][1:3]
+    if change == "unknown":
+        imported["status"] = "importd"
+    elif change == "wrong_kind":
+        queued.update(status="imported", targetId=2)
+    elif change == "missing_id":
+        data["items"][0]["targetId"] = None
+    elif change == "negative_id":
+        imported["targetId"] = -1
+    elif change == "spurious_id":
+        queued.update(status="waiting", targetId=1)
+    elif change == "missing_progress":
+        (report.parent / "progress.jsonl").unlink()
+    else:
+        imported["status"] = "duplicate"
+    data["counts"] = dict(Counter(r["status"] for r in data["items"]))
+    report.write_text(json.dumps(data), encoding="utf-8")
+    before = snapshot(target, right)
+    with pytest.raises(ValueError):
+        batch.run(*mixed)
+    assert before == snapshot(target, right)
+
+
+def test_legacy_drafts_must_match_queued_items(libraries, tmp_path):
+    source, left, target, right = libraries
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    image = queue / "draft.png"
+    image.write_bytes(sample())
+    drafts = tmp_path / "drafts.json"
+    record = dict(digest=checksum(image), tag=["second", "first"], series=None)
+    drafts.write_text(json.dumps(dict(format="naiwa.drafts", version=1, exportedAt="2026-01-01T00:00:00Z",
+                                      records=[record])), encoding="utf-8")
+    package_path, _ = package(left, source, "local", tmp_path / "out", queue=queue, drafts=drafts)
+    folder = Path(apply(package_path, target, right)["reportDirectory"])
+    (target / ".migration-receipts" / (folder.name + ".json")).unlink()
+    args = (package_path, folder / "result.json", target, right)
+    assert batch.run(*args)["counts"] == {"verified": 1}
+    (folder / "drafts.json").unlink()
+    with pytest.raises(ValueError, match="草稿"):
+        batch.run(*args)
 
 
 def test_backup_failure_does_not_withdraw(mixed, monkeypatch):

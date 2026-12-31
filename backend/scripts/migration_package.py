@@ -2,7 +2,6 @@
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import re
@@ -10,20 +9,18 @@ import sys
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
 
-from PIL import Image
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from admin.inbox import inspect_picture
 from app.database import PROJECT, database, setting, storage_root
 from app.models import ArchiveItem
-from app.services.ingest import decode
-from scripts import migration
+from scripts import migration, migration_validation as validation
 from scripts.backup import project_path
 from scripts.backup_bundle import Draft, check_root, destination, read_drafts
 from scripts.migration_preview import Annotation, Catalog, Picture, SourceName
+from scripts.migration_validation import encode, image_details, manifest_for
 
 
 def parse_ids(value: str) -> set[int]:
@@ -34,37 +31,6 @@ def parse_ids(value: str) -> set[int]:
     if len(ids) != len(tokens):
         raise argparse.ArgumentTypeError("图片 ID 不能重复")
     return ids
-
-
-def encode(data: dict) -> bytes:
-    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
-def image_details(raw: bytes, label: str) -> tuple[str, int, int, str]:
-    try:
-        ext, image = decode(raw)
-        with image:
-            width, height = image.size
-        signal, _, _ = inspect_picture(raw)
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
-        raise ValueError(f"{label} 无法解码，请检查静态 JPEG 或 PNG 原图") from exc
-    if signal is None:
-        raise ValueError(f"{label} 无法读取")
-    return ext, width, height, f"{signal:016x}"
-
-
-def manifest_for(catalog: Catalog, revision: str) -> dict:
-    items = catalog.items
-    published = sum(p.id is not None for p in items)
-    return {
-        "format": "naiwa.migration", "version": 1, "source": catalog.source, "schemaRevision": revision,
-        "exportedAt": catalog.exported_at, "items": len(items), "published": published,
-        "waiting": len(items) - published, "includesInbox": catalog.includes_inbox,
-        "includesDrafts": catalog.includes_drafts,
-        "draftsMatched": sum(p.id is None and p.metadata is not None for p in items),
-        "withHistory": sum(bool(p.previous or p.media_owner or p.incomplete_history) for p in items),
-        "incompleteHistory": sum(p.incomplete_history for p in items),
-    }
 
 
 def write_image(archive: ZipFile, sums: dict[str, str], raw: bytes, digest: str,
@@ -93,13 +59,10 @@ def verify_written(path: Path, expected: dict[str, str]) -> None:
     with ZipFile(path) as archive:
         if sorted(archive.namelist()) != sorted(expected):
             raise ValueError("迁移包文件列表不符")
-        for name, digest in expected.items():
-            with archive.open(name) as stream:
-                check = sha256()
-                while chunk := stream.read(1024 * 1024):
-                    check.update(chunk)
-            if check.hexdigest() != digest:
-                raise ValueError(f"迁移包写入校验失败，文件 {name}")
+        try:
+            validation.validate(archive, written=expected)
+        except ValueError as exc:
+            raise ValueError(f"迁移包写入校验失败，{exc}") from exc
 
 
 def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[int] | None = None,
@@ -117,8 +80,8 @@ def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[i
     with Session(engine) as db:
         rows, known = migration.library_rows(db)
         revision = db.connection().exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-        if not re.fullmatch(r"pg_[0-9]{4}", revision):
-            raise ValueError("无法识别 Alembic Revision")
+        if revision != validation.REVISION:
+            raise ValueError(f"迁移包要求来源图库使用 {validation.REVISION}，请先核对版本")
     if queue and rows and not (root / "original").is_dir():
         raise ValueError("找不到原图目录，无法核对待审图片的历史，请检查图库路径")
     merge_targets = {r.merged_into_id for r in rows if r.merged_into_id is not None}
@@ -151,10 +114,12 @@ def package(engine: Engine, root: Path, source: str, output: Path, *, ids: set[i
                         continue
                     metadata = Annotation(name=row.name, tag=row.tag, series=row.series)
                     tag_order[row.sha256] = row.tag
-                    items.append(write_image(archive, sums, migration.read_file(path), row.sha256, metadata,
+                    raw = migration.read_file(path, limit=validation.LIMIT)
+                    items.append(write_image(archive, sums, raw, row.sha256, metadata,
                                              row, history, incomplete or row.id in merge_targets))
                 if queue:
-                    for digest, raw, _ in migration.queue_files(queue, seen, include_rejected=False):
+                    for digest, raw, _ in migration.queue_files(queue, seen, include_rejected=False,
+                                                                limit=validation.LIMIT):
                         draft = records.get(digest)
                         if draft:
                             tag_order[digest] = draft.tag

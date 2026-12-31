@@ -30,8 +30,10 @@ LIMIT = 64 * 1024 * 1024
 ORIGINAL = re.compile(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)")
 
 
-def read_file(path: Path) -> bytes:
+def read_file(path: Path, *, limit: int | None = None) -> bytes:
     before = Source.read(path)
+    if limit is not None and before.size > limit:
+        raise ValueError(f"迁移包单个条目不能超过 {limit // 1024**2} MiB")
     raw = path.read_bytes()
     if before != Source.read(path):
         raise ValueError("导出期间文件发生变化，请暂停写入后重试")
@@ -126,7 +128,8 @@ def library(engine: Engine, root: Path) -> list[Picture]:
     return result
 
 
-def queue_files(folder: Path, seen: set[str], *, include_rejected: bool) -> Iterator[tuple[str, bytes, bool]]:
+def queue_files(folder: Path, seen: set[str], *, include_rejected: bool,
+                limit: int | None = None) -> Iterator[tuple[str, bytes, bool]]:
     check_root(folder)
     if include_rejected and os.path.lexists(folder / inbox.REJECTED):
         check_root(folder / inbox.REJECTED)
@@ -140,7 +143,7 @@ def queue_files(folder: Path, seen: set[str], *, include_rejected: bool) -> Iter
         for path in sorted(directory.iterdir()):
             if path.name.startswith(".") or path.suffix.lower() not in inbox.PICTURE_SUFFIXES:
                 continue
-            raw = read_file(path)
+            raw = read_file(path, limit=limit)
             digest = sha256(raw).hexdigest()
             if digest in seen:
                 continue
