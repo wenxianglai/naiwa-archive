@@ -20,9 +20,10 @@ interface Props {
   value: Filters;
   change: (filters: Filters) => void;
   disabled?: boolean;
+  compact?: boolean;
 }
 
-export function ReviewFilters({ options, visible, value, change, disabled }: Props) {
+export function ReviewFilters({ options, visible, value, change, disabled, compact }: Props) {
   const { stats, choices, total } = options;
   const percent = total ? Math.floor(stats.tagged * 100 / total) : 0;
   const active = value.tag || value.series || value.order !== 'queue' || value.state !== 'all';
@@ -44,18 +45,22 @@ export function ReviewFilters({ options, visible, value, change, disabled }: Pro
   }
   return (
     <fieldset className="review-filters" disabled={disabled}>
-      <div className="review-progress">
-        <b>标签进度 {percent}%</b>
-        <progress aria-label="待审核图片标签进度" value={stats.tagged} max={total || 1} />
-        <span>已标 {count(stats.tagged)} / {count(total)}</span>
-        <span>未标 {count(total - stats.tagged)}</span>
-        <span>已设合集 {count(stats.grouped)}</span>
-        <span>疑似重复 {count(stats.duplicates)}</span>
-      </div>
-      <select aria-label="整理状态" value={value.state}
-        onChange={(e) => change({ ...value, state: e.target.value as Filters['state'] })}>
-        {Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-      </select>
+      {!compact && (
+        <>
+          <div className="review-progress">
+            <b>标签进度 {percent}%</b>
+            <progress aria-label="待审核图片标签进度" value={stats.tagged} max={total || 1} />
+            <span>已标 {count(stats.tagged)} / {count(total)}</span>
+            <span>未标 {count(total - stats.tagged)}</span>
+            <span>已设合集 {count(stats.grouped)}</span>
+            <span>疑似重复 {count(stats.duplicates)}</span>
+          </div>
+          <select aria-label="整理状态" value={value.state}
+            onChange={(e) => change({ ...value, state: e.target.value as Filters['state'] })}>
+            {Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+          </select>
+        </>
+      )}
       {menu('tag', '标签')}
       {menu('series', '合集')}
       <select aria-label="待审排序" value={value.order}

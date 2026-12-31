@@ -24,8 +24,7 @@ export function Groups() {
       <RestoreBatch {...batch} />
       <div className="picks" role="group" aria-label="待审核分类">
         {GROUPS.map(([name, text]) => {
-          if (name === 'all') return null;
-          if (name === 'restore' ? !hasRestore : !hasOpinions) return null;
+          if (name !== 'all' && (name === 'restore' ? !hasRestore : !hasOpinions)) return null;
           const items = entries.filter((entry) => isIn(name, entry));
           const preview = items[0];
           return (

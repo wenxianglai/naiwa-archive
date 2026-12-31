@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { LabelEditor } from '../components/LabelEditor';
+import { QueueLabels, QueueSteps, revealSelection } from '../features/review/QueueControls';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { api, submissionImageOf, type PendingSubmission } from '../data/api';
@@ -28,7 +28,13 @@ function Queue({ initial }: { initial: Data }) {
   const [data, setData] = useState(initial);
   const [selected, select] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const current = data.items.find((item) => item.id === selected) ?? data.items[0];
+  const index = Math.max(0, data.items.findIndex((item) => item.id === selected));
+  const current = data.items[index];
+
+  function move(step: -1 | 1) {
+    const next = data.items[index + step];
+    if (next) select(next.id);
+  }
 
   async function refresh() {
     setBusy(true);
@@ -68,7 +74,9 @@ function Queue({ initial }: { initial: Data }) {
         <div className="submission-desk">
           <nav aria-label="待审核投稿">
             {data.items.map((row) => (
-              <button key={row.id} type="button" disabled={busy} aria-current={row.id === current.id}
+              <button key={row.id} className="queue-tile" title={`${row.username} · 投稿 #${row.id}`}
+                ref={selected === row.id ? revealSelection : undefined}
+                type="button" disabled={busy} aria-current={row.id === current.id}
                 onClick={() => select(row.id)}>
                 <img src={submissionImageOf(row.id, true)} loading="lazy" alt="" />
                 <span>投稿 #{row.id}<small>{row.username} #{row.user_id}</small></span>
@@ -76,7 +84,10 @@ function Queue({ initial }: { initial: Data }) {
             ))}
             {data.count > data.items.length && <p className="muted">先显示最早的 100 张，处理后自动补入。</p>}
           </nav>
-          <Review key={current.id} row={current} names={data.names} busy={busy} decide={decide} />
+          <div className="review-focus">
+            <Review key={current.id} row={current} names={data.names} busy={busy} decide={decide}
+              index={index} total={data.items.length} move={move} />
+          </div>
         </div>
       )}
     </main>
@@ -87,10 +98,13 @@ interface Props {
   row: PendingSubmission;
   names: Data['names'];
   busy: boolean;
+  index: number;
+  total: number;
+  move: (step: -1 | 1) => void;
   decide: (decision: Parameters<typeof api.reviewSubmission>[1]) => Promise<void>;
 }
 
-function Review({ row, names, busy, decide }: Props) {
+function Review({ row, names, busy, decide, index, total, move }: Props) {
   const [form, setForm] = useState(() => formOf({ name: null, tag: [], series: null }));
   const [reason, setReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
@@ -103,15 +117,15 @@ function Review({ row, names, busy, decide }: Props) {
           <img src={submissionImageOf(row.id)} alt={`投稿 #${row.id}，打开大图`}
             onLoad={() => setReady(true)} onError={() => setFailed(true)} />
         </a>
-        <figcaption className="muted">
-          {failed ? '图片不可用，请刷新队列' : `${row.width} × ${row.height} · ${timeOf(row.created_at)} 提交`}
+        <figcaption>
+          <b>{row.username} #{row.user_id} · 投稿 #{row.id}</b>
+          <span>
+            {failed ? '图片不可用，请刷新队列' : `${row.width} × ${row.height} · ${timeOf(row.created_at)} 提交`}
+          </span>
         </figcaption>
+        <QueueSteps index={index} total={total} move={move} disabled={busy || rejecting} />
       </figure>
       <section className="submission-editor" aria-label="审核投稿">
-        <div>
-          <h2>投稿 #{row.id}</h2>
-          <p>投稿人 · {row.username} #{row.user_id}</p>
-        </div>
         {rejecting ? (
           <>
             <label className="field">
@@ -127,11 +141,11 @@ function Review({ row, names, busy, decide }: Props) {
           </>
         ) : (
           <>
-            <LabelEditor names={names} form={form} disabled={busy} onChange={setForm} />
+            <QueueLabels names={names} form={form} disabled={busy} onChange={setForm} />
             <p className="muted">通过后图片将公开收录，自动关联此账号。投稿人公开主页后才显示署名。</p>
             <div className="button-pair">
-              <button className="button button-quiet" disabled={busy} onClick={() => setRejecting(true)}>退回</button>
-              <PressButton className="button" disabled={busy || !ready || failed}
+              <button className="button button-quiet" disabled={busy} aria-keyshortcuts="r" onClick={() => setRejecting(true)}>退回</button>
+              <PressButton className="button" disabled={busy || !ready || failed} aria-keyshortcuts="a"
                 onPress={() => decide({ metadata: labelsIn(form) })}>通过并收录</PressButton>
             </div>
           </>

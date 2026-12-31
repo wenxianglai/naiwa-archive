@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bone, LoadingStatus } from '../../components/Skeleton';
+import { Icon } from '../../components/Icon';
+import { QueueSteps, revealSelection } from '../features/review/QueueControls';
 import { PressButton } from '../components/PressButton';
 import { api, imageOf, type CommentDecision, type CommentQueue, type CommentStatus, type ReviewComment } from '../data/api';
 import { pendingComments } from '../data/status';
@@ -34,11 +36,6 @@ export function CommentReviewPage() {
     <main className="page page-comment-review">
       <div className="tools">
         <h1 className="title-large">评论审核</h1>
-        <button className="button button-quiet button-small" type="button" onClick={() => reload(round + 1)}>
-          刷新列表
-        </button>
-      </div>
-      <div className="tools">
         <div className="tabs" role="group" aria-label="审核状态">
           {(['pending', 'approved', 'rejected'] as const).map((key) => (
             <button type="button" key={key} aria-pressed={status === key} onClick={() => show(key, picture)}>
@@ -55,6 +52,9 @@ export function CommentReviewPage() {
           <button type="submit" className="text-button" disabled={invalid}>筛选</button>
           {!!picture && <button className="text-button" type="button" onClick={() => show(status)}>清除</button>}
         </form>
+        <button className="button button-quiet button-small" type="button" onClick={() => reload(round + 1)}>
+          刷新列表
+        </button>
       </div>
       <Queue key={`${status}-${picture}-${round}`} status={status} picture={picture} />
     </main>
@@ -92,8 +92,9 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
   const [data, setData] = useState<CommentQueue>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<number>();
-  const [rejecting, setRejecting] = useState<number>();
+  const [selected, select] = useState<number>();
+  const [query, setQuery] = useState('');
+  const [action, setAction] = useState<'delete' | 'reject'>();
   const [reason, setReason] = useState('');
   useEffect(() => {
     let active = true;
@@ -116,12 +117,11 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
     setBusy(true);
     try {
       const result = await api.moderate(row, action, action === 'reject' ? reason.trim() : undefined);
-      setConfirm(undefined);
-      setRejecting(undefined);
+      setAction(undefined);
       setReason('');
       setData((old) => {
         if (!old) return old;
-        const items = old.items.filter((item) => item.id !== row.id && item.root_id !== row.id);
+        const items = old.items.filter((item) => item.id !== row.id && (action !== 'delete' || item.root_id !== row.id));
         return { ...old, count: old.count - (old.items.length - items.length), items };
       });
       say(`${actions[action]} ${count(result.count)} 条${row.root_id ? '回复' : '评论'}`);
@@ -145,61 +145,95 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
     }
   }
 
+  const term = query.trim().toLowerCase();
+  const rows = data.items.filter((item) => [item.text, item.username, '#' + item.user_id, codeOf(item.picture)]
+    .join(' ').toLowerCase().includes(term));
+  const index = Math.max(0, rows.findIndex((item) => item.id === selected));
+  const row = rows[index];
+
+  function choose(item: ReviewComment) {
+    setAction(undefined);
+    setReason('');
+    select(item.id);
+  }
+
   return (
-    <section aria-label="评论列表">
-      {data.count === 0 && <p className="empty">没有符合条件的评论或回复</p>}
-      {data.items.map((row) => (
+    <section className="comment-desk" aria-label="评论列表">
+      <div className="comment-queue">
+        <label className="search">
+          <Icon name="search" />
+          <input type="search" disabled={busy} placeholder="搜索已加载的评论、用户、图片编号" aria-label="搜索已加载的评论、用户、图片编号"
+            value={query} onChange={(e) => { setQuery(e.target.value); setAction(undefined); setReason(''); }} />
+        </label>
+        <div className="comment-list">
+          {rows.map((item) => (
+            <button key={item.id} className="comment-item" type="button" aria-pressed={row.id === item.id}
+              disabled={busy} onClick={() => choose(item)}
+              ref={selected === item.id ? revealSelection : undefined}>
+              <span><b>{item.username} #{item.user_id}</b><small>{item.text}</small></span>
+              <img src={imageOf(item.picture)} alt={codeOf(item.picture)} loading="lazy" />
+            </button>
+          ))}
+          {data.next_before && <PressButton className="button button-quiet" disabled={busy} onPress={more}>加载更多</PressButton>}
+        </div>
+      </div>
+      {!row ? <p className="empty">没有符合条件的评论或回复</p> : (
         <article className="moderation-row" key={row.id}>
-          <Link className="moderation-picture" to={`/pictures/${codeOf(row.picture)}`}>
-            <img src={imageOf(row.picture)} alt="" loading="lazy" />
-            <span>{codeOf(row.picture)}</span>
-          </Link>
-          <div className="moderation-body">
-            <div className="moderation-by">
-              <strong>{row.username} #{row.user_id}</strong>
-              <span>{row.root_id ? '回复' : '评论'} #{row.id} · {timeOf(row.created_at)}</span>
-              {!row.visible && <span>图片已下架或合并</span>}
+          <div className="moderation-stage">
+            <Link className="moderation-picture" to={`/pictures/${codeOf(row.picture)}`}>
+              <img src={imageOf(row.picture, 640)} alt="" />
+              <span>{row.name} {codeOf(row.picture)}</span>
+            </Link>
+            <div className="moderation-body">
+              {row.context && <blockquote>回复 · {row.context}</blockquote>}
+              <div className="moderation-message">
+                <div className="moderation-by">
+                  <strong>{row.username} #{row.user_id}</strong>
+                  <span>{row.root_id ? '回复' : '评论'} #{row.id} · {timeOf(row.created_at)}</span>
+                  {!row.visible && <span>图片已下架或合并</span>}
+                </div>
+                <p>{row.text}</p>
+              </div>
+              {row.reason && <p className="moderation-reason">退回原因 · {row.reason}</p>}
+              {row.replies > 0 && <span className="muted">共 {count(row.replies)} 条回复</span>}
             </div>
-            {row.context && <blockquote>回复 · {row.context}</blockquote>}
-            <p>{row.text}</p>
-            {row.reason && <p className="moderation-reason">退回原因 · {row.reason}</p>}
-            {row.replies > 0 && <span className="muted">共 {count(row.replies)} 条回复</span>}
+            <QueueSteps index={index} total={rows.length} disabled={busy || !!action}
+              move={(step) => choose(rows[index + step])} />
           </div>
           <div className="moderation-actions">
-            {rejecting === row.id ? (
+            {action === 'reject' ? (
               <>
                 <label className="field">
                   <span className="label">退回原因（作者可见）</span>
                   <textarea className="input" autoFocus maxLength={120} value={reason} disabled={busy}
                     onChange={(event) => setReason(event.target.value)} />
                 </label>
-                <button className="text-button" type="button" disabled={busy} onClick={() => setRejecting(undefined)}>取消</button>
+                <button className="text-button" type="button" disabled={busy} onClick={() => setAction(undefined)}>取消</button>
                 <PressButton className="button button-small button-danger" disabled={busy || !reason.trim()}
                   onPress={() => decide(row, 'reject')}>确认退回</PressButton>
               </>
-            ) : confirm === row.id ? (
+            ) : action === 'delete' ? (
               <>
                 <p role="alert">{row.replies ? `同时删除下方 ${count(row.replies)} 条回复，无法撤销。` : '删除后无法撤销。'}</p>
-                <button className="text-button" type="button" disabled={busy} onClick={() => setConfirm(undefined)}>取消</button>
+                <button className="text-button" type="button" disabled={busy} onClick={() => setAction(undefined)}>取消</button>
                 <PressButton className="button button-small button-danger" disabled={busy}
                   onPress={() => decide(row, 'delete')}>确认删除</PressButton>
               </>
             ) : (
               <>
                 {status === 'pending' && <>
-                  <PressButton className="button button-small" disabled={busy || !row.visible}
+                  <PressButton className="button" aria-keyshortcuts="a" disabled={busy || !row.visible}
                     onPress={() => decide(row, 'approve')}>通过</PressButton>
-                  <button className="button button-small button-quiet" type="button" disabled={busy}
-                    onClick={() => { setConfirm(undefined); setRejecting(row.id); setReason(''); }}>退回</button>
+                  <button className="button button-quiet" aria-keyshortcuts="r" type="button" disabled={busy}
+                    onClick={() => { setAction('reject'); setReason(''); }}>退回</button>
                 </>}
                 <button className="text-button" type="button" disabled={busy}
-                  onClick={() => { setRejecting(undefined); setConfirm(row.id); }}>删除</button>
+                  onClick={() => setAction('delete')}>删除</button>
               </>
             )}
           </div>
         </article>
-      ))}
-      {data.next_before && <PressButton className="button button-quiet" disabled={busy} onPress={more}>加载更多</PressButton>}
+      )}
     </section>
   );
 }

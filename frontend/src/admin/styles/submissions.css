@@ -1,5 +1,6 @@
 .page-submissions {
   .tools {
+    justify-content: start;
     flex-wrap: wrap;
   }
 
@@ -7,103 +8,59 @@
     margin-left: auto;
   }
 
-  .submission-desk {
-    display: grid;
-    grid-template-columns: 204px minmax(0, 1fr) minmax(300px, 32%);
-    align-items: start;
-    gap: 24px;
-  }
-
-  nav {
-    display: grid;
-    align-content: start;
-    max-height: calc(100dvh - 200px);
-    overflow: auto;
-    gap: 4px;
-  }
-
-  nav button {
-    display: flex;
-    gap: 10px;
-    padding: 10px;
-    align-items: center;
-    text-align: left;
-    border-radius: 16px;
-  }
-
-  nav [aria-current=true],
-  nav button:hover {
-    background: var(--panel);
-  }
-
-  nav img {
-    width: 48px;
-    height: 48px;
-    border-radius: 10px;
-    object-fit: contain;
-  }
-
-  nav small {
-    display: block;
-    color: var(--muted);
-    margin-top: 4px;
-  }
-
-  nav span,
-  .submission-editor {
-    overflow-wrap: anywhere;
+  nav p {
+    grid-column: 1 / -1;
   }
 
   figure {
-    text-align: center;
+    position: relative;
+    min-width: 0;
   }
 
   figure img, .sk-submission {
     width: 100%;
-    height: min(58vh, 540px);
+    height: clamp(300px, 100dvh - 320px, 800px);
+    padding: 60px 16px;
     object-fit: contain;
-    border-radius: 20px;
+    border-radius: 24px;
     background: var(--panel);
+    cursor: zoom-in;
   }
 
-  figcaption,
-  h2 + p {
-    margin-top: 8px;
+  figcaption b, figcaption span {
+    position: absolute;
+    left: 14px;
+    max-width: calc(100% - 28px);
+    padding: 6px 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--page);
+    border-radius: 24px;
   }
+
+  figcaption b { top: 14px; }
+  figcaption span { bottom: 14px; color: var(--muted); font-size: 13px; }
 
   .submission-editor {
     display: grid;
-    gap: 20px;
+    gap: 12px;
     min-width: 0;
   }
 
+  .submission-editor .button-pair {
+    width: min(100%, 364px);
+    justify-self: end;
+  }
+
   textarea.input {
-    height: 128px;
+    height: 96px;
     padding: 12px;
     resize: vertical;
   }
 
-  @media (max-width: 960px) {
-    .submission-desk {
-      grid-template-columns: minmax(0, 1fr) minmax(300px, 1fr);
-    }
-
-    nav {
-      grid-column: 1 / -1;
-      grid-auto-flow: column;
-      grid-auto-columns: 184px;
-      max-height: 128px;
-    }
-  }
-
-  @media (max-width: 767px) {
-    .submission-desk {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 16px;
-    }
-
-    figure img, .sk-submission {
-      height: 28vh;
-    }
+  @media (max-width: 900px) {
+    figure img, .sk-submission { height: clamp(280px, 42vh, 520px); }
+    nav p { min-width: 130px; }
   }
 }

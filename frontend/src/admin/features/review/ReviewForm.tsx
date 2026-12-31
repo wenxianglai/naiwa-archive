@@ -1,7 +1,6 @@
-// 审核页右边的一栏：写名称、合集和标签，通过或者退回。
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
-import { LabelEditor, Pick } from '../../components/LabelEditor';
+import { Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry, Names } from '../../data/api';
@@ -20,6 +19,7 @@ import {
 } from './desk';
 import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 import { labelsIn } from '../../labels';
+import { QueueLabels } from './QueueControls';
 import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
@@ -65,7 +65,7 @@ function AcceptedForm({ entry }: { entry: Entry }) {
           <RejectPanel />
         </>
       ) : (
-        <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+        <button className="button button-danger" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
           退回
         </button>
       )}
@@ -101,7 +101,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
       )}
 
       <div id="labels">
-        <LabelEditor
+        <QueueLabels
           key={formNumber}
           names={choices}
           form={form}
@@ -135,11 +135,11 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <RejectPanel />
       ) : entry.restored ? (
         <div className="decide-stack">
-          <PressButton className="button" id="accept-restored" onPress={() => accept(entry.restored)}>
+          <PressButton className="button" id="accept-restored" aria-keyshortcuts="a" onPress={() => accept(entry.restored)}>
             通过修复图
           </PressButton>
           <div className="button-pair" id="decide">
-            <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+            <button className="button button-danger" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
               退回
             </button>
             <PressButton className="button button-quiet" id="accept" onPress={() => accept()}>
@@ -149,10 +149,10 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         </div>
       ) : (
         <div className="button-pair" id="decide">
-          <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+          <button className="button button-danger" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
             退回
           </button>
-          <PressButton className="button" id="accept" onPress={() => accept()}>
+          <PressButton className="button" id="accept" aria-keyshortcuts="a" onPress={() => accept()}>
             通过
           </PressButton>
         </div>

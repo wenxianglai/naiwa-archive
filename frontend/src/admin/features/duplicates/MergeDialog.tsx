@@ -15,6 +15,7 @@ import { Compare } from './Review';
 
 interface MergeProps {
   pair: Selection;
+  keep?: number;
   close: () => void;
   done: (id: number) => void;
 }
@@ -72,7 +73,7 @@ function MergeSkeleton({ undo = false }: { undo?: boolean }) {
   );
 }
 
-export function MergeDialog({ pair, close, done }: MergeProps) {
+export function MergeDialog({ pair, keep, close, done }: MergeProps) {
   const ref = useRef<HTMLDialogElement>(null);
   return (
     <Dialog ref={ref} className="dialog merge-dialog" aria-label="合并图片" onClosed={close}>
@@ -80,7 +81,7 @@ export function MergeDialog({ pair, close, done }: MergeProps) {
       <div className="dialog-body">
         <Compare pair={pair} />
         <PageData read={() => Promise.all([duplicates.preview(pair, {}), api.names()])} skeleton={<MergeSkeleton />}>
-          {([preview, names]) => <Choices pair={pair} initial={preview} names={names} done={done} />}
+          {([preview, names]) => <Choices pair={pair} keep={keep} initial={preview} names={names} done={done} />}
         </PageData>
       </div>
     </Dialog>
@@ -108,9 +109,9 @@ function matches(pair: Selection, preview: MergePreview) {
   });
 }
 
-function Choices({ pair, initial, names, done }: ChoiceProps) {
-  const [target, setTarget] = useState(initial.target.id);
-  const [media, setMedia] = useState(initial.media_id);
+function Choices({ pair, keep, initial, names, done }: ChoiceProps) {
+  const [target, setTarget] = useState(initial.target_locked ? initial.target.id : keep ?? initial.target.id);
+  const [media, setMedia] = useState(keep ?? initial.media_id);
   const [edited, setEdited] = useState<LabelForm | null>(null);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState<{ preview: MergePreview; options: Options; write: Write } | null>(null);

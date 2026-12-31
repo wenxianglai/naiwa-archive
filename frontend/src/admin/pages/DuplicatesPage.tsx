@@ -19,7 +19,7 @@ const tabs = {
   history: '合并记录',
 };
 type Tab = keyof typeof tabs;
-type Action = { kind: 'pick' } | { kind: 'merge'; pair: Selection } | { kind: 'undo'; id: number };
+type Action = { kind: 'pick' } | { kind: 'merge'; pair: Selection; keep?: number } | { kind: 'undo'; id: number };
 
 function ComparisonSkeleton({ tab }: { tab: Status }) {
   return (
@@ -174,6 +174,7 @@ function Desk({ initial }: { initial: Job }) {
   return (
     <main className="page page-duplicates">
       <div className="tools">
+        <h1 className="title-large">查重</h1>
         <div className="tabs" role="tablist" aria-label="查重">
           {(Object.keys(tabs) as Tab[]).map((key) => (
             <button key={key} role="tab" aria-selected={tab === key} onClick={() => switchTab(key)}>
@@ -227,7 +228,7 @@ function Desk({ initial }: { initial: Job }) {
         >
           {({ items, total }) => (
             <>
-              <Queue items={items} tab={tab} total={total} offset={offset} onMerge={(pair) => setAction({ kind: 'merge', pair })}
+              <Queue items={items} tab={tab} total={total} offset={offset} onMerge={(pair, keep) => setAction({ kind: 'merge', pair, keep })}
                 reload={() => {
                   if (items.length === 1 && offset) setOffset(offset - PAGE_SIZE);
                   refresh();
@@ -238,7 +239,7 @@ function Desk({ initial }: { initial: Job }) {
         </PageData>
       )}
       {action?.kind === 'pick' && <ManualPicker close={() => setAction(null)} choose={(pair) => setAction({ kind: 'merge', pair })} />}
-      {action?.kind === 'merge' && <MergeDialog pair={action.pair} close={() => setAction(null)} done={merged} />}
+      {action?.kind === 'merge' && <MergeDialog pair={action.pair} keep={action.keep} close={() => setAction(null)} done={merged} />}
       {action?.kind === 'undo' && <UndoDialog id={action.id} close={() => setAction(null)} done={undone} />}
     </main>
   );
@@ -261,7 +262,7 @@ interface QueueProps {
   total: number;
   offset: number;
   tab: Status;
-  onMerge: (pair: Selection) => void;
+  onMerge: (pair: Selection, keep?: number) => void;
   reload: () => void;
 }
 
@@ -270,6 +271,7 @@ const score = (pair: Pair) => (100 * pair.score).toFixed(1) + '%';
 function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [keep, setKeep] = useState<number>();
   const pair = items[index];
   if (!pair) return (
     <section className="empty">
@@ -277,6 +279,20 @@ function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
       <p>{tab === 'pending' ? '扫描图库查找相似图片，也可以手动选两张图片进行比较。' : '在待复核中处理图片后，可以在这里回看。'}</p>
     </section>
   );
+
+  async function openMerge() {
+    if (tab !== 'confirmed') {
+      if (!window.confirm('先确认这对图片重复，再预览合并。取消合并后，图片对仍在「已确认」中。')) return;
+      setBusy(true);
+      try {
+        await duplicates.decide(pair, 'confirm');
+        reload();
+      } finally {
+        setBusy(false);
+      }
+    }
+    onMerge({ a: pair.a, b: pair.b, candidate: pair.id }, keep);
+  }
 
   async function decide(action: Parameters<typeof duplicates.decide>[1]) {
     setBusy(true);
@@ -295,32 +311,34 @@ function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
         <h2 className="title-small">{tabs[tab]} <span className="badge">{count(total)}</span></h2>
         <div className="pair-scroll">
           {items.map((row, i) => (
-            <button key={row.id} disabled={busy} className="row-button" aria-pressed={index === i} onClick={() => { dismiss(); setIndex(i); }}>
+            <button key={row.id} disabled={busy} className="row-button" aria-pressed={index === i} onClick={() => { dismiss(); setKeep(undefined); setIndex(i); }}>
               {[row.a, row.b].map((pic) => <img key={pic.id} loading="lazy" src={imageOf(pic.id, 320, pic.digest)} alt="" />)}
-              <span><b>{score(row)} 相似</b><small>#{row.a.id} · #{row.b.id}</small></span>
+              <span><b>#{row.a.id} · #{row.b.id}</b><small>{score(row)} 相似</small></span>
             </button>
           ))}
         </div>
       </section>
       <section className="comparison">
         <div className="comparison-head">
-          <h2 className="title-small">相似度 {score(pair)}</h2>
+          <h2 className="title-small">比较图片</h2>
           <span className="muted">{pair.model_version} · 第 {count(offset + index + 1)} 对</span>
         </div>
-        <Compare pair={pair} />
+        <Compare pair={pair} score={score(pair)} keep={keep}
+          choose={tab === 'dismissed' || busy ? undefined : setKeep} />
         <div className="decision-buttons">
           {tab !== 'pending' && <PressButton disabled={busy} className="button button-quiet button-small" onPress={() => decide('reopen')}>重新复核</PressButton>}
           {(tab === 'pending' || tab === 'deferred') && (
             <>
-              <PressButton disabled={busy} className="button button-quiet button-small" onPress={() => decide('dismiss')}>非重复</PressButton>
-              {tab === 'pending' && <PressButton disabled={busy} className="button button-quiet button-small" onPress={() => decide('defer')}>稍后再看</PressButton>}
-              <PressButton disabled={busy} className="button button-small" onPress={() => decide('confirm')}>确认重复</PressButton>
+              {tab === 'pending' && <PressButton disabled={busy} className="text-button" onPress={() => decide('defer')}>稍后再看</PressButton>}
+              <PressButton disabled={busy} className="text-button" onPress={() => decide('confirm')}>只确认重复</PressButton>
+              <PressButton disabled={busy} className="button button-quiet" aria-keyshortcuts="n"
+                onPress={() => decide('dismiss')}>非重复</PressButton>
             </>
           )}
-          {tab === 'confirmed' && <button className="button button-small"
-            onClick={() => onMerge({ a: pair.a, b: pair.b, candidate: pair.id })}>合并图片</button>}
+          {tab !== 'dismissed' && <PressButton className="button" disabled={busy} aria-keyshortcuts="m"
+            onPress={openMerge}>合并图片</PressButton>}
         </div>
-        {tab === 'pending' && <p className="muted decision-note">确认重复只记录决定，两张图片仍会展示。</p>}
+        {tab === 'pending' && <p className="muted decision-note">只确认重复会保留两张图片。合并前可以预览并修改。</p>}
       </section>
     </div>
   );

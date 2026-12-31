@@ -5,7 +5,7 @@ import { CloseButton, Dialog } from '../../components/Dialog';
 import { PageData } from '../../components/PageData';
 import { api, imageOf, type Picture } from '../../data/api';
 import type { RecordOfMerge, Selection } from '../../data/duplicates';
-import { codeOf, count, nameOf, timeOf, weightOf } from '../../format';
+import { codeOf, count, dateOf, nameOf, timeOf, weightOf } from '../../format';
 
 function PickerSkeleton() {
   return (
@@ -23,11 +23,23 @@ function PickerSkeleton() {
   );
 }
 
-export function Compare({ pair }: { pair: Selection }) {
+interface CompareProps {
+  pair: Selection;
+  score?: string;
+  keep?: number;
+  choose?: (id: number) => void;
+}
+
+export function Compare({ pair, score, keep, choose }: CompareProps) {
+  const { a, b } = pair;
   return (
     <div className="duplicate-compare">
       {[pair.a, pair.b].map((pic) => (
-        <figure key={pic.id}>
+        <figure key={pic.id} data-selected={keep === pic.id}>
+          {choose && (
+            <button className="keep-photo" type="button" aria-pressed={keep === pic.id}
+              onClick={() => choose(pic.id)}>{keep === pic.id ? '保留这张' : '留这张'}</button>
+          )}
           <a href={imageOf(pic.id, 'original', pic.digest)} target="_blank" rel="noreferrer" title="看原图">
             <img src={imageOf(pic.id, 640, pic.digest)} alt={nameOf(pic)} />
           </a>
@@ -35,13 +47,18 @@ export function Compare({ pair }: { pair: Selection }) {
             <h3 className="title-small">{nameOf(pic)}</h3>
             <p className="muted number">
               {pic.name && <span className="picture-code">{codeOf(pic.id)}</span>}
-              <span>{pic.width}×{pic.height} · {weightOf(pic.bytes)}</span>
+              <span data-diff={a.width !== b.width || a.height !== b.height || a.bytes !== b.bytes}>{pic.width}×{pic.height} · {weightOf(pic.bytes)}</span>
             </p>
-            <p>{pic.series ?? '没有合集'} · {count(pic.likes)} 赞</p>
-            <p className="muted">{pic.tag.join('、') || '没有标签'}</p>
+            <p className="compare-stats">
+              <span data-diff={a.series !== b.series}>{pic.series ?? '没有合集'}</span>
+              <span data-diff={a.likes !== b.likes}>{count(pic.likes)} 赞</span>
+              <span>{dateOf(pic.created_at)}</span>
+            </p>
+            <p className="muted" data-diff={a.tag.join('、') !== b.tag.join('、')}>{pic.tag.join('、') || '没有标签'}</p>
           </figcaption>
         </figure>
       ))}
+      {score && <span className="pair-score"><small>相似度</small>{score}</span>}
     </div>
   );
 }
