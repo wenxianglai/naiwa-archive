@@ -3,6 +3,7 @@
 An entry is identified by the SHA-256 of its bytes, not by its path, so the PUT route
 never builds a path from client input: it looks the digest up among the files on disk.
 """
+import asyncio
 import hashlib
 import json
 import os
@@ -26,8 +27,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, raiseload
+from starlette.concurrency import run_in_threadpool
 
-from admin import crawler, restore
+from admin import crawler, model_review, restore
 from admin.downloads import (
     Download, Downloads, Preview, dimensions, source_folder, source_records, source_titles, static_png,
 )
@@ -264,6 +266,16 @@ def _media_type(path: Path) -> str:
     return "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
 
 
+def _thumbnail(raw: bytes) -> Response:
+    with validated_image(), Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
+        image.thumbnail((192, 192))
+        with ImageOps.exif_transpose(image).convert("RGBA") as small:
+            small.info.clear()
+            buf = BytesIO()
+            small.save(buf, "PNG")
+            return Response(buf.getvalue(), media_type="image/png")
+
+
 def _file_name(name: str, extension: str) -> str:
     """The name of an added file, without what could lead out of the folder or hide it from `_is_picture`."""
     stem, suffix = os.path.splitext(name)
@@ -358,7 +370,8 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
         return len(waiting - _library(db, root).keys())
 
 
-def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None = None) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None = None,
+           cloud: bool = False) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
     downloads = Downloads(root)
@@ -367,9 +380,11 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     router.post("/inbox/crawl")(collection.start)
     router.post("/inbox/crawl/stop")(collection.stop)
     moving = Lock()
+    models = model_review.Queue(inbox, moving)
     added: dict[str, Added] = {}
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
+    image_slots = asyncio.Semaphore(3)
 
     def refresh() -> dict[str, Entry]:
         nonlocal previews
@@ -391,8 +406,22 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
         except OSError as exc:
             raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
 
+    def model_waiting() -> dict[str, Entry]:
+        # 后续用户投稿经校验、隔离并转交同一待审目录后，也从这里领取，禁止按外部 URL 取图。
+        entries = _scan(inbox)
+        with Session(engine) as db:
+            begin_request(db, write=False)
+            library = _library(db, root)
+        return {key: entry for key, entry in entries.items() if not entry.reason and key not in library}
+
+    router.include_router(models.routes(cloud=cloud, changing=changing,
+                                        waiting=model_waiting, verified=_verified))
+
     @router.get("/inbox")
     def listing():
+        # 使用扫描前的版本，保证扫描期间的其他管理员操作会触发下一次刷新。
+        inbox_revision = models.inbox_revision
+        revision = models.revision
         with Session(engine) as db:
             begin_request(db, write=False)
             entries = sorted(refresh().values(), key=lambda e: natural_key(e.path))
@@ -404,7 +433,10 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
             add_opinions(pictures, inbox, originals, root=root)
             restore.add_reports(root, pictures)
-            return {"folder": str(inbox), "pictures": pictures}
+        models.add_suggestions(pictures, revision)
+        return {"folder": str(inbox), "pictures": pictures,
+                **({"inbox_revision": inbox_revision} if cloud else {}),
+                **({"allow_local_analysis": True} if pictures and analyzer and not cloud else {})}
 
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
              request: Download | None = None):
@@ -456,6 +488,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             if entry is not None:
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
             added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
+            models.inbox_revision = uuid4().hex
             return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
 
     @router.post("/inbox")
@@ -489,12 +522,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     @router.get("/inbox/download/{token}/thumbnail")
     def thumbnail(token: str):
         _, raw, _ = downloads.download(token, cached_only=True)
-        with validated_image(), Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
-            image.thumbnail((192, 192))
-            with ImageOps.exif_transpose(image).convert("RGBA") as small:
-                buf = BytesIO()
-                small.save(buf, "PNG")
-                return Response(buf.getvalue(), media_type="image/png")
+        return _thumbnail(raw)
 
     @router.post("/inbox/undo")
     def undo(change: UndoAdd):
@@ -517,6 +545,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                         staged.unlink()
                     uploaded.remove_source(digest)
                     del added[digest]
+                    models.discard(digest)
                     removed.append(digest)
                 except PermissionError:
                     retry.append(digest)
@@ -535,8 +564,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
     router.get("/inbox/restore-jobs")(jobs.status)
     router.post("/inbox/restore-jobs/{job_id}/stop")(jobs.stop)
 
-    @router.get("/inbox/{digest}/image")
-    def image(digest: str):
+    def read_image(digest: str, thumbnail: bool):
         entry = previews.get(digest)
         raw = _verified(entry) if entry else None
         if raw is None:
@@ -544,7 +572,12 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             raw = _verified(entry) if entry else None
         if entry is None or raw is None:
             raise HTTPException(404, "找不到这张图片")
-        return Response(raw, media_type=_media_type(entry.path))
+        return _thumbnail(raw) if thumbnail else Response(raw, media_type=_media_type(entry.path))
+
+    @router.get("/inbox/{digest}/image")
+    async def image(digest: str, thumbnail: bool = False):
+        async with image_slots:
+            return await run_in_threadpool(read_image, digest, thumbnail)
 
     def waiting_image(digest: str, expected: tuple[int | None, str | None, bool] | None = None) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"
@@ -575,6 +608,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/{digest}/analyze")
     def analyze(digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行审核模型")
         conflict = "图片已经处理过或已改变，请刷新审核列表"
         if not re.fullmatch("[0-9a-f]{64}", digest):
             raise HTTPException(404, "找不到这张图片")
@@ -633,6 +668,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
             added.pop(digest, None)
+            models.discard(digest)
             return result
 
     @router.put("/inbox/{digest}")
@@ -669,6 +705,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 destinations = _relocate(paths, digest, change.reason, inbox)
                 added.pop(digest, None)
                 rejections.pop(digest, None)
+                models.discard(digest)
                 if change.waiting_only and change.reason:
                     rejections[digest] = Rejection(uuid4().hex, change.reason, {p: p.stat() for p in destinations})
             moved = refresh().get(digest)

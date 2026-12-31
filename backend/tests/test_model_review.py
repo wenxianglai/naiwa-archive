@@ -1,0 +1,329 @@
+"""云端审核只使用临时图库、合成图片和模拟的已核验身份。"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from hashlib import sha256
+from io import BytesIO
+import os
+from threading import Event
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from PIL import Image
+import pytest
+
+from admin import model_review
+from admin.server import create_app
+from app.services.ingest import Metadata, ingest
+from tests.stores import store
+
+API = "/model-review"
+OPERATOR = {"Test-Identity": "operator"}
+WORKER = {"Test-Identity": "worker"}
+RAW = {"Content-Type": "application/octet-stream"}
+SUGGESTION = dict(answer="no", tag=["打招呼"], series="合影", name="新朋友", version="012345abcdef")
+
+
+@contextmanager
+def site(root, *, cloud=True):
+    with store(root) as engine:
+        app = create_app(root, engine=engine, inbox=root / "inbox", cloud=cloud)
+        app.state.engine = engine
+
+        @app.middleware("http")
+        async def identity(request, call_next):
+            if role := request.headers.get("Test-Identity"):
+                request.state.model_operator = role in ("operator", "worker")
+                request.state.model_worker = role in ("worker", "device-only")
+            return await call_next(request)
+
+        with TestClient(app, base_url="http://127.0.0.1", headers={"X-Naiwa-Admin": "1"}) as client:
+            yield client
+
+
+@pytest.fixture
+def client(tmp_path):
+    with site(tmp_path) as admin:
+        yield admin
+
+
+def photo(color="red", kind="PNG"):
+    data = BytesIO()
+    Image.new("RGB", (20, 14), color).save(data, kind)
+    return data.getvalue()
+
+
+def upload(client, raw):
+    response = client.post("/inbox?name=test.png", content=raw, headers=RAW)
+    assert response.json()["state"] == "waiting"
+    return response.json()["digest"]
+
+
+def start(client, *digests):
+    return client.post(API + "/start", headers=OPERATOR, json={"digests": digests})
+
+
+def poll(client):
+    return client.post(API + "/claim", headers=WORKER)
+
+
+def claim(client, digest):
+    response = poll(client)
+    assert response.status_code == 200
+    assert response.headers["x-naiwa-digest"] == digest == sha256(response.content).hexdigest()
+    assert response.headers["content-type"] == ("image/png" if response.content.startswith(b"\x89") else "image/jpeg")
+    return response.headers["x-naiwa-lease"]
+
+
+def finish(client, digest, lease, suggestion=SUGGESTION, headers=WORKER):
+    return client.post(API + "/result", headers=headers,
+                       json={"digest": digest, "lease": lease, "suggestion": suggestion})
+
+
+def test_permissions_and_no_cloud_inference(tmp_path):
+    with patch("admin.server.AutoReview.start") as auto, patch("admin.server.Analyzer.request") as ask, \
+            site(tmp_path) as client:
+        key = upload(client, photo())
+        assert not client.get("/inbox").json().get("allow_local_analysis")
+        assert client.post(f"/inbox/{key}/analyze", headers=WORKER).status_code == 403
+        assert not auto.called and not ask.called
+        spoof = {"Cf-Access-Authenticated-User-Email": "operator@example.test", "X-Naiwa-Model-Key": "a" * 64}
+        for headers in [spoof, {"Test-Identity": "device-only"}, OPERATOR]:
+            if headers != OPERATOR:
+                assert not client.get(API, headers=headers).json()["operator"]
+                assert client.post(API + "/start", headers=headers, json={"digests": [key]}).status_code == 403
+            assert client.post(API + "/claim", headers=headers).status_code == 403
+            assert finish(client, key, "a" * 32, headers=headers).status_code == 403
+        assert client.get(API, headers=OPERATOR).json() == dict(
+            operator=True, connected=False, jobs={}, results={}, inbox_revision=client.get("/inbox").json()["inbox_revision"])
+        assert start(client, key).status_code == 409
+        with patch("admin.inbox.review_lock", side_effect=AssertionError), \
+                patch("admin.inbox._scan", side_effect=AssertionError):
+            assert poll(client).status_code == 204
+            assert client.get(API).json()["connected"]
+    with site(tmp_path, cloud=False) as local:
+        assert local.get("/inbox").json()["allow_local_analysis"]
+        assert not local.get(API, headers=WORKER).json()["operator"]
+        assert start(local, key).status_code == poll(local).status_code == 403
+
+
+def test_other_admins_only_refresh_the_list_when_membership_changes(client):
+    def revision():
+        current = client.get(API).json()["inbox_revision"]
+        assert current == client.get("/inbox").json()["inbox_revision"]
+        return current
+
+    empty = revision()
+    key = upload(client, photo())
+    added = revision()
+    assert added != empty
+    assert upload(client, photo()) == key
+    poll(client)
+    assert start(client, key).status_code == 200
+    assert finish(client, key, claim(client, key)).status_code == 204
+    assert revision() == added
+    assert client.put(f"/inbox/{key}", json={"reason": "带广告"}).status_code == 200
+    rejected = revision()
+    assert rejected != added
+    assert client.put(f"/inbox/{key}", json={}).status_code == 200
+    restored = revision()
+    assert restored != rejected
+    assert client.post(f"/inbox/{key}/accept", json={}).status_code == 200
+    assert revision() != restored
+
+
+def test_results_survive_restart_but_leases_do_not(tmp_path):
+    with site(tmp_path) as client:
+        first = upload(client, photo())
+        second = upload(client, photo("blue", "JPEG"))
+        assert poll(client).status_code == 204
+        assert start(client, first, second, first).json() == {"queued": 2}
+        lease = claim(client, first)
+        assert start(client, first, second).json() == {"queued": 0}
+        assert client.get(API).json()["jobs"] == {first: "running", second: "queued"}
+        assert finish(client, second, lease).status_code == 409
+        assert finish(client, first, lease).status_code == 204
+        assert finish(client, first, lease, None).status_code == 409
+        pending = claim(client, second)
+        assert poll(client).status_code == 204
+        assert not (tmp_path / "inbox/.model.jsonl").exists()
+        assert not client.get("/library").json()["items"]
+    with site(tmp_path) as client:
+        assert finish(client, second, pending).status_code == 409
+        assert client.get(API).json() == dict(
+            operator=False, connected=False, jobs={}, results={first: SUGGESTION},
+            inbox_revision=client.get("/inbox").json()["inbox_revision"])
+        pictures = {p["digest"]: p for p in client.get("/inbox").json()["pictures"]}
+        assert pictures[first]["suggestion"] == SUGGESTION
+        assert pictures[first]["model"] is None and "suggestion" not in pictures[second]
+        assert all(p["state"] == "waiting" for p in pictures.values())
+        assert client.post(f"/inbox/{first}/accept", json={"name": "人工标题"}).status_code == 200
+        item, = client.get("/library").json()["items"]
+        assert item["name"] == "人工标题" and not item["tag"] and not item["series"]
+        assert not client.get(API).json()["results"]
+        assert client.put(f"/inbox/{second}", json={"reason": "不合适"}).status_code == 200
+
+
+@pytest.mark.parametrize("action", ["accept", "reject", "reject-undo", "undo-reupload", "import"])
+def test_late_results_never_override_human_review(client, tmp_path, action):
+    raw = photo()
+    added = client.post("/inbox?name=test.png", content=raw, headers=RAW).json()
+    key = added["digest"]
+    url = f"/inbox/{key}"
+    poll(client)
+    assert start(client, key).json()["queued"] == 1
+    lease = claim(client, key)
+    if action == "accept":
+        assert client.post(url + "/accept", json={"tag": ["人工标签"]}).status_code == 200
+    elif action == "import":
+        headers = {**RAW, "X-Digest": key, "X-Metadata": "{}"}
+        assert client.post("/import", headers=headers, content=raw).status_code == 409
+        assert ingest(raw, Metadata(), tmp_path, client.app.state.engine).status == "imported"
+    elif action == "undo-reupload":
+        body = {"digests": [key], "undo_tokens": {key: added["undo_token"]}}
+        assert client.post("/inbox/undo", json=body).json()["removed"] == [key]
+        assert upload(client, raw) == key
+    else:
+        assert client.put(url, json={"reason": "带广告"}).status_code == 200
+        if action == "reject-undo":
+            assert client.put(url, json={}).status_code == 200
+    before = client.get("/inbox").json()["pictures"]
+    assert finish(client, key, lease).status_code == 409
+    assert client.get("/inbox").json()["pictures"] == before
+    assert not client.get(API).json()["jobs"]
+    assert not (tmp_path / "inbox/.model-review").exists()
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_replacement_with_same_stat_is_never_sent_or_annotated(client, tmp_path, claimed):
+    before, after = photo().ljust(512, b"\0"), photo("green").ljust(512, b"\0")
+    key = upload(client, before)
+    poll(client)
+    start(client, key)
+    if claimed:
+        lease = claim(client, key)
+    file = tmp_path / "inbox/test.png"
+    info = file.stat()
+    file.write_bytes(after)
+    os.utime(file, ns=(info.st_atime_ns, info.st_mtime_ns))
+    if claimed:
+        assert finish(client, key, lease).status_code == 409
+    else:
+        assert poll(client).status_code == 204
+    picture, = client.get("/inbox").json()["pictures"]
+    assert picture["digest"] == sha256(after).hexdigest() and "suggestion" not in picture
+    assert not client.get(API).json()["jobs"]
+
+
+def test_expiration_manual_retry_and_retention_on_failure(client, monkeypatch):
+    now = 0
+    monkeypatch.setattr(model_review, "monotonic", lambda: now)
+    first, second = upload(client, photo()), upload(client, photo("green"))
+    poll(client)
+    start(client, first, second)
+    expired = claim(client, first)
+    now = 30
+    assert start(client, first).status_code == 409
+    now = 300
+    assert finish(client, first, expired).status_code == 409
+    status = client.get(API).json()
+    assert not status["connected"] and status["jobs"] == {first: "failed", second: "failed"}
+    assert poll(client).status_code == 204
+    start(client, first)
+    lease = claim(client, first)
+    assert lease != expired and finish(client, first, expired).status_code == 409
+    assert finish(client, first, lease).status_code == 204
+    start(client, first)
+    assert finish(client, first, claim(client, first), None).status_code == 204
+    status = client.get(API).json()
+    assert status["results"] == {first: SUGGESTION} and status["jobs"][first] == "failed"
+
+
+def test_heartbeat_never_claims_work_or_extends_a_lease(client, monkeypatch):
+    now = 0
+    monkeypatch.setattr(model_review, "monotonic", lambda: now)
+    first, second = upload(client, photo()), upload(client, photo("green"))
+    url = API + "/heartbeat"
+    assert client.post(url, headers=OPERATOR).status_code == 403
+    assert start(client, first).status_code == 409
+    assert client.post(url, headers=WORKER).status_code == 204
+    assert start(client, first, second).json()["queued"] == 2
+    lease = claim(client, first)
+    now = 288
+    assert client.post(url, headers=WORKER).status_code == 204
+    status = client.get(API).json()
+    assert status["connected"] and status["jobs"] == {first: "running", second: "queued"}
+    now = 300
+    assert client.post(url, headers=WORKER).status_code == 204
+    assert finish(client, first, lease).status_code == 409
+    assert client.get(API).json()["jobs"] == {first: "failed", second: "queued"}
+    claim(client, second)
+
+
+def test_bounds_atomic_selection_and_strict_results(client, monkeypatch):
+    key, other = upload(client, photo()), upload(client, photo("blue"))
+    poll(client)
+    for keys in [[], [key] * 33, ["../file"], [key.upper()]]:
+        assert start(client, *keys).status_code == 422
+    assert start(client, key, "f" * 64).status_code == 409
+    monkeypatch.setattr(model_review, "MAX_JOBS", 1)
+    assert start(client, key, other).status_code == 429
+    with patch.object(model_review, "MAX_IMAGE", 1):
+        assert start(client, key).status_code == 413
+        assert client.post(f"/inbox/{other}/accept", json={}).status_code == 200
+    assert not client.get(API).json()["jobs"]
+    start(client, key)
+    lease = claim(client, key)
+    invalid_results: list[dict[str, object]] = [
+        {"answer": "pass"}, {"version": "local/path"}, {"name": "x" * 41}, {"tag": ["bad\0"]},
+        {"tag": [str(n) for n in range(33)]}, {"accept": True},
+    ]
+    for invalid in invalid_results:
+        assert finish(client, key, lease, {**SUGGESTION, **invalid}).status_code == 422
+    assert finish(client, key, lease, None).status_code == 204
+    fresh = upload(client, photo("green"))
+    assert start(client, fresh).status_code == 200
+    assert client.get(API).json()["jobs"] == {fresh: "queued"}
+
+
+def test_slow_listing_cannot_erase_new_results(client, monkeypatch):
+    key = upload(client, photo())
+    assert client.get(API).json()["results"] == {}
+    poll(client)
+    start(client, key)
+    lease = claim(client, key)
+    read, resume = Event(), Event()
+    load = model_review.Queue._load
+
+    def slow_load(self, waiting):
+        results = load(self, waiting)
+        read.set()
+        assert resume.wait(5)
+        return results
+
+    monkeypatch.setattr(model_review.Queue, "_load", slow_load)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        listing = pool.submit(client.get, "/inbox")
+        try:
+            assert read.wait(5)
+            assert finish(client, key, lease).status_code == 204
+        finally:
+            resume.set()
+        assert listing.result().json()["pictures"][0]["suggestion"] == SUGGESTION
+    assert client.get(API).json()["results"] == {key: SUGGESTION}
+
+
+def test_queue_previews_preserve_transparency_and_orientation_without_metadata(client):
+    for kind, mode, color in [("PNG", "RGBA", (255, 0, 0, 90)), ("JPEG", "RGB", (0, 0, 255))]:
+        exif = Image.Exif()
+        exif[274], exif[315] = 6, "private"
+        data = BytesIO()
+        Image.new(mode, (400, 200), color).save(data, kind, exif=exif)
+        key = upload(client, data.getvalue())
+        url = f"/inbox/{key}/image"
+        assert client.get(url).content == data.getvalue()
+        response = client.get(url + "?thumbnail=1")
+        assert response.headers["content-type"] == "image/png"
+        with Image.open(BytesIO(response.content)) as thumb:
+            assert thumb.size == (96, 192) and not thumb.info
+            pixel = thumb.getpixel((0, 0))
+            assert isinstance(pixel, tuple) and pixel[3] == (90 if kind == "PNG" else 255)

@@ -61,17 +61,19 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     inbox = inbox or (PROJECT / "inbox")
 
     analyzer = Analyzer(root, inbox)
-    auto_review = AutoReview(root, inbox, engine, analyzer)
+    auto_review = None if cloud else AutoReview(root, inbox, engine, analyzer)
     duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             check_schema(engine)
-            auto_review.start()
+            if auto_review:
+                auto_review.start()
             yield
         finally:
-            auto_review.close()
+            if auto_review:
+                auto_review.close()
             analyzer.close()
             duplicate_jobs.close()
             engine.dispose()
@@ -107,7 +109,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox))
     app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
-    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer))
+    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=None if cloud else analyzer, cloud=cloud))
 
     @app.get("/library")
     def library():
@@ -197,6 +199,9 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     @app.post("/import")
     def import_image(x_digest: str = Header(), x_metadata: str = Header(),
                      raw: bytes = Body(media_type="application/octet-stream")):
+        if cloud:
+            # 旧版「图片」页会把上传直接发布。保留本机工具的原协议。
+            raise HTTPException(409, "请刷新后台，把新图片加入待审队列后再通过")
         if sha256(raw).hexdigest() != x_digest:
             raise HTTPException(409, "文件已改变，请重新选择")
         try:
