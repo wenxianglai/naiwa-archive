@@ -1,0 +1,45 @@
+:is(.page-overview, .page-activity, .page-server) {
+  .head.chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+  }
+
+  .chart-head > :first-child { margin-right: auto; }
+
+  .chart-switch {
+    min-height: 36px;
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .chart-values {
+    max-height: 320px;
+    overflow: auto;
+  }
+
+  .chart-values table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .chart-values :is(th, td) {
+    padding: 8px;
+    border-bottom: 1px solid var(--hairline);
+    font-weight: 400;
+  }
+
+  .chart-values thead th {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    font-weight: 600;
+  }
+
+  .chart-values th:first-child { text-align: left; }
+}

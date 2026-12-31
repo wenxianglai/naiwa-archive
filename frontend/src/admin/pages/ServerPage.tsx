@@ -172,7 +172,8 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const [broken, slow, fine] = (['down', 'slow', 'ok'] as const).map(
     (wanted) => states.filter((state) => state === wanted).length,
   );
-  const isFailing = Object.values(outcomes).some((entry) => stateOfChecks(entry) === 'down');
+  const results = algorithms.map(({ id }) => stateOfChecks(outcomes[id]));
+  const isFailing = results.includes('down');
   const unhealthy = website.checks.filter((entry) => entry.state === 'down').length;
   const warning = website.checks.some((entry) => entry.state === 'slow');
   function summary(): readonly [State, string] {
@@ -188,33 +189,59 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   }
   const verdict = summary();
 
+  async function retestSlow() {
+    const slowCalls = CALLS.filter((_, index) => states[index] === 'slow');
+    for (const entry of slowCalls) {
+      if (wayOf(entry, website.writes, avatar) === 'visitor' && !(await calls.testOne(entry))) return;
+    }
+    // 用测试账号的接口一次全测完。
+    const account = slowCalls.find((entry) => wayOf(entry, website.writes, avatar) === 'account');
+    if (account) await calls.testOne(account);
+  }
+
   return (
     <main className="page page-server">
       <div className="top">
         <h1 className="title-large">服务器</h1>
-        <p className="verdict" role="status" data-state={verdict[0]}>
-          <Mark state={verdict[0]} />
-          <span className={waiting.length ? undefined : 'notice-text'} key={verdict[1]}>
-            {verdict[1]}
-          </span>
-        </p>
-        <span className="when muted number">
-          {round.status === 'complete' ? <Ago time={round.at} /> : `${Object.keys(answers).length} / ${total}`}
-        </span>
-        <PressButton className="button button-small" onPress={testAll} disabled={testing}>
+        <PressButton className="button button-small when" onPress={testAll} disabled={testing}>
           {testing ? '测试中' : '全部测试'}
         </PressButton>
         {waiting.length > 0 && <Progress label="接口测试进度" completed={total - waiting.length} total={total} />}
       </div>
 
-      <HealthPanel health={website} />
+      <section className="verdict" aria-label="现在的情况" data-state={verdict[0]}>
+        <Mark state={verdict[0]} />
+        <div role="status">
+          <h2>{verdict[1]}</h2>
+          <p className="muted number">
+            {round.status === 'complete' ? <Ago time={round.at} /> : `${Object.keys(answers).length} / ${total}`}
+          </p>
+        </div>
+        <div className="summary">
+          <div className="states" aria-hidden="true">
+            {states.map((state, index) => <i key={CALLS[index].id} data-state={state} />)}
+          </div>
+          <p>
+            <span>{fine} 个正常</span>
+            {slow > 0 && <span>{slow} 个有点慢</span>}
+            {broken > 0 && <span>{broken} 个有问题</span>}
+            <span>{states.length - fine - slow - broken} 个没测</span>
+            <span>{results.filter((state) => state === 'ok').length} 个算法通过</span>
+          </p>
+        </div>
+        {slow > 0 && round.status === 'complete' && (
+          <PressButton className="button button-small" onPress={retestSlow}>重测慢的</PressButton>
+        )}
+      </section>
 
-      <section>
+      <section className="call-board">
         <h2 className="title">接口</h2>
         {cloud && <p className="muted">仅检查只读接口，已停用账号写入和入库测试。</p>}
         <div className="cols" ref={callsRef}>
           <CallTiles
             answers={answers}
+            avatar={avatar}
+            runsOf={runsOf}
             waiting={waiting}
             writes={website.writes}
             chosen={call}
@@ -236,23 +263,24 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
       </section>
 
       <section>
-        <h2 className="title">算法</h2>
-        <div className="algorithms" role="tablist" aria-label="看哪个算法" ref={algorithmsRef}>
-          {algorithms.map((entry) => (
-            <button
-              key={entry.id}
-              className="option"
-              type="button"
-              role="tab"
-              aria-selected={entry === algorithm}
-              onClick={() => show({ algorithm: entry.id })}
-            >
-              <Mark state={stateOfChecks(outcomes[entry.id])} isNamed />
-              {entry.name}
-            </button>
-          ))}
+        <div className="algorithm-head">
+          <h2 className="title">算法</h2>
+          <div className="algorithms tabs" role="tablist" aria-label="看哪个算法" ref={algorithmsRef}>
+            {algorithms.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={entry === algorithm}
+                onClick={() => show({ algorithm: entry.id })}
+              >
+                <Mark state={stateOfChecks(outcomes[entry.id])} isNamed />
+                {entry.name}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="cols" ref={resultsRef}>
+        <div className="cols algorithm-result" ref={resultsRef}>
           <div>
             {algorithm.id === 'related' && outcomes.related?.data && (
               <RelatedChart related={outcomes.related.data} onChoose={showRelated} />
@@ -302,7 +330,6 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
                 </li>
               ))}
             </ul>
-            {algorithm.id !== 'import' && <GrowthChart key={algorithm.id} algorithm={algorithm.id} />}
             {algorithm.id === 'import' && steps && (
               <>
                 <p className="muted">每张图片</p>
@@ -313,6 +340,8 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           </div>
         </div>
       </section>
+      <GrowthChart />
+      <HealthPanel health={website} />
     </main>
   );
 }

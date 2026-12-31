@@ -1,9 +1,12 @@
 // 概览：等审核的图片、近 14 天的图表、馆里现在、最受欢迎和最近变动。
 import { Link } from 'react-router-dom';
+import { Icon } from '../../components/Icon';
+import { SITE } from '../components/Header';
 import { PageData } from '../components/PageData';
 import { PreviewSkeleton } from '../components/PageSkeleton';
 import type { Overview } from '../data/api';
 import { api, imageOf, waitingImageOf } from '../data/api';
+import { pendingComments, pendingSubmissions } from '../data/status';
 import { DayChart } from '../features/overview/DayChart';
 import { useInboxPreview } from '../features/overview/useInboxPreview';
 import { codeOf, count, nameOf, timeOf } from '../format';
@@ -17,21 +20,8 @@ export function OverviewPage() {
     <PageData read={api.overview} skeleton="overview">
       {(overview) => (
         <main className="page page-overview" ref={overviewRef}>
-          <section aria-label="在架图库">
-            <div className="head">
-              <h1 className="title-large">{count(overview.totals.pictures)} 张图片在展示</h1>
-              <Link className="button button-small" to="/pictures">管理图片</Link>
-            </div>
-            <div className="gallery-preview">
-              {overview.popular.map(({ id, name, digest }) => (
-                <Link key={id} to={`/pictures/${codeOf(id)}`}>
-                  <img src={imageOf(id, 320, digest)} alt="" />
-                  <span>{nameOf({ id, name })}</span>
-                </Link>
-              ))}
-            </div>
-          </section>
-          <Waiting />
+          <Waiting empty={overview.totals.pictures === 0} />
+          <Queues />
           <div className="cols">
             <DayChart days={overview.days} />
             <Facts overview={overview} />
@@ -46,26 +36,47 @@ export function OverviewPage() {
   );
 }
 
-function Waiting() {
+function Queues() {
+  const submissions = pendingSubmissions.use();
+  const comments = pendingComments.use();
+  return (
+    <nav className="queues" aria-label="其他待办">
+      <Link to="/review/submissions">
+        <Icon name="upload" />用户投稿
+        {submissions > 0 && <span>{count(submissions)}</span>}
+        <Icon name="chevron-right" />
+      </Link>
+      <Link to="/comments">
+        <Icon name="comment" />评论审核
+        {comments > 0 && <span>{count(comments)}</span>}
+        <Icon name="chevron-right" />
+      </Link>
+      <Link to="/duplicates"><Icon name="search" />查重 <Icon name="chevron-right" /></Link>
+    </nav>
+  );
+}
+
+function Waiting({ empty }: { empty: boolean }) {
   const stripRef = useCollectionMotion('.strip-item > img');
   const { preview, problem, retry } = useInboxPreview();
 
   if (preview?.total === 0) {
     return (
       <section className="empty" id="waiting-none" aria-label="待审核">
-        <h2 className="title">没有图片在等审核</h2>
+        <h1 className="title-large">{empty ? '档案馆还是空的' : '没有图片在等审核'}</h1>
         <p id="waiting-folder">新图片放进 {preview.folder} 文件夹，就会出现在这里。</p>
+        <Link className="button button-small" to={empty ? '/pictures' : '/review'}>{empty ? '管理图片' : '去审核'}</Link>
       </section>
     );
   }
   return (
     <section id="waiting-some" aria-label="待审核">
       <div className="head">
-        <h2 className="title" id="waiting-heading">
-          {preview ? `${count(preview.total)} 张图片在等审核` : '待审核图片'}
-        </h2>
+        <h1 className="title-large" id="waiting-heading">
+          {preview ? `${count(preview.total)} 张图片在等你` : '待审核图片'}
+        </h1>
         <Link className="button button-small" to="/review">
-          去审核
+          去审核 <Icon name="chevron-right" />
         </Link>
       </div>
       {problem ? (
@@ -94,28 +105,33 @@ function Waiting() {
 function Facts({ overview: { totals, days, users_this_month } }: { overview: Overview }) {
   const today = days.at(-1)!;
   const facts = [
-    { name: '图片', total: totals.pictures, added: today.pictures, when: '今天' },
-    { name: '点赞', total: totals.likes, added: today.likes, when: '今天' },
-    { name: '用户', total: totals.users, added: users_this_month, when: '本月' },
-  ];
+    { key: 'pictures', name: '图片', total: totals.pictures, added: today.pictures, when: '今天' },
+    { key: 'likes', name: '点赞', total: totals.likes, added: today.likes, when: '今天' },
+    { key: 'users', name: '用户', total: totals.users, added: users_this_month, when: '本月' },
+  ] as const;
 
   return (
     <section aria-label="馆里现在">
-      <h2 className="title">馆里现在</h2>
+      <div className="head">
+        <h2 className="title">馆里现在</h2>
+        <Link className="muted" to="/pictures">管理图片 <Icon name="chevron-right" /></Link>
+      </div>
       <dl className="facts-big">
-        {facts.map(({ name, total, added, when }) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>
-              <b>{count(total)}</b>
-              {added > 0 && (
-                <span>
-                  {when} +{count(added)}
+        {facts.map(({ key, name, total, added, when }) => {
+          const highest = Math.max(1, ...days.map((day) => day[key]));
+          return (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>
+                <span className="spark" aria-hidden="true">
+                  {days.map((day) => <i key={day.date} style={{ height: `${day[key] * 100 / highest}%` }} />)}
                 </span>
-              )}
-            </dd>
-          </div>
-        ))}
+                <b>{count(total)}</b>
+                <span>{when} +{count(added)}</span>
+              </dd>
+            </div>
+          );
+        })}
       </dl>
     </section>
   );
@@ -124,20 +140,20 @@ function Facts({ overview: { totals, days, users_this_month } }: { overview: Ove
 function Popular({ pictures }: { pictures: Overview['popular'] }) {
   return (
     <section aria-label="最受欢迎">
-      <h2 className="title">最受欢迎</h2>
+      <div className="head">
+        <h2 className="title">最受欢迎</h2>
+        <a className="muted" href={SITE + 'ranking'}>看排行 ↗</a>
+      </div>
       {pictures.length === 0 ? (
         <p className="muted">还没有图片</p>
       ) : (
-        <ol className="top-list" id="popular">
+        <ol className="popular" id="popular">
           {pictures.map(({ id, name, digest, likes }, index) => (
             <li key={id}>
-              <Link className="top-row" to={`/pictures/${codeOf(id)}`}>
+              <Link to={`/pictures/${codeOf(id)}`}>
                 <span className="top-rank number">{index + 1}</span>
-                <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
-                <span className="top-text">
-                  <b>{nameOf({ id, name })}</b>
-                </span>
-                <span className="number muted">{count(likes)} 点赞</span>
+                <img src={imageOf(id, index === 0 ? 640 : 320, digest)} alt={nameOf({ id, name })} loading="lazy" />
+                <span className="likes number"><Icon name="heart-filled" />{count(likes)} 赞</span>
               </Link>
             </li>
           ))}
@@ -150,7 +166,7 @@ function Popular({ pictures }: { pictures: Overview['popular'] }) {
 function Changes({ changes }: { changes: Overview['changes'] }) {
   return (
     <section aria-label="最近变动">
-      <h2 className="title">最近变动</h2>
+      <div className="head"><h2 className="title">最近变动</h2></div>
       {changes.length === 0 ? (
         <p className="muted">还没有变动</p>
       ) : (
@@ -158,7 +174,10 @@ function Changes({ changes }: { changes: Overview['changes'] }) {
           {changes.map(({ id, name, action, at }) => (
             <li key={`${id} ${action}`}>
               <Link className="top-row" to={`/pictures/${codeOf(id)}`}>
-                <img src={imageOf(id)} alt="" loading="lazy" />
+                <span className="change-image" data-action={action}>
+                  <img src={imageOf(id)} alt="" loading="lazy" />
+                  <Icon name={action === 'added' ? 'plus' : 'close'} />
+                </span>
                 <span className="top-text">
                   <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{nameOf({ id, name })}</b>
                 </span>

@@ -1,6 +1,7 @@
 // 每一格做了什么：点赞、评论、收藏和投稿叠成一根柱子。停在一根柱子上时，上面的数字换成那一格的。
 import type { FocusEvent } from 'react';
 import { useState } from 'react';
+import { ChartTable } from '../ChartTable';
 import { Icon } from '../../../components/Icon';
 import { count } from '../../format';
 import type { ActionKind, DayAction, Period } from './activity';
@@ -30,48 +31,56 @@ export function KindChart({ actions, kinds, period, onPick }: KindChartProps) {
 
   return (
     <section aria-label="每天做了什么">
-      <div className="head">
-        <div className="keys">
-          {parts.map(({ kind, name, icon, total, slots }) => (
-            <span className="key" key={kind} data-kind={kind}>
-              <Icon name={icon} />
-              {name}
-              <b>{count(hovered === null ? total : slots[hovered])}</b>
-            </span>
-          ))}
+      <ChartTable
+        label="动态统计"
+        columns={['日期', ...parts.map(({ name }) => name)]}
+        rows={totals.map((_, i) => [slotName(period, i), ...parts.map(({ slots }) => count(slots[i]))])}
+        title={<>
+          <h2 className="title">{period.slotDays === 1 ? '每天' : '每周'}{kinds.length === 1 ? '点赞' : '动态'}</h2>
+          <div className="keys">
+            {parts.map(({ kind, name, icon, total, slots }) => (
+              <span className="key" key={kind} data-kind={kind}>
+                <Icon name={icon} />
+                {name}
+                <b>{count(hovered === null ? total : slots[hovered])}</b>
+              </span>
+            ))}
+          </div>
+          <span className="when muted number">{hovered === null ? `近 ${period.name}` : slotName(period, hovered)}</span>
+        </>}
+      >
+        <div className="chart">
+          <div className="axis" aria-hidden="true">
+            <span>{count(top)}</span>
+            <span>{count(top / 2)}</span>
+            <span>0</span>
+          </div>
+          <div className="plot" onMouseLeave={() => setHovered(null)} onBlur={handleBlur}>
+            <i />
+            <i />
+            {totals.map((_, slot) => (
+              <button
+                key={slot}
+                className="bar"
+                type="button"
+                data-on={slot === (hovered ?? totals.length - 1)}
+                data-dim={hovered !== null && hovered !== slot}
+                aria-label={[slotName(period, slot), ...parts.map(({ name, slots }) => `${name} ${slots[slot]}`)].join('，')}
+                onMouseEnter={() => setHovered(slot)}
+                onFocus={() => setHovered(slot)}
+                onClick={() => onPick?.(slot)}
+              >
+                {parts
+                  .filter(({ slots }) => slots[slot] > 0)
+                  .map(({ kind, slots }) => (
+                    <span key={kind} data-kind={kind} style={{ height: `${(slots[slot] / top) * 100}%` }} />
+                  ))}
+              </button>
+            ))}
+          </div>
+          <SlotDates period={period} />
         </div>
-        <span className="when muted number">{hovered === null ? `近 ${period.name}` : slotName(period, hovered)}</span>
-      </div>
-      <div className="chart">
-        <div className="axis" aria-hidden="true">
-          <span>{count(top)}</span>
-          <span>{count(top / 2)}</span>
-          <span>0</span>
-        </div>
-        <div className="plot" onMouseLeave={() => setHovered(null)} onBlur={handleBlur}>
-          <i />
-          <i />
-          {totals.map((_, slot) => (
-            <button
-              key={slot}
-              className="bar"
-              type="button"
-              data-dim={hovered !== null && hovered !== slot}
-              aria-label={[slotName(period, slot), ...parts.map(({ name, slots }) => `${name} ${slots[slot]}`)].join('，')}
-              onMouseEnter={() => setHovered(slot)}
-              onFocus={() => setHovered(slot)}
-              onClick={() => onPick?.(slot)}
-            >
-              {parts
-                .filter(({ slots }) => slots[slot] > 0)
-                .map(({ kind, slots }) => (
-                  <span key={kind} data-kind={kind} style={{ height: `${(slots[slot] / top) * 100}%` }} />
-                ))}
-            </button>
-          ))}
-        </div>
-        <SlotDates period={period} />
-      </div>
+      </ChartTable>
     </section>
   );
 }

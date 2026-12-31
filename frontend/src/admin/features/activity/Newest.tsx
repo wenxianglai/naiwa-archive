@@ -43,8 +43,9 @@ export function Newest({ actions, users, today, onOpen }: NewestProps) {
               </span>
               <b>
                 {user.username}
-                <small>{time}</small>
+                <small>{name}了 {nameWith(picture)}</small>
               </b>
+              <small>{time}</small>
               <img src={thumbOf(picture)} alt="" />
             </button>
           );

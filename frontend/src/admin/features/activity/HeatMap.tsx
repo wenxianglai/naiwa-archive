@@ -1,4 +1,4 @@
-// 谁在什么时候来：一行是一个人，一格是一天或者一周，做得越多越深。
+// 谁在什么时候来：一行是一个人，一格是一天或者一周，次数越多圆点越大。
 import { useMemo, useState } from 'react';
 import { Avatar } from '../../components/Avatar';
 import type { User } from '../../data/api';

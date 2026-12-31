@@ -66,6 +66,7 @@ export function ActivityPage() {
 
 function Activity({ today, users, actions }: ActivityData) {
   const [params, setParams] = useSearchParams();
+  const name = activityName.use();
   const chosenRef = useRef<HTMLButtonElement>(null);
   const periods = periodsUntil(today);
   const period = periods.find(({ days }) => String(days) === params.get('span')) ?? periods[1];
@@ -109,9 +110,8 @@ function Activity({ today, users, actions }: ActivityData) {
   }
   return (
     <main className="page page-activity" ref={activityRef}>
-      <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />
       <div className="top">
-        {user ? <Person user={user} visit={visit} today={today} /> : <h1 className="title-large">所有人</h1>}
+        <h1 className="title-large">{name}</h1>
         <div className="tabs" role="tablist" aria-label="看多久">
           {periods.map((entry) => (
             <button
@@ -127,6 +127,9 @@ function Activity({ today, users, actions }: ActivityData) {
         </div>
       </div>
 
+      <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />
+      {user && <Person user={user} visit={visit} today={today} />}
+
       {recent.length === 0 && <Nothing user={user} visit={visit} period={period} />}
       {recent.length > 0 && (
         <div className="cols">
@@ -140,7 +143,7 @@ function Activity({ today, users, actions }: ActivityData) {
           {user ? (
             <SeriesBars actions={recent} />
           ) : (
-            <Newest actions={actions} users={users} today={today} onOpen={open} />
+            <Newest actions={recent} users={users} today={today} onOpen={open} />
           )}
         </div>
       )}
@@ -178,7 +181,7 @@ function Person({ user, visit, today }: PersonProps) {
     <div className="person">
       <Avatar user={user} />
       <div>
-        <h1 className="title-large">{user.username}</h1>
+        <h2 className="title">{user.username}</h2>
         <p className="muted number">
           {visit === null && '还没有登录过'}
           {visit !== null && (dayOf(visit) === today ? `今天 ${clock(minuteOf(visit))}` : longDate(dayOf(visit)))}

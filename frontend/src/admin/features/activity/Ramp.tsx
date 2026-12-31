@@ -1,4 +1,3 @@
-/** 说明格子的深浅。颜色在 activity.css 里，按 data-shade 选 */
 export function Ramp() {
   return (
     <div className="ramp" aria-hidden="true">

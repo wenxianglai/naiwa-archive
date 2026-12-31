@@ -143,15 +143,15 @@ function noteOf(call: Call, way: ReturnType<typeof wayOf>, writes: boolean): str
 }
 
 /** 最近的 20 次用了多久。还没有测够时，左边空着 */
-function PastRuns({ call, runs, writes }: { call: Call; runs: readonly Run[]; writes: boolean }) {
+export function PastRuns({ call, runs, writes }: { call: Call; runs: readonly Run[]; writes: boolean }) {
   const slowest = slowestOf(runs);
   return (
-    <div className="past" role="img" aria-label={`最近 ${runs.length} 次`}>
+    <span className="past" role="img" aria-label={`最近 ${runs.length} 次`}>
       {Array.from({ length: KEPT_RUNS }, (_, index) => runs[index - KEPT_RUNS + runs.length]).map((run, index) =>
         run ? (
           <i
             key={index}
-            data-fine={isFine(call, run, writes)}
+            data-state={stateOf(call, run, writes)}
             title={run.code > 0 ? `${run.code} · ${run.ms} ms` : codeText(run)}
             style={{ height: shareOf(run, slowest) }}
           />
@@ -159,6 +159,6 @@ function PastRuns({ call, runs, writes }: { call: Call; runs: readonly Run[]; wr
           <i key={index} />
         ),
       )}
-    </div>
+    </span>
   );
 }
