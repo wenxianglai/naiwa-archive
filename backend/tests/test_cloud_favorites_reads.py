@@ -1,5 +1,6 @@
 """Favorites must page by the member's vote time without per-item reads."""
 from datetime import timedelta
+import os
 
 from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
@@ -29,7 +30,17 @@ def read_page(engine, root, user_id, query, offset):
     return page
 
 
-def test_favorites_order_visibility_and_bounded_reads(gallery):
+def test_favorites_order_visibility_and_bounded_reads(gallery, tmp_path, monkeypatch, request):
+    # Clear inherited libpq options before gallery sets up its private socket and password file.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for key in tuple(os.environ):
+        if key.startswith(("PG", "NAIWA_")) and key != "NAIWA_TEST_POSTGRES":
+            monkeypatch.delenv(key)
+    if os.getenv("NAIWA_TEST_POSTGRES") == "1":
+        # Release the bootstrap pool before the fixture stops the server, even on failure.
+        server = request.getfixturevalue("local_postgres")
+        request.addfinalizer(server.dispose)
+
     with gallery(seed=17, size=24) as (root, engine):
         with Session(engine) as db, db.begin():
             a, b = db.scalars(select(User.id).order_by(User.id))
