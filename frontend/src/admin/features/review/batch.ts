@@ -1,10 +1,10 @@
 import type { Entry, Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { dropDraft, readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
+import { dropDraft, readStoredDraft, replaceDraft, type Draft } from '../../data/drafts';
 import { waiting } from '../../data/status';
 import { doEach } from '../../messages';
 import { entriesIn, readInbox } from './desk';
-import { labelsFor, suggestionFor } from './opinion';
+import { labelsFor, sameSuggestion } from './opinion';
 
 export type TagMode = 'add' | 'remove' | 'replace';
 export interface Change {
@@ -16,6 +16,8 @@ export interface Plan {
   entry: Entry;
   before: Labels;
   after: Labels;
+  /** 明确清空名称或合集时，即使暂时没有建议也要记住。 */
+  explicitClear?: boolean;
 }
 export type Undo = () => Promise<number>;
 const equal = (a: Labels, b: Labels) => a.name === b.name && a.series === b.series &&
@@ -28,7 +30,8 @@ export function preview(entries: readonly Entry[], change?: Change): Plan[] {
     const { mode, tags, series } = change;
     const tag = mode === 'remove' ? before.tag.filter((name) => !tags.includes(name))
       : mode === 'replace' ? tags : [...new Set([...before.tag, ...tags])];
-    return { entry, before, after: { ...before, tag, series: series === undefined ? before.series : series } };
+    return { entry, before, after: { ...before, tag, series: series === undefined ? before.series : series },
+      explicitClear: series === null };
   });
 }
 
@@ -41,35 +44,38 @@ async function pending() {
 
 /** 以点开铅笔时的草稿为基准，避免用过期的编辑框覆盖其他窗口的改动。 */
 export function renamePlan(entry: Entry, before: Labels, text: string): Plan {
-  return { entry, before, after: { ...before, name: text.trim() || null } };
+  const name = text.trim() || null;
+  return { entry, before, after: { ...before, name }, explicitClear: !name };
 }
 
 export async function savePlan(plan: readonly Plan[]) {
   const queue = await pending();
   const failed = new Set<string>();
   const current: Entry[] = [];
-  const saved: (Plan & { hadDraft: boolean })[] = [];
+  const saved: (Plan & { draft: Draft | null })[] = [];
   for (const row of plan) {
     const entry = queue.get(row.entry.digest);
     if (!entry) continue;
     current.push(entry);
     const { digest } = entry;
-    if (entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
+    // 校验人工草稿和来源是否改变。单是建议更新，不应丢掉正在编辑的名称或标注。
+    const original = labelsFor({ ...entry, suggestion: row.entry.suggestion });
+    if (entry.name !== row.entry.name || !equal(original, row.before)) {
       failed.add(digest);
       continue;
     }
-    if (equal(row.before, row.after)) continue;
-    const hadDraft = !!readDraft(digest, suggestionFor(entry).name);
-    if (replaceDraft(digest, row.after)) saved.push({ ...row, hadDraft });
+    const draft = readStoredDraft(digest);
+    if (equal(row.before, row.after) && (!row.explicitClear || draft)) continue;
+    if (replaceDraft(digest, row.after)) saved.push({ ...row, draft });
     else failed.add(digest);
   }
   const undo = async () => {
     const queue = await pending();
     let undone = 0;
-    for (const { entry: { digest }, before, after, hadDraft } of saved) {
+    for (const { entry: { digest }, after, draft } of saved) {
       const entry = queue.get(digest);
       if (!entry || !equal(labelsFor(entry), after)) continue;
-      if (hadDraft ? replaceDraft(digest, before) : takeAwayDraft(digest)) undone++;
+      if (replaceDraft(digest, draft)) undone++;
     }
     return undone;
   };
@@ -94,6 +100,10 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
       const entry = queue.get(digest);
       if (!entry || entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
         problem ||= '部分图片或草稿已改变';
+        return;
+      }
+      if (!reason && !sameSuggestion(entry.suggestion, row.entry.suggestion)) {
+        problem ||= '模型建议已变化，请重新预览';
         return;
       }
       if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin ||

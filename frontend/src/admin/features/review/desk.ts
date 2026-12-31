@@ -2,7 +2,7 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Analysis, DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, ModelReview, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
@@ -16,7 +16,7 @@ import type { Batch, ChooseLarger, FileBatch } from './intake';
 import { addToInbox, describeBatch, downloadPictures, prepareBatch, takeBack } from './intake';
 import { defaults, filterEntries, type Filters } from './filters';
 import type { Group } from './opinion';
-import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
+import { doubtAbout, isIn, labelsFor, remarkOn, sameSuggestion, suggestionFor } from './opinion';
 import type { Round } from './together';
 import { acceptRound, describeRound } from './together';
 
@@ -26,6 +26,7 @@ interface Desk {
   /** inbox/ 里的所有图片，三个标签页的都在里面 */
   readonly entries: readonly Entry[];
   readonly folder: string;
+  readonly allowLocalAnalysis: boolean;
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
@@ -56,6 +57,7 @@ interface Desk {
 const NEW_DESK: Desk = {
   entries: [],
   folder: '',
+  allowLocalAnalysis: false,
   tab: 'waiting',
   group: 'all',
   filters: defaults,
@@ -141,7 +143,8 @@ function neighborOf({ digest }: Entry): Entry | undefined {
 export async function readInbox(): Promise<void> {
   const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
-  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder });
+  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder,
+    allowLocalAnalysis: inbox.allow_local_analysis === true });
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
@@ -205,7 +208,7 @@ export async function openEntry(entry?: Entry): Promise<void> {
   // 已经打开的不用再打开，不然队列会滚动
   const isSame = entry?.state === shown?.state && entry?.similar === shown?.similar && entry?.twin === shown?.twin;
   if (entry && entry.digest === wanted && shown?.digest === wanted && isSame) {
-    if (entry !== shown) update({ shown: entry });
+    if (entry !== shown) update({ shown: entry, ...suggestedForm(entry) });
     return;
   }
   wanted = entry?.digest;
@@ -213,6 +216,13 @@ export async function openEntry(entry?: Entry): Promise<void> {
   // 坏了的图片也要打开，这样才能退回它
   await Promise.all(loading.map((image) => image.decode().catch(() => {})));
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
+  // 读大图的过程中，待审队列可能收到了这一张的新建议。
+  if (entry?.state === 'waiting') {
+    const latest = entryWith(entry.digest);
+    if (latest?.state === 'waiting' && !sameSuggestion(entry.suggestion, latest.suggestion)) {
+      entry = { ...entry, suggestion: latest.suggestion };
+    }
+  }
 
   // 还是这一张，只是和它很像的那张变了：正在写的和选好的原因都留着
   const { shown: before, edited } = desk.get();
@@ -253,7 +263,37 @@ function formFor(entry?: Entry) {
 export function changeForm(form: LabelForm): void {
   update({ form, edited: true });
   const shown = desk.get().shown!;
-  keepDraft(shown.digest, labelsIn(form), suggestionFor(shown)); // 模型选的都去掉了，也要记住，不然它们又会回来
+  keepDraft(shown.digest, labelsIn(form));
+}
+
+function suggestedForm(entry: Entry) {
+  const { edited, shown } = desk.get();
+  if (edited || entry.state !== 'waiting' || sameSuggestion(entry.suggestion, shown?.suggestion)) return {};
+  return { form: formOf(labelsFor(entry)) };
+}
+
+/** 只读更新建议。沿用打开的图片、队列顺序、输入焦点和退回原因。 */
+export function applySuggestions({ results }: ModelReview) {
+  // 批量页会按建议重新筛选。改名过程中先保留当前网格，避免输入框被移出页面。
+  if (document.activeElement?.closest('.tile-name')) return;
+  const { entries, list, shown, accepting, group } = desk.get();
+  const changed = new Map<string, Entry>();
+  for (const entry of entries) {
+    const suggestion = results[entry.digest];
+    if (!suggestion || entry.state !== 'waiting' || accepting.has(entry.digest)) continue;
+    if (!sameSuggestion(suggestion, entry.suggestion)) {
+      changed.set(entry.digest, { ...entry, suggestion });
+    }
+  }
+  if (!changed.size) return;
+  const replace = (entry: Entry) => changed.get(entry.digest) ?? entry;
+  const current = shown?.state === 'waiting' && changed.get(shown.digest);
+  update({
+    entries: entries.map(replace),
+    list: list.map(replace),
+    ...(current && { shown: current, ...suggestedForm(current) }),
+    ...(current && !isIn(group, current) && { group: 'all' }),
+  });
 }
 
 /** 只更新正在看的待审图。保留手写的内容、输入焦点和选好的退回原因。 */
@@ -282,8 +322,7 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
   };
   const replace = (entry: Entry) => (entry.digest === digest ? checked : entry);
   const saved = readDraft(digest);
-  // 等结果时清空的输入原来和空表单相同，没有草稿。现在要记住，切回来也不能再填。
-  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form), suggestionFor(checked));
+  if (edited && !saved && result.model) keepDraft(digest, labelsIn(form));
   // 新建议让这张图离开当前组时，仍在原图上继续审核。
   const regroup = !isIn(group, checked);
   update({

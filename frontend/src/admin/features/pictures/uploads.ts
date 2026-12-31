@@ -1,16 +1,16 @@
-// 图片页的上传：每个文件一行，写好名称、合集和标签，然后一起上架。画面在 UploadDialog.tsx。
-// 上架几百张要好一会儿，关上弹窗、离开图片页以后也会接着做完，所以这些事不放在组件里。
+// 图片页的上传：每个文件一行，可先写草稿，再加入待审队列。关上弹窗后继续上传。
 import { createStore } from '../../../data/store';
-import type { Labels, Picture } from '../../data/api';
+import type { Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
-import { dropDraft, readDraft, replaceDraft } from '../../data/drafts';
+import { readDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
 import { names } from '../../data/library';
 import { count } from '../../format';
 import { splitTags } from '../../labels';
 import { attempt, dismiss, doEach, tell } from '../../messages';
+import { stageManifest, submitFile, type AddedPicture } from '../review/intake';
 
 const CHECKED_TOGETHER = 4;
 
@@ -19,6 +19,7 @@ export interface UploadRow {
   readonly key: number;
   readonly file: File;
   readonly url: string;
+  readonly manifest?: Draft;
   /** manifest.json 或者草稿里的名称、合集和标签 */
   readonly labels: Labels;
   /** 名称的输入框里写着的 */
@@ -31,6 +32,7 @@ export interface UploadRow {
   readonly newSeries: string | null;
   /** 在这里写过名称、合集或标签 */
   readonly isEdited: boolean;
+  readonly unsaved?: boolean;
   /** 检查过才有 */
   readonly digest: string;
   /** locked 是怎么改也收不了 */
@@ -51,7 +53,7 @@ interface UploadState {
 
 export type Upload = ReturnType<typeof createUpload>;
 
-/** 打开着的上传弹窗。上一个还在上架时，可以再开一个 */
+/** 打开着的上传弹窗。上一个还在上传时，可以再开一个 */
 export const openUploads = createStore<readonly Upload[]>([]);
 
 export const showUpload = (upload: Upload) => {
@@ -86,11 +88,12 @@ const withLabels = (labels: Labels) => ({
 
 let nextKey = 1;
 
-const newRow = (file: File, labels: Draft = { tag: [], series: null }): UploadRow => ({
+const newRow = (file: File, manifest?: Draft): UploadRow => ({
   key: nextKey++,
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
-  ...withLabels({ ...labels, name: labels.name ?? null }),
+  manifest,
+  ...withLabels({ tag: [], series: null, ...manifest, name: manifest?.name ?? null }),
   newSeries: null,
   isEdited: false,
   digest: '',
@@ -124,7 +127,7 @@ function createUpload() {
   function edit(key: number, next: Partial<UploadRow>) {
     change(key, { ...next, isEdited: true });
     const row = find(key);
-    if (row?.digest) replaceDraft(row.digest, labelsIn(row));
+    if (row?.digest) change(key, { unsaved: !replaceDraft(row.digest, labelsIn(row)) });
   }
   /** 新合集写完了。什么都没有写，就是没有合集 */
   function finishSeries(key: number) {
@@ -145,7 +148,7 @@ function createUpload() {
       const row = find(key);
       if (!row) return; // 已经移除了
       const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
-      if (row.isEdited) replaceDraft(digest, labelsIn(row));
+      if (row.isEdited) change(key, { unsaved: !replaceDraft(digest, labelsIn(row)) });
       else if (draft?.series) addSeries(draft.series);
       const saved = draft && !row.isEdited && withLabels(draft);
       change(key, { digest, state: 'ready', ...saved });
@@ -163,7 +166,7 @@ function createUpload() {
     try {
       await Promise.all(Array.from({ length: CHECKED_TOGETHER }, checkNext));
     } finally {
-      // 连不上后台时，还有没检查的。让它们也能按“上架”，那时再检查
+      // 连不上后台时，还有没检查的。按“加入待审核”时再检查
       const keys = new Set(added.map(({ key }) => key));
       const { rows } = state.get();
       if (rows.some((row) => row.state === 'checking' && keys.has(row.key))) {
@@ -186,22 +189,28 @@ function createUpload() {
     void attempt(() => checkAll(added));
   }
 
-  /** 上架一行。成功时返回新的图片，这一行就不见了。连不上后台时，这一行什么也不改 */
+  /** 仅在写过标注时保存草稿，空白上传仍能接收模型建议。 */
   async function sendRow(key: number) {
     if (!find(key)!.digest) await check(find(key)!);
     const row = find(key);
     if (!row || row.state === 'locked') return null;
-    const labels = labelsIn(row);
     change(key, { isSending: true });
     try {
-      const { status, id } = await api.add(row.file, row.digest, labels);
-      dropDraft(row.digest); // 图片已经在图库里了，草稿用不着了
-      if (status === 'duplicate') {
-        change(key, { state: 'locked', known: { id } });
+      if (row.unsaved && !replaceDraft(row.digest, labelsIn(row))) {
+        throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
+      }
+      const staged = !row.isEdited && row.manifest ? stageManifest(row.digest, row.manifest) : undefined;
+      const picture = await submitFile(row.file, staged);
+      if (picture.state === 'accepted') {
+        change(key, { state: 'locked', known: { id: picture.meme!, deleted: picture.deleted } });
+        return null;
+      }
+      if (picture.state === 'rejected') {
+        change(key, { state: 'locked', problem: '这张图片已退回，可在审核页重新审核' });
         return null;
       }
       remove(key);
-      return { id, digest: row.digest, ...labels };
+      return picture;
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       change(key, { problem: (error as Error).message });
@@ -211,15 +220,15 @@ function createUpload() {
     }
   }
 
-  /** 一起上架。返回上架好的，还有几张没有，和做到一半连不上后台时的错误 */
+  /** 返回成功加入的图片、未完成的张数和网络错误。 */
   async function send() {
     const sending = state.get().rows.filter((row) => row.state === 'ready');
-    const uploaded: Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>[] = [];
+    const uploaded: AddedPicture[] = [];
     let lost: NoConnection | undefined;
     dismiss();
     state.set({ ...state.get(), isSending: true });
     try {
-      await doEach(sending, '正在上架', async ({ key }) => {
+      await doEach(sending, '正在加入待审核', async ({ key }) => {
         if (!find(key)) return; // 还没有轮到它，就被移除了
         const picture = await sendRow(key);
         if (picture) uploaded.push(picture);
@@ -230,7 +239,7 @@ function createUpload() {
     } finally {
       state.set({ ...state.get(), isSending: false });
     }
-    const left = sending.filter(({ key }) => find(key)); // 上架好的那些行已经不见了
+    const left = sending.filter(({ key }) => find(key)); // 已上传的行已经不见了
     return { uploaded, failed: left.length, lost };
   }
 

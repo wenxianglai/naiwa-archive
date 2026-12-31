@@ -10,7 +10,7 @@ const picture = (digest) => ({
 });
 
 // 用真的审核台和请求封装，只替换图片、浏览器存储和后台。
-async function review(t, answer, first = picture('a')) {
+async function review(t, answer, first = picture('a'), local = true) {
   const page = await openPage(t);
   globalThis.document = { querySelector: () => null, querySelectorAll: () => [], createElement: () => ({}) };
   globalThis.Image = class {
@@ -27,13 +27,13 @@ async function review(t, answer, first = picture('a')) {
   });
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') return Response.json({ pictures: [first, picture('b')] });
+    if (path === 'inbox') return Response.json({ pictures: [first, picture('b')], ...local && { allow_local_analysis: true } });
     if (path === 'vocabulary') return Response.json({ series: [], tag: [] });
     requests.push({ path, ...options });
     return Response.json(await answer(requests.length));
   });
   const { desk, openDesk, openEntry, entryWith, changeForm, acceptTogether } = await page.load('admin/features/review/desk.ts');
-  const { useAnalysis } = await page.load('admin/features/review/useAnalysis.ts');
+  const { useAnalysis, useSuggestions } = await page.load('admin/features/review/useAnalysis.ts');
   const { labelsIn } = await page.load('admin/labels.ts');
   const { isIn, doubtAbout, remarkOn } = await page.load('admin/features/review/opinion.ts');
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -46,7 +46,11 @@ async function review(t, answer, first = picture('a')) {
     labels: () => labelsIn(desk.get().form),
     start: async () => {
       await openDesk();
-      return page.show(() => useAnalysis(desk.use().shown.digest));
+      return page.show(() => {
+        const { shown, allowLocalAnalysis } = desk.use();
+        useSuggestions(!allowLocalAnalysis);
+        return useAnalysis(shown.digest);
+      });
     },
     move: (digest) => act(() => openEntry(entryWith(digest))),
     edit: (change) => act(() => changeForm({ ...desk.get().form, ...change })),
@@ -54,6 +58,46 @@ async function review(t, answer, first = picture('a')) {
     leave: () => page.show(() => null),
   };
 }
+
+test('云端审核不启动推理，延迟回传只更新未改过的表单，保存清空和输入中的内容', async (t) => {
+  const advice = { ...model, name: '挥手问好', version: 'v1' };
+  const response = { results: { a: advice, b: advice }, jobs: {}, operator: true, connected: true };
+  const r = await review(t, () => response, picture('a'), false);
+  await r.start();
+  await r.tick(150);
+  assert.deepEqual(r.requests, []);
+  await r.tick(8000);
+  assert.deepEqual(r.labels(), { name: '挥手问好', tag: advice.tag, series: advice.series });
+  assert.equal(r.saved.size, 0);
+  assert.ok(!r.isIn('clear', r.current().shown));
+  await r.edit({ name: '', tags: { chosen: [], text: '' }, series: { chosen: null, text: '' } });
+  await r.move('b');
+  await r.edit({ tags: { chosen: [], text: '正在输入' } });
+  response.results = {
+    a: { ...advice, name: '另一轮', answer: 'no' },
+    b: { ...advice, tag: ['新建议'] },
+  };
+  await r.tick(8000);
+  assert.equal(r.current().form.tags.text, '正在输入');
+  await r.move('a');
+  assert.deepEqual(r.labels(), { name: null, tag: [], series: null });
+  assert.equal(r.current().shown.suggestion.name, '另一轮');
+  assert.equal(r.doubtAbout(r.current().shown), null);
+  assert.deepEqual(r.requests.map(({ path, method }) => [path, method ?? 'GET']),
+    [['model-review', 'GET'], ['model-review', 'GET']]);
+});
+
+test('模型未运行前手动清空的草稿跨页面保留，原表单为空也一样', async (t) => {
+  const first = { ...picture('a'), name: '0001.png' };
+  const r = await review(t, () => assert.fail('不应触发任务'), first, false);
+  await r.start();
+  await r.edit({ name: '先写' });
+  await r.edit({ name: '' });
+  await r.leave();
+  first.suggestion = { ...model, name: '后到的结果', version: 'v2' };
+  await r.start();
+  assert.deepEqual(r.labels(), { name: null, tag: [], series: null });
+});
 
 test('只识别当前图，等待后填入合集和标签，索引完成后从队列重复图换成馆藏对照', async (t) => {
   const replies = [{ status: 'pending' }, { ...ready, indexing: true },

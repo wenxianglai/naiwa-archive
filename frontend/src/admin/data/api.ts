@@ -71,6 +71,27 @@ export interface Opinion extends Omit<Labels, 'name'> {
   readonly answer: 'yes' | 'no' | 'unsure';
 }
 
+/** 从模型电脑回传的建议，独立于本地审核模型的判断。 */
+export interface ModelSuggestion extends Opinion {
+  readonly name: string | null;
+  readonly version: string;
+}
+
+export interface ModelReview {
+  readonly operator: boolean;
+  readonly connected: boolean;
+  readonly inbox_revision?: string;
+  readonly jobs: Readonly<Record<string, 'queued' | 'running' | 'failed'>>;
+  readonly results: Readonly<Record<string, ModelSuggestion>>;
+}
+
+export interface Inbox {
+  readonly folder: string;
+  readonly pictures: Entry[];
+  readonly allow_local_analysis?: boolean;
+  readonly inbox_revision?: string;
+}
+
 export interface Analysis {
   readonly status: 'ready' | 'pending' | 'unavailable';
   readonly model?: Opinion | null;
@@ -102,6 +123,7 @@ export interface Entry {
   readonly twin: string | null;
   /** 模型还没有看过，或者已经通过了，就没有 */
   readonly model: Opinion | null;
+  readonly suggestion?: ModelSuggestion | null;
   /** 模型已有建议，仍在比对其余图片。 */
   readonly indexing?: boolean;
   readonly restore_issues?: readonly RestoreIssue[];
@@ -352,17 +374,14 @@ export const api = {
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
-  /** 收录一个文件，马上在网站上展示。馆里已经有时 status 是 'duplicate' */
-  add: (file: Blob, digest: string, labels: Labels) =>
-    request<{ status: string; id: number }>(
-      'import',
-      raw('POST', file, { 'X-Digest': digest, 'X-Metadata': encodeURIComponent(JSON.stringify(labels)) }),
-    ),
 
+  modelReview: (signal: AbortSignal) => request<ModelReview>('model-review', { signal, cache: 'no-store' }),
+  startModelReview: (digests: readonly string[]) =>
+    request<{ queued: number }>('model-review/start', json('POST', { digests })),
   analyze: (digest: string, signal: AbortSignal) =>
     request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
   /** 等审核、已通过和已退回的图片 */
-  inbox: () => request<{ folder: string; pictures: Entry[] }>('inbox'),
+  inbox: (signal?: AbortSignal) => request<Inbox>('inbox', { signal }),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),
   startRestore: (digests: readonly string[]) =>
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),

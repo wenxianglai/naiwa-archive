@@ -6,6 +6,14 @@ import { LONGEST_NAME } from '../../labels';
 
 export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
+export const assessment = { yes: '是奶蛙', no: '不是奶蛙', unsure: '不确定' };
+
+export function sameSuggestion(a: Entry['suggestion'], b: Entry['suggestion']) {
+  if (!a || !b) return !a && !b;
+  return a.version === b.version && a.answer === b.answer && a.name === b.name && a.series === b.series &&
+    a.tag.length === b.tag.length && a.tag.every((tag, i) => tag === b.tag[i]);
+}
+
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
   ['clear', '是奶蛙'],
@@ -24,9 +32,10 @@ interface Doubt {
 }
 
 /** 没有什么要注意时返回 null */
-export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
+export function doubtAbout({ similar, twin, model, suggestion }: Entry): Doubt | null {
   if (similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
   if (twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+  if (suggestion) return null; // 云端建议不预选退回原因
   if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
   if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
   return null;
@@ -35,7 +44,7 @@ export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
   if (entry.restore_issues?.length) return group === 'restore';
-  const clear = entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
+  const clear = !entry.suggestion && entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
 }
 
@@ -59,12 +68,17 @@ function filenameSuggestion(name: string): string | null {
   return /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem) ? null : limited(stem);
 }
 
-/** 待审核图片的默认名称，以及模型选的合集和标签 */
-export const suggestionFor = ({ model, name, state, source_title }: Entry): Labels => ({
-  name: state === 'waiting' ? limited(source_title?.trim() || '') ?? filenameSuggestion(name) : null,
-  tag: model?.tag ?? [],
-  series: model?.series ?? null,
-});
+/** 清单和人工草稿优先。只有没有指定名称时，才依次尝试来源、模型建议和文件名。 */
+export function suggestionFor({ model, suggestion, name, state, source_title }: Entry): Labels {
+  const advice = suggestion ?? model;
+  return {
+    name: state === 'waiting'
+      ? limited(source_title?.trim() || '') ?? limited(suggestion?.name?.trim() || '') ?? filenameSuggestion(name)
+      : null,
+    tag: advice?.tag ?? [],
+    series: advice?.series ?? null,
+  };
+}
 
 /** 合集和标签都还是模型选的，没有改过 */
 export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>

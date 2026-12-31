@@ -18,6 +18,7 @@ const LINKS = [
   { to: '/users', text: '用户' },
   { to: '/activity', text: null }, // 叫什么要看是哪个图库，见 data/status.ts
   { to: '/server', text: '服务器' },
+  { to: '/models', text: '跑模型' },
 ];
 
 export function Header() {

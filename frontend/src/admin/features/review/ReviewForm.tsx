@@ -19,7 +19,7 @@ import {
   reopenShown,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { assessment, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
@@ -64,7 +64,8 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
   const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
-  const opinion = [
+  const { suggestion } = entry;
+  const opinion = suggestion ? [] : [
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
@@ -85,6 +86,16 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <p className="muted" id="opinion" role="status">
           {opinion.join('。')}
         </p>
+      )}
+      {suggestion && (
+        <details className="model-suggestion" key={entry.digest}>
+          <summary>模型建议 · {assessment[suggestion.answer]}（仅供参考）</summary>
+          <dl className="facts">
+            <dt>名称</dt><dd>{suggestion.name || '无建议'}</dd>
+            <dt>合集</dt><dd>{suggestion.series || '无建议'}</dd>
+            <dt>标签</dt><dd>{suggestion.tag.join('、') || '无建议'}</dd>
+          </dl>
+        </details>
       )}
 
       <div id="labels">

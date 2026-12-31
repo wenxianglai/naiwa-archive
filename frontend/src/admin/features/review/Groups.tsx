@@ -12,7 +12,7 @@ export function Groups() {
   const [isOpen, setIsOpen] = useState(false);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // 不小心关掉弹窗，再打开时还是留下的
   const entries = entriesIn('waiting');
-  const unseen = entries.filter(({ model }) => !model).length;
+  const unseen = entries.filter(({ model, suggestion }) => !model || suggestion).length;
   const clear = list.filter((entry) => isIn('clear', entry)); // 正在搜索时，只有找到的
   const hasOpinions = unseen < entries.length;
   const hasRestore = entries.some((entry) => isIn('restore', entry));
@@ -33,7 +33,7 @@ export function Groups() {
           );
         })}
       </div>
-      {hasOpinions && unseen > 0 && <p className="muted">有 {count(unseen)} 张模型还没看过</p>}
+      {hasOpinions && unseen > 0 && <p className="muted">有 {count(unseen)} 张需手动审核</p>}
       {clear.length > 0 && (
         <button
           className="button button-small"

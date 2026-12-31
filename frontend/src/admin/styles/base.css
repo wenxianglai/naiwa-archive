@@ -259,6 +259,8 @@ button {
   display: flex;
   gap: 24px;
   margin-right: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .links a,
@@ -1087,8 +1089,6 @@ html[data-over] .page::after {
     gap: 8px;
     width: 100%;
     max-width: 420px;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
   .home {

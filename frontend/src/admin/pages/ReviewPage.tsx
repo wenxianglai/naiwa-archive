@@ -32,6 +32,7 @@ import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilter
 import { Groups } from '../features/review/Groups';
 import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
+import { useSuggestions } from '../features/review/useAnalysis';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
@@ -52,7 +53,7 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const { tab, query, list, shown, images, filters, entries, accepting, allowLocalAnalysis } = desk.use();
   const { rows, start, total } = queuePage();
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
@@ -61,6 +62,7 @@ function ReviewDesk() {
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
+  useSuggestions(!allowLocalAnalysis && tab === 'waiting' && pending.length > 0);
 
   useEffect(() => {
     navigate(shown ? `/review/${shown.digest}` : '/review', { replace: true });

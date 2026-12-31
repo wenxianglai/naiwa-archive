@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../data/api';
-import { applyAnalysis } from './desk';
+import { useModelStatus } from '../models/useModelStatus';
+import { applyAnalysis, applySuggestions, desk } from './desk';
+
+export function useSuggestions(enabled: boolean) {
+  useModelStatus(enabled, applySuggestions, undefined, true);
+}
 
 /** 只问正在审核的这一张，上一次请求结束后才安排下一次。 */
 export function useAnalysis(digest: string) {
+  const { allowLocalAnalysis } = desk.use();
   const [notice, setNotice] = useState<{ digest: string; text: string }>();
 
   useEffect(() => {
+    if (!allowLocalAnalysis) return;
     const controller = new AbortController();
     const { signal } = controller;
     let delay = 800;
@@ -37,7 +44,7 @@ export function useAnalysis(digest: string) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [digest]);
+  }, [digest, allowLocalAnalysis]);
 
-  return notice?.digest === digest ? notice.text : '';
+  return allowLocalAnalysis && notice?.digest === digest ? notice.text : '';
 }

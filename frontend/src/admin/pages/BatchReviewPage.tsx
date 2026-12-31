@@ -14,6 +14,7 @@ import { defaults, filterEntries } from '../features/review/filters';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { desk, readInbox } from '../features/review/desk';
 import { numberedSize, useEntryLabels } from '../features/review/opinion';
+import { useSuggestions } from '../features/review/useAnalysis';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
 import type { SeriesChoice, TagChoice } from '../labels';
@@ -30,7 +31,7 @@ export function BatchReviewPage() {
 
 function BatchReview() {
   const { state } = useLocation();
-  const { entries, accepting } = desk.use();
+  const { entries, accepting, allowLocalAnalysis } = desk.use();
   const pending = useMemo(
     () => entries.filter(({ digest, state }) => state === 'waiting' && !accepting.has(digest)),
     [entries, accepting],
@@ -48,6 +49,7 @@ function BatchReview() {
   const [series, setSeries] = useState(KEEP_SERIES);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  useSuggestions(!allowLocalAnalysis && pending.length > 0 && !saving && !dialog);
   const anchor = useRef<string | null>(null);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
   const additions = tagsIn(tags);
@@ -121,13 +123,13 @@ function BatchReview() {
   }
 
   const rename = useCallback(async (row: Plan) => {
-    if (row.before.name === row.after.name) return;
+    if (row.before.name === row.after.name && !row.explicitClear) return;
     setSaving(true);
     try {
-      const { skipped, failed, undo } = await savePlan([row]);
+      const { skipped, failed, changed, undo } = await savePlan([row]);
       if (skipped) tell('图片已离开待审队列，未修改名称', { isProblem: true });
       else if (failed.size) tell('草稿已改变或无法保存，请核对后重试', { isProblem: true });
-      else {
+      else if (changed) {
         setUndo({ run: undo, count: 1, text: '还原草稿' });
         say(row.after.name ? '已修改名称' : '已清空名称');
       }
@@ -264,6 +266,7 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename }: TileProp
   const labels = useEntryLabels(entry);
   const { name, tag, series } = labels;
   const [editing, setEditing] = useState<Pick<Plan, 'entry' | 'before'> | null>(null);
+  const changed = useRef(false);
   const id = 'choose-' + entry.digest;
   const fileInfo = numberedSize(entry);
   const details = [series, tag.join('、')].filter(Boolean).join(' · ');
@@ -285,23 +288,24 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename }: TileProp
           <input type="text" autoFocus autoComplete="off" aria-label="图片名称" placeholder="未命名"
             defaultValue={editing.before.name ?? ''} maxLength={LONGEST_NAME}
             onFocus={(event) => event.currentTarget.select()}
+            onChange={() => { changed.current = true; }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === 'Escape') event.currentTarget.value = editing.before.name ?? '';
+              if (event.key === 'Escape') changed.current = false;
               else if (!isEnter(event)) return;
               event.preventDefault();
               event.currentTarget.blur();
             }}
             onBlur={(event) => {
               setEditing(null);
-              void onRename(renamePlan(editing.entry, editing.before, event.currentTarget.value));
+              if (changed.current) void onRename(renamePlan(editing.entry, editing.before, event.currentTarget.value));
             }}
           />
         ) : (
           <>
             <label htmlFor={id} title={name ?? '未命名'}><b>{name ?? '未命名'}</b></label>
             <button type="button" title="修改名称" aria-label={`修改名称，${name ?? entry.name}`}
-              onClick={() => setEditing({ entry, before: labels })}>
+              onClick={() => { changed.current = false; setEditing({ entry, before: labels }); }}>
               <Icon name="pencil" />
             </button>
           </>

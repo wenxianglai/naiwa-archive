@@ -4,7 +4,7 @@ import { PressButton } from '../../components/PressButton';
 import { waitingImageOf, type Labels } from '../../data/api';
 import { count } from '../../format';
 import { REASONS } from './desk';
-import { remarkOn } from './opinion';
+import { assessment, remarkOn } from './opinion';
 import type { Plan } from './batch';
 
 export interface Preview {
@@ -41,6 +41,7 @@ export function BatchPreview({ preview, close, confirm }: {
               <img loading="lazy" src={waitingImageOf(entry.digest)} alt={entry.name} />
               <b>{before.name || '未命名'}</b>
               <small>{summary(before)}</small>
+              {entry.suggestion && <small>模型建议 · {assessment[entry.suggestion.answer]}</small>}
               {kind === 'edit' && <small>→ {summary(after)}</small>}
               {remarkOn(entry) && <small className="problem">{remarkOn(entry)}</small>}
             </div>
