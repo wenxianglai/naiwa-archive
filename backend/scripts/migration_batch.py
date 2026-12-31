@@ -20,9 +20,9 @@ from app.models import ArchiveItem
 from app.services.ingest import lock_writes
 from scripts.backup import project_path
 from scripts.backup_bundle import Source, check_root, copy_source
-from scripts.inbox_files import move_exclusive, review_lock
+from scripts.inbox_files import review_lock
 from scripts.migration import read_file, rows_in_transaction, unique_fields
-from scripts.migration_import import TargetMedia, checksum_checked, sandbox, save, target_media
+from scripts.migration_import import TargetMedia, checksum_checked, sandbox, save, target_media, utc
 from scripts.migration_integrity import inspect_imported
 from scripts.migration_preview import Catalog, Picture
 from scripts.migration_validation import REVISION, image_bytes, validate
@@ -81,16 +81,14 @@ def check_published(db: Session, target: Path, item: Picture, key: int, raw: byt
     issues = inspect_imported(db, target / "media", row, item, raw, ext)
     done = False
     if row.deleted_at is not None:
-        deleted = row.deleted_at
-        if deleted.tzinfo is None:  # SQLite fixtures store UTC without an offset.
-            deleted = deleted.replace(tzinfo=timezone.utc)
-        done = bool(at and deleted == datetime.fromisoformat(at) and row.updated_at == row.deleted_at)
+        done = bool(at and utc(row.deleted_at) == datetime.fromisoformat(at) and row.updated_at == row.deleted_at)
         if not done:
             issues.append("deleted")
     if evidence:
         stamp = evidence["published"].get(item.sha256)
-        if (not stamp or stamp[0] != key or stamp[1] != row.created_at.isoformat()
-                or stamp[3] != row.media_version or (not done and stamp[2] != row.updated_at.isoformat())):
+        if (not stamp or stamp[0] != key or stamp[3] != row.media_version
+                or utc(datetime.fromisoformat(stamp[1])) != utc(row.created_at)
+                or (not done and utc(datetime.fromisoformat(stamp[2])) != utc(row.updated_at))):
             issues.append("row_changed")
     return row, done, issues
 
@@ -106,6 +104,19 @@ def check_queue(media: TargetMedia, queue: Path, rollback: Path, digest: str, ex
     moved = started and os.path.lexists(saved)
     path = saved if moved else source
     issues = []
+    if started:
+        # A rename back to Inbox preserves every field of the original file stamp.
+        # Older interrupted rollbacks have no move journal and cannot disambiguate it.
+        journal = rollback / "moves"
+        if os.path.lexists(journal):
+            check_root(journal)
+            marker = journal / f"{digest}.json"
+            if os.path.lexists(marker):
+                recorded, _ = document(marker)
+                if not moved or recorded.get("name") != name:
+                    issues.append("changed_after_rollback")
+        elif not moved or os.path.lexists(source):
+            issues.append("untracked_quarantine")
     try:
         check_root(path, directory=False)
         stat = path.stat()
@@ -128,6 +139,20 @@ def check_queue(media: TargetMedia, queue: Path, rollback: Path, digest: str, ex
     return source, moved, issues
 
 
+def quarantine(source: Path, dest: Path) -> None:
+    """Record the exclusive link before unlinking so even a partial batch is recoverable."""
+    if not os.path.lexists(dest):
+        os.link(source, dest, follow_symlinks=False)
+    elif not dest.samefile(source):
+        raise ValueError("隔离目录中已有其他文件")
+    marker = dest.parent / "moves" / f"{source.name[:64]}.json"
+    if not os.path.lexists(marker):
+        save(marker, {"name": source.name})
+    if not dest.samefile(source):
+        raise ValueError("执行期间待审文件已被替换")
+    source.unlink()
+
+
 def backup_batch(folder: Path, package: Path, report: Path, digest: str, token: str) -> str:
     """Publish a verified input copy and rollback intent before the first change."""
     staged = Path(mkdtemp(dir=folder.parent, prefix=".pending-"))
@@ -136,6 +161,7 @@ def backup_batch(folder: Path, package: Path, report: Path, digest: str, token: 
         if copy_source(Source.read(path), copy) != expected or checksum_checked(copy) != expected:
             raise ValueError("批次备份校验失败")
     now = datetime.now(timezone.utc).isoformat()
+    (staged / "moves").mkdir(mode=0o700)
     save(staged / "intent.json", {"at": now, "reportSha256": token})
     staged.rename(folder)
     return now
@@ -216,7 +242,7 @@ def run(package: Path, report: Path, target: Path, engine: Engine, *, rollback: 
                     source, done, issues = check_queue(media, queue, folder, item.sha256, ext, evidence, at is not None)
                     if not done:
                         move.append(source)
-                if finished and not done:
+                if finished and not done and "changed_after_rollback" not in issues:
                     issues.append("changed_after_rollback")
                 entry["issues"] = issues
                 entry["verification"] = "blocked" if issues else "rolled_back" if done else "verified"
@@ -245,10 +271,7 @@ def run(package: Path, report: Path, target: Path, engine: Engine, *, rollback: 
                 stat = source.stat()
                 if stamp != [source.name, stat.st_dev, stat.st_ino, stat.st_mtime_ns] or checksum_checked(source) != source.name[:64]:
                     raise ValueError("执行期间待审文件发生变化，请重新核验")
-                if dest.exists() and dest.samefile(source):
-                    source.unlink()
-                else:
-                    move_exclusive(source, dest)
+                quarantine(source, dest)
             # A retry after an uncertain commit reconciles the timestamp and quarantined files.
             db.commit()
             for entry in entries:

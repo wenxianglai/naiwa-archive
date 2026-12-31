@@ -184,6 +184,11 @@ def apply_items(archive: ZipFile, catalog: Catalog, decisions: list[Decision], t
     return queued
 
 
+def utc(value: datetime) -> datetime:
+    """PostgreSQL uses the session zone. SQLite fixtures return naive UTC."""
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def record_batch(engine: Engine, folder: Path, decisions: list[Decision], queued: dict) -> None:
     """Keep local ownership evidence separate from the portable report."""
     ids = [d.targetId for d in decisions if d.status == "imported"]
@@ -192,7 +197,7 @@ def record_batch(engine: Engine, folder: Path, decisions: list[Decision], queued
         for start in range(0, len(ids), 500):
             stmt = select(ArchiveItem).where(ArchiveItem.id.in_(ids[start:start + 500]))
             for row in db.scalars(stmt):
-                published[row.sha256] = [row.id, row.created_at.isoformat(), row.updated_at.isoformat(),
+                published[row.sha256] = [row.id, utc(row.created_at).isoformat(), utc(row.updated_at).isoformat(),
                                          row.media_version]
     files = {p.name: checksum_checked(p) for p in folder.iterdir() if p.suffix in (".json", ".jsonl")}
     receipts = folder.parents[1] / ".migration-receipts"

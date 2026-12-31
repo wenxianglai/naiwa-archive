@@ -99,7 +99,7 @@ bun run migration:verify-import -- "$file" --sandbox "$work" --report "$report"
 
 执行前会重新检查权限及整批数据。任何一项不通过都会阻止新的回滚操作。确认操作会在报告目录下创建 `rollback/`，备份并回读校验 ZIP 和报告，记录执行时间，再下架本批新增图片并将本批新增待审原图移入该目录。已存在的图片、共享标签、合集、原图和预览保留，ID 不回收。批次备份仅覆盖本次输入和报告。正式迁云前仍需独立完成 Full Backup 和 Restore 验证。
 
-Database 和文件系统分开写入。执行中断时，部分待审文件可能已经移入隔离目录。在原 sandbox 用同一报告重新预览，确认后继续即可。完成后查看 `rollback/completed.json` 和核验结果。重复执行会跳过已处理项，手动恢复过的图片会触发保护。
+Database 和文件系统分开写入。执行中断时，部分待审文件可能已经移入隔离目录。请保留 `rollback/moves/` 中的逐图记录，在原 sandbox 用同一报告重新预览。手动移回 Inbox 的图片会阻止重试。旧版中断批次缺少记录，若出现 `untracked_quarantine`，请人工核对。完成后查看 `rollback/completed.json` 和核验结果。重复执行会跳过已处理项。
 
 ## 7. 停止实例
 

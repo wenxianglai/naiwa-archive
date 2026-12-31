@@ -1,4 +1,6 @@
 """Exercise the CLI's verification and rollback paths with mixed C1 batches."""
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 
 import pytest
@@ -145,14 +147,14 @@ def test_backup_failure_does_not_withdraw(mixed, monkeypatch):
 
 def test_retry_interrupted_inbox_transfer(mixed, monkeypatch):
     _, report, target, right = mixed
-    original = batch.move_exclusive
+    original = batch.quarantine
 
     def interrupt(source, destination):
         original(source, destination)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
-        patch.setattr(batch, "move_exclusive", interrupt)
+        patch.setattr(batch, "quarantine", interrupt)
         with pytest.raises(KeyboardInterrupt):
             batch.run(*mixed, rollback=True, confirm=checksum(report))
     with Session(right) as db:
@@ -181,6 +183,86 @@ def test_interrupted_after_rollback_commit(mixed, monkeypatch):
     assert retried["counts"] == {"rolled_back": 3, "skipped": 1}
     assert not retried["withdrawIds"] and not retried["quarantine"]
     assert (report.parent / "rollback/completed.json").is_file()
+
+
+@pytest.mark.parametrize("after_commit", [False, True])
+def test_retry_protects_restored_inbox_even_without_completion_record(mixed, monkeypatch, after_commit):
+    _, report, target, right = mixed
+    token = checksum(report)
+    save = batch.save
+    move = batch.quarantine
+
+    def stop_after_commit(path, data):
+        if path.name == "completed.json":
+            raise KeyboardInterrupt
+        save(path, data)
+
+    def stop_after_move(source, destination):
+        move(source, destination)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        if after_commit:
+            patch.setattr(batch, "save", stop_after_commit)
+        else:
+            patch.setattr(batch, "quarantine", stop_after_move)
+        with pytest.raises(KeyboardInterrupt):
+            batch.run(*mixed, rollback=True, confirm=token)
+    folder = report.parent / "rollback"
+    assert not (folder / "completed.json").exists()
+    moved = next(folder.glob("*.png"))
+    # A rename back preserves the original inode, mtime and digest.
+    moved.rename(target / "inbox" / moved.name)
+    before = snapshot(target, right)
+    for confirm in (None, token):
+        result = batch.run(*mixed, rollback=True, confirm=confirm)
+        assert not result["ok"]
+        assert any("changed_after_rollback" in e["issues"] for e in result["items"])
+    assert snapshot(target, right) == before
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_retry_link_before_unlink(mixed, monkeypatch, recorded):
+    _, report, target, _ = mixed
+    token = checksum(report)
+
+    save = batch.save
+
+    def interrupt_journal(path, data):
+        if path.parent.name != "moves" or recorded:
+            save(path, data)
+        if path.parent.name == "moves":
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(batch, "save", interrupt_journal)
+        with pytest.raises(KeyboardInterrupt):
+            batch.run(*mixed, rollback=True, confirm=token)
+    assert len(list((target / "inbox").glob("*.png"))) == 2
+    assert batch.run(*mixed, rollback=True, confirm=token)["counts"] == {"rolled_back": 3, "skipped": 1}
+    assert not list((target / "inbox").glob("*.png"))
+
+
+def test_receipt_times_compare_instants_across_sessions(mixed):
+    _, report, target, right = mixed
+    receipt = target / ".migration-receipts" / (report.parent.name + ".json")
+    evidence = json.loads(receipt.read_bytes())
+    stamp, = evidence["published"].values()
+    if right.dialect.name == "postgresql":
+        with right.begin() as db:
+            db.exec_driver_sql("SET TIME ZONE 'Asia/Shanghai'")
+    else:
+        # Older receipts may have a local offset or a naive UTC timestamp.
+        for i in (1, 2):
+            instant = datetime.fromisoformat(stamp[i]).replace(tzinfo=timezone.utc)
+            stamp[i] = instant.astimezone(timezone(timedelta(hours=8))).isoformat()
+        receipt.write_text(json.dumps(evidence), encoding="utf-8")
+    assert batch.run(*mixed)["ok"]
+    assert batch.run(*mixed, rollback=True, confirm=checksum(report))["ok"]
+    assert batch.run(*mixed)["counts"] == {"rolled_back": 3, "skipped": 1}
+    stamp[1] = (datetime.fromisoformat(stamp[1]) + timedelta(seconds=1)).isoformat()
+    receipt.write_text(json.dumps(evidence), encoding="utf-8")
+    assert "row_changed" in batch.run(*mixed)["items"][1]["issues"]
 
 
 def test_rollback_never_repeats_after_manual_restore(mixed):
