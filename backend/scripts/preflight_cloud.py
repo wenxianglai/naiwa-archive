@@ -1,5 +1,6 @@
 """Read-only probes for the deployed Admin container. Never use the developer .env."""
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from importlib import import_module
 import json
@@ -11,8 +12,8 @@ from sqlalchemy import URL, create_engine
 from sqlalchemy.engine import Engine
 
 from app.models import ArchiveItem
-from scripts.backup_bundle import check_root
-from scripts.migration import unique_fields
+from scripts.backup_bundle import Source, check_root
+from scripts.migration import read_file, unique_fields
 
 GALLERY = Path("/data/gallery")
 CA = "/srv/backend/deploy/prod-ca-2021.crt"
@@ -23,7 +24,7 @@ def production_engine(project: str, environment: str, db_ref: str, bucket: str, 
     expected = {
         "RAILWAY_PROJECT_ID": project, "RAILWAY_ENVIRONMENT_ID": environment, "RAILWAY_SERVICE_NAME": "admin",
         "RAILWAY_ENVIRONMENT_NAME": "production", "RAILWAY_GIT_COMMIT_SHA": commit,
-        "DB_REF": db_ref, "R2_BUCKET": bucket, "NAIWA_PRODUCTION": "1", "NAIWA_STORAGE": str(GALLERY),
+        "DB_REF": db_ref, "R2_BUCKET": bucket, "NAIWA_PRODUCTION": "1", "NAIWA_STORAGE": GALLERY.as_posix(),
         "NAIWA_DB_NAME": "postgres", "NAIWA_DB_PORT": "5432", "NAIWA_DB_SSLMODE": "verify-full",
         "NAIWA_DB_SSLROOTCERT": CA,
     }
@@ -46,36 +47,33 @@ def production_engine(project: str, environment: str, db_ref: str, bucket: str, 
 def backup_status(path: Path, now: datetime) -> dict:
     """An incomplete or failed newer attempt supersedes any previous success."""
     check_root(path, directory=False)
-    active = False
-    checked = None
-    verified = None
-    completed = False
+    before = Source.read(path)
+    # A newer collection may stop at collection_start, dump or command_error.
+    # Only its uninterrupted success sequence at the very end proves the latest run.
+    expected = ["backup_start", "snapshot", "checked", "restore_verified", "backup_complete"]
+    events: deque[dict] = deque(maxlen=len(expected))
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             event = json.loads(line, object_pairs_hook=unique_fields)
             if not isinstance(event, dict):
                 raise ValueError("无效的备份事件")
-            kind = event.get("event")
-            remote = event.get("location") == "remote"
-            if kind in ("staged", "snapshot_failed", "backup_start"):
-                active = kind == "backup_start" and remote
-                checked = verified = None
-                completed = False
-            elif active and remote and kind == "checked":
-                checked = event.get("snapshot")
-            elif active and remote and kind == "restore_verified":
-                if (checked and event.get("original") == checked and re.fullmatch("[0-9a-f]{64}", checked)
-                        and re.fullmatch("[0-9a-f]{64}", event.get("snapshot", ""))):
-                    verified = event
-            elif active and kind == "backup_complete":
-                completed = True
-                active = False
-    if not completed or not verified:
+            events.append(event)
+    if before != Source.read(path) or [e.get("event") for e in events] != expected:
         raise ValueError("缺少已完成的远端备份")
-    stamp = datetime.fromisoformat(verified["time"])
-    if not stamp.tzinfo or not 0 <= (now - stamp).total_seconds() <= 86400:
+    start, saved, checked, verified, complete = events
+    if (any(e.get("location") != "remote" for e in (start, saved, checked, verified))
+            or complete.get("location", "remote") != "remote"):
+        raise ValueError("备份位置不匹配")
+    original, published = saved.get("snapshot", ""), verified.get("snapshot", "")
+    if (not re.fullmatch("[0-9a-f]{64}", original) or not re.fullmatch("[0-9a-f]{64}", published)
+            or original == published or checked.get("snapshot") != original or verified.get("original") != original):
+        raise ValueError("备份快照不匹配")
+    times = [datetime.fromisoformat(e.get("time", "")) for e in events]
+    verified_at, completed_at = times[-2:]
+    if (any(t.tzinfo is None for t in times) or times != sorted(times) or completed_at > now
+            or now - verified_at > timedelta(hours=24)):
         raise ValueError("备份超过 24 小时或时间无效")
-    return {"snapshot": verified["snapshot"], "verifiedAt": stamp.isoformat()}
+    return {"snapshot": published, "verifiedAt": verified_at.isoformat()}
 
 
 def restore_evidence(path: Path, snapshot: str, verified_at: str) -> bool:
@@ -83,7 +81,7 @@ def restore_evidence(path: Path, snapshot: str, verified_at: str) -> bool:
     check_root(path, directory=False)
     if path.stat().st_size > 16384:
         return False
-    proof = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    proof = json.loads(read_file(path).decode("utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(proof, dict) or proof.get("format") != "naiwa.restore-drill.v1":
         return False
     if not (proof.get("snapshot") == snapshot and proof.get("project") == os.environ["RAILWAY_PROJECT_ID"]
@@ -92,7 +90,7 @@ def restore_evidence(path: Path, snapshot: str, verified_at: str) -> bool:
             and all(proof.get(k) is True for k in ("database", "media", "inbox", "avatars"))):
         return False
     completed = datetime.fromisoformat(proof["completedAt"])
-    return bool(completed.tzinfo and datetime.fromisoformat(verified_at) <= completed <= datetime.now(timezone.utc))
+    return bool(completed.tzinfo and datetime.fromisoformat(verified_at) < completed <= datetime.now(timezone.utc))
 
 
 def sample_r2(row: ArchiveItem) -> int:

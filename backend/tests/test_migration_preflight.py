@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+from pathlib import PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -31,7 +32,10 @@ def test_explicit_target_required(monkeypatch, capsys, tmp_path):
     assert json.loads(out)["status"] == "BLOCKED" and "never-in-output" not in out
 
 
-def test_production_requires_matching_identity(monkeypatch):
+@pytest.mark.parametrize("windows", [False, True])
+def test_production_requires_matching_identity(monkeypatch, windows):
+    if windows:
+        monkeypatch.setattr(cloud, "GALLERY", PureWindowsPath("/data/gallery"))
     env = dict(RAILWAY_PROJECT_ID="p", RAILWAY_ENVIRONMENT_ID="e", RAILWAY_ENVIRONMENT_NAME="production",
                RAILWAY_SERVICE_NAME="admin", RAILWAY_GIT_COMMIT_SHA="a" * 40, NAIWA_PRODUCTION="1",
                DB_REF="ref", R2_BUCKET="bucket", NAIWA_STORAGE="/data/gallery", NAIWA_DB_NAME="postgres",
@@ -63,17 +67,19 @@ def test_snapshot_evidence_is_bound_to_remote_run(tmp_path, monkeypatch):
     path = tmp_path / "events.jsonl"
     records = [
         dict(event="backup_start", location="remote"),
+        dict(event="snapshot", location="remote", snapshot=old),
         dict(event="checked", location="remote", snapshot=old),
-        dict(event="restore_verified", location="remote", original=old, snapshot=new,
-             time=(now - timedelta(hours=1)).isoformat()),
+        dict(event="restore_verified", location="remote", original=old, snapshot=new),
         dict(event="backup_complete"),
     ]
+    for record in records:
+        record["time"] = (now - timedelta(hours=1)).isoformat()
 
     def log(rows):
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
     for bad in (records[:-1], records[2:], records + records[:1], records + [dict(event="snapshot_failed")],
-                [*records[:2], dict(records[2], original=new), records[3]],
+                [*records[:3], dict(records[3], original=new), records[4]],
                 [dict(r, location="local") for r in records]):
         log(bad)
         with pytest.raises(ValueError):
