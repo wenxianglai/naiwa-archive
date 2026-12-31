@@ -181,7 +181,7 @@ python -m scripts.train_review_head input.npz candidate --encoder naiwa-vision.o
 
 旧库先备份，再运行 **Naiwa: Migrate Database** 升级到 `pg_0011`。通过修复图时，图库会记录原图摘要。之后直接上传原图或重新导入目录时，后台会认出这张图片。
 
-轻量环境与角色识别共用。如果以前设置过 `NAIWA_RESTORE_PYTHON`，请移除这项设置或改用装有轻量依赖的解释器。水印报告和预览保存在图库的 `.restore/light/`，复核清单仍使用 `.restore/scenes.json`。轻量模式不会用旧模型的报告放行。缺少有效检测报告或检测失败时，图片继续待审。
+轻量环境与角色识别共用。如果以前设置过 `NAIWA_RESTORE_PYTHON`，请移除这项设置或改用装有轻量依赖的解释器。水印报告和预览保存在图库的 `.restore/light-v7/`，复核清单仍使用 `.restore/scenes.json`。四倍放大时只增强与原图明暗方向一致的边缘细节。升级后请重新检测，旧版预览和报告保留在原处，不参与放行。缺少有效检测报告或检测失败时，图片继续待审。
 
 1. 在 **审核** 中选一张待审图，或在 **图片** 中打开一张已上架的图，按 **去水印高清**。后台在本机检测水印和清晰度。没发现问题时保留原图。
 2. 对照原图检查配字、轮廓和水印所在区域。模型可能把小字或高光当成水印，也可能漏掉淡色标记。放大时补出的细节可能与原来不同。按图片可放大查看。
@@ -195,10 +195,10 @@ python -m scripts.train_review_head input.npz candidate --encoder naiwa-vision.o
 
 #### 只筛选，不生成预览
 
-用轻量模型批量检测时，从项目根目录执行下面的命令。自定义模型目录时将两处 `models/light` 都换成实际路径。使用其他图库时，将 `--out` 指向该图库的 `.restore/light`。
+用轻量模型批量检测时，从项目根目录执行下面的命令。自定义模型目录时将两处 `models/light` 都换成实际路径。使用其他图库时，将 `--out` 指向该图库的 `.restore/light-v7`。
 
 ```sh
-uv run --no-project --python models/light/.venv python -I backend/scripts/restore_images.py --light --models models/light --source inbox --out storage/postgres/.restore/light --scan-only
+uv run --no-project --python models/light/.venv python -I backend/scripts/restore_images.py --light --models models/light --source inbox --out storage/postgres/.restore/light-v7 --scan-only
 ```
 
 刷新 **审核** 就能看到分组。脚本按原图的 SHA-256 写入 JSON 记录。发布时只接受版本 4 且与当前复核清单一致的报告。升级后请重新检测待审图。去掉 `--scan-only` 会另存需要修复的 PNG。试跑可用 `--limit 5`，并把 `--out` 改成独立目录。两种方式都不会自动发布。常规 `db:backup` 不包含 `.restore` 目录，恢复后可重新生成预览。

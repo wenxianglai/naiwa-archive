@@ -1,12 +1,13 @@
 """核对随仓库提供的复训权重，安装推理环境后走完整的审核路径。"""
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import subprocess
 from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 import pytest
 
 from admin.server import create_app
@@ -60,6 +61,7 @@ def test_light_suggestions_do_not_publish_or_reject(runtime, tmp_path, monkeypat
         image.thumbnail((180, 180))
         image.save(frog)
         size = image.width * 4, image.height * 4
+        baseline = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     Image.new("RGB", (128, 128), "white").save(blank)
     before = {p: p.read_bytes() for p in (blank, frog)}
     digest = sha256(before[frog]).hexdigest()
@@ -88,7 +90,14 @@ def test_light_suggestions_do_not_publish_or_reject(runtime, tmp_path, monkeypat
         with Image.open(BytesIO(png)) as output:
             assert output.format == "PNG" and output.size == size
         result = client.post(path + "/accept", params={"restored": restored}, json={}).raise_for_status()
-        assert (root / ".restore/light" / f"{restored}.json").is_file()
+        final_report = root / ".restore/light-v7" / f"{restored}.json"
+        assert json.loads(final_report.read_bytes())["issues"] == []
+        # 以缩图前的原图作对照，确保清晰度提升来自细节恢复，而非额外噪点。
+        with Image.open(PROJECT / "frontend/public/images/naiwa-04.webp") as source, Image.open(BytesIO(png)) as saved:
+            reference = source.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+            baseline_error = ImageStat.Stat(ImageChops.difference(reference, baseline)).rms
+            restored_error = ImageStat.Stat(ImageChops.difference(reference, saved.convert("RGB"))).rms
+            assert sum(restored_error) < sum(baseline_error)
         assert client.get(f"/library/{result.json()['id']}/image").content == png
         assert client.get("/status").json()["waiting"] == 1
     assert {p: p.read_bytes() for p in inbox.glob("*.png")} == before

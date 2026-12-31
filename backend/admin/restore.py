@@ -19,7 +19,7 @@ from admin.manage import validated_image
 from app.database import PROJECT, setting
 from app.light_models import light_models, light_python
 from app.services.ingest import decode
-from scripts.restore_images import REPORT_VERSION, SCENE_ISSUES, check_models, read_reviews
+from scripts.restore_images import LIGHT_CACHE, REPORT_VERSION, SCENE_ISSUES, check_models, read_reviews
 
 SCRIPT = PROJECT / "backend" / "scripts" / "restore_images.py"
 _running = Lock()
@@ -35,7 +35,7 @@ class Preview(BaseModel):
 
 def _report_folder(root: Path, light: Path | None) -> Path:
     folder = root.resolve() / ".restore"
-    return folder / "light" if light else folder
+    return folder / LIGHT_CACHE if light else folder
 
 
 def _read_report(file: Path) -> Preview | None:

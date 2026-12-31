@@ -92,7 +92,11 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         models = self.use_light_models()
         assert "restore_issues" not in await self.entry()
         assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
-        folder = self.scenes.parent / "light"
+        old = self.scenes.parent / "light"
+        old.mkdir()
+        (old / f"{self.digest}.json").write_text(json.dumps({"version": restore.REPORT_VERSION, "issues": []}))
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
+        folder = self.scenes.parent / "light-v7"
         folder.mkdir()
         (folder / f"{self.digest}.json").write_bytes(b'{"issues":[]}')
         assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
@@ -124,7 +128,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             assert (await self.wait_finished())["counts"]["keep"] == 1
             command = launch.call_args.args[0]
             assert command[:2] == ["custom-python", "-I"] and "--light" in command and "--worker" in command
-            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light")
+            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light-v7")
             assert command[command.index("--review-dir") + 1] == str(self.root.resolve() / ".restore")
         (models / "model/student/restore_grow2.onnx").unlink()
         assert (await self.admin.post(path, json=selection)).status_code == 503

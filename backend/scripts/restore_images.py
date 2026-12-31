@@ -27,6 +27,7 @@ MIN_EDGE_VARIANCE = 35
 EDGE_CHANGE = 4 / 255
 CENTER_CHANGE = 32 / 255
 REPORT_VERSION = 4
+LIGHT_CACHE = "light-v7"
 SCENE_ISSUES = dict(SCENES.values())
 LIGHT_FILES = (
     "scripts/student_restore.py", "scripts/student_core.py",
@@ -129,6 +130,10 @@ def target_size(rgb: Image.Image) -> tuple[int, int]:
 
 def load_light(models: Path):
     check_models(models, light=True)
+    # 管理端用 -I 启动脚本，显式加载同目录的轻量修复模块。
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from restore_detail import enhance
+
     sys.path.insert(0, str(models / "scripts"))
     from student_restore import Restore, to_array, to_image  # type: ignore[import-not-found]
 
@@ -145,10 +150,7 @@ def load_light(models: Path):
 
     def enlarge(rgb: Image.Image):
         width, height = target_size(rgb)
-        # 输入和输出尺寸接近时模型只会缩放，先缩小模糊大图以启用高清修复。
-        if max(rgb.size) > 1024:
-            rgb = ImageOps.contain(rgb, (1024, 1024), Image.Resampling.LANCZOS)
-        return to_image(model.grow(to_array(rgb), height, width))
+        return enhance(rgb, model, width, height)
 
     return erase, enlarge
 
@@ -301,8 +303,8 @@ def main() -> int:
     source_arg = parser.add_mutually_exclusive_group(required=True)
     source_arg.add_argument("--source", type=Path, help="原图文件或目录，只处理目录第一层")
     source_arg.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--out", required=True, type=Path, help="另存检测记录和修复图的目录，轻量版在 .restore 下使用 light 子目录")
-    parser.add_argument("--review-dir", type=Path, help="读取此目录中的 scenes.json，默认使用结果目录，.restore/light 与上级共用")
+    parser.add_argument("--out", required=True, type=Path, help=f"另存检测记录和修复图的目录，轻量版在 .restore 下使用 {LIGHT_CACHE} 子目录")
+    parser.add_argument("--review-dir", type=Path, help=f"读取此目录中的 scenes.json，默认使用结果目录，.restore/{LIGHT_CACHE} 与上级共用")
     parser.add_argument("--limit", type=int, help="最多检查几张")
     parser.add_argument("--scan-only", action="store_true", help="只更新检测记录，不生成或改动修复图")
     args = parser.parse_args()
@@ -316,11 +318,15 @@ def main() -> int:
         load_model = load
     out = args.out.resolve()
     if args.light and out.name == ".restore":
-        out = out / "light"
+        out = out / LIGHT_CACHE
     review_dir = out
-    if out.name == "light" and out.parent.name == ".restore":
-        if not args.light or out.resolve() != out:
-            parser.error(".restore/light 必须是轻量模型的独立结果目录")
+    if out.parent.name == ".restore" and out.name in ("light", LIGHT_CACHE):
+        if not args.light:
+            parser.error("轻量模型的结果目录不能用于完整版")
+        # 兼容原来的批处理命令，旧报告和预览保留在原处。
+        out = out.parent / LIGHT_CACHE
+        if out.resolve() != out:
+            parser.error("轻量模型必须使用独立结果目录")
         review_dir = out.parent
     try:
         reviews = read_reviews(args.review_dir or review_dir)
