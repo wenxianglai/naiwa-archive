@@ -12,7 +12,7 @@ html:has(.page-landing) {
 }
 
 /* 开场到分类由 useHeroTransition 处理停靠，放大后整页随意滚动 */
-html:has(.page-landing[data-zoomed="false"]:not(.free-scroll):not(.paging-scroll)) {
+html:has(.page-landing[data-zoomed="false"].snap-scroll:not(.paging-scroll)) {
   scroll-snap-type: y mandatory;
 }
 

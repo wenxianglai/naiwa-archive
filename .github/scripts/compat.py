@@ -72,6 +72,12 @@ def test_phone_landing(engine, capsys):
         page.on("request", lambda request: requests.append(request.url))
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
+            page.add_init_script("""
+                window.positions = []
+                addEventListener('scroll', () => {
+                    if (positions.length < 10) positions.push([performance.now(), scrollY, document.body.scrollHeight])
+                })
+            """)
             page.goto("http://127.0.0.1:5173/")
             expect(page.get_by_role("heading", name="奶蛙档案馆")).to_be_visible(timeout=15000)
             assert 0 < page.locator(".flyer").count() <= 14
@@ -82,6 +88,7 @@ def test_phone_landing(engine, capsys):
                     const images = performance.getEntriesByType('resource').filter(e => e.name.includes('/images/'))
                     return {images: images.length, bytes: images.reduce((sum, e) => sum + e.transferSize, 0)}
                 }"""), flush=True)
+            assert page.evaluate("scrollY") == 0
             page.get_by_role("link", name="往下看分类").tap()
             expect(page.locator(".page-landing")).to_have_attribute("data-current", "albums", timeout=15000)
             first = page.locator(".ring img").first
@@ -102,7 +109,7 @@ def test_phone_landing(engine, capsys):
             print("Requests", requests)
             print("Landing", page.evaluate("""() => {
                 const h = document.querySelector('h1')
-                return [document.body.innerText.slice(0, 300), scrollY,
+                return [document.body.innerText.slice(0, 300), scrollY, window.positions,
                         document.querySelector('main')?.outerHTML.slice(0, 200),
                         h?.getBoundingClientRect().toJSON(), h && getComputedStyle(h).visibility]
             }"""))

@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>奶蛙档案馆</title>
   <link rel="icon" type="image/svg+xml" href="/images/logo.svg">
-  <!-- React 把页面放进来以前，先占一大块高度。否则刷新时页面还是空的，浏览器回不到原来滚动到的地方 -->
+  <!-- 仅在刷新和历史导航时为浏览器还原位置留出高度，首次打开不能滚入空白。 -->
+  <script>
+    var visit = performance.getEntriesByType('navigation')[0];
+    if (!visit || visit.type !== 'navigate') document.documentElement.classList.add('restore-scroll');
+  </script>
   <style>
-    #root:empty {
+    .restore-scroll #root:empty {
       height: 99999px;
     }
   </style>
