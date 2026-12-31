@@ -3,12 +3,13 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import time
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import URL, create_engine
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 SQL = Path(__file__).resolve().parent
 BACKEND = SQL.parents[1] / "backend"
@@ -18,10 +19,73 @@ QUEUE_COUNTS = (
 )
 
 
+def check_migration_grant_guard(engine):
+    # 在测试事务中执行 04 正文。即使意外获准，关闭连接也会回滚临时权限。
+    lines = (SQL / "04_migration_likes.sql").read_text(encoding="utf-8").splitlines()
+    body = "\n".join(lines[lines.index("BEGIN;") + 1:lines.index("COMMIT;")])
+    with engine.connect() as conn:
+        conn.exec_driver_sql("GRANT DELETE ON public.visitors TO naiwa_admin")
+        try:
+            conn.exec_driver_sql(body, execution_options={"no_parameters": True})
+        except DBAPIError as error:
+            if error.orig.sqlstate != "P0001":  # RAISE EXCEPTION
+                raise
+        else:
+            raise AssertionError("后台已有访客删除权限时不应继续授权")
+
+
+def check_preflight(engine):
+    if str(BACKEND) not in sys.path:
+        sys.path.insert(0, str(BACKEND))
+    from scripts.migration_preflight import Report, production_checks
+
+    def statuses(change=None):
+        # 每个场景独立事务，离开连接时回滚 DDL、授权和角色切换。
+        with engine.connect() as conn:
+            if change:
+                conn.exec_driver_sql(change)
+            conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+            conn.exec_driver_sql("SET LOCAL search_path = pg_catalog, public, pg_temp")
+            report = Report(production=True)
+            production_checks(conn, report)
+            return {item["check"]: item["status"] for item in report.checks}
+
+    baseline = statuses()
+    assert baseline and set(baseline.values()) == {"PASS"}, baseline
+    for check, change in (
+        ("rollback_reads", "DROP POLICY naiwa_management ON public.comments"),
+        ("rollback_reads", "CREATE POLICY hidden_restore ON public.restore_sources AS RESTRICTIVE "
+                           "FOR SELECT TO naiwa_admin USING (false)"),
+        ("permission_publisher", "REVOKE SELECT (sha256) ON public.memes FROM naiwa_publisher"),
+        ("permission_backup", "REVOKE SELECT ON public.comments FROM naiwa_backup"),
+        ("permission_backup", "DROP POLICY naiwa_backup_read ON public.comments"),
+        ("permission_legacy_likes", "GRANT DELETE ON public.visitors TO naiwa_admin"),
+        ("permission_legacy_likes", "GRANT SELECT (meme_id) ON public.visitor_likes TO naiwa_admin WITH GRANT OPTION"),
+        ("publish_triggers", "CREATE OR REPLACE TRIGGER enqueue_media AFTER UPDATE ON public.memes "
+                             "FOR EACH ROW EXECUTE FUNCTION naiwa_ops.enqueue()"),
+        ("publish_triggers", "ALTER FUNCTION naiwa_ops.enqueue() OWNER TO naiwa_migrate"),
+        ("permission_ingest", "CREATE POLICY denied ON public.tags AS RESTRICTIVE "
+                              "FOR INSERT TO naiwa_admin WITH CHECK (false)"),
+    ):
+        actual = statuses(change)
+        assert check in baseline and actual == {**baseline, check: "BLOCKED"}, (change, actual)
+
+
+def assert_denied(conn, statement):
+    try:
+        with conn.begin_nested():
+            conn.exec_driver_sql(statement)
+            raise AssertionError(f"后台角色不应获准执行 {statement}")
+    except ProgrammingError as error:
+        if error.orig.sqlstate != "42501":
+            raise
+
+
 def check_admin_denials(conn):
     for statement in (
         "SELECT visitor_hash FROM visitor_likes",
         "SELECT visitor_hash FROM visitors",
+        "DELETE FROM visitors",
         "SELECT * FROM visitor_likes",
         "INSERT INTO visitor_likes DEFAULT VALUES",
         "UPDATE visitor_likes SET meme_id=1",
@@ -36,13 +100,7 @@ def check_admin_denials(conn):
         "UPDATE alembic_version SET version_num='invalid'",
         "DELETE FROM alembic_version",
     ):
-        try:
-            with conn.begin_nested():
-                conn.exec_driver_sql(statement)
-                raise AssertionError(f"后台角色不应获准执行 {statement}")
-        except ProgrammingError as error:
-            if error.orig.sqlstate != "42501":
-                raise
+        assert_denied(conn, statement)
 
 
 def check(engine):
@@ -63,12 +121,7 @@ def check(engine):
     for _ in range(2):  # 已授权的库也能重复执行。
         script("03_admin_health.sql")
     script("verify.sql")
-    script("04_migration_likes.sql")
-    script("04_migration_likes_rollback.sql")
-    with engine.connect() as conn:
-        assert not conn.exec_driver_sql(
-            "SELECT has_any_column_privilege('naiwa_admin','public.visitor_likes','SELECT')"
-        ).scalar_one()
+    check_migration_grant_guard(engine)
     script("04_migration_likes.sql")
     script("verify.sql")
     script("supabase-disabled-api.sql")
@@ -108,6 +161,20 @@ def check(engine):
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_backup")
         assert conn.exec_driver_sql("SELECT review_pending FROM memes").scalar_one()
 
+    script("04_migration_likes_rollback.sql")
+    with engine.connect() as conn:
+        conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+        assert not conn.exec_driver_sql(
+            "SELECT has_any_column_privilege('public.visitor_likes','SELECT')"
+        ).scalar_one()
+        assert_denied(conn, "SELECT meme_id FROM public.visitor_likes")
+        conn.exec_driver_sql("SET LOCAL ROLE naiwa_backup")
+        assert conn.exec_driver_sql(
+            "SELECT visitor_hash, meme_id FROM public.visitor_likes"
+        ).one() == ("a" * 64, 1)
+    script("04_migration_likes.sql")
+    check_preflight(engine)
+
 
 def main():
     password = secrets.token_hex(24)
@@ -145,6 +212,7 @@ def main():
             try:
                 with recovered.connect() as conn:
                     assert conn.exec_driver_sql("SELECT review_pending FROM memes").scalar_one()
+                    assert conn.exec_driver_sql("SELECT meme_id FROM visitor_likes").scalar_one() == 1
                     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
                     assert conn.exec_driver_sql("SELECT count(*) FROM naiwa_ops.revision").scalar_one() == 1
             finally:

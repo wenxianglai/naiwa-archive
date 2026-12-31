@@ -42,8 +42,97 @@ class Report:
                     status=status, checks=self.checks)
 
 
+def management_access(conn: Connection, report: Report) -> bool:
+    # A table grant alone can make EXISTS silently return false under RLS.
+    rows = conn.exec_driver_sql("""
+        WITH restrictions AS (
+            SELECT tablename, cmd FROM pg_policies p
+            WHERE schemaname='public' AND permissive='RESTRICTIVE'
+              AND ('public'=ANY(p.roles) OR EXISTS (
+                  SELECT FROM pg_roles r WHERE r.rolname=ANY(p.roles) AND pg_has_role(r.oid,'USAGE')
+              ))
+        )
+        SELECT name,
+               has_table_privilege('public.' || name, 'SELECT') AND
+               row_security_active('public.' || name) AND m.qual='true' AND
+               NOT EXISTS (SELECT FROM restrictions WHERE tablename=name AND cmd IN ('ALL','SELECT')) AS readable,
+               m.with_check='true' AND NOT EXISTS (
+                   SELECT FROM restrictions WHERE tablename=name
+                     AND (cmd IN ('ALL','INSERT') OR (name='memes' AND cmd='UPDATE'))
+               ) AS writable
+        FROM unnest(ARRAY['user_likes','notifications','comments','submissions','restore_sources',
+            'meme_merges','memes','tags','series','meme_tags']) AS required(name)
+        LEFT JOIN pg_policies m ON m.schemaname='public' AND m.tablename=name
+          AND m.policyname='naiwa_management' AND m.cmd='ALL' AND m.permissive='PERMISSIVE'
+          AND m.roles=ARRAY['naiwa_admin']::name[]
+        ORDER BY name
+    """).all()
+    missing = [row.name for row in rows if not row.readable]
+    report.add("rollback_reads", not missing, missing=missing)
+    return all(row.readable and row.writable for row in rows if row.name in {"memes", "tags", "series", "meme_tags"})
+
+
+def service_access(conn: Connection, report: Report) -> None:
+    # Check the columns used by Archive.media and the two schemas dumped by cloud_backup.
+    publisher, backup = conn.exec_driver_sql("""
+        WITH restrictions AS (
+            SELECT actor.rolname, p.schemaname, p.tablename, p.cmd
+            FROM pg_roles actor CROSS JOIN pg_policies p
+            WHERE actor.rolname IN ('naiwa_publisher','naiwa_backup')
+              AND p.schemaname IN ('public','naiwa_ops') AND p.permissive='RESTRICTIVE'
+              AND ('public'=ANY(p.roles) OR EXISTS (
+                  SELECT FROM pg_roles r WHERE r.rolname=ANY(p.roles) AND pg_has_role(actor.oid,r.oid,'USAGE')
+              ))
+        )
+        SELECT (SELECT rolcanlogin FROM pg_roles WHERE rolname='naiwa_publisher') AND
+               has_database_privilege('naiwa_publisher',current_database(),'CONNECT') AND
+               has_schema_privilege('naiwa_publisher','public','USAGE') AND
+               has_schema_privilege('naiwa_publisher','naiwa_ops','USAGE') AND
+               has_table_privilege('naiwa_publisher','naiwa_ops.publish','SELECT') AND
+               has_column_privilege('naiwa_publisher','naiwa_ops.publish','staged','UPDATE') AND
+               has_table_privilege('naiwa_publisher','naiwa_ops.publish','DELETE') AND
+               NOT EXISTS (
+                   SELECT FROM unnest(ARRAY['id','sha256','width','height','extension','media_owner_id',
+                       'media_version','deleted_at','merged_into_id']) AS media(col)
+                   WHERE NOT has_column_privilege('naiwa_publisher','public.memes',col,'SELECT')
+               ) AND EXISTS (
+                   SELECT FROM pg_policies WHERE schemaname='public' AND tablename='memes'
+                     AND policyname='naiwa_visible_media' AND permissive='PERMISSIVE' AND cmd='SELECT'
+                     AND roles=ARRAY['naiwa_publisher']::name[]
+                     AND qual='((deleted_at IS NULL) AND (merged_into_id IS NULL))'
+               ) AND NOT EXISTS (
+                   SELECT FROM restrictions WHERE rolname='naiwa_publisher'
+                     AND schemaname='public' AND tablename='memes' AND cmd IN ('ALL','SELECT')
+               ),
+               (SELECT rolcanlogin FROM pg_roles WHERE rolname='naiwa_backup') AND
+               has_database_privilege('naiwa_backup',current_database(),'CONNECT') AND
+               has_schema_privilege('naiwa_backup','public','USAGE') AND
+               has_schema_privilege('naiwa_backup','naiwa_ops','USAGE') AND
+               (SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','naiwa_ops')) >= 23 AND
+               NOT EXISTS (
+                   SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                   WHERE n.nspname IN ('public','naiwa_ops') AND c.relkind IN ('r','p','S')
+                     AND NOT CASE WHEN c.relkind='S' THEN has_sequence_privilege('naiwa_backup',c.oid,'SELECT')
+                                  ELSE has_table_privilege('naiwa_backup',c.oid,'SELECT') END
+               ) AND NOT EXISTS (
+                   SELECT FROM pg_tables t WHERE t.schemaname IN ('public','naiwa_ops') AND t.rowsecurity
+                     AND NOT EXISTS (
+                         SELECT FROM pg_policies p WHERE p.schemaname=t.schemaname AND p.tablename=t.tablename
+                           AND p.policyname='naiwa_backup_read' AND p.permissive='PERMISSIVE'
+                           AND p.cmd='SELECT' AND p.qual='true' AND 'naiwa_backup'=ANY(p.roles)
+                     )
+               ) AND NOT EXISTS (
+                   SELECT FROM restrictions WHERE rolname='naiwa_backup' AND cmd IN ('ALL','SELECT')
+               )
+    """).one()
+    report.add("permission_publisher", bool(publisher))
+    report.add("permission_backup", bool(backup))
+
+
 def production_checks(conn: Connection, report: Report) -> None:
     # Ask for privileges, never grant them or attempt a trial write.
+    writable = management_access(conn, report)
+    service_access(conn, report)
     privileges = conn.exec_driver_sql("""
         SELECT has_table_privilege('public.memes','INSERT') AND
                has_table_privilege('public.memes','UPDATE') AND
@@ -53,42 +142,41 @@ def production_checks(conn: Connection, report: Report) -> None:
                has_sequence_privilege('public.tags_id_seq','USAGE') AND
                has_sequence_privilege('public.series_id_seq','USAGE') AS ingest,
                has_column_privilege('public.visitor_likes','meme_id','SELECT') AND
+               NOT has_column_privilege('public.visitor_likes','meme_id','SELECT WITH GRANT OPTION') AND
                row_security_active('public.visitor_likes') AND
-               NOT has_any_column_privilege('public.visitors','SELECT') AND
+               NOT has_any_column_privilege('public.visitors','SELECT,INSERT,UPDATE,REFERENCES') AND
+               NOT has_table_privilege('public.visitors','DELETE,TRUNCATE,TRIGGER') AND
                NOT has_any_column_privilege('public.visitor_likes','INSERT,UPDATE,REFERENCES') AND
                NOT has_table_privilege('public.visitor_likes','DELETE,TRUNCATE,TRIGGER') AND
                NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.visitor_likes'::regclass
                            AND attnum>0 AND NOT attisdropped AND attname<>'meme_id'
                            AND has_column_privilege(attrelid,attnum,'SELECT')) AND
                EXISTS (SELECT FROM pg_policies WHERE schemaname='public' AND tablename='visitor_likes'
-                       AND cmd='SELECT' AND permissive='PERMISSIVE' AND qual='true'
+                       AND policyname='naiwa_migration_likes' AND cmd='SELECT' AND permissive='PERMISSIVE' AND qual='true'
                        AND roles=ARRAY['naiwa_admin']::name[]) AND
                NOT EXISTS (SELECT FROM pg_policies WHERE schemaname='public' AND tablename='visitor_likes'
                            AND cmd IN ('ALL','SELECT') AND permissive='RESTRICTIVE') AS legacy_likes,
                has_column_privilege('naiwa_ops.publish','queued_at','SELECT') AND
-               NOT row_security_active('naiwa_ops.publish') AS queue,
-               has_table_privilege('naiwa_publisher','naiwa_ops.publish','SELECT') AND
-               has_column_privilege('naiwa_publisher','naiwa_ops.publish','staged','UPDATE') AND
-               has_table_privilege('naiwa_publisher','naiwa_ops.publish','DELETE') AS publisher,
-               has_table_privilege('naiwa_backup','public.memes','SELECT') AND
-               has_table_privilege('naiwa_backup','naiwa_ops.publish','SELECT') AS backup
+               NOT row_security_active('naiwa_ops.publish') AS queue
     """).mappings().one()
-    for name, allowed in privileges.items():
-        report.add("permission_" + name, bool(allowed))
+    report.add("permission_ingest", writable and privileges["ingest"])
+    report.add("permission_legacy_likes", privileges["legacy_likes"])
+    report.add("permission_queue", privileges["queue"])
     if privileges["legacy_likes"]:
         conn.exec_driver_sql("SELECT meme_id FROM public.visitor_likes LIMIT 1").close()
-    missing = conn.exec_driver_sql("""
-        SELECT name FROM unnest(ARRAY['user_likes','notifications','comments','submissions','restore_sources',
-            'meme_merges','memes','tags','series','meme_tags']) AS required(name)
-        WHERE NOT has_table_privilege('public.' || name, 'SELECT')
-        ORDER BY name
-    """).scalars().all()
-    report.add("rollback_reads", not missing, missing=list(missing))
+    # 02_operations.sql creates each SECURITY DEFINER function as the owner of its target table.
+    # pg_trigger.tgtype: 21 = AFTER ROW INSERT/UPDATE, 60 = AFTER STATEMENT INSERT/UPDATE/DELETE/TRUNCATE.
     enabled = conn.exec_driver_sql("""
         SELECT count(*) FROM pg_trigger t JOIN pg_proc f ON f.oid=t.tgfoid
         WHERE t.tgrelid='public.memes'::regclass AND t.tgenabled IN ('O','A')
-          AND f.pronamespace='naiwa_ops'::regnamespace
-          AND (t.tgname,f.proname) IN (('enqueue_media','enqueue'),('invalidate_edge','invalidate'))
+          AND t.tgqual IS NULL AND f.prosecdef AND f.pronamespace='naiwa_ops'::regnamespace
+          AND ((t.tgname='invalidate_edge' AND f.proname='invalidate' AND t.tgtype=60 AND cardinality(t.tgattr)=0
+                AND f.proowner=(SELECT relowner FROM pg_class WHERE oid='naiwa_ops.revision'::regclass))
+            OR (t.tgname='enqueue_media' AND f.proname='enqueue' AND t.tgtype=21 AND cardinality(t.tgattr)=5
+                AND f.proowner=(SELECT relowner FROM pg_class WHERE oid='naiwa_ops.publish'::regclass)
+                AND (SELECT array_agg(attname) FROM pg_attribute
+                     WHERE attrelid=t.tgrelid AND attnum=ANY(t.tgattr) AND NOT attisdropped)
+                    @> ARRAY['sha256','deleted_at','merged_into_id','media_version','media_owner_id']::name[]))
     """).scalar_one()
     report.add("publish_triggers", enabled == 2)
     if privileges["queue"]:
@@ -108,7 +196,7 @@ def inspect_database(engine: Engine, report: Report):
         if conn.exec_driver_sql("SHOW transaction_read_only").scalar_one() != "on":
             raise ValueError("需要只读事务")
         if report.production:
-            conn.exec_driver_sql("SET LOCAL search_path = pg_catalog, public")
+            conn.exec_driver_sql("SET LOCAL search_path = pg_catalog, public, pg_temp")
             safe = conn.exec_driver_sql("""
                 SELECT current_database()='postgres' AND current_user='naiwa_admin' AND
                        NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)
