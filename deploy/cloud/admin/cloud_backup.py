@@ -272,6 +272,8 @@ def save_snapshot(repo, stage, tag):
 
 
 def backup(targets):
+    # A connection or staging failure can precede the first dump or command_error.
+    record("collection_start")
     failed = []
     with tempfile.TemporaryDirectory(dir=WORK, prefix="collect-") as folder:
         stage = Path(folder)
