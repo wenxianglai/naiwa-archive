@@ -50,3 +50,51 @@ def test_explore(engine, device, width):
             raise
         finally:
             browser.close()
+
+
+def test_mobile_baseline(capsys):
+    with sync_playwright() as p, capsys.disabled():
+        browser = p.chromium.launch()
+        for origin in ("http://127.0.0.1:5173", "https://naiwa-archive.com"):
+            page = browser.new_page(**p.devices["iPhone 6"])
+            session = page.context.new_cdp_session(page)
+            session.send("Emulation.setCPUThrottlingRate", {"rate": 6})
+            session.send("Network.enable")
+            session.send("Network.emulateNetworkConditions", {
+                "offline": False, "latency": 150, "downloadThroughput": 200000, "uploadThroughput": 90000,
+            })
+            page.set_default_timeout(20000)
+            try:
+                response = page.goto(origin + "/", wait_until="domcontentloaded")
+                print(origin, response.status, flush=True)
+                page.locator("h1").first.wait_for()
+                for y in (0, 100):
+                    page.evaluate("y => window.scrollTo({top:y,behavior:'instant'})", y)
+                    page.wait_for_timeout(4000)
+                    print(origin, y, page.evaluate("""() => {
+                        const entries = performance.getEntriesByType('resource')
+                        const images = entries.filter(e => e.name.includes('/images/'))
+                        return {ttfb: Math.round(performance.getEntriesByType('navigation')[0].responseStart),
+                          paints:performance.getEntriesByType('paint').map(e=>Math.round(e.startTime)),
+                          flyers: document.querySelectorAll('.flyer').length,
+                          images:images.length, bytes: images.reduce((n,e)=>n+e.transferSize,0),
+                          fonts:entries.filter(e=>e.name.includes('fonts.')).length}
+                    }"""), flush=True)
+                if origin.startswith("https"):
+                    for path in ("/api/v1/memes?limit=2", "/api/v1/memes?limit=2"):
+                        print("list", page.evaluate("""async path => {
+                            const t = performance.now()
+                            const res = await fetch(path)
+                            const data = await res.json()
+                            const list = Math.round(performance.now()-t)
+                            if (!data.data?.length) return [res.status,list]
+                            const img = new Image()
+                            img.src = '/api/v1/memes/'+data.data[0].id+'/image?size=320'
+                            await img.decode()
+                            return [res.status,list, Math.round(performance.now()-t)-list]
+                        }""", path), flush=True)
+            except Exception as err:
+                print(origin, str(err).splitlines()[0], flush=True)
+            finally:
+                page.close()
+        browser.close()
