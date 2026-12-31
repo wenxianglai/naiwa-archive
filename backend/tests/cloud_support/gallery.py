@@ -1,4 +1,4 @@
-"""Small synthetic archives for query and media tests. No application startup."""
+"""Small, isolated synthetic archives for query and media tests."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -19,6 +19,16 @@ from app.services.ingest import Metadata, ingest
 from app.services.labels import set_labels
 from tests.stores import store
 from tests.test_ingest import sample
+
+# Importing the restore fixture also constructs app.main.app. Keep that startup
+# independent of the developer's files without changing PROJECT in other modules.
+_APP_KEYS = ("NAIWA_ORIGINS", "NAIWA_SEARCH_URL", "NAIWA_SEARCH_MODELS",
+             "NAIWA_ALLOW_CUSTOM_AVATAR", "NAIWA_SECURE_COOKIE")
+with pytest.MonkeyPatch.context() as _startup:
+    _startup.setattr(database, "dotenv_values", lambda *args, **kwargs: {})
+    for _key in _APP_KEYS:
+        _startup.delenv(_key, raising=False)
+    from tests.test_restore_drill import local_postgres as local_postgres
 
 Mode = Literal["metadata", "media"]
 EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -42,7 +52,7 @@ def _populate(root: Path, engine: Engine, seed: int, size: int, mode: Mode) -> N
             # Query-only placeholders. Never use these digests or sizes to check files.
             item = ArchiveItem(name=metadata.name, extension="jpg" if index % 2 else "png",
                                width=width, height=height, file_size=width * height * 3,
-                               sha256=sha256(f"fixture:{seed}:{index}".encode()).hexdigest())
+                               sha256=sha256(f"fixture:{seed:x}:{index}".encode()).hexdigest())
             with Session(engine) as db, db.begin():
                 set_labels(db, item, metadata.tag, metadata.series)
                 db.add(item)
@@ -72,16 +82,25 @@ def _populate(root: Path, engine: Engine, seed: int, size: int, mode: Mode) -> N
                 db.add(UserLike(user_id=user.id, meme_id=row.id, created_at=row.updated_at))
 
 
+def _isolate_postgres(project_dir: Path, monkeypatch) -> None:
+    for key in ("NAIWA_PRODUCTION", "NAIWA_DB_SSLMODE", "NAIWA_DB_SSLROOTCERT",
+                "PGHOSTADDR", "PGSERVICE", "PGOPTIONS", "PGPASSWORD", "PGSSLMODE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PGPASSFILE", str(project_dir / "unused.pgpass"))
+
+
 @pytest.fixture
-def project(tmp_path):
-    """Give local_postgres an empty directory and remove the stopped cluster immediately."""
+def project(tmp_path, monkeypatch):
+    """Guard local_postgres even if a test requests it before gallery."""
+    monkeypatch.setattr(database, "PROJECT", tmp_path)
     with TemporaryDirectory(dir=tmp_path) as folder:
+        _isolate_postgres(Path(folder), monkeypatch)
         yield Path(folder)
 
 
 def _private_postgres(request, monkeypatch) -> None:
-    for key in ("PGHOSTADDR", "PGSERVICE", "PGOPTIONS"):
-        monkeypatch.delenv(key, raising=False)
+    project_dir = request.getfixturevalue("project")
+    _isolate_postgres(project_dir, monkeypatch)
     cluster = request.getfixturevalue("local_postgres")
     if cluster.url != database.database_url() or not Path(cluster.url.host or "").is_absolute():
         raise RuntimeError("Expected the fixture's private PostgreSQL socket")
@@ -90,7 +109,7 @@ def _private_postgres(request, monkeypatch) -> None:
             "SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = '', "
             "current_setting('data_directory')"
         ).one()
-    expected = request.getfixturevalue("project") / "cluster"
+    expected = project_dir / "cluster"
     if not local or Path(directory).resolve() != expected.resolve():
         raise RuntimeError("Expected the fixture's private PostgreSQL cluster")
 
@@ -98,7 +117,8 @@ def _private_postgres(request, monkeypatch) -> None:
 @pytest.fixture
 def gallery(tmp_path, monkeypatch, request):
     """Opt in per test. Import local_postgres and project alongside this fixture."""
-    monkeypatch.setattr(database, "PROJECT", tmp_path)
+    if os.getenv("NAIWA_TEST_POSTGRES") != "1":
+        monkeypatch.setattr(database, "PROJECT", tmp_path)
 
     @contextmanager
     def build(*, seed: int, size: int = 6, mode: Mode = "metadata") -> Iterator[tuple[Path, Engine]]:

@@ -10,8 +10,7 @@ from app.models import ArchiveItem, MemeTag, Series, Tag, User, UserLike
 from app.schemas.archive import SearchQuery
 from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
-from tests.cloud_support.gallery import gallery as gallery, project as project
-from tests.test_restore_drill import local_postgres as local_postgres
+from tests.cloud_support.gallery import gallery as gallery, local_postgres as local_postgres, project as project
 
 
 def snapshot(engine):
@@ -31,7 +30,8 @@ def test_reproducible_isolated_stores(gallery, mode):
             assert snapshot(second) != expected
             assert snapshot(first) == expected
         assert root.exists() and not other.exists()
-        with gallery(seed=18, mode=mode) as (_, third):
+        # Exercise an integer beyond Python 3.11's default decimal conversion limit.
+        with gallery(seed=10**4300, mode=mode) as (_, third):
             assert snapshot(third) != expected
     assert not root.exists()
 

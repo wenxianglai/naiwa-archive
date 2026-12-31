@@ -19,15 +19,14 @@ NAIWA_TEST_POSTGRES=1 python -m pytest -q -rs tests/test_cloud_gallery.py
 
 ## 在新用例里使用
 
-仅在需要的测试模块中显式导入三个 fixture。`project` 为 `local_postgres` 提供空目录。退出 `with` 时关闭 Session、释放数据库并删除临时图库，测试结束后停止并移除临时实例。
+仅在需要的测试模块中从 `tests.cloud_support.gallery` 导入三个 fixture。这样 pytest 收集用例时不会读取项目的 `.env` 或加载本地搜索模型。`project` 为 `local_postgres` 提供空目录。退出 `with` 时关闭 Session、释放数据库并删除临时图库，测试结束后停止并移除临时实例。
 
 ```python
 from sqlalchemy.orm import Session
 
 from app.schemas.archive import SearchQuery
 from app.services.archive import Archive
-from tests.cloud_support.gallery import gallery as gallery, project as project
-from tests.test_restore_drill import local_postgres as local_postgres
+from tests.cloud_support.gallery import gallery as gallery, local_postgres as local_postgres, project as project
 
 
 def test_visible_count(gallery):
