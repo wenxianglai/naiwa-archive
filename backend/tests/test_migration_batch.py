@@ -1,0 +1,176 @@
+"""Exercise the CLI's verification and rollback paths with mixed C1 batches."""
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import ArchiveItem, Comment, User
+from app.services.ingest import Metadata, ingest
+from scripts import migration_batch as batch
+from scripts.backup_bundle import checksum
+from scripts.migration_package import package
+from tests.test_ingest import sample
+from tests.test_migration import snapshot
+from tests.test_migration_import import apply, libraries as libraries
+
+
+@pytest.fixture()
+def mixed(libraries, tmp_path):
+    source, left, target, right = libraries
+    ingest(sample((30, 20)), Metadata(name="来自本地"), source, left)
+    ingest(sample((30, 20)), Metadata(name="原有"), target / "media", right)
+    ingest(sample((900, 500)), Metadata(name="导入", tag=["艺术", "经典"], series="系列"), source, left)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    for i in (1, 2):
+        (queue / f"{i}.png").write_bytes(sample((50, i)))
+    path, _ = package(left, source, "mac", tmp_path / "export", queue=queue)
+    result = apply(path, target, right)
+    assert result["counts"] == {"conflict": 1, "imported": 1, "queued": 2}
+    report = Path(result["reportDirectory"]) / "result.json"
+    return path, report, target, right
+
+
+def test_batch_preview_confirm_and_replay(mixed):
+    path, report, target, right = mixed
+    before = snapshot(target, right)
+    verified = batch.run(*mixed)
+    assert verified["counts"] == {"verified": 3, "skipped": 1}
+    preview = batch.run(*mixed, rollback=True)
+    assert preview["withdrawIds"] == [2] and len(preview["quarantine"]) == 2
+    with pytest.raises(ValueError):
+        batch.run(*mixed, rollback=True, confirm=checksum(path))
+    assert snapshot(target, right) == before
+    token = preview["reportSha256"]
+    result = batch.run(*mixed, rollback=True, confirm=token)
+    assert result["counts"] == {"rolled_back": 3, "skipped": 1}
+    backup = Path(result["backupDirectory"])
+    assert checksum(backup / "package.zip") == checksum(path)
+    assert checksum(backup / "result.json") == checksum(report)
+    assert len(list(backup.glob("*.png"))) == 2
+    assert not list((target / "inbox").glob("*.png"))
+    assert (target / "media/original/2.png").exists()
+    with Session(right) as db:
+        assert db.get_one(ArchiveItem, 2).deleted_at is not None
+        assert db.get_one(ArchiveItem, 1).name == "原有"
+        assert list(db.scalars(select(ArchiveItem.id).where(ArchiveItem.visible()))) == [1]
+    before = snapshot(target, right)
+    assert batch.run(*mixed)["counts"] == {"rolled_back": 3, "skipped": 1}
+    assert batch.run(*mixed, rollback=True, confirm=token)["withdrawIds"] == []
+    assert snapshot(target, right) == before
+
+
+@pytest.mark.parametrize("change", ["likes", "name", "comments", "original", "preview_320",
+                                     "preview_640", "inbox_digest", "inbox_replaced", "already_reviewed"])
+def test_changed_item_blocks_whole_batch(mixed, change):
+    _, report, target, right = mixed
+    token = batch.run(*mixed, rollback=True)["reportSha256"]
+    waiting = next((target / "inbox").glob("*.png"))
+    if change == "inbox_digest":
+        waiting.write_bytes(b"corrupt")
+    elif change == "inbox_replaced":
+        replacement = target / "new.png"
+        replacement.write_bytes(waiting.read_bytes())
+        replacement.replace(waiting)
+    elif change == "already_reviewed":
+        ingest(waiting.read_bytes(), Metadata(), target / "media", right)
+    elif change.startswith("preview_") or change == "original":
+        (target / "media" / change.removeprefix("preview_") / "2.png").write_bytes(b"corrupt")
+    else:
+        with Session(right) as db, db.begin():
+            if change == "comments":
+                user = User(username="test", password_hash="fixture")
+                db.add(user)
+                db.flush()
+                db.add(Comment(meme_id=2, user_id=user.id, text="留言", status="pending"))
+            else:
+                setattr(db.get_one(ArchiveItem, 2), change, 1 if change == "likes" else "新名称")
+    before = snapshot(target, right)
+    result = batch.run(*mixed, rollback=True, confirm=token)
+    assert not result["ok"] and any(change in e["issues"] for e in result["items"])
+    assert snapshot(target, right) == before and not (report.parent / "rollback").exists()
+
+
+@pytest.mark.parametrize("file", ["result.json", "progress.jsonl", "plan.json"])
+def test_changed_report_is_not_authority(mixed, file):
+    _, report, target, right = mixed
+    changed = report.parent / file
+    changed.write_bytes(changed.read_bytes() + b" ")
+    before = snapshot(target, right)
+    with pytest.raises(ValueError, match="已改变"):
+        batch.run(*mixed, rollback=True, confirm=checksum(report))
+    assert snapshot(target, right) == before
+
+
+def test_old_report_cannot_rollback(mixed):
+    _, report, target, right = mixed
+    (target / ".migration-receipts" / (report.parent.name + ".json")).unlink()
+    before = snapshot(target, right)
+    assert batch.run(*mixed)["trustedBatch"] is False
+    with pytest.raises(ValueError, match="只能进行只读验证"):
+        batch.run(*mixed, rollback=True, confirm=checksum(report))
+    assert snapshot(target, right) == before
+
+
+def test_backup_failure_does_not_withdraw(mixed, monkeypatch):
+    _, report, target, right = mixed
+    monkeypatch.setattr(batch, "copy_source", lambda *a: "bad")
+    with pytest.raises(ValueError, match="备份"):
+        batch.run(*mixed, rollback=True, confirm=checksum(report))
+    assert not (report.parent / "rollback").exists()
+    assert len(list((target / "inbox").glob("*.png"))) == 2
+    with Session(right) as db:
+        assert db.get_one(ArchiveItem, 2).deleted_at is None
+
+
+def test_retry_interrupted_inbox_transfer(mixed, monkeypatch):
+    _, report, target, right = mixed
+    original = batch.move_exclusive
+
+    def interrupt(source, destination):
+        original(source, destination)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(batch, "move_exclusive", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            batch.run(*mixed, rollback=True, confirm=checksum(report))
+    with Session(right) as db:
+        assert db.get_one(ArchiveItem, 2).deleted_at is None
+    assert len(list((target / "inbox").glob("*.png"))) == 1
+    result = batch.run(*mixed, rollback=True, confirm=checksum(report))
+    assert result["ok"] and result["withdrawIds"] == [2]
+    assert batch.run(*mixed)["counts"] == {"rolled_back": 3, "skipped": 1}
+
+
+def test_interrupted_after_rollback_commit(mixed, monkeypatch):
+    _, report, _, _ = mixed
+    token = checksum(report)
+    save = batch.save
+
+    def stop(path, data):
+        if path.name == "completed.json":
+            raise KeyboardInterrupt
+        save(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(batch, "save", stop)
+        with pytest.raises(KeyboardInterrupt):
+            batch.run(*mixed, rollback=True, confirm=token)
+    retried = batch.run(*mixed, rollback=True, confirm=token)
+    assert retried["counts"] == {"rolled_back": 3, "skipped": 1}
+    assert not retried["withdrawIds"] and not retried["quarantine"]
+    assert (report.parent / "rollback/completed.json").is_file()
+
+
+def test_rollback_never_repeats_after_manual_restore(mixed):
+    _, report, target, right = mixed
+    token = checksum(report)
+    batch.run(*mixed, rollback=True, confirm=token)
+    with Session(right) as db, db.begin():
+        db.get_one(ArchiveItem, 2).deleted_at = None
+    before = snapshot(target, right)
+    result = batch.run(*mixed, rollback=True, confirm=token)
+    assert not result["ok"] and "changed_after_rollback" in result["items"][1]["issues"]
+    assert before == snapshot(target, right)
