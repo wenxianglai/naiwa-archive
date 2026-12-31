@@ -8,6 +8,7 @@ from pathlib import Path
 import os
 import re
 import sys
+from tempfile import NamedTemporaryFile
 from typing import Literal
 
 from alembic.config import Config
@@ -184,17 +185,44 @@ def compare(source: Snapshot, target: Snapshot) -> dict:
     }
 
 
+MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+
+
+class SnapshotTooLarge(ValueError):
+    """Snapshot exceeds the offline comparison limit."""
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return fields
+
+
 def read_snapshot(path: Path) -> Snapshot:
-    if not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
+    if not path.is_file():
         raise ValueError("invalid snapshot")
-    return Snapshot.model_validate_json(path.read_bytes())
+    with path.open("rb") as stream:
+        payload = stream.read(MAX_SNAPSHOT_BYTES + 1)
+    if len(payload) > MAX_SNAPSHOT_BYTES:
+        raise SnapshotTooLarge
+    data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_fields)
+    return Snapshot.model_validate(data)
 
 
 def save(path: Path, document: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
-        stream.write(payload)
+    payload = (json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    if document["format"] != "naiwa-schema-diff-v1" and len(payload) > MAX_SNAPSHOT_BYTES:
+        raise SnapshotTooLarge
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with temp:
+            temp.write(payload)
+        # Publish the complete private file only if the destination is still unused.
+        os.link(temp.name, path)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
     print(f"已保存 {path}")
 
 
@@ -254,7 +282,9 @@ def main(argv: list[str] | None = None) -> int:
         print("文件已存在，请使用新的文件名。", file=sys.stderr)
     except SQLAlchemyError:
         print("读取 PostgreSQL 失败，请检查连接、权限和超时设置。", file=sys.stderr)
-    except (ValidationError, ValueError, OSError):
+    except SnapshotTooLarge:
+        print("快照超过 32 MiB 上限。", file=sys.stderr)
+    except (ValidationError, ValueError, OSError, RecursionError):
         print("请检查快照格式、文件路径、读写权限和 PostgreSQL 配置。", file=sys.stderr)
     return 1
 
