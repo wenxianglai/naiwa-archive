@@ -13,14 +13,23 @@ from sqlalchemy.orm import Session
 
 from app import database
 from app.api import routes
-from app.main import create_app
 from app.models import ArchiveItem, UserLike
 from app.services.ingest import Metadata, ingest
 from tests.auth_helpers import signup
 from tests.stores import store
 from tests.test_ingest import sample
-from tests.test_live_api import client
-from tests.test_restore_drill import local_postgres as local_postgres
+
+# Importing the restore fixture also constructs app.main.app. Keep that startup
+# independent of the developer's files without changing PROJECT in other modules.
+_APP_KEYS = ("NAIWA_ORIGINS", "NAIWA_SEARCH_URL", "NAIWA_SEARCH_MODELS",
+             "NAIWA_ALLOW_CUSTOM_AVATAR", "NAIWA_SECURE_COOKIE")
+with pytest.MonkeyPatch.context() as _startup:
+    _startup.setattr(database, "dotenv_values", lambda *args, **kwargs: {})
+    for _key in _APP_KEYS:
+        _startup.delenv(_key, raising=False)
+    from app.main import create_app
+    from tests.test_live_api import client
+    from tests.test_restore_drill import local_postgres as local_postgres
 
 PATH = "memes/1/like"
 LEGACY = 7
@@ -31,8 +40,11 @@ TIMEOUT = 10
 def project(tmp_path, monkeypatch):
     """Keep even the server used by local_postgres inside this test's directory."""
     monkeypatch.setattr(database, "PROJECT", tmp_path)
-    for key in ("PGHOSTADDR", "PGSERVICE", "PGOPTIONS"):
+    for key in (*_APP_KEYS, "NAIWA_REQUIRE_RUNTIME_ROLE", "NAIWA_PRODUCTION",
+                "NAIWA_DB_SSLMODE", "NAIWA_DB_SSLROOTCERT", "PGHOSTADDR", "PGSERVICE",
+                "PGOPTIONS", "PGPASSWORD", "PGSSLMODE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PGPASSFILE", str(tmp_path / "unused.pgpass"))
     with TemporaryDirectory(dir=tmp_path) as folder:
         yield Path(folder)
 
@@ -97,7 +109,14 @@ async def retry_together(verb, first, duplicate, other):
         database.begin_api_request(db, write=write)
 
     with patch.object(routes, "begin_api_request", synchronize):
-        responses = await asyncio.gather(*(api.request(verb, PATH) for api in members))
+        requests = [asyncio.create_task(api.request(verb, PATH)) for api in members]
+        try:
+            responses = await asyncio.gather(*requests)
+        finally:
+            # One request may fail before reaching the barrier. Release its peers
+            # and finish their transactions before disposing the test engine.
+            ready.abort()
+            await asyncio.gather(*requests, return_exceptions=True)
     assert len({id(c) for c in connections}) == len(members)
     assert all(response.status_code == 200 for response in responses)
     results = [response.json()["data"] for response in responses]
@@ -128,13 +147,18 @@ async def exercise(root, engine, verb):
         with engine.connect() as conn:
             check_votes(conn, after)
         expected_ids = [1] if after else []
+        count = LEGACY + len(after)
         for member in (first, other):
             replay = await member.request(verb, PATH)
             assert replay.status_code == 200
-            assert replay.json()["data"]["likes"] == LEGACY + len(after)
+            assert replay.json()["data"] == {"id": 1, "liked": verb == "PUT", "likes": count}
             page = await member.get("me/likes")
-            assert page.status_code == 200 and page.json()["total"] == len(expected_ids)
-            assert page.json()["liked_ids"] == expected_ids
+            assert page.status_code == 200
+            body = page.json()
+            assert body["total"] == len(expected_ids) and body["liked_ids"] == expected_ids
+            assert [(row["id"], row["likes"]) for row in body["data"]] == [
+                (item_id, count) for item_id in expected_ids
+            ]
         with engine.connect() as conn:
             check_votes(conn, after)
 
