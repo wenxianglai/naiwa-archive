@@ -79,7 +79,17 @@ QUERIES = {
     "constraint": """
         SELECT ARRAY[r.nspname,r.relname,k.conname] AS path, k.contype AS kind,
                k.convalidated AS validated, k.condeferrable AS deferrable, k.condeferred AS deferred,
-               pg_get_constraintdef(k.oid) AS definition_sql
+               pg_get_constraintdef(k.oid) AS definition_sql,
+               -- Both check and action triggers belong to the FK. Their generated
+               -- names contain local OIDs. The RI function also distinguishes
+               -- the two UPDATE triggers of a self-referencing key.
+               ARRAY(
+                   SELECT (t.tgrelid::regclass::text || '/' || f.proname::text || '/' ||
+                           t.tgtype::text || '/' || t.tgenabled::text) COLLATE "C"
+                   FROM pg_trigger t JOIN pg_proc f ON f.oid=t.tgfoid
+                   WHERE k.contype='f' AND t.tgconstraint=k.oid AND t.tgisinternal
+                   ORDER BY 1
+               ) AS fk_triggers
         FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
         -- Column nullability is already captured above, including on PostgreSQL 18.
         WHERE k.contype <> 'n'
