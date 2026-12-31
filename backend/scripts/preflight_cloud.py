@@ -17,39 +17,20 @@ from scripts.migration import read_file, unique_fields
 
 GALLERY = Path("/data/gallery")
 CA = "/srv/backend/deploy/prod-ca-2021.crt"
-RELEASE_COMMIT = Path("/srv/backend/deploy/release-commit.txt")
-
-
-def deployed_commit() -> str:
-    """Accept platform Git metadata or the release-built, immutable image marker."""
-    platform = os.environ.get("RAILWAY_GIT_COMMIT_SHA")
-    if not os.path.lexists(RELEASE_COMMIT):
-        return platform or ""
-    check_root(RELEASE_COMMIT, directory=False)
-    info = RELEASE_COMMIT.stat()
-    if info.st_uid != 0 or info.st_mode & 0o222 or info.st_size != 41:
-        raise ValueError("部署版本文件属性不符")
-    raw = RELEASE_COMMIT.read_bytes()
-    if not re.fullmatch(rb"[0-9a-f]{40}\n", raw):
-        raise ValueError("部署版本文件格式不符")
-    revision = raw[:-1].decode("ascii")
-    if platform is not None and platform != revision:
-        raise ValueError("平台与构建版本不一致")
-    return revision
 
 
 def production_engine(project: str, environment: str, db_ref: str, bucket: str, commit: str) -> Engine:
     env = os.environ
     expected = {
         "RAILWAY_PROJECT_ID": project, "RAILWAY_ENVIRONMENT_ID": environment, "RAILWAY_SERVICE_NAME": "admin",
-        "RAILWAY_ENVIRONMENT_NAME": "production",
+        "RAILWAY_ENVIRONMENT_NAME": "production", "RAILWAY_GIT_COMMIT_SHA": commit,
         "DB_REF": db_ref, "R2_BUCKET": bucket, "NAIWA_PRODUCTION": "1", "NAIWA_STORAGE": GALLERY.as_posix(),
         "NAIWA_DB_NAME": "postgres", "NAIWA_DB_PORT": "5432", "NAIWA_DB_SSLMODE": "verify-full",
         "NAIWA_DB_SSLROOTCERT": CA,
     }
     host = env.get("NAIWA_DB_HOST", "")
     if (any(not value or env.get(k) != value for k, value in expected.items())
-            or not re.fullmatch("[0-9a-f]{40}", commit) or deployed_commit() != commit
+            or not re.fullmatch("[0-9a-f]{40}", commit)
             or not re.fullmatch("[a-z0-9]+", db_ref)
             or not re.fullmatch(r"[a-z0-9.-]+\.pooler\.supabase\.com", host)
             or any(env.get(k) for k in ("PGHOSTADDR", "PGSERVICE", "PGOPTIONS"))

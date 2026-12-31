@@ -30,8 +30,6 @@ naiwa-catalog-*.json
 naiwa-preview-*.json
 naiwa-schema-*.json
 naiwa-migration-*.zip
-naiwa-migration-*.fernet
-naiwa-migration-*.key
 .incomplete-naiwa-migration-*
 
 /图片/
