@@ -1,5 +1,6 @@
 """Shared ingestion path for maintainers and, later, approved submissions."""
 import hashlib
+import math
 import os
 import warnings
 from uuid import uuid4
@@ -49,16 +50,26 @@ def decode(raw: bytes) -> tuple[str, Image.Image]:
             source.verify()
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
             ext = "jpg" if source.format == "JPEG" else "png"
-            image = ImageOps.exif_transpose(source)
-            image.load()
-            return ext, image
+            source.load()
+            ImageOps.exif_transpose(source, in_place=True)
+            return ext, source
 
 
 def preview(image: Image.Image, ext: str, limit: int) -> bytes:
-    # Convert palette transparency before resizing to avoid jagged alpha edges.
-    alpha = "A" in image.getbands() or "transparency" in image.info
-    with image.convert("RGBA" if alpha and ext == "png" else "RGB") as thumb:
-        thumb.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    # Match Pillow thumbnail's aspect-ratio rounding without copying the full
+    # image for each size. Both previews are sampled directly from the original.
+    aspect = image.width / image.height
+    if aspect <= 1:
+        width = limit * aspect
+        candidates = (math.floor(width), math.ceil(width))
+        best = min(candidates, key=lambda w: abs(aspect - w / limit))
+        size = (max(1, best), limit)
+    else:
+        height = limit / aspect
+        candidates = (math.floor(height), math.ceil(height))
+        best = min(candidates, key=lambda h: abs(aspect - limit / h) if h else 0)
+        size = (limit, max(1, best))
+    with image.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.0) as thumb:
         thumb.info.clear()
         output = BytesIO()
         if ext == "jpg":
@@ -74,10 +85,14 @@ def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
         item = ArchiveItem(file_size=len(raw), extension=ext, width=image.width,
                            height=image.height, sha256=digest)
         files: dict[Size, bytes] = {"original": raw}
-        for size in PREVIEW_SIZES:
-            limit = int(size)
-            if max(image.size) > limit:
-                files[size] = preview(image, ext, limit)
+        sizes = [size for size in PREVIEW_SIZES if max(image.size) > int(size)]
+        if sizes:
+            # Convert palette transparency once, before resampling.
+            alpha = "A" in image.getbands() or "transparency" in image.info
+            mode = "RGBA" if alpha and ext == "png" else "RGB"
+            with image if image.mode == mode else image.convert(mode) as pixels:
+                for size in sizes:
+                    files[size] = preview(pixels, ext, int(size))
     return item, files
 
 

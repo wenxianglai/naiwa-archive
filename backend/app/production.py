@@ -14,7 +14,6 @@ from starlette.concurrency import run_in_threadpool
 
 from app.database import database_url
 from app.api.browser_security import allowed_origins
-from app.main import create_app
 
 SITE = "https://naiwa-archive.com"
 PUBLIC = re.compile(r"/api/v1/(?:memes(?:/[1-9][0-9]*(?:/related)?)?|users/[1-9][0-9]*|tags|series|categories)")
@@ -87,6 +86,8 @@ def configure_edge(app: FastAPI, secret: str) -> None:
 
 
 def create_production() -> FastAPI:
+    from app.main import create_app
+
     key = os.environ.get("NAIWA_ORIGIN_SECRET", "")
     if not re.fullmatch("[A-Za-z0-9_-]{32,128}", key) or allowed_origins() != {SITE}:
         raise ValueError("请配置正式域名和独立的 Worker 密钥")

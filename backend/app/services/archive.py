@@ -6,7 +6,8 @@ from collections.abc import Collection
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, literal, or_, select, tuple_
+from sqlalchemy import JSON, SQLColumnExpression, Select, and_, case, delete, false, func, literal, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
@@ -65,6 +66,17 @@ def cursor_id(key: str, value: str) -> int:
     if not 0 < item_id <= MAX_ID or value != token(key, item_id):
         raise InvalidCursor
     return item_id
+
+
+def ordered_tags(db: Session):
+    """One ordered list per picture, without materializing a link object per tag."""
+    tags = (select(Tag.name).join(MemeTag, MemeTag.tag_id == Tag.id)
+            .where(MemeTag.meme_id == Item.id).correlate(Item))
+    if db.get_bind().dialect.name == "postgresql":
+        names = func.array_agg(aggregate_order_by(Tag.name, MemeTag.position))
+        return tags.with_only_columns(names).scalar_subquery()
+    ordered = tags.order_by(MemeTag.position).subquery()
+    return select(func.json_group_array(ordered.c.name, type_=JSON)).scalar_subquery()
 
 
 def media_rows(db: Session, ids: Collection[int]) -> dict[int, Item]:
@@ -144,17 +156,19 @@ class Archive:
 
         order = [Item.id.asc()] if oldest and not rank else [column.desc() for column in keys]
         stmt = stmt.order_by(*order).limit(query.limit + 1).options(
-            joinedload(Item.collection), joinedload(Item.labels),
+            joinedload(Item.collection), raiseload(Item.labels),
+            load_only(Item.id, Item.name, Item.likes, Item.width, Item.height, Item.created_at, Item.series_id),
         )
         liked = literal(True) if favorites else self._liked()
         counts = () if query.cursor else (count,)
-        rows = self.db.execute(stmt.with_only_columns(Item, liked, *counts)).unique().all()
+        rows = self.db.execute(stmt.with_only_columns(Item, liked, ordered_tags(self.db), *counts)).all()
         if not query.cursor:
-            total = rows[0][2] if rows else 0
+            total = rows[0][3] if rows else 0
         more = len(rows) > query.limit
         batch = rows[:query.limit]
         return MemePage(
-            data=[row[0].as_meme() for row in batch], liked_ids=[row[0].id for row in batch if row[1]], total=total,
+            data=[row[0].as_meme(row[2] or []) for row in batch],
+            liked_ids=[row[0].id for row in batch if row[1]], total=total,
             next_cursor=token(key, batch[-1][0].id) if more else None,
         )
 

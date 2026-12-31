@@ -61,8 +61,8 @@ def to_iso(value: datetime) -> str:
     return as_utc(value).isoformat()
 
 
-def describe(row: Item) -> dict:
-    return {**row.as_meme().model_dump(mode="json"),
+def describe(row: Item, tags: list[str] | None = None) -> dict:
+    return {**row.as_meme(tags).model_dump(mode="json"),
             "extension": row.extension, "digest": row.sha256, "deleted": row.deleted_at is not None,
             "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
 

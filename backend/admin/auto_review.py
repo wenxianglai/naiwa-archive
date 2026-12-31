@@ -92,10 +92,10 @@ class AutoReview:
         version = sha256(self.model.read_bytes()).hexdigest()
         done = _complete(self.inbox, version)
         pending: dict[str, Entry] = {}
-        for entry in _files(self.inbox):
+        for entry in _files(self.inbox, waiting_only=True):
             if self.stop.is_set():
                 return INTERVAL
-            if entry.reason is None and entry.digest not in done:
+            if entry.digest not in done:
                 pending.setdefault(entry.digest, entry)
         if not pending:
             return INTERVAL

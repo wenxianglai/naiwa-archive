@@ -135,3 +135,27 @@ def test_no_id_reuse(archive):
     with Session(engine) as session, session.begin():
         session.delete(session.get(ArchiveItem, 1))
     assert ingest(sample((100, 100)), Metadata(), root, engine).id == 2
+
+
+@pytest.mark.parametrize("mode,codec,size", [
+    ("RGB", "JPEG", (1701, 937)),
+    ("RGBA", "PNG", (931, 1703)),
+    ("P", "PNG", (1280, 641)),
+    ("L", "PNG", (1, 800)),
+    ("CMYK", "JPEG", (1100, 1)),
+])
+def test_previews_match_independent_pillow_thumbnails(mode, codec, size):
+    from app.services.ingest import decode, prepare
+
+    raw = sample(size, mode, codec, **({"transparency": 0} if mode == "P" else {}))
+    _, files = prepare(raw, "a" * 64)
+    assert files["original"] is raw
+    _, image = decode(raw)
+    with image:
+        for key in ("320", "640"):
+            with image.convert("RGBA" if mode in ("RGBA", "P") else "RGB") as thumb:
+                thumb.thumbnail((int(key), int(key)), Image.Resampling.LANCZOS)
+                thumb.info.clear()
+                expected = BytesIO()
+                thumb.save(expected, codec, **({"quality": 88} if codec == "JPEG" else {}))
+                assert files[key] == expected.getvalue()

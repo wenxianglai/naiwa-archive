@@ -10,7 +10,7 @@ from random import Random
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
@@ -1027,3 +1027,46 @@ class TestServing(IsolatedAsyncioTestCase):
                 "kind": "tag", "action": "create", "name": "随便"},
                 headers={**WRITE_HEADERS, "Origin": "http://127.0.0.1:x"})
             assert response.status_code == 403
+
+
+def test_large_inbox_scan_limits_pending_reads_and_retained_fingerprints(tmp_path, monkeypatch):
+    from collections import OrderedDict
+    from admin import inbox
+
+    monkeypatch.setattr(inbox, "_CACHE", OrderedDict())
+    monkeypatch.setattr(inbox, "_PICTURES", OrderedDict())
+    monkeypatch.setattr(inbox, "_CACHE_LIMIT", 4)
+    monkeypatch.setattr(inbox, "_BATCH_SIZE", 2)
+    paths = []
+
+    def originals():
+        for i in range(9):
+            path = tmp_path / f"{i}.png"
+            path.write_bytes(_picture(i))
+            paths.append(path)
+            yield path
+
+    results = inbox.file_digests(originals())
+    first = next(results)
+    assert len(paths) == 2
+    assert [first, *results] == [(p, sha256(p.read_bytes()).hexdigest()) for p in paths]
+    assert len(inbox._CACHE) == len(inbox._PICTURES) == 4
+
+
+def test_waiting_count_skips_rejected_files(tmp_path):
+    from admin import inbox
+
+    folder = tmp_path / inbox.REJECTED / inbox.REASONS[0]
+    folder.mkdir(parents=True)
+    (folder / "rejected.png").write_bytes(_picture(1))
+    with patch.object(inbox, "_fingerprint") as read:
+        assert inbox.count_waiting(tmp_path, Mock(), tmp_path) == 0
+        read.assert_not_called()
+
+
+def test_similarity_keeps_distance_threshold_and_lowest_id_tie_break():
+    from admin.inbox import _similar
+
+    assert _similar(0, [(1, 127)]) is None
+    assert _similar(0, [(7, 63), (3, 126), (1, 127)]) == 3
+    assert _similar(0, [(1, 63), (8, 3), (6, 1), (5, 2)]) == 5

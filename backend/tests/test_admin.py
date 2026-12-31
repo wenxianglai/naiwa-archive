@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
-from sqlalchemy import event, func
+from sqlalchemy import event, func, insert
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
@@ -67,6 +67,26 @@ class TestAdmin(IsolatedAsyncioTestCase):
         thumb = await self.client.get("/library/1/image?size=320")
         with Image.open(BytesIO(thumb.content)) as img:
             assert img.width == 320
+
+    async def test_library_keeps_tags_and_order_across_batches(self):
+        await self.insert()
+        with self.engine.begin() as conn:
+            conn.execute(insert(ArchiveItem), [
+                dict(sha256=f"{i:064x}", extension="jpg", width=10, height=10, file_size=100)
+                for i in range(500)
+            ])
+        reads = []
+
+        @event.listens_for(self.engine, "before_cursor_execute")
+        def record(conn, cursor, statement, parameters, context, many):
+            if statement.startswith("SELECT"):
+                reads.append(statement)
+
+        items = (await self.client.get("/library")).json()["items"]
+        assert [item["id"] for item in items] == list(range(501, 0, -1))
+        assert items[0]["tag"] == [] and items[0]["series"] is None
+        assert items[-1]["tag"] == ORIGINAL["tag"] and items[-1]["series"] == ORIGINAL["series"]
+        assert len(reads) == 1
 
     async def test_concurrent_previews(self):
         await self.insert()

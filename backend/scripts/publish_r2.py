@@ -1,4 +1,6 @@
 """维护机上传已审核原图，Railway 定时任务按摘要生成预览。"""
+from __future__ import annotations
+
 import argparse
 from base64 import b64encode
 from hashlib import md5, sha256
@@ -6,15 +8,16 @@ from importlib import import_module
 import os
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import database, storage_root
-from app.models import ArchiveItem
-from app.schemas.archive import Size
-from app.services.archive import Archive
-from app.services.ingest import prepare
+
+if TYPE_CHECKING:
+    from app.models import ArchiveItem
+    from app.schemas.archive import Size
 
 
 def upload(client, bucket: str, root: Path | None, item: ArchiveItem) -> None:
@@ -32,6 +35,8 @@ def upload(client, bucket: str, root: Path | None, item: ArchiveItem) -> None:
     if root is not None:
         files: dict[Size, bytes] = {"original": raw}
     else:
+        from app.services.ingest import prepare
+
         media, files = prepare(raw, item.sha256)
         if (media.width, media.height, media.extension) != (item.width, item.height, item.extension):
             raise ValueError(f"编号 {item.id} 的图片属性不一致")
@@ -48,6 +53,15 @@ def publish(engine, client, bucket: str, root: Path | None, limit: int) -> int:
         jobs = conn.execute(text("""
             SELECT meme_id, digest FROM naiwa_ops.publish WHERE staged = :staged ORDER BY random() LIMIT :n
         """), {"n": limit, "staged": root is None}).all()
+    # 两个定时任务大部分时间队列为空，按需加载 ORM 模型、图片处理和对象存储客户端。
+    if not jobs:
+        print("读取 0 个任务，失败 0 个")
+        return 0
+
+    from app.services.archive import Archive
+
+    if client is None:
+        client = storage_client()
     failures = 0
     for item_id, digest in jobs:
         try:
@@ -68,6 +82,13 @@ def publish(engine, client, bucket: str, root: Path | None, limit: int) -> int:
     return int(failures > 0)
 
 
+def storage_client():
+    return import_module("boto3").client(
+        "s3", region_name="auto", endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"], aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=100)
@@ -85,11 +106,7 @@ def main() -> int:
     account = os.environ["R2_ACCOUNT_ID"]
     if not re.fullmatch("[a-f0-9]{32}", account):
         parser.error("请检查 R2_ACCOUNT_ID")
-    client = import_module("boto3").client(
-        "s3", region_name="auto", endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
-        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"], aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
-    )
-    return publish(engine, client, os.environ["R2_BUCKET"], storage_root() if args.stage else None, args.limit)
+    return publish(engine, None, os.environ["R2_BUCKET"], storage_root() if args.stage else None, args.limit)
 
 
 if __name__ == "__main__":
