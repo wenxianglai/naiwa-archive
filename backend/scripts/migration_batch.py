@@ -11,19 +11,18 @@ from tempfile import mkdtemp
 from zipfile import BadZipFile, ZipFile
 
 from pydantic import ValidationError
-from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import begin_request
 from app.models import ArchiveItem
-from app.services.ingest import lock_writes, matches_image
+from app.services.ingest import lock_writes
 from scripts.backup import project_path
 from scripts.backup_bundle import Source, check_root, copy_source
 from scripts.inbox_files import move_exclusive, review_lock
-from scripts.migration import read_file, unique_fields
-from scripts.migration_import import checksum_checked, sandbox, save
+from scripts.migration import read_file, rows_in_transaction, unique_fields
+from scripts.migration_import import TargetMedia, checksum_checked, sandbox, save, target_media
 from scripts.migration_integrity import inspect_imported
 from scripts.migration_preview import Catalog, Picture
 from scripts.migration_validation import REVISION, image_bytes, validate
@@ -96,7 +95,7 @@ def check_published(db: Session, target: Path, item: Picture, key: int, raw: byt
     return row, done, issues
 
 
-def check_queue(db: Session, queue: Path, rollback: Path, digest: str, ext: str,
+def check_queue(media: TargetMedia, queue: Path, rollback: Path, digest: str, ext: str,
                 evidence: dict | None, started: bool) -> tuple[Path, bool, list[str]]:
     stamp = evidence["queued"].get(digest) if evidence else None
     name = stamp[0] if stamp else f"{digest}.{ext}"
@@ -122,8 +121,10 @@ def check_queue(db: Session, queue: Path, rollback: Path, digest: str, ext: str,
             moved = False
     except (OSError, ValueError):
         issues.append("inbox_missing")
-    if db.scalar(select(ArchiveItem.id).where(matches_image(digest))) is not None:
+    if digest in media.current or digest in media.history:
         issues.append("already_reviewed")
+    elif media.incomplete_ids:
+        issues.append("incomplete_history")
     return source, moved, issues
 
 
@@ -196,6 +197,7 @@ def run(package: Path, report: Path, target: Path, engine: Engine, *, rollback: 
             entries = []
             withdraw = []
             move = []
+            media = None
             for item, record in zip(catalog.items, data["items"], strict=True):
                 status = record["status"]
                 entry = {**record, "verification": "skipped", "issues": []}
@@ -209,7 +211,9 @@ def run(package: Path, report: Path, target: Path, engine: Engine, *, rollback: 
                     if row is not None and not done:
                         withdraw.append(row)
                 else:
-                    source, done, issues = check_queue(db, queue, folder, item.sha256, ext, evidence, at is not None)
+                    if media is None:
+                        media = target_media(target / "media", *rows_in_transaction(db))
+                    source, done, issues = check_queue(media, queue, folder, item.sha256, ext, evidence, at is not None)
                     if not done:
                         move.append(source)
                 if finished and not done:

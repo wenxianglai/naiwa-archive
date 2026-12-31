@@ -43,6 +43,11 @@ def library_rows(db: Session) -> tuple[list[ArchiveItem], dict[int, set[str]]]:
     begin_request(db, write=False)
     if db.get_bind().dialect.name == "postgresql":
         db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
+    return rows_in_transaction(db)
+
+
+def rows_in_transaction(db: Session) -> tuple[list[ArchiveItem], dict[int, set[str]]]:
+    """Also used under the rollback write lock, without starting another transaction."""
     rows = db.scalars(select(ArchiveItem).options(
         defer(ArchiveItem.likes), defer(ArchiveItem.legacy_likes)
     ).order_by(ArchiveItem.id)).all()

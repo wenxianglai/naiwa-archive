@@ -73,7 +73,25 @@ def checksum_checked(path: Path) -> str:
     return digest
 
 
-def plan(catalog: Catalog, target: Path, engine: Engine) -> tuple[list[Decision], list[str], list[str]]:
+@dataclass
+class TargetMedia:
+    current: dict[str, tuple[ArchiveItem, Path]] = field(default_factory=dict)
+    history: set[str] = field(default_factory=set)
+    incomplete_ids: list[int] = field(default_factory=list)
+
+
+def target_media(root: Path, rows: list[ArchiveItem], known: dict[int, set[str]]) -> TargetMedia:
+    # Ordinary replacements keep the old original on disk without a RestoreSource row.
+    media = TargetMedia()
+    for row, path, previous, incomplete in migration.originals(root, rows, known):
+        media.current[row.sha256] = (row, path)
+        media.history.update(previous)
+        if incomplete:
+            media.incomplete_ids.append(row.id)
+    return media
+
+
+def plan(catalog: Catalog, target: Path, engine: Engine) -> tuple[list[Decision], list[str], list[str], list[int]]:
     with Session(engine) as db:
         rows, known = migration.library_rows(db)
         if db.connection().exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() != REVISION:
@@ -81,11 +99,7 @@ def plan(catalog: Catalog, target: Path, engine: Engine) -> tuple[list[Decision]
         tags = set(db.scalars(select(Tag.name)))
         series = set(db.scalars(select(Series.name)))
 
-    current = {}
-    history = set()
-    for row, path, previous, _ in migration.originals(target / "media", rows, known):
-        current[row.sha256] = (row, path)
-        history.update(previous)
+    media = target_media(target / "media", rows, known)
     queue = target / "inbox"
     pending = {}
     if queue.exists():
@@ -96,15 +110,17 @@ def plan(catalog: Catalog, target: Path, engine: Engine) -> tuple[list[Decision]
     new_series: set[str] = set()
     for item in catalog.items:
         key = item.sha256
-        if key in current:
-            decisions.append(existing(item, *current[key]))
+        if key in media.current:
+            decisions.append(existing(item, *media.current[key]))
             continue
-        if key in history:
+        if key in media.history:
             status = "history"
         elif key in pending:
             status = "waiting" if pending[key] else "rejected"
         elif item.previous or item.media_owner or item.incomplete_history or key in source_history:
             status = "source_history"
+        elif media.incomplete_ids:
+            status = "incomplete_history"
         elif item.id is None:
             status = "queue"
         else:
@@ -114,7 +130,7 @@ def plan(catalog: Catalog, target: Path, engine: Engine) -> tuple[list[Decision]
             if item.metadata.series:
                 new_series.add(item.metadata.series)
         decisions.append(Decision(item.id, key, status))
-    return decisions, sorted(new_tags - tags), sorted(new_series - series)
+    return decisions, sorted(new_tags - tags), sorted(new_series - series), media.incomplete_ids
 
 
 def write_record(stream: BinaryIO, record: dict) -> None:
@@ -208,8 +224,11 @@ def run(path: Path, target: Path | None = None, engine: Engine | None = None, *,
         if confirm:
             queue.mkdir(mode=0o700, exist_ok=True)
         with review_lock(queue) if confirm else nullcontext():
-            decisions, tags, series = plan(catalog, target, engine)
+            decisions, tags, series, incomplete = plan(catalog, target, engine)
+            if confirm and any(d.status == "incomplete_history" for d in decisions):
+                raise ValueError(f"目标图库历史不完整，请检查以下 ID 的原图并重新预览：{incomplete}")
             report = dict(source=catalog.source, packageSha256=digest, newTags=tags, newSeries=series,
+                          incompleteHistoryIds=incomplete,
                           startedAt=datetime.now(timezone.utc).isoformat(), mode="apply" if confirm else "dry-run")
 
             def snapshot() -> dict:

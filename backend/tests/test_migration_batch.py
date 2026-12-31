@@ -12,7 +12,7 @@ from scripts.backup_bundle import checksum
 from scripts.migration_package import package
 from tests.test_ingest import sample
 from tests.test_migration import snapshot
-from tests.test_migration_import import apply, libraries as libraries
+from tests.test_migration_import import admin_client, apply, libraries as libraries, replace_original
 
 
 @pytest.fixture()
@@ -100,6 +100,25 @@ def test_changed_report_is_not_authority(mixed, file):
     before = snapshot(target, right)
     with pytest.raises(ValueError, match="已改变"):
         batch.run(*mixed, rollback=True, confirm=checksum(report))
+    assert snapshot(target, right) == before
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_approved_then_replaced_inbox_item_blocks_whole_rollback(mixed, missing):
+    _, report, target, right = mixed
+    waiting = next((target / "inbox").glob("*.png"))
+    digest = checksum(waiting)
+    with admin_client(target, right) as client:
+        key = client.post(f"/inbox/{digest}/accept", json={}).raise_for_status().json()["id"]
+        replace_original(client, key, digest)
+    if missing:
+        (target / f"media/original/{key}.png").unlink()
+    before = snapshot(target, right)
+    for options in ({}, {"rollback": True}, {"rollback": True, "confirm": checksum(report)}):
+        result = batch.run(*mixed, **options)
+        record = next(item for item in result["items"] if item["sha256"] == digest)
+        assert not result["ok"]
+        assert ("incomplete_history" if missing else "already_reviewed") in record["issues"]
     assert snapshot(target, right) == before
 
 

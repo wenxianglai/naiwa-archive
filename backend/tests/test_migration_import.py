@@ -5,9 +5,12 @@ import json
 from zipfile import ZipFile
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from admin import inbox, manage
 from app.models import ArchiveItem, Tag, User
 from app.services.ingest import Metadata, ingest
 from scripts import migration_import as importer
@@ -33,6 +36,45 @@ def libraries(tmp_path):
 
 def apply(path, target, engine):
     return importer.run(path, target, engine, confirm=checksum(path))
+
+
+def admin_client(target, engine):
+    app = FastAPI()
+    app.include_router(inbox.routes(target / "media", engine, target / "inbox"))
+    app.include_router(manage.routes(target / "media", engine))
+    return TestClient(app)
+
+
+def replace_original(client, key, digest):
+    client.put(f"/library/{key}/image", content=sample((105, 74)),
+               headers={"X-Previous-Digest": digest, "Content-Type": "application/octet-stream"}).raise_for_status()
+
+
+def test_missing_destination_history_blocks_both_kinds_of_new_item(libraries, tmp_path):
+    source, left, target, right = libraries
+    old = sample((101, 71))
+    ingest(old, Metadata(), source, left)
+    ingest(old, Metadata(), target / "media", right)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    (queue / "new.png").write_bytes(sample((20, 20)))
+    path, _ = package(left, source, "local", tmp_path / "out", queue=queue)
+    with admin_client(target, right) as client:
+        replace_original(client, 1, sha256(old).hexdigest())
+    assert importer.run(path, target, right)["counts"] == {"history": 1, "queue": 1}
+    original = target / "media/original/1.png"
+    original.unlink()
+    dry = importer.run(path, target, right)
+    assert dry["incompleteHistoryIds"] == [1]
+    assert dry["counts"] == {"incomplete_history": 2}
+    with pytest.raises(ValueError, match="历史不完整"):
+        apply(path, target, right)
+    assert not (target / "reports").exists()
+    assert not list((target / "inbox").glob("*.png"))
+    with Session(right) as db:
+        assert list(db.scalars(select(ArchiveItem.id))) == [1]
+    original.write_bytes(old)
+    assert apply(path, target, right)["counts"] == {"history": 1, "queued": 1}
 
 
 def test_preview_apply_and_replay(libraries, tmp_path):

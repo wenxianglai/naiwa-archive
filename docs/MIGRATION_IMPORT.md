@@ -41,6 +41,7 @@ cat "$work/preview.json"
 | `duplicate`、`conflict` | 相同 SHA-256 跳过。标注不同的字段列在 `differences`，保留目标数据 |
 | `waiting`、`rejected`、`review_pending`、`deleted`、`merged` | 保留目标审核和合并状态 |
 | `history`、`source_history`、`damaged` | 跳过涉及历史版本、来源媒体关联或目标原图异常的记录，留给人工核对 |
+| `incomplete_history` | 目标库缺少换图历史，无法确认新图是否已收录。Apply 会停止，请按 `incompleteHistoryIds` 检查并恢复历史原图后重新预览 |
 
 相同的来源 ID 不会覆盖目标 ID。标签和合集中同名的记录会复用。演练按原图 SHA-256 判断重复，不调用 AI。账号、点赞记录和 Session 不参与迁入。
 
@@ -76,7 +77,7 @@ bun run migration:verify-import -- "$file" --sandbox "$work" --report "$report"
 | --- | --- |
 | `verified` | 本批新增记录与 ZIP 一致。上架图检查原图、预览、名称、标签顺序、合集及互动。待审图检查文件身份、内容和审核状态 |
 | `skipped` | 导入时未新增，本批不拥有这条记录。原始处理原因见 `status` |
-| `blocked` | 记录缺失、标注变化、已有互动或媒体异常等。逐条查看 `issues` |
+| `blocked` | 记录缺失、标注变化、已有互动或媒体异常等。已审核后又换图的待审原图仍算已审核。无法核对待审图的目标库历史时也会阻止整批回滚。逐条查看 `issues` |
 | `rolled_back` | 已按本批记录下架或隔离，原图仍保留 |
 
 若任一目标出现 `blocked`，命令返回非零退出码。报告、草稿或校验文件被改动时，工具也会停止。缺少完成报告的中断批次不能自动回滚，请保留原始进度记录人工核对。
