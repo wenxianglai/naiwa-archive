@@ -22,7 +22,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from admin.health import Check, database_checks, local_checks
+from admin.health import Check, admin_commit, database_checks, local_checks
 from app.production import SITE
 from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
@@ -371,7 +371,6 @@ def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool
             checks.append(Check(name="图片分发", state="skip", detail="没有可用的样本图片"))
         checks.extend(database_checks(engine, remote))
         checks.extend(local_checks(root, inbox, models))
-        commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
         deployed = None
         with suppress(ValueError):
             parsed = datetime.fromisoformat(os.environ.get("NAIWA_DEPLOYED_AT", ""))
@@ -380,7 +379,7 @@ def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool
         return {"website": address, "running": page.code == 200, "writes": writes,
                 "environment": environment, "checks": checks, "checked_at": datetime.now(timezone.utc),
                 "deployed_at": deployed,
-                "commit": commit[:8] if re.fullmatch("[a-fA-F0-9]{40}", commit) else None}
+                "commit": admin_commit()}
 
     @router.get("/call")
     def call(path: str, request: Request) -> Answer:

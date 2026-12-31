@@ -34,6 +34,12 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 
 图库迁移使用的[旧匿名点赞临时权限](MIGRATION_PREFLIGHT.md#旧匿名点赞的临时权限)需另行审批。常规部署和 Admin Health 无需执行 04 脚本。
 
+## 确认 Admin 部署版本
+
+后台「服务器」页沿用 Health API 的 commit 字段，显示当前 Admin 镜像对应的 Git SHA 前 8 位。Release Service 在校验 main、生成服务内容摘要后写入只读版本文件。只改其他服务时，Admin 可继续显示上次实际构建的版本。平台提供 Git SHA 时需与镜像标记一致。两者冲突或标记异常时隐藏版本，其他健康检查照常运行。
+
+当 Release Service 提示 deployment configuration or migration needs review，先核对上次基线以来的受保护文件和数据库变更。确认两套 main CI 均通过，再从干净的 main 使用 deploy/cloud/prepare.py 和已核验的公共 CA 生成发布目录，单独更新 release 服务。不要手写版本文件或修改已发布的 SHA 来消除告警。若同一提交已耗尽三次重试，更新基线后需核对 pending 与当前 main 一致，仅重置该次重试计数。确认日志出现 release complete 后，复查实际服务版本和后台健康状态。
+
 ## 运行配置
 
 - 运行时使用 `NAIWA_PRODUCTION=1`、`NAIWA_DB_SSLMODE=verify-full` 和可信 CA。API 和发布器将 `NAIWA_DB_SSLROOTCERT` 指向镜像中的 `/srv/backend/deploy/prod-ca-2021.crt`，各自使用 `naiwa_api` 和 `naiwa_publisher`。管理、备份进程使用独立角色。

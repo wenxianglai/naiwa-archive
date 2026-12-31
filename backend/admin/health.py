@@ -1,5 +1,7 @@
 """只读检查后台可直接观察的状态，不把队列为空当作发布器在线。"""
 import os
+import re
+import stat
 from pathlib import Path
 from shutil import disk_usage
 from typing import Literal
@@ -10,6 +12,33 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.duplicates import configured_adapter
 from scripts.ask_model import MODELS
+
+
+RELEASE_COMMIT = Path("/srv/backend/deploy/release-commit.txt")
+
+
+def admin_commit() -> str | None:
+    """Return the deployed Admin revision only when its sources agree."""
+    platform = os.environ.get("RAILWAY_GIT_COMMIT_SHA")
+    try:
+        info = RELEASE_COMMIT.lstat()
+    except FileNotFoundError:
+        return platform[:8] if platform and re.fullmatch(r"[a-fA-F0-9]{40}", platform) else None
+    except OSError:
+        return None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o222
+            or info.st_size != 41):
+        return None
+    try:
+        raw = RELEASE_COMMIT.read_bytes()
+    except OSError:
+        return None
+    if not re.fullmatch(rb"[0-9a-f]{40}\n", raw):
+        return None
+    revision = raw[:-1].decode("ascii")
+    if platform is not None and platform.lower() != revision:
+        return None
+    return revision[:8]
 
 
 class Check(BaseModel):
