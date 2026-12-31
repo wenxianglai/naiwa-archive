@@ -10,7 +10,8 @@ BEGIN
        OR NOT has_column_privilege('naiwa_admin','public.alembic_version','version_num','SELECT')
        OR has_any_column_privilege('naiwa_admin','public.visitor_likes','SELECT,INSERT,UPDATE,REFERENCES')
        OR has_table_privilege('naiwa_admin','public.visitor_likes','DELETE,TRUNCATE,TRIGGER')
-       -- Deleting a visitor also deletes their historical likes via ON DELETE CASCADE.
+       -- Both parent tables can cascade deletes into visitor_likes.
+       OR has_table_privilege('naiwa_admin','public.memes','DELETE,TRUNCATE')
        OR has_any_column_privilege('naiwa_admin','public.visitors','SELECT,INSERT,UPDATE,REFERENCES')
        OR has_table_privilege('naiwa_admin','public.visitors','DELETE,TRUNCATE,TRIGGER')
        OR EXISTS (SELECT FROM pg_policies WHERE schemaname='public' AND tablename='visitor_likes'

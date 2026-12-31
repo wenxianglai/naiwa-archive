@@ -111,6 +111,8 @@ BEGIN
         EXECUTE format('CREATE POLICY naiwa_backup_read ON public.%I FOR SELECT TO naiwa_backup USING (true)', t);
     END LOOP;
 END $$;
+-- 图片回收与恢复只更新 deleted_at。物理删除会级联删除历史匿名点赞。
+REVOKE DELETE ON public.memes FROM naiwa_admin;
 GRANT USAGE ON SCHEMA naiwa_ops TO naiwa_backup;
 GRANT SELECT ON ALL TABLES IN SCHEMA public, naiwa_ops TO naiwa_backup;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;
