@@ -144,6 +144,7 @@ def production_checks(conn: Connection, report: Report) -> None:
                has_column_privilege('public.visitor_likes','meme_id','SELECT') AND
                NOT has_column_privilege('public.visitor_likes','meme_id','SELECT WITH GRANT OPTION') AND
                row_security_active('public.visitor_likes') AND
+               NOT has_table_privilege('public.memes','DELETE,TRUNCATE') AND
                NOT has_any_column_privilege('public.visitors','SELECT,INSERT,UPDATE,REFERENCES') AND
                NOT has_table_privilege('public.visitors','DELETE,TRUNCATE,TRIGGER') AND
                NOT has_any_column_privilege('public.visitor_likes','INSERT,UPDATE,REFERENCES') AND
@@ -187,11 +188,34 @@ def production_checks(conn: Connection, report: Report) -> None:
         report.add("publish_queue", not pending, warning=not stale, pending=pending, overdue=stale)
 
 
-def sequence_capacity(conn: Connection, schema: str, report: Report) -> dict[str, int]:
-    # Only read the catalogue. Even a rolled-back nextval would consume an ID.
+def invalid_label_tables(conn: Connection) -> list[str]:
+    # resolve() inserts names only and uses ON CONFLICT (name). Sequence
+    # ownership alone survives DROP DEFAULT and cannot prove an ID is generated.
+    return list(conn.exec_driver_sql("""
+        SELECT tbl FROM (VALUES ('tags'), ('series')) AS required(tbl)
+        WHERE NOT EXISTS (
+            SELECT FROM pg_attribute a
+            LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+            WHERE a.attrelid=to_regclass(tbl) AND a.attname='id' AND NOT a.attisdropped
+              AND (a.attidentity IN ('a','d') OR
+                   pg_get_expr(d.adbin, d.adrelid) = 'nextval(' ||
+                   quote_literal(pg_get_serial_sequence(tbl, 'id')::regclass::text) || '::regclass)')
+        ) OR NOT EXISTS (
+            SELECT FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+            WHERE i.indrelid=to_regclass(tbl) AND a.attname='name' AND NOT a.attisdropped
+              AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+              AND i.indpred IS NULL AND i.indnkeyatts=1
+        )
+        ORDER BY tbl
+    """).scalars())
+
+
+def sequence_capacity(conn: Connection, schema: str, report: Report) -> dict[str, int | None]:
+    # Even a rolled-back nextval would consume an ID.
     sequences = conn.exec_driver_sql("""
-        SELECT name, coalesce(highest, 0) AS highest, s.last_value, s.start_value, s.max_value,
+        SELECT name, coalesce(highest, 0) AS highest, s.last_value, s.max_value,
                s.increment_by, s.cache_size, s.cycle,
+               has_sequence_privilege(pg_get_serial_sequence(name,'id'), 'SELECT') AS readable,
                has_sequence_privilege(pg_get_serial_sequence(name,'id'), 'USAGE') AS usable
         FROM (VALUES ('memes', (SELECT max(id) FROM memes)), ('tags', (SELECT max(id) FROM tags)),
                      ('series', (SELECT max(id) FROM series))) AS required(name, highest)
@@ -200,13 +224,20 @@ def sequence_capacity(conn: Connection, schema: str, report: Report) -> dict[str
     """, (schema,)).all()
     if len(sequences) != 3:
         raise ValueError("缺少关联的 ID 序列")
-    remaining = {}
+    remaining: dict[str, int | None] = {}
     invalid = []
     for seq in sequences:
-        # A never-used sequence has no last_value. Only allow that for an empty table.
+        # RESTART WITH changes the next ID without changing start_value.
+        # pg_sequences hides that ID until called, even for the owner.
         if seq.last_value is None:
             ready = not seq.highest and (seq.name != "memes" or not report.production)
-            remaining[seq.name] = seq.max_value - seq.start_value + 1
+            remaining[seq.name] = None
+            if seq.readable:
+                # name comes exclusively from the three literals in VALUES above.
+                last, called = conn.exec_driver_sql(f"SELECT last_value, is_called FROM {seq.name}_id_seq").one()
+                next_id = last + int(called)
+                ready = ready and 0 < next_id <= seq.max_value
+                remaining[seq.name] = seq.max_value - next_id + 1
         else:
             ready = seq.highest <= seq.last_value < seq.max_value
             remaining[seq.name] = seq.max_value - seq.last_value
@@ -214,8 +245,21 @@ def sequence_capacity(conn: Connection, schema: str, report: Report) -> dict[str
             invalid.append(seq.name)
     memes = next(seq for seq in sequences if seq.name == "memes")
     report.add("identity", not invalid, maxId=memes.highest, sequenceLast=memes.last_value,
-               invalidSequences=sorted(invalid))
+               invalidSequences=sorted(invalid), unknownCapacity=sorted(k for k, v in remaining.items() if v is None))
     return remaining
+
+
+def check_id_capacity(remaining: dict[str, int | None], demand: dict[str, int], report: Report) -> None:
+    insufficient, unknown = [], []
+    for table, required in demand.items():
+        if not required:
+            continue
+        available = remaining[table]
+        if available is None:
+            unknown.append(table)
+        elif required > available:
+            insufficient.append(table)
+    report.add("id_capacity", not insufficient and not unknown, insufficient=insufficient, unknown=unknown)
 
 
 def inspect_database(engine: Engine, report: Report):
@@ -262,8 +306,10 @@ def inspect_database(engine: Engine, report: Report):
                   AND i.indpred IS NULL AND i.indnkeyatts=1 AND a.attname='sha256'
             )
         """).one()
-        report.add("schema_objects", identity and ranking and unique_digest,
-                   identityColumn=identity, visibleRank=ranking, uniqueDigest=unique_digest)
+        invalid_labels = invalid_label_tables(conn)
+        report.add("schema_objects", identity and ranking and unique_digest and not invalid_labels,
+                   identityColumn=identity, visibleRank=ranking, uniqueDigest=unique_digest,
+                   invalidLabelTables=invalid_labels)
         remaining = sequence_capacity(conn, schema, report)
         rows, known = migration.snapshot_rows(db)
         tags = set(db.scalars(select(Tag.name)))
@@ -344,8 +390,7 @@ def inspect_target(engine: Engine, root: Path, report: Report, package: Path | N
         decisions, new_tags, new_series = plan_media(catalog, media, queue, rows, known, tags, series)
         counts = dict(Counter(d.status for d in decisions))
         demand = {"memes": counts.get("publish", 0), "tags": len(new_tags), "series": len(new_series)}
-        insufficient = [table for table, required_ids in demand.items() if required_ids > remaining[table]]
-        report.add("id_capacity", not insufficient, insufficient=insufficient)
+        check_id_capacity(remaining, demand, report)
         review = set(counts) - {"publish", "queue", "duplicate", "waiting"}
         report.add("projection", not review, warning=True, counts=counts, newTags=len(new_tags), newSeries=len(new_series))
     if report.production:

@@ -320,6 +320,70 @@ def test_timestamp_default_session_settings(local_postgres):
     assert set(change["after"]) == {"default_sha256"}
 
 
+def test_unobserved_foreign_keys_and_legacy_snapshots(tmp_path):
+    snapshot = sample()
+    snapshot.objects.append(audit.Entry(
+        kind="constraint", path=["public", "items", "items_fk"],
+        fields=dict(kind="f", validated=True, deferrable=False, deferred=False,
+                    definition_sha256="a" * 64, fk_triggers=[]),
+    ))
+    assert audit.compare(snapshot, snapshot)["review_required"]
+    with patch.object(audit, "database"), patch.object(audit, "capture", return_value=snapshot):
+        assert audit.main(["show", "--strict"]) == 2
+        assert audit.main(["export", str(tmp_path / "empty.json"), "--strict"]) == 2
+    snapshot.objects[-1].fields["fk_triggers"] = ["malformed/O"]
+    with pytest.raises(ValueError, match="invalid foreign key trigger"):
+        audit.Snapshot.model_validate(snapshot.model_dump())
+    del snapshot.objects[-1].fields["fk_triggers"]
+    old = audit.Snapshot.model_validate(snapshot.model_dump())
+    assert old.incomplete and audit.compare(old, old)["review_required"]
+
+
+def test_foreign_key_trigger_modes(local_postgres, tmp_path, capsys):
+    engine = local_postgres
+
+    def change(statement):
+        with engine.begin() as conn:
+            conn.exec_driver_sql(statement)
+        return audit.capture(engine)
+
+    baseline = audit.capture(engine)
+    path = ["public", "restore_sources", "restore_sources_meme_id_fkey"]
+    disabled = change("ALTER TABLE public.restore_sources DISABLE TRIGGER ALL")
+    report = audit.compare(baseline, disabled)
+    assert report["review_required"]
+    diff, = report["changes"]
+    assert diff["path"] == path and set(diff["after"]) == {"fk_triggers"}
+    assert len(diff["after"]["fk_triggers"]) == 4
+    assert "RI_ConstraintTrigger" not in json.dumps(diff)
+    assert report["target"]["foreign_keys_for_review"] == [path]
+    assert audit.compare(disabled, disabled)["review_required"]
+    bad = tmp_path / "disabled.json"
+    audit.save(bad, disabled.model_dump())
+    assert audit.main(["compare", str(bad), str(bad), "--strict"]) == 2
+    assert path[-1] in capsys.readouterr().out
+
+    restored = change("ALTER TABLE public.restore_sources ENABLE TRIGGER ALL")
+    assert not audit.compare(baseline, restored)["review_required"]
+    # The parent's delete action also belongs to this FK.
+    with engine.connect() as conn:
+        trigger = conn.exec_driver_sql("""
+            SELECT quote_ident(t.tgname) FROM pg_trigger t JOIN pg_constraint k ON k.oid=t.tgconstraint
+            WHERE k.conrelid='public.restore_sources'::regclass AND k.contype='f'
+              AND t.tgrelid='public.memes'::regclass AND t.tgtype & 8 <> 0
+        """).scalar_one()
+    replica = change(f"ALTER TABLE public.memes ENABLE REPLICA TRIGGER {trigger}")
+    assert path in replica.foreign_keys_for_review
+    always = change(f"ALTER TABLE public.memes ENABLE ALWAYS TRIGGER {trigger}")
+    assert not always.foreign_keys_for_review
+    assert audit.compare(baseline, always)["review_required"]
+    change("ALTER TABLE public.memes ENABLE TRIGGER ALL")
+    rebuilt = change("ALTER TABLE public.restore_sources DROP CONSTRAINT restore_sources_meme_id_fkey, "
+                     "ADD CONSTRAINT restore_sources_meme_id_fkey FOREIGN KEY (meme_id) "
+                     "REFERENCES public.memes(id) ON DELETE CASCADE")
+    assert not audit.compare(baseline, rebuilt)["review_required"]
+
+
 def test_not_null_validation_on_postgres_18(local_postgres):
     with local_postgres.begin() as conn:
         if int(conn.exec_driver_sql("SHOW server_version_num").scalar_one()) < 180000:

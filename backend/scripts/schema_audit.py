@@ -33,7 +33,8 @@ FIELDS: dict[str, dict[str, type | UnionType]] = {
                   partition_bound_sha256=str | None),
     "column": dict(position=int, type=str, nullable=bool, not_null_pending=bool, not_null_no_inherit=bool,
                    identity=str, generated=str, collation=str, default_sha256=str | None),
-    "constraint": dict(kind=str, validated=bool, deferrable=bool, deferred=bool, definition_sha256=str),
+    "constraint": dict(kind=str, validated=bool, deferrable=bool, deferred=bool, definition_sha256=str,
+                       fk_triggers=list),
     "index": dict(unique_index=bool, valid=bool, primary_key=bool, replica_identity=bool, definition_sha256=str),
     "sequence": dict(type=str, start_value=int, increment=int, minimum=int, maximum=int, cache=int, cycle=bool,
                      persistence=str, owner=str, owned_table=str | None, owned_column=str | None),
@@ -48,6 +49,7 @@ FIELDS: dict[str, dict[str, type | UnionType]] = {
 ADDED_FIELDS = {
     "table": {"security_invoker", "security_barrier", "check_option", "parents", "replica_identity"},
     "column": {"position", "not_null_pending", "not_null_no_inherit"},
+    "constraint": {"fk_triggers"},
     "index": {"replica_identity"},
     "sequence": {"persistence"},
 }
@@ -82,6 +84,9 @@ class Entry(BaseModel):
                 raise ValueError("invalid catalog field")
             if expected[key] is int and type(value) is not int:
                 raise ValueError("invalid integer field")
+            if key == "fk_triggers" and isinstance(value, list):
+                if any(not re.fullmatch(r".+/[^/]+/[0-9]+/[OARD]", item, re.DOTALL) for item in value):
+                    raise ValueError("invalid foreign key trigger")
             if key.endswith("_sha256") and value is not None:
                 if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value):
                     raise ValueError("invalid definition digest")
@@ -120,6 +125,23 @@ class Snapshot(BaseModel):
     @property
     def incomplete(self) -> bool:
         return any(o.fields.keys() != FIELDS[o.kind].keys() for o in self.objects)
+
+    @property
+    def foreign_keys_for_review(self) -> list[list[str]]:
+        # O (origin) and A (always) both enforce ordinary writes. Partitioned
+        # foreign keys can distribute the triggers across several constraints.
+        keys = []
+        for entry in self.objects:
+            if entry.kind != "constraint" or entry.fields["kind"] != "f":
+                continue
+            modes = entry.fields.get("fk_triggers")
+            if isinstance(modes, list) and (not modes or any(not m.endswith(("/O", "/A")) for m in modes)):
+                keys.append(entry.path)
+        return keys
+
+    @property
+    def review_required(self) -> bool:
+        return not self.aligned or self.incomplete or bool(self.foreign_keys_for_review)
 
 
 def repository_heads() -> list[str]:
@@ -205,6 +227,8 @@ def summary(snapshot: Snapshot) -> str:
     heads = ", ".join(snapshot.repository_heads)
     counts = Counter(o.kind for o in snapshot.objects)
     notice = "\n旧快照缺少检查字段，请用同一版本重新采集两侧快照。" if snapshot.incomplete else ""
+    if keys := snapshot.foreign_keys_for_review:
+        notice += f"\n需复核外键触发器（共 {len(keys)} 项，最多显示 30 项） {json.dumps(keys[:30], ensure_ascii=False)}"
     return (f"PostgreSQL {snapshot.postgres} | Database {versions} | Repository Head {heads}\n"
             + "  ".join(f"{name}={counts[name]}" for name in QUERIES) + notice)
 
@@ -225,12 +249,14 @@ def compare(source: Snapshot, target: Snapshot) -> dict:
             "before": {k: old[k] for k in fields if k in old},
             "after": {k: new[k] for k in fields if k in new},
         })
-    review = (not source.aligned or not target.aligned or source.incomplete or target.incomplete
+    review = (source.review_required or target.review_required
               or source.revisions != target.revisions or bool(changes))
     return {
         "format": "naiwa-schema-diff-v1", "review_required": review,
-        "source": {**source.model_dump(exclude={"objects"}), "incomplete": source.incomplete},
-        "target": {**target.model_dump(exclude={"objects"}), "incomplete": target.incomplete},
+        "source": {**source.model_dump(exclude={"objects"}), "incomplete": source.incomplete,
+                   "foreign_keys_for_review": source.foreign_keys_for_review},
+        "target": {**target.model_dump(exclude={"objects"}), "incomplete": target.incomplete,
+                   "foreign_keys_for_review": target.foreign_keys_for_review},
         "changes": changes,
     }
 
@@ -320,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
             for schema in ("public", "naiwa_ops"):
                 tables = [o.path[1] for o in snapshot.objects if o.kind == "table" and o.path[0] == schema]
                 print(f"{schema} · {json.dumps(tables, ensure_ascii=False)}")
-            review = not snapshot.aligned or snapshot.incomplete
+            review = snapshot.review_required
             if args.command == "export":
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
                 path = args.path or PROJECT / "storage" / "schema" / f"naiwa-schema-{stamp}.json"

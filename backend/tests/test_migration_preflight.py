@@ -219,3 +219,44 @@ def test_projected_ids_must_fit_without_consuming_a_value(tmp_path, table):
             with right.connect() as conn:
                 assert conn.exec_driver_sql(f"SELECT last_value FROM {table}_id_seq").scalar_one() == 1
         assert next(c for c in report.checks if c["check"] == "id_capacity")["insufficient"] == [table]
+
+
+@pytest.mark.skipif(os.getenv("NAIWA_TEST_POSTGRES") != "1", reason="requires isolated PostgreSQL")
+@pytest.mark.parametrize("table", ["memes", "tags", "series"])
+def test_restarted_sequence_counts_the_actual_uncalled_id(tmp_path, table):
+    source, target = tmp_path / "source", tmp_path / "target"
+    target.mkdir()
+    with store(source) as left, store(target / "media") as right:
+        for n in range(2):
+            ingest(sample((120 + n, 50)), Metadata(tag=[f"tag{n}"], series=f"series{n}"), source, left)
+        path, _ = package(left, source, "fixture", tmp_path / "packages")
+        for restart, expected in [(2, "PASS"), (3, "BLOCKED")]:
+            with right.begin() as conn:
+                conn.exec_driver_sql(f"ALTER SEQUENCE {table}_id_seq MAXVALUE 3 RESTART WITH {restart}")
+            report = preflight.Report(False)
+            preflight.inspect_target(right, target, report, path)
+            assert report.result()["status"] == expected
+            with right.connect() as conn:
+                state = conn.exec_driver_sql(f"SELECT last_value, is_called FROM {table}_id_seq").one()
+                assert state == (restart, False)
+        assert next(c for c in report.checks if c["check"] == "id_capacity")["insufficient"] == [table]
+
+
+@pytest.mark.skipif(os.getenv("NAIWA_TEST_POSTGRES") != "1", reason="requires isolated PostgreSQL")
+@pytest.mark.parametrize("table, change", [
+    ("tags", "ALTER COLUMN id DROP DEFAULT"),
+    ("series", "ALTER COLUMN id SET DEFAULT nextval('tags_id_seq')"),
+    ("series", "DROP CONSTRAINT series_name_key"),
+    ("tags", "DROP CONSTRAINT tags_name_key, ADD UNIQUE (name) DEFERRABLE"),
+    ("tags", "DROP CONSTRAINT tags_name_key, ADD UNIQUE (name, id)"),
+])
+def test_label_insert_requires_the_bound_default_and_a_conflict_arbiter(tmp_path, table, change):
+    with store(tmp_path) as engine:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"ALTER TABLE {table} {change}")
+            assert conn.exec_driver_sql(f"SELECT pg_get_serial_sequence('{table}', 'id')").scalar_one()
+        report = preflight.Report(False)
+        preflight.inspect_database(engine, report)
+        check = next(c for c in report.checks if c["check"] == "schema_objects")
+        assert check["status"] == "BLOCKED"
+        assert check["invalidLabelTables"] == [table]

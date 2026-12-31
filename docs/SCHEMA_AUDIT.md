@@ -30,7 +30,7 @@ bun run db:schema:compare -- storage/schema/naiwa-schema-local.json storage/sche
 | `naiwa_ops` | 单独复核部署对象，如 `revision`、`publish`。仅云端存在可能符合预期，仍在报告中保留。 |
 | `denied` | 缺少 Schema USAGE、版本列 SELECT、Policy 所需权限，或当前账号受 RLS 限制且没有可见行。请核对运行账号的实际权限。 |
 | `absent`、`empty`、`invalid`、`multiple` | 版本表不存在、行为空、格式异常或有多个版本，先确认来源。 |
-| `REVIEW REQUIRED` | 任意快照与采集时的仓库 Head 不一致、版本不可确认、两侧版本不同、旧快照缺少检查字段或存在对象差异。先复核迁移来源，不据此自动升级或降级。 |
+| `REVIEW REQUIRED` | 任意快照与采集时的仓库 Head 不一致、版本不可确认、两侧版本不同、旧快照缺少检查字段、外键触发器异常或存在对象差异。先复核迁移来源，不据此自动升级或降级。 |
 
 默认采用 Report Only。命令正常完成返回 0，包括存在差异的情况。文件、格式或连接错误返回 1。追加 `--strict` 后，需复核时返回 2，仍会写出所请求的结果。仅比较快照内记录的版本和结构，忽略采集时间。PostgreSQL Engine 版本单独显示。
 
@@ -42,6 +42,8 @@ bun run db:schema:compare -- storage/schema/naiwa-schema-local.json storage/sche
 
 - 在 PostgreSQL 的一个 `REPEATABLE READ, READ ONLY` 事务中查询 `pg_catalog` 和 `public.alembic_version`。单条查询超时 10 秒，锁等待超时 2 秒。只在本事务内固定 UTC、日期与时间间隔格式、二进制和浮点数输出、标识符和字符串引用规则，减少同一表达式因连接设置不同产生的误报。
 - 采集 `public` 和 `naiwa_ops` 下的表与视图、列类型、Nullable、Identity、默认值、主外键和其他约束、索引、Sequence 定义和绑定、非内部 Trigger、函数和存储过程、RLS 开关和 Policy。
+- 外键的 `fk_triggers` 另行记录引用表和被引用表上的内部触发器，按表名、参照完整性函数、事件位掩码和触发模式稳定排序，忽略本机 OID 和自动生成的触发器名。普通写入会执行 `O` 和 `A` 模式。禁用（`D`）、仅复制时执行（`R`）或未观察到任何触发器的外键会列入 `foreign_keys_for_review`。即使两份快照状态相同，严格模式也会返回 2。旧快照缺少此字段时请重新采集。
+- 恢复验收时请检查报告中列出的外键。重新启用触发器不会验证停用期间写入的历史行。工具只检查目录状态，不扫描数据，也不证明历史数据完整。
 - 表的 `parents` 记录按继承顺序排列的父关系名，分区边界相同也能识别更换父表。`replica_identity` 在表上记录复制标识模式，在索引上表示是否选用该索引。序列的 `persistence` 区分普通与 UNLOGGED 序列。
 - 普通视图的 `security_invoker` 和 `security_barrier` 未设置时均按 `false` 比较。`check_option` 区分未设置、`local` 和 `cascaded`。列的 `position` 按可见顺序从 1 开始，跳过已删除的列。PostgreSQL 18 的 NOT NULL 待验证和不继承状态按列记录，避免因自动生成的约束名不同而产生差异。
 - 枚举的 `labels_sha256` 对按枚举顺序排列的标签数组计算摘要，可识别新增和重排，快照中不保存标签原文。只采集上述两个 Schema 内的枚举定义。外部 Schema 中的类型及其他自定义类型定义需另行核对。
