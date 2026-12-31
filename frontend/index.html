@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/images/logo.svg">
   <!-- 仅在刷新和历史导航时为浏览器还原位置留出高度，首次打开不能滚入空白。 -->
   <script>
-    var visit = performance.getEntriesByType('navigation')[0];
+    const visit = performance.getEntriesByType('navigation')[0];
     if (!visit || visit.type !== 'navigate') document.documentElement.classList.add('restore-scroll');
   </script>
   <style>
@@ -20,7 +20,8 @@
   <div id="root"></div>
   <script type="module">
     // iOS 12 有模块和动态导入，但没有图墙和首页必需的布局和动画 API。
-    if (!window.ResizeObserver || !Element.prototype.getAnimations || !window.matchMedia('all').addEventListener) {
+    if (!window.ResizeObserver || !window.IntersectionObserver || !window.visualViewport ||
+        !Element.prototype.getAnimations || !window.matchMedia('all').addEventListener) {
       import('./src/lite.ts');
     } else {
       import('./src/main.tsx');
@@ -30,7 +31,7 @@
           for (let i = 1; i <= 10; i++) {
             const photo = new Image();
             photo.src = '/images/ring-classic-' + i + '.webp';
-            photo.decode().catch(() => {});
+            if (photo.decode) photo.decode().catch(() => {});
           }
         }
         const fonts = document.createElement('link');

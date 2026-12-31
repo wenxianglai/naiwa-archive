@@ -35,7 +35,8 @@ function picture(item: MemeResponse, detail: boolean) {
   const code = 'NW-' + String(item.id).padStart(6, '0');
   const name = item.name || code;
   const image = new Image();
-  image.alt = name;
+  image.alt = '';
+  image.onerror = () => { image.alt = '图片未加载'; };
   image.src = api.image(item.id, detail ? 640 : 320);
   const card = link(detail ? api.image(item.id) : '/picture/' + code, '');
   card.appendChild(image);

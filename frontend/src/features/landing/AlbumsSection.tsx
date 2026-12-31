@@ -202,6 +202,13 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     unpick();
     hoverRef.current = null;
     if (next === album) return;
+    // 手机没有预取其它合集。用旧照片收拢的时间开始加载选中的一组。
+    if (isPhone && isCurrent && next !== shown.index && next !== shown.previous) {
+      for (const src of ALBUMS[next].pictures) {
+        const image = new Image();
+        image.src = src;
+      }
+    }
     // 折返时保留同一对图片和层叠顺序，让浏览器从当前位移直接反向。
     if (next === shown.index || next === shown.previous) {
       setShown({ ...shown, previous: shown.previous ?? shown.index, origin: null, rewind: next !== shown.index });
