@@ -30,6 +30,8 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 
 `naiwa_admin` 可以读取 `public.alembic_version.version_num` 和 `naiwa_ops.publish.queued_at`，用于显示当前版本、待处理数和等待超过 15 分钟的任务数。后台不能直接修改这两张表，也不能读取队列里的图片编号、摘要和暂存状态。部署后登录后台，在“服务器”页核对版本和队列状态。
 
+**已有数据库升级。** 旧版 02 曾直接授予 `naiwa_admin` 删除图片的权限，物理删除会级联清除匿名点赞。请勿在已有库重跑 02。由项目管理员先确认目标、授权来源和外部工具依赖。若仅存在这项旧授权，经单独审批后在维护窗口执行 `REVOKE DELETE ON public.memes FROM naiwa_admin` 并复跑 [verify.sql](../deploy/database/verify.sql)。若仍有继承权限或其他异常授权，请停止并核对来源。后台回收和恢复只需更新图片。收紧删除权限属于长期配置，撤销 04 时保持不变。
+
 图库迁移使用的[旧匿名点赞临时权限](MIGRATION_PREFLIGHT.md#旧匿名点赞的临时权限)需另行审批。常规部署和 Admin Health 无需执行 04 脚本。
 
 ## 运行配置

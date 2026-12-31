@@ -27,8 +27,10 @@ bun run migration:preflight -- "$file" --sandbox "$work"
 
 - `target` 表示目标选择和连接配置检查。遇到缺少权限、配置、损坏 ZIP 或未完成的查询时，`incomplete` 会阻止通过。报告省略连接串、凭据、图片名称、用户及完整异常文本。
 - `revision` 和 `schema_objects` 检查 pg_0019、Identity、原图摘要唯一约束和排行索引。排行索引须符合迁移定义，包括 B-tree 的 `(likes, id)` 键顺序、排序方向和排除已删除、已合并图片的谓词。
-- `identity` 检查图片、标签和系列的 ID 序列与表的关联、使用权限、步长、缓存、循环配置以及是否落后于表中最大 ID。`invalidSequences` 列出异常表。`maxId` 和 `sequenceLast` 仍指图片。空表的未用序列可从起始值估算，Production 仍要求已有图片。
-- `id_capacity` 在提供 ZIP 时比较三条序列的剩余容量与去重后要发布的图片及新增标签、系列数量。`insufficient` 列出容量不足的表。预检不锁定或预留 ID。并发写入、重置序列和导入重试都可能改变结果，正式迁移前应暂停写入并重新核对。
+- `schema_objects.invalidLabelTables` 列出无法确认写入条件的标签表或系列表。检查 ID 是否由 Identity 或绑定的序列默认值生成，以及 `name` 是否有可供 `ON CONFLICT (name)` 使用的即时、有效、非部分唯一索引。自定义默认表达式可能需要人工复核。
+- `identity` 检查图片、标签和系列的 ID 序列与表的关联、使用权限、步长、缓存、循环配置以及是否落后于表中最大 ID。`invalidSequences` 列出异常表。`maxId` 和 `sequenceLast` 仍指图片。Production 要求已有图片。
+- `id_capacity` 在提供 ZIP 时比较三条序列的剩余容量与去重后要发布的图片及新增标签、系列数量。`insufficient` 列出容量不足的表。`RESTART WITH` 不改变起始值。若目录未显示上次使用的 ID，预检在有权时只读查询序列的 `last_value` 和 `is_called`，未调用的当前值也算一个可用 ID。预检不调用 `nextval`，不锁定或预留 ID。正式迁移前应暂停写入并重新核对。
+- 只有 `USAGE` 时，未调用序列的剩余容量可能无法确认。`identity.unknownCapacity` 列出此类表。仅当本批次需要从这些表分配 ID 时，`id_capacity.unknown` 才会列出对应表并阻断导入。请管理员核对重置记录、实际剩余容量和读取权限。如需临时读取指定序列，单独审批后再运行预检，维护结束后撤去临时授权。不要为通过检查而消耗或重置 ID。
 - `storage` 检查图库根目录、`original`、`320`、`640` 和 Inbox 是否可写、可进入，取各目录所在卷的最小可用空间。sandbox 允许尚未创建的目录，检查时不会创建目录或试写文件。空间估算包含两倍 ZIP 大小和潜在预览像素空间，不含完整数据库备份。另核对当前图库原图的大小、SHA-256 和已知历史。
 - `projection` 复用 C2 的 SHA-256 比对逻辑，输出各类候选数量和预计新增的 Tag、Series 数量。存在冲突或需复核的记录时请逐条核对。聚合数字不授权写入。
 - `permission_legacy_likes` 保护旧匿名点赞路径。只允许读取 `visitor_likes.meme_id`。权限缺失、RLS 可能隐藏记录或授权范围过大时停止迁移。见下方维护步骤。
@@ -41,8 +43,10 @@ bun run migration:preflight -- "$file" --sandbox "$work"
 
 C3 通过 `EXISTS (SELECT meme_id FROM public.visitor_likes WHERE meme_id = ...)` 检查旧互动。即使图片的点赞数为零，也必须能看见对应记录。只读 Preflight 不尝试修复权限，也不把查不到的记录视作零。现有 Sandbox 流程不依赖以下授权。
 
-1. 先保持当前授权执行 Preflight，核对 `pg_0019`、表所有者、RLS、现有 grants 和 policies。确认数据库为预期的独立项目并已配置 Admin Health。
-2. 仅在获得单独批准后，由项目管理员在维护窗口手动执行 [04_migration_likes.sql](../deploy/database/04_migration_likes.sql)。脚本创建只面向 `naiwa_admin` 的 SELECT policy 和不可转授的单列读取权限。该角色可以统计每张图片的旧点赞次数，不能读取访客标识或更改这些记录。若已持有访客读写权限或点赞表授权，先停止并核对来源。删除访客还会级联删除旧点赞。脚本不可重复执行，也不会随 Alembic、发布或 Preflight 自动运行。
+物理删除图片和访客都会级联删除旧点赞。后台回收与恢复图片只更新 `deleted_at`。新库的 02 脚本已经撤去 `naiwa_admin` 对图片的物理删除权限。`verify.sql`、04 和预检都会拒绝该角色对任一父表仍有 `DELETE` 或 `TRUNCATE` 的配置。
+
+1. 先保持当前授权执行 Preflight，核对 `pg_0019`、表所有者、RLS、现有 grants 和 policies。确认数据库为预期的独立项目并已配置 Admin Health。旧库请按[后台检查权限](PRODUCTION.md#后台检查权限)先复核原有图片删除授权。
+2. 仅在获得单独批准后，由项目管理员在维护窗口手动执行 [04_migration_likes.sql](../deploy/database/04_migration_likes.sql)。脚本创建只面向 `naiwa_admin` 的 SELECT policy 和不可转授的单列读取权限。该角色可以统计每张图片的旧点赞次数。04 不授予读取访客标识或修改点赞的权限。若已持有访客读写权限或点赞表授权，先停止并核对来源。脚本不可重复执行，也不会随 Alembic、发布或 Preflight 自动运行。
 3. 重新运行只读 Preflight。确认其他检查也通过，并在实际写入前独立审批。任何 RESTRICTIVE SELECT 或 ALL policy 都会保守地阻止此检查通过，需要人工确认。不要禁用 RLS 或使用高权限角色执行迁移。
 4. 验证和 Rollback 窗口结束后，由管理员复核并手动执行 [04_migration_likes_rollback.sql](../deploy/database/04_migration_likes_rollback.sql)，仅撤销本次权限。恢复后 `permission_legacy_likes` 应再次显示 BLOCKED。此脚本不会撤销导入的图片或修改点赞记录。
 
@@ -89,7 +93,7 @@ python -m scripts.migration_preflight --production \
    NAIWA_TEST_POSTGRES=0 python -m pytest -q -rs tests/test_migration*.py tests/test_preflight_cloud.py
    ```
 
-2. 继续在 `backend` 目录，仅当 `NAIWA_DB_*` 已指向专用、可丢弃的 PostgreSQL 测试库时执行下一条命令。测试会创建并删除临时 Schema。核对同名错误索引被拒、恰好够用的 ID 通过、少一个 ID 时阻断，以及检查前后序列值不变。
+2. 继续在 `backend` 目录，仅当 `NAIWA_DB_*` 已指向专用、可丢弃的 PostgreSQL 测试库时执行下一条命令。测试会创建并删除临时 Schema。核对错误索引和缺失默认值被拒、序列重置后恰好够用的 ID 通过、少一个 ID 时阻断，以及检查前后序列值不变。
 
    ```sh
    NAIWA_TEST_POSTGRES=1 python -m pytest -q -rs tests/test_migration*.py tests/test_preflight_cloud.py

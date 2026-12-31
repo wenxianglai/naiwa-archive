@@ -23,21 +23,24 @@ def check_migration_grant_guard(engine):
     # 在测试事务中执行 04 正文。即使意外获准，关闭连接也会回滚临时权限。
     lines = (SQL / "04_migration_likes.sql").read_text(encoding="utf-8").splitlines()
     body = "\n".join(lines[lines.index("BEGIN;") + 1:lines.index("COMMIT;")])
-    with engine.connect() as conn:
-        conn.exec_driver_sql("GRANT DELETE ON public.visitors TO naiwa_admin")
-        try:
-            conn.exec_driver_sql(body, execution_options={"no_parameters": True})
-        except DBAPIError as error:
-            if error.orig.sqlstate != "P0001":  # RAISE EXCEPTION
-                raise
-        else:
-            raise AssertionError("后台已有访客删除权限时不应继续授权")
+    for table in ("visitors", "memes"):
+        with engine.connect() as conn:
+            conn.exec_driver_sql(f"GRANT DELETE ON public.{table} TO naiwa_admin")
+            try:
+                conn.exec_driver_sql(body, execution_options={"no_parameters": True})
+            except DBAPIError as error:
+                if error.orig.sqlstate != "P0001":  # RAISE EXCEPTION
+                    raise
+            else:
+                raise AssertionError(f"后台已有 {table} 删除权限时不应继续授权")
 
 
 def check_preflight(engine):
     if str(BACKEND) not in sys.path:
         sys.path.insert(0, str(BACKEND))
-    from scripts.migration_preflight import Report, production_checks
+    from scripts.migration_preflight import (
+        Report, check_id_capacity, invalid_label_tables, production_checks, sequence_capacity,
+    )
 
     def statuses(change=None):
         # 每个场景独立事务，离开连接时回滚 DDL、授权和角色切换。
@@ -52,6 +55,25 @@ def check_preflight(engine):
 
     baseline = statuses()
     assert baseline and set(baseline.values()) == {"PASS"}, baseline
+    # USAGE lets the admin use IDs but does not reveal a pending restart.
+    # Roll back both the restart and the temporary SELECT used for comparison.
+    for readable in (False, True):
+        with engine.connect() as conn:
+            conn.exec_driver_sql("ALTER SEQUENCE public.tags_id_seq MAXVALUE 3 RESTART WITH 3")
+            if readable:
+                conn.exec_driver_sql("GRANT SELECT ON SEQUENCE public.tags_id_seq TO naiwa_admin")
+            conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+            conn.exec_driver_sql("SET LOCAL search_path = pg_catalog, public, pg_temp")
+            assert not invalid_label_tables(conn)
+            report = Report(production=True)
+            remaining = sequence_capacity(conn, "public", report)
+            assert remaining["tags"] == (1 if readable else None)
+            check_id_capacity(remaining, {"tags": 0}, report)
+            assert report.result()["status"] == "PASS"
+            check_id_capacity(remaining, {"tags": 1}, report)
+            assert report.result()["status"] == ("PASS" if readable else "BLOCKED")
+            assert report.checks[-1]["unknown"] == ([] if readable else ["tags"])
+
     for check, change in (
         ("rollback_reads", "DROP POLICY naiwa_management ON public.comments"),
         ("rollback_reads", "CREATE POLICY hidden_restore ON public.restore_sources AS RESTRICTIVE "
@@ -60,6 +82,8 @@ def check_preflight(engine):
         ("permission_backup", "REVOKE SELECT ON public.comments FROM naiwa_backup"),
         ("permission_backup", "DROP POLICY naiwa_backup_read ON public.comments"),
         ("permission_legacy_likes", "GRANT DELETE ON public.visitors TO naiwa_admin"),
+        ("permission_legacy_likes", "GRANT DELETE ON public.memes TO naiwa_admin"),
+        ("permission_legacy_likes", "GRANT TRUNCATE ON public.memes TO naiwa_admin"),
         ("permission_legacy_likes", "GRANT SELECT (meme_id) ON public.visitor_likes TO naiwa_admin WITH GRANT OPTION"),
         ("publish_triggers", "CREATE OR REPLACE TRIGGER enqueue_media AFTER UPDATE ON public.memes "
                              "FOR EACH ROW EXECUTE FUNCTION naiwa_ops.enqueue()"),
@@ -86,6 +110,7 @@ def check_admin_denials(conn):
         "SELECT visitor_hash FROM visitor_likes",
         "SELECT visitor_hash FROM visitors",
         "DELETE FROM visitors",
+        "DELETE FROM public.memes WHERE id=1",
         "SELECT * FROM visitor_likes",
         "INSERT INTO visitor_likes DEFAULT VALUES",
         "UPDATE visitor_likes SET meme_id=1",
@@ -154,6 +179,7 @@ def check(engine):
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
         assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (1, 1)
         conn.exec_driver_sql("UPDATE memes SET review_pending=true, deleted_at=now()")
+        assert conn.exec_driver_sql("SELECT count(meme_id) FROM visitor_likes WHERE meme_id=1").scalar_one() == 1
         assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (0, 0)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_publisher")
         assert not conn.exec_driver_sql("SELECT id FROM memes").first()
@@ -164,6 +190,7 @@ def check(engine):
     script("04_migration_likes_rollback.sql")
     with engine.connect() as conn:
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+        assert_denied(conn, "DELETE FROM public.memes WHERE id=1")
         assert not conn.exec_driver_sql(
             "SELECT has_any_column_privilege('public.visitor_likes','SELECT')"
         ).scalar_one()
