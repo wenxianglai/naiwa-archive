@@ -15,7 +15,9 @@ pg_config --bindir
 NAIWA_TEST_POSTGRES=1 python -m pytest -q -rs tests/test_cloud_gallery.py
 ```
 
-本文件的用例通过 `local_postgres` 启动临时实例，禁用 TCP，并核对私有 Unix socket 和数据目录。每次构建由 `tests.stores.store` 创建单独的 schema。缺少服务端工具时 pytest 会报告跳过。请勿将开关全局导出，仓库其他测试可能会使用已配置的数据库。
+本文件的 PostgreSQL 用例通过 `local_postgres` 启动临时实例，禁用 TCP，并核对私有 Unix socket 和数据目录。校验结束后立即释放启动连接池。每次构建由 `tests.stores.store` 使用独立连接创建单独的 schema。仅运行 SQLite 或缺少服务端工具时，pytest 会标出跳过的 PostgreSQL 用例。
+
+临时实例启动前和每次构建图库前，fixture 都会在测试进程中清除继承的 `PG*` 设置，并把 `PGPASSFILE` 指向测试目录。这能避免终端中指定的备库、客户端编码或认证要求影响测试。pytest 在用例结束后还原环境。请勿将 `NAIWA_TEST_POSTGRES` 全局导出，仓库其他测试可能会使用已配置的数据库。
 
 ## 在新用例里使用
 
