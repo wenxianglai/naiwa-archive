@@ -1,5 +1,6 @@
 """审核页和独立模型脚本共用的文件操作，只依赖标准库。"""
 import os
+import re
 import sys
 from contextlib import ExitStack, contextmanager, suppress
 from hashlib import sha256
@@ -10,7 +11,7 @@ from tempfile import mkdtemp
 
 @contextmanager
 def review_lock(inbox: Path):
-    """人工通过和模型退回共用一把进程锁。进程结束时系统会释放锁。"""
+    """送审和人工审核共用一把进程锁。进程结束时系统会释放锁。"""
     with (inbox / ".review.lock").open("a+b") as lock:
         lock.seek(0)
         if sys.platform == "win32":
@@ -71,3 +72,8 @@ def move_copies(paths: list[Path], folder: Path, digest: str) -> list[Path]:
     with ExitStack() as stack:
         staged = [stack.enter_context(checked_file(path, digest)) for path in paths]
         return [move_without_overwrite(copy, folder / copy.name, digest) for copy in staged]
+
+
+def natural_key(path: Path):
+    parts = re.split(r"([0-9]+)", path.name.casefold())
+    return ([int(s) if i % 2 else s for i, s in enumerate(parts)], path.name)

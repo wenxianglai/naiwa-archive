@@ -2,13 +2,8 @@
 # requires-python = ">=3.12,<3.15"
 # dependencies = ["ultralytics==8.4.253", "transformers==5.13.0", "torch==2.14.1", "torchvision==0.29.1"]
 # ///
-"""Shows the pictures in inbox/ to the four models of naiwa-yolo-model. 审核 in the admin then says what they think.
-
-Run it in the project folder with uv run backend/scripts/ask_model.py. uv gives it a Python and a PyTorch of its own,
-so the backend needs neither. It adds one line per picture to inbox/.model.jsonl, and it can stop and go on at any time.
-A picture that is clearly not 奶蛙 moves to 退回 by itself.
-
-管理端使用 --serve。这个模式只计算建议和相似特征，不写审核意见，也不移动图片。
+"""为待审图片生成建议，管理员决定是否通过。脚本不会退回或移动图片。
+管理端使用 --serve 模式，只计算建议和相似特征，不写入审核意见。
 """
 import argparse
 import json
@@ -23,19 +18,13 @@ from pathlib import Path
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from threading import Thread
-from typing import TYPE_CHECKING, BinaryIO
-
-if TYPE_CHECKING or __package__:
-    from .inbox_files import move_copies, review_lock
-else:
-    from inbox_files import move_copies, review_lock
+from typing import BinaryIO
 
 PROJECT = Path(__file__).resolve().parents[2]
 RESULTS = ".model.jsonl"  # admin/opinions.py reads it
 LOOKS = ".similar.db"  # What each picture looks like, to find copies of it later.
 SUFFIXES = {".jpg", ".jpeg", ".png"}
 MODELS = ("gallery.json", "naiwa.pt", "similar.pt", "tags.pt", "collections.pt")
-RETURNED = Path("退回", "不是奶蛙")  # admin/inbox.py moves a picture there when somebody returns it for this reason.
 
 
 def version_of(models: Path, names: tuple[str, ...] = MODELS) -> str:
@@ -52,7 +41,7 @@ def digest_of(path: Path) -> str | None:
 
 
 def pictures_in(folder: Path) -> dict[str, list[Path]]:
-    """只读第一层目录。相同内容只推理一次，退回时保留每份文件。"""
+    """只读第一层目录。相同内容只推理一次，保留每份文件。"""
     files = sorted(path for path in (folder.iterdir() if folder.is_dir() else [])
                    if path.suffix.lower() in SUFFIXES and not path.name.startswith(".") and path.is_file())
     groups: dict[str, list[Path]] = {}
@@ -72,24 +61,6 @@ def rows_in(results: Path) -> dict[str, dict]:
             continue  # An empty line, or one that was cut off.
         rows[row["digest"]] = row
     return rows
-
-
-def send_back(paths: list[Path], digest: str, originals: Path | None = None) -> bool:
-    """推理结束后，在审核锁内核对图库和每份待审文件。"""
-    inbox = paths[0].parent
-    try:
-        with review_lock(inbox):
-            # 推理时有人通过了这张图。原图按字节保存，只有大小相同的才需要重读。
-            if originals is not None and originals.is_dir():
-                size = paths[0].stat().st_size
-                for original in originals.iterdir():
-                    if original.suffix.lower() in SUFFIXES and original.stat().st_size == size:
-                        if sha256(original.read_bytes()).hexdigest() == digest:
-                            return False
-            move_copies(paths, inbox / RETURNED, digest)
-    except OSError:
-        return False  # Another program has the file open. The picture stays on 审核, which shows the answer.
-    return True
 
 
 def load_classifier(models: Path, *, people: Path | None = None):
@@ -348,7 +319,6 @@ def main() -> int:
     before = rows_in(results)
     answers = {digest: row["answer"] for digest, row in before.items() if row["model"] == version}
     left = {digest: paths[-1] for digest, paths in waiting.items() if digest not in answers}
-    returned: set[str] = set()
     status = 0
     if left:
         print(f"有 {len(left)} 张新图片，正在打开模型。第一次要下载 1.5 GB", flush=True)
@@ -362,20 +332,11 @@ def main() -> int:
                     answers[digest] = row["answer"]
                     line = json.dumps({"digest": digest, "model": version, **row}, ensure_ascii=False)
                     print(line, file=file, flush=True)
-                    was_no = before.get(digest, {}).get("answer") == "no"  # Then somebody has brought it back since.
-                    if row["answer"] == "no" and not was_no:
-                        if send_back(waiting[digest], digest, args.library / "original"):
-                            returned.add(digest)
         except KeyboardInterrupt:
             print("\n停下了。看过的都存好了，再运行一次会接着看")
             status = 130
     count = Counter(answers.get(digest) for digest in waiting)
     print(f"是奶蛙 {count['yes']} 张，说不准 {count['unsure']} 张，不是奶蛙 {count['no']} 张。刷新后台的审核页，就看得到")
-    if returned:
-        # 推理期间可能有新副本进入待审目录。整批结束后只核对一次。
-        returned.difference_update(pictures_in(args.inbox))
-    if returned:
-        print(f"不是奶蛙的 {len(returned)} 张已经退回。请在“已退回”里看一眼，不对的可以重新审核")
     return status
 
 

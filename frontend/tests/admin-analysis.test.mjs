@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { act } from 'react';
+import { act, createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { openPage } from './page.mjs';
 
 const model = { answer: 'yes', series: '日常', tag: ['开心', '挥手'] };
@@ -10,7 +11,7 @@ const picture = (digest) => ({
 });
 
 // 用真的审核台和请求封装，只替换图片、浏览器存储和后台。
-async function review(t, answer, first = picture('a'), local = true) {
+async function review(t, answer, first = picture('a'), inbox = { allow_local_analysis: true }) {
   const page = await openPage(t);
   globalThis.document = { querySelector: () => null, querySelectorAll: () => [], createElement: () => ({}) };
   globalThis.Image = class {
@@ -27,29 +28,29 @@ async function review(t, answer, first = picture('a'), local = true) {
   });
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') return Response.json({ pictures: [first, picture('b')], ...local && { allow_local_analysis: true } });
+    if (path === 'inbox') return Response.json({ pictures: [first, picture('b')], ...inbox });
     if (path === 'vocabulary') return Response.json({ series: [], tag: [] });
     requests.push({ path, ...options });
     return Response.json(await answer(requests.length));
   });
   const { desk, openDesk, openEntry, entryWith, changeForm, acceptTogether } = await page.load('admin/features/review/desk.ts');
-  const { useAnalysis, useSuggestions } = await page.load('admin/features/review/useAnalysis.ts');
+  const { useAnalysis } = await page.load('admin/features/review/useAnalysis.ts');
+  const { useSuggestions } = await page.load('admin/features/review/useSuggestions.ts');
   const { labelsIn } = await page.load('admin/labels.ts');
   const { isIn, doubtAbout, remarkOn } = await page.load('admin/features/review/opinion.ts');
   t.mock.timers.enable({ apis: ['setTimeout'] });
   Object.assign(window, { setTimeout, clearTimeout });
   return {
     requests, saved, isIn, doubtAbout, remarkOn,
-    load: page.load,
+    load: page.load, show: page.show,
     current: desk.get,
     together: (entries) => act(() => acceptTogether(entries)),
     labels: () => labelsIn(desk.get().form),
     start: async () => {
       await openDesk();
       return page.show(() => {
-        const { shown, allowLocalAnalysis } = desk.use();
-        useSuggestions(!allowLocalAnalysis);
-        return useAnalysis(shown.digest);
+        useSuggestions(true);
+        return useAnalysis(desk.use().shown.digest);
       });
     },
     move: (digest) => act(() => openEntry(entryWith(digest))),
@@ -62,7 +63,7 @@ async function review(t, answer, first = picture('a'), local = true) {
 test('云端审核不启动推理，延迟回传只更新未改过的表单，保存清空和输入中的内容', async (t) => {
   const advice = { ...model, name: '挥手问好', version: 'v1' };
   const response = { results: { a: advice, b: advice }, jobs: {}, operator: true, connected: true };
-  const r = await review(t, () => response, picture('a'), false);
+  const r = await review(t, () => response, picture('a'), { inbox_revision: 'cloud-1' });
   await r.start();
   await r.tick(150);
   assert.deepEqual(r.requests, []);
@@ -89,13 +90,15 @@ test('云端审核不启动推理，延迟回传只更新未改过的表单，�
 
 test('模型未运行前手动清空的草稿跨页面保留，原表单为空也一样', async (t) => {
   const first = { ...picture('a'), name: '0001.png' };
-  const r = await review(t, () => assert.fail('不应触发任务'), first, false);
+  const r = await review(t, () => assert.fail('不应触发任务'), first, { inbox_revision: 'cloud-1' });
   await r.start();
   await r.edit({ name: '先写' });
   await r.edit({ name: '' });
   await r.leave();
   first.suggestion = { ...model, name: '后到的结果', version: 'v2' };
   await r.start();
+  await r.move(first.digest);
+  assert.equal(r.current().shown.suggestion.name, '后到的结果');
   assert.deepEqual(r.labels(), { name: null, tag: [], series: null });
 });
 
@@ -251,4 +254,81 @@ test('缺少模型或断网时保留缓存和手动审核，停止重试', async
   assert.equal(r.labels().name, '手动命名');
   await r.tick(30_000);
   assert.equal(r.requests.length, 2);
+});
+
+test('未配置模型时不请求分析或复检，可按人工修改的标注直接通过原图', async (t) => {
+  const first = picture('a');
+  const r = await review(t, () => {
+    first.state = 'accepted';
+    return { status: 'imported', id: 7 };
+  }, first, {});
+  const { accept } = await r.load('admin/features/review/desk.ts');
+  await r.start();
+  await r.tick(30_000);
+  assert.deepEqual(r.requests, []);
+  await r.edit({ name: '手工填写' });
+  await act(() => accept());
+  assert.deepEqual(r.requests.map(({ path, method }) => [path, method]), [['inbox/a/accept', 'POST']]);
+  assert.deepEqual(JSON.parse(r.requests[0].body), { name: '手工填写', series: null, tag: [] });
+  assert.equal(r.current().shown.digest, 'b');
+});
+
+test('识别失败且原图疑似有水印时，仍可人工通过，无需修复', async (t) => {
+  const first = { ...picture('a'), restore_issues: ['watermark'] };
+  const r = await review(t, (n) => {
+    if (n === 1) throw new Error('模型不可用');
+    first.state = 'accepted';
+    return { status: 'imported', id: 8 };
+  }, first);
+  const { accept } = await r.load('admin/features/review/desk.ts');
+  const notice = await r.start();
+  await r.tick(150);
+  assert.match(notice(), /手动审核/);
+  await act(() => accept());
+  assert.deepEqual(r.requests.map(({ path }) => path), ['inbox/a/analyze', 'inbox/a/accept']);
+  assert.equal(r.current().shown.digest, 'b');
+});
+
+test('确认本地后台后才查询自动修复进度，云端审核不调用修复模型', async (t) => {
+  const r = await review(t, (n) => [
+    { waiting: 2, temporary: false, cloud: true },
+    { waiting: 2, temporary: false },
+    { state: 'idle' },
+  ][n - 1]);
+  const { canRestore, readStatus } = await r.load('admin/data/status.ts');
+  const { useRestoreJob } = await r.load('admin/features/review/RestoreBatch.tsx');
+  const batch = await r.show(useRestoreJob);
+  await r.tick(0);
+  assert.deepEqual(r.requests, []);
+  await act(readStatus);
+  await r.tick(30_000);
+  assert.equal(canRestore.get(), false);
+  assert.equal(batch().job, undefined);
+  assert.deepEqual(r.requests.map(({ path }) => path), ['status']);
+  await act(readStatus);
+  await r.tick(0);
+  assert.equal(canRestore.get(), true);
+  assert.equal(batch().job.state, 'idle');
+  assert.deepEqual(r.requests.map(({ path }) => path), ['status', 'status', 'inbox/restore-jobs']);
+});
+
+test('没有检测结果或原图有警告时通过按钮仍可用，云端隐藏修复按钮', async (t) => {
+  const r = await review(t, () => assert.fail('渲染不应发起推理'), picture('a'), {});
+  const { desk, openDesk } = await r.load('admin/features/review/desk.ts');
+  const { canRestore } = await r.load('admin/data/status.ts');
+  const { ReviewForm } = await r.load('admin/features/review/ReviewForm.tsx');
+  await openDesk();
+  for (const store of [desk, canRestore]) t.mock.method(store, 'use', store.get);
+  const choices = { tag: [], series: [] };
+  for (const local of [false, true]) {
+    canRestore.set(local);
+    for (const entry of [picture('a'), { ...picture('a'), restore_issues: ['watermark'], model: { ...model, answer: 'no' } }]) {
+      const html = renderToStaticMarkup(createElement(ReviewForm, { entry, choices }));
+      const button = html.match(/<button[^>]*id="accept"[^>]*>/)?.[0];
+      assert.ok(button);
+      assert.doesNotMatch(button, /disabled/);
+      assert.equal(html.includes('去水印高清'), local);
+      if (entry.restore_issues) assert.match(html, /疑似水印/);
+    }
+  }
 });

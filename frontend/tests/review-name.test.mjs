@@ -42,11 +42,11 @@ test('待审图去掉文件名前的导出序号，保留模型的合集和标�
 
 test('来源名称优先于文件名，手动清空后重新读取仍为空', async (t) => {
   const page = await review(t);
-  const { labelsFor, suggestionFor } = await page.load('admin/features/review/opinion.ts');
+  const { labelsFor } = await page.load('admin/features/review/opinion.ts');
   const { keepDraft } = await page.load('admin/data/drafts.ts');
   const picture = { ...entry, model: null, source_title: '早上好' };
   assert.equal(labelsFor(picture).name, '早上好');
-  keepDraft(entry.digest, { name: null, tag: [], series: null }, suggestionFor(picture));
+  keepDraft(entry.digest, { name: null, tag: [], series: null });
   assert.equal(labelsFor(picture).name, null);
 });
 

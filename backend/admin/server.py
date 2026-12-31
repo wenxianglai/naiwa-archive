@@ -61,19 +61,18 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     inbox = inbox or (PROJECT / "inbox")
 
     analyzer = Analyzer(root, inbox)
-    auto_review = None if cloud else AutoReview(root, inbox, engine, analyzer)
+    auto_review = AutoReview(root, inbox, engine, analyzer)
     duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             check_schema(engine)
-            if auto_review:
+            if not cloud:
                 auto_review.start()
             yield
         finally:
-            if auto_review:
-                auto_review.close()
+            auto_review.close()
             analyzer.close()
             duplicate_jobs.close()
             engine.dispose()
@@ -89,6 +88,9 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             own = f"{request.base_url.scheme}://{request.base_url.netloc}"
             if request.headers.get("x-naiwa-admin") != "1" or (origin and origin != own):
                 return JSONResponse({"detail": "仅限本机管理页面操作"}, 403)
+            # 旧版图片页直接发布。即使在挂载的管理端也应要求刷新后重新送审。
+            if cloud and request.url.path.removeprefix(request.scope.get("root_path", "")) == "/import":
+                return JSONResponse({"detail": "请刷新后台，把新图片加入待审队列后再通过"}, 409)
         result = await call_next(request)
         result.headers.update({
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
@@ -107,9 +109,10 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(duplicates.routes(duplicate_jobs))
     app.include_router(manage_routes(root, engine))
     app.include_router(category_merge.routes(engine))
-    app.include_router(dashboard.routes(root, engine, inbox))
+    app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))
     app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
-    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=None if cloud else analyzer, cloud=cloud))
+    app.include_router(inbox_routes.routes(root, engine, inbox, approve=ingest,
+                                           analyzer=None if cloud else analyzer, cloud=cloud))
 
     @app.get("/library")
     def library():
@@ -145,6 +148,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     @app.post("/library/{item_id}/restore")
     def restore_picture(item_id: int, digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型")
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
             if row is None or row.merged_into_id is not None or row.deleted_at is not None:
@@ -199,9 +204,6 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     @app.post("/import")
     def import_image(x_digest: str = Header(), x_metadata: str = Header(),
                      raw: bytes = Body(media_type="application/octet-stream")):
-        if cloud:
-            # 旧版「图片」页会把上传直接发布。保留本机工具的原协议。
-            raise HTTPException(409, "请刷新后台，把新图片加入待审队列后再通过")
         if sha256(raw).hexdigest() != x_digest:
             raise HTTPException(409, "文件已改变，请重新选择")
         try:

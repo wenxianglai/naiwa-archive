@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -20,7 +20,7 @@ from threading import Lock
 from typing import Literal, TypeVar, get_args
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,10 +38,9 @@ from admin.analysis import Analyzer
 from admin.opinions import add_opinions, current_review_version, save_opinion
 from app.database import begin_request
 from app.models import ArchiveItem as Item, RestoreSource
-from app.services.ingest import Metadata, decode, ingest, reserved_media
-from scripts.import_images import natural_key
+from app.services.ingest import Metadata, Result, decode, reserved_media
 from scripts import crawl_store
-from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, review_lock
+from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, natural_key, review_lock
 from scripts.naiwahub import Candidate
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
@@ -292,6 +291,7 @@ class Added:
     path: Path
     image: os.stat_result
     source: os.stat_result | None
+    operation_id: str | None = None
     token: str = field(default_factory=lambda: uuid4().hex)
 
     def remove_source(self, digest: str):
@@ -370,8 +370,8 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
         return len(waiting - _library(db, root).keys())
 
 
-def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None = None,
-           cloud: bool = False) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Result],
+           analyzer: Analyzer | None = None, cloud: bool = False) -> APIRouter:
     router = APIRouter()
     jobs = restore.Jobs(root)
     downloads = Downloads(root)
@@ -418,10 +418,17 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                                         waiting=model_waiting, verified=_verified))
 
     @router.get("/inbox")
+    def status():
+        # 扫描之前记住版本，保证其他管理员的并发操作会触发下一次刷新。
+        inbox_revision, revision = models.inbox_revision, models.revision
+        data = listing()
+        models.add_suggestions(data["pictures"], revision)
+        if cloud:
+            data["inbox_revision"] = inbox_revision
+        return data
+
     def listing():
-        # 使用扫描前的版本，保证扫描期间的其他管理员操作会触发下一次刷新。
-        inbox_revision = models.inbox_revision
-        revision = models.revision
+        flags: dict[str, bool | str] = {}
         with Session(engine) as db:
             begin_request(db, write=False)
             entries = sorted(refresh().values(), key=lambda e: natural_key(e.path))
@@ -433,13 +440,12 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
             add_opinions(pictures, inbox, originals, root=root)
             restore.add_reports(root, pictures)
-        models.add_suggestions(pictures, revision)
-        return {"folder": str(inbox), "pictures": pictures,
-                **({"inbox_revision": inbox_revision} if cloud else {}),
-                **({"allow_local_analysis": True} if pictures and analyzer and not cloud else {})}
+        if pictures and analyzer and not cloud:
+            flags["allow_local_analysis"] = True
+        return {"folder": str(inbox), "pictures": pictures, **flags}
 
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
-             request: Download | None = None):
+             request: Download | None = None, operation_id: str | None = None):
         with validated_image():
             extension, picture = decode(raw)
             actual = picture.size
@@ -486,14 +492,23 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
                 return {"digest": digest, "state": "accepted", "added": False,
                         "meme": item.id, "deleted": item.deleted_at is not None}
             if entry is not None:
+                previous = added.get(digest)
+                if (not entry.reason and operation_id and previous and previous.operation_id == operation_id
+                        and previous.path == entry.path):
+                    with suppress(OSError):
+                        if os.path.samestat(previous.image, entry.path.stat()):
+                            return {"digest": digest, "state": "waiting", "added": True, "undo_token": previous.token}
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
             models.inbox_revision = uuid4().hex
+            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
+            if operation_id:
+                added[digest] = replace(added[digest], operation_id=operation_id)
             return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
 
     @router.post("/inbox")
-    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream")):
-        return save(name, raw, hashlib.sha256(raw).hexdigest())
+    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream"),
+            operation_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,80}$")):
+        return save(name, raw, hashlib.sha256(raw).hexdigest(), operation_id=operation_id)
 
     @router.post("/inbox/download/preview")
     def preview_download(request: Preview):
@@ -555,6 +570,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/restore-jobs")
     def start_restore(selection: Selection):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型，请直接人工审核")
         with changing(), Session(engine) as db:
             selected = set(selection.digests) - _library(db, root).keys()
             files = {digest: entry.path.absolute() for digest, entry in _scan(inbox).items()
@@ -645,6 +662,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
 
     @router.post("/inbox/{digest}/restore")
     def restore_waiting(digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型，请直接人工审核")
         with jobs.checking(digest):
             with changing():
                 raw = waiting_image(digest)
@@ -657,14 +676,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, analyzer: Analyzer | None
         with changing():
             expected = (expected_similar, expected_twin, expected_indexing) if bulk else None
             raw = waiting_image(digest, expected)
-            if bulk:
-                jobs.check_bulk(digest)
+            if restored is not None and bulk:
+                raise HTTPException(409, "修复图请单独审核")
             with validated_image():
                 if restored is None:
-                    result = ingest(raw, metadata, root, engine)
+                    result = approve(raw, metadata, root, engine)
                 else:
                     preview = restore.read_preview(root, digest, restored)
-                    result = ingest(preview, metadata, root, engine, previous=raw)
+                    result = approve(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
             added.pop(digest, None)

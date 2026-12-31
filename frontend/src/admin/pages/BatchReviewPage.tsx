@@ -14,7 +14,7 @@ import { defaults, filterEntries } from '../features/review/filters';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { desk, readInbox } from '../features/review/desk';
 import { numberedSize, useEntryLabels } from '../features/review/opinion';
-import { useSuggestions } from '../features/review/useAnalysis';
+import { useSuggestions } from '../features/review/useSuggestions';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
 import type { SeriesChoice, TagChoice } from '../labels';
@@ -31,7 +31,7 @@ export function BatchReviewPage() {
 
 function BatchReview() {
   const { state } = useLocation();
-  const { entries, accepting, allowLocalAnalysis } = desk.use();
+  const { entries, accepting } = desk.use();
   const pending = useMemo(
     () => entries.filter(({ digest, state }) => state === 'waiting' && !accepting.has(digest)),
     [entries, accepting],
@@ -49,7 +49,7 @@ function BatchReview() {
   const [series, setSeries] = useState(KEEP_SERIES);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [saving, setSaving] = useState(false);
-  useSuggestions(!allowLocalAnalysis && pending.length > 0 && !saving && !dialog);
+  useSuggestions(pending.length > 0 && !saving && !dialog);
   const anchor = useRef<string | null>(null);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
   const additions = tagsIn(tags);

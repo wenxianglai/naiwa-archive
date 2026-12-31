@@ -10,6 +10,7 @@ import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
 import { chooseFiles } from '../../data/files';
 import { names, pictureWith, readLibrary } from '../../data/library';
+import { canRestore } from '../../data/status';
 import { codeOf, count, dateOf, mention, nameOf, weightOf } from '../../format';
 import { useArrowKeys, useKeys } from '../../hooks';
 import type { LabelField } from '../../labels';
@@ -58,6 +59,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
   );
   const { picture, image, form, number, wasWriting } = shown.use();
   const allNames = names.use();
+  const restoreEnabled = canRestore.use();
   const code = codeOf(picture.id);
   const list = ids.includes(first.id) ? ids : [first.id]; // 从地址打开的，可能不在筛选里
 
@@ -169,11 +171,13 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
               <PressButton className="text-button" onPress={replace}>
                 替换图片
               </PressButton>
-              <RestoreButton
-                key={picture.digest}
-                source={picture}
-                onApply={async (restored) => replaceWith(await api.restored(picture, restored), restored)}
-              />
+              {restoreEnabled && (
+                <RestoreButton
+                  key={picture.digest}
+                  source={picture}
+                  onApply={async (restored) => replaceWith(await api.restored(picture, restored), restored)}
+                />
+              )}
             </div>
           )}
         </div>

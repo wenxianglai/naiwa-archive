@@ -26,7 +26,7 @@ interface Desk {
   /** inbox/ 里的所有图片，三个标签页的都在里面 */
   readonly entries: readonly Entry[];
   readonly folder: string;
-  readonly allowLocalAnalysis: boolean;
+  readonly analysis: 'off' | 'local' | 'light' | 'cloud';
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
@@ -57,7 +57,7 @@ interface Desk {
 const NEW_DESK: Desk = {
   entries: [],
   folder: '',
-  allowLocalAnalysis: false,
+  analysis: 'off',
   tab: 'waiting',
   group: 'all',
   filters: defaults,
@@ -143,8 +143,10 @@ function neighborOf({ digest }: Entry): Entry | undefined {
 export async function readInbox(): Promise<void> {
   const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
-  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder,
-    allowLocalAnalysis: inbox.allow_local_analysis === true });
+  // 只使用后台明确启用的通道。没有模型配置时，仍可直接人工审核。
+  const analysis = inbox.inbox_revision !== undefined ? 'cloud' : inbox.light ? 'light'
+    : inbox.allow_local_analysis === true ? 'local' : 'off';
+  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder, analysis });
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
@@ -266,36 +268,6 @@ export function changeForm(form: LabelForm): void {
   keepDraft(shown.digest, labelsIn(form));
 }
 
-function suggestedForm(entry: Entry) {
-  const { edited, shown } = desk.get();
-  if (edited || entry.state !== 'waiting' || sameSuggestion(entry.suggestion, shown?.suggestion)) return {};
-  return { form: formOf(labelsFor(entry)) };
-}
-
-/** 只读更新建议。沿用打开的图片、队列顺序、输入焦点和退回原因。 */
-export function applySuggestions({ results }: ModelReview) {
-  // 批量页会按建议重新筛选。改名过程中先保留当前网格，避免输入框被移出页面。
-  if (document.activeElement?.closest('.tile-name')) return;
-  const { entries, list, shown, accepting, group } = desk.get();
-  const changed = new Map<string, Entry>();
-  for (const entry of entries) {
-    const suggestion = results[entry.digest];
-    if (!suggestion || entry.state !== 'waiting' || accepting.has(entry.digest)) continue;
-    if (!sameSuggestion(suggestion, entry.suggestion)) {
-      changed.set(entry.digest, { ...entry, suggestion });
-    }
-  }
-  if (!changed.size) return;
-  const replace = (entry: Entry) => changed.get(entry.digest) ?? entry;
-  const current = shown?.state === 'waiting' && changed.get(shown.digest);
-  update({
-    entries: entries.map(replace),
-    list: list.map(replace),
-    ...(current && { shown: current, ...suggestedForm(current) }),
-    ...(current && !isIn(group, current) && { group: 'all' }),
-  });
-}
-
 /** 只更新正在看的待审图。保留手写的内容、输入焦点和选好的退回原因。 */
 export async function applyAnalysis(digest: string, result: Analysis, signal: AbortSignal): Promise<void> {
   // 逐张推理返回最近的图片。若它已在重复组里，沿用队列选出的对照图，避免两张互指。
@@ -334,6 +306,36 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
     ...(result.model && !edited && !saved && { form: formOf(suggestionFor(checked)) }),
   });
   if (regroup) update({ list: listShown() });
+}
+
+function suggestedForm(entry: Entry) {
+  const { edited, shown } = desk.get();
+  if (edited || entry.state !== 'waiting' || sameSuggestion(entry.suggestion, shown?.suggestion)) return {};
+  return { form: formOf(labelsFor(entry)) };
+}
+
+/** 只读更新建议。沿用打开的图片、队列顺序、输入焦点和退回原因。 */
+export function applySuggestions({ results }: ModelReview) {
+  // 批量页会按建议重新筛选。改名过程中先保留当前网格，避免输入框被移出页面。
+  if (document.activeElement?.closest('.tile-name')) return;
+  const { entries, list, shown, accepting, group } = desk.get();
+  const changed = new Map<string, Entry>();
+  for (const entry of entries) {
+    const suggestion = results[entry.digest];
+    if (!suggestion || entry.state !== 'waiting' || accepting.has(entry.digest)) continue;
+    if (!sameSuggestion(suggestion, entry.suggestion)) {
+      changed.set(entry.digest, { ...entry, suggestion });
+    }
+  }
+  if (!changed.size) return;
+  const replace = (entry: Entry) => changed.get(entry.digest) ?? entry;
+  const current = shown?.state === 'waiting' && changed.get(shown.digest);
+  update({
+    entries: entries.map(replace),
+    list: list.map(replace),
+    ...(current && { shown: current, ...suggestedForm(current) }),
+    ...(current && !isIn(group, current) && { group: 'all' }),
+  });
 }
 
 // 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的

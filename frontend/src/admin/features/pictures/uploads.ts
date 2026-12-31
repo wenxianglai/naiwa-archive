@@ -3,7 +3,7 @@ import { createStore } from '../../../data/store';
 import type { Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
-import { readDraft, replaceDraft } from '../../data/drafts';
+import { readDraft, readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
 import { isPicture, NO_FILES, sortFiles } from '../../data/files';
 import { names } from '../../data/library';
@@ -17,6 +17,9 @@ const CHECKED_TOGETHER = 4;
 /** 一个文件 */
 export interface UploadRow {
   readonly key: number;
+  /** 重试时沿用同一次送审的标识和清单记录。 */
+  readonly operationId: string;
+  readonly staged?: ReturnType<typeof stageManifest>;
   readonly file: File;
   readonly url: string;
   readonly manifest?: Draft;
@@ -32,7 +35,8 @@ export interface UploadRow {
   readonly newSeries: string | null;
   /** 在这里写过名称、合集或标签 */
   readonly isEdited: boolean;
-  readonly unsaved?: boolean;
+  /** 编辑保存失败时记住旧值，重试前核对其他窗口有没有改过。 */
+  readonly unsaved?: string;
   /** 检查过才有 */
   readonly digest: string;
   /** locked 是怎么改也收不了 */
@@ -90,6 +94,7 @@ let nextKey = 1;
 
 const newRow = (file: File, manifest?: Draft): UploadRow => ({
   key: nextKey++,
+  operationId: crypto.randomUUID(),
   file,
   url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
   manifest,
@@ -123,11 +128,16 @@ function createUpload() {
     state.set({ ...state.get(), rows: state.get().rows.filter((row) => row.key !== key) });
   }
 
+  function saveEdit(row: UploadRow, digest: string) {
+    const saved = replaceDraft(digest, labelsIn(row));
+    change(row.key, { unsaved: saved ? undefined : JSON.stringify(readStoredDraft(digest)) });
+  }
+
   /** 用户在这一行里写了什么。每改一下就存成草稿，关掉窗口再选这个文件时还在 */
   function edit(key: number, next: Partial<UploadRow>) {
-    change(key, { ...next, isEdited: true });
+    change(key, { ...next, isEdited: true, staged: undefined });
     const row = find(key);
-    if (row?.digest) change(key, { unsaved: !replaceDraft(row.digest, labelsIn(row)) });
+    if (row?.digest) saveEdit(row, row.digest);
   }
   /** 新合集写完了。什么都没有写，就是没有合集 */
   function finishSeries(key: number) {
@@ -148,7 +158,7 @@ function createUpload() {
       const row = find(key);
       if (!row) return; // 已经移除了
       const draft = readDraft(digest, row.labels.name); // 在这里或者审核页写过的，比 manifest.json 里的要紧
-      if (row.isEdited) change(key, { unsaved: !replaceDraft(digest, labelsIn(row)) });
+      if (row.isEdited) saveEdit(row, digest);
       else if (draft?.series) addSeries(draft.series);
       const saved = draft && !row.isEdited && withLabels(draft);
       change(key, { digest, state: 'ready', ...saved });
@@ -193,14 +203,19 @@ function createUpload() {
   async function sendRow(key: number) {
     if (!find(key)!.digest) await check(find(key)!);
     const row = find(key);
-    if (!row || row.state === 'locked') return null;
+    if (!row || !row.digest || row.state === 'locked') return null;
     change(key, { isSending: true });
     try {
-      if (row.unsaved && !replaceDraft(row.digest, labelsIn(row))) {
-        throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
+      if (row.unsaved !== undefined) {
+        if (row.unsaved !== JSON.stringify(readStoredDraft(row.digest))) {
+          throw new Error('草稿已在别处修改，请核对后重新编辑');
+        }
+        if (!replaceDraft(row.digest, labelsIn(row))) throw new Error('无法保存草稿，请检查浏览器存储空间后重试');
+        change(key, { unsaved: undefined });
       }
-      const staged = !row.isEdited && row.manifest ? stageManifest(row.digest, row.manifest) : undefined;
-      const picture = await submitFile(row.file, staged);
+      const staged = row.staged ?? (!row.isEdited && row.manifest ? stageManifest(row.digest, row.manifest) : undefined);
+      if (staged) change(key, { staged });
+      const picture = await submitFile(row.file, row.operationId, staged, row.digest);
       if (picture.state === 'accepted') {
         change(key, { state: 'locked', known: { id: picture.meme!, deleted: picture.deleted } });
         return null;
@@ -213,7 +228,7 @@ function createUpload() {
       return picture;
     } catch (error) {
       if (error instanceof NoConnection) throw error;
-      change(key, { problem: (error as Error).message });
+      change(key, { problem: (error as Error).message, staged: undefined });
       return null;
     } finally {
       change(key, { isSending: false });

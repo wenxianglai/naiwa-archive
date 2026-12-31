@@ -70,18 +70,18 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
     async def entry(self):
         return (await self.admin.get("/inbox")).json()["pictures"][0]
 
-    async def test_bulk_rechecks_scan_only_report_and_allows_manual_original(self):
+    async def test_manual_bulk_approval_can_keep_flagged_original(self):
         assert "restore_issues" not in await self.entry()
-        folder = self.root / ".restore"
-        folder.mkdir()
-        (folder / f"{self.digest}.json").write_bytes(b'{"issues":["unclear"]}')
-        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+        self.scenes.parent.mkdir()
+        self.scenes.with_name(f"{self.digest}.json").write_text(json.dumps({
+            "version": restore.REPORT_VERSION, "issues": self.issues}))
+        assert (await self.entry())["restore_issues"] == self.issues
         assert (await self.entry())["state"] == "waiting"
         assert not (await self.admin.get("/library")).json()["items"]
-        result = await self.admin.post(self.path + "/accept", json={})
+        result = await self.admin.post(self.path + "/accept?bulk=true", json={})
         assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.original
 
-    async def test_bulk_waits_for_single_preview(self):
+    async def test_bulk_can_keep_original_during_single_preview(self):
         started, release = Event(), Event()
 
         def pause(args, env):
@@ -93,10 +93,13 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             preview = asyncio.create_task(self.admin.post(self.path + "/restore"))
             try:
                 assert await asyncio.to_thread(started.wait, 5)
-                assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+                result = await self.admin.post(self.path + "/accept?bulk=true", json={})
+                assert result.status_code == 200
             finally:
                 release.set()
                 assert (await preview).status_code == 200
+        assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.original
+        assert (await self.admin.post(self.accept, json={})).status_code == 409
 
     async def test_bulk_allows_clean_report(self):
         self.issues = []
@@ -108,7 +111,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert response.json() == {"issues": self.issues, "restored": self.restored}
         assert (await self.admin.get(self.preview)).content == self.output
         assert (await self.entry())["restore_issues"] == self.issues
-        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
+        assert (await self.admin.post(self.accept + "&bulk=true", json={})).status_code == 409
         assert not (await self.admin.get("/library")).json()["items"]
         result = await self.admin.post(self.accept, json={"name": "奶蛙", "tag": ["笑"]})
         item_id = result.json()["id"]
@@ -144,16 +147,16 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         result = await self.admin.post(self.path + "/restore")
         assert result.json()["restored"] == self.restored
 
-    async def test_review_controls_listing_and_bulk_even_without_a_report(self):
+    async def test_manual_scene_overrides_model_without_rescanning(self):
         self.scenes.parent.mkdir()
         self.scenes.write_text(json.dumps({self.digest: {"scene": "enhance"}}))
         assert (await self.entry())["restore_issues"] == ["unclear"]
-        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
 
         self.scenes.with_name(f"{self.digest}.json").write_bytes(b'{"version":2,"issues":["watermark"]}')
         self.scenes.write_text(json.dumps({self.digest: {"scene": "keep"}}))
         assert (await self.entry())["restore_issues"] == []
-        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 200
+        with patch("admin.restore.preview", side_effect=AssertionError("unexpected inference")):
+            assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 200
 
     async def test_cached_preview_tracks_review_addition_box_changes_and_removal(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
@@ -170,15 +173,23 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert (await self.admin.get(self.preview)).status_code == 409
         assert (await self.admin.post(self.accept, json={})).status_code == 409
 
-    async def test_invalid_review_file_blocks_automatic_decisions_but_not_manual_review(self):
+    async def test_invalid_review_file_blocks_stale_repair_but_not_original(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
         self.scenes.write_bytes(b'{')
         assert (await self.entry())["state"] == "waiting"
         assert (await self.admin.post(self.path + "/restore")).status_code == 503
         assert (await self.admin.post(self.accept, json={})).status_code == 503
-        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 503
         assert (await self.admin.post("/inbox/restore-jobs", json={"digests": [self.digest]})).status_code == 503
         assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
+
+    async def test_malformed_scenes_and_caches_leave_bulk_review_available(self):
+        self.scenes.parent.mkdir()
+        self.scenes.write_bytes(b"[" * 2000)
+        (self.source.parent / ".model.jsonl").write_bytes(b'{"answer":false}\n{\xff')
+        entry = await self.entry()
+        assert entry["state"] == "waiting" and entry["model"] is None and "restore_issues" not in entry
+        assert (await self.admin.post(self.path + "/restore")).status_code == 503
+        assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 200
 
     async def test_changed_source_or_output_never_approved(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
@@ -299,6 +310,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             return "both\n"
 
         worker = MagicMock()
+        worker.poll.return_value = 0
         worker.stdout.readline.side_effect = first
         with patch("admin.restore.subprocess.Popen") as launch:
             launch.return_value.__enter__.return_value = worker
@@ -307,7 +319,6 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             try:
                 assert await asyncio.to_thread(started.wait, 5)
                 assert (await self.admin.get(path)).json()["current"]
-                assert (await self.admin.post(self.path + "/accept?bulk=true", json={})).status_code == 409
                 assert (await self.admin.post(path, json=selection)).status_code == 409
                 assert (await self.admin.post(f"{path}/stale/stop")).status_code == 409
                 assert (await self.admin.post(f"{path}/{job['id']}/stop")).json()["state"] == "stopping"
@@ -323,6 +334,28 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             assert done["counts"]["erase"] == 1 and done["current"] is None
         assert not (await self.admin.get("/library")).json()["items"]
 
+    async def test_running_batch_cannot_veto_manual_approval(self):
+        started, release = Event(), Event()
+
+        def first():
+            started.set()
+            assert release.wait(10)
+            return "erase\n"
+
+        with patch("admin.restore.subprocess.Popen") as launch:
+            launch.return_value.__enter__.return_value.poll.return_value = 0
+            launch.return_value.__enter__.return_value.stdout.readline.side_effect = first
+            job = await self.admin.post("/inbox/restore-jobs", json={"digests": [self.digest]})
+            assert job.status_code == 200
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                result = await self.admin.post(self.path + "/accept?bulk=true", json={})
+                assert result.status_code == 200
+            finally:
+                release.set()
+            assert (await self.wait_finished())["state"] == "done"
+        assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.original
+
     async def test_cached_output_must_match_report(self):
         folder = self.root / ".restore"
         folder.mkdir()
@@ -336,6 +369,25 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             png.write_bytes(self.original)
             assert (await self.admin.post(self.path + "/restore")).status_code == 503
             assert (await self.admin.get(self.preview)).status_code == 409
+            jpeg = picture(96, "JPEG")
+            digest = sha256(jpeg).hexdigest()
+            png.write_bytes(jpeg)
+            report.write_text(json.dumps({
+                "version": restore.REPORT_VERSION, "issues": self.issues, "restored": digest}))
+            assert (await self.admin.post(self.path + f"/accept?restored={digest}", json={})).status_code == 409
+            assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
+
+
+def test_worker_cleanup_preserves_request_timeout():
+    with patch("admin.restore.subprocess.Popen") as launch:
+        worker = launch.return_value.__enter__.return_value
+        worker.poll.return_value = None
+        worker.wait.return_value = -9
+        with pytest.raises(subprocess.TimeoutExpired), restore._worker(["worker"], {}):
+            raise subprocess.TimeoutExpired("worker", 300)
+        worker.wait.assert_called_once()
+        with pytest.raises(RuntimeError, match="异常退出"), restore._worker(["worker"], {}):
+            pass
 
 
 @pytest.mark.parametrize(("child", "completed"), [
@@ -345,15 +397,20 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
 def test_worker_timeout_covers_reply_and_shutdown(tmp_path, child, completed):
     launcher = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
     jobs = restore.Jobs(tmp_path)
+
+    def timer(_, kill):
+        # In the shutdown case, let both interpreters start and send the first reply.
+        return Timer(5 if completed and jobs.status().completed == 0 else 0.75, kill)
+
     with (patch("admin.restore._command", return_value=([sys.executable, "-c", launcher], os.environ.copy())),
-          patch("admin.restore.Timer", lambda _, kill: Timer(0.75, kill))):
+          patch("admin.restore.Timer", timer)):
         jobs.start({"a" * 64: tmp_path / "image.png"})
         for _ in range(150):
             job = jobs.status()
             if job.state != "running":
                 break
             Event().wait(0.05)
-    assert job.state == "failed"
+    assert job.state == "failed" and job.error and "超时" in job.error
     assert job.completed == completed
 
 

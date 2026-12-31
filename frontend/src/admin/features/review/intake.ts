@@ -22,6 +22,8 @@ export interface Batch {
 export interface FileBatch extends Batch {
   readonly left: File[];
   readonly labels: ReadonlyMap<string, Draft>;
+  /** 收到结果才换下一张的标识，断线重试能取回同一份撤销凭据。 */
+  operationId?: string;
   staged?: { digest: string; draft: NonNullable<AddedPicture['draft']> };
 }
 
@@ -50,27 +52,34 @@ function restoreDraft(digest: string, { before, after }: NonNullable<AddedPictur
 export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
-      if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
-      const labels = batch.labels.get(file.name);
-      if (labels && !batch.staged) {
-        const { digest, existing } = await api.inspect(file);
-        if (!existing) batch.staged = stageManifest(digest, labels);
+      if (!batch.operationId) {
+        if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
+        const labels = batch.labels.get(file.name);
+        if (labels) {
+          const { digest, existing } = await api.inspect(file);
+          if (!existing) batch.staged = stageManifest(digest, labels);
+        }
+        batch.operationId = crypto.randomUUID();
       }
-      batch.pictures.push(await submitFile(file, batch.staged));
+      batch.pictures.push(await submitFile(file, batch.operationId, batch.staged));
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       batch.refused.push({ name: file.name, reason: (error as Error).message });
     }
     batch.staged = undefined;
+    batch.operationId = undefined;
     batch.left.shift();
   });
 }
 
 /** 审核页与图片上传弹窗使用相同的入队和清单回退规则。 */
-export async function submitFile(file: File, staged?: FileBatch['staged']): Promise<AddedPicture> {
+export async function submitFile(
+  file: File, operationId: string, staged?: FileBatch['staged'], expectedDigest = staged?.digest,
+): Promise<AddedPicture> {
   try {
-    const picture = await api.addToInbox(file);
-    if (staged && (picture.state === 'accepted' || staged.digest !== picture.digest)) {
+    const picture = await api.addToInbox(file, operationId);
+    if (expectedDigest && expectedDigest !== picture.digest) throw new Error('文件已改变，请到审核页核对图片');
+    if (staged && picture.state !== 'waiting') {
       restoreDraft(staged.digest, staged.draft);
       return picture;
     }

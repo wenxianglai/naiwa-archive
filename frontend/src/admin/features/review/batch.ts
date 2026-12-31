@@ -4,7 +4,7 @@ import { dropDraft, readStoredDraft, replaceDraft, type Draft } from '../../data
 import { waiting } from '../../data/status';
 import { doEach } from '../../messages';
 import { entriesIn, readInbox } from './desk';
-import { labelsFor, sameSuggestion } from './opinion';
+import { labelsFor } from './opinion';
 
 export type TagMode = 'add' | 'remove' | 'replace';
 export interface Change {
@@ -17,7 +17,7 @@ export interface Plan {
   before: Labels;
   after: Labels;
   /** 明确清空名称或合集时，即使暂时没有建议也要记住。 */
-  explicitClear?: boolean;
+  explicitClear?: 'name' | 'series';
 }
 export type Undo = () => Promise<number>;
 const equal = (a: Labels, b: Labels) => a.name === b.name && a.series === b.series &&
@@ -31,8 +31,14 @@ export function preview(entries: readonly Entry[], change?: Change): Plan[] {
     const tag = mode === 'remove' ? before.tag.filter((name) => !tags.includes(name))
       : mode === 'replace' ? tags : [...new Set([...before.tag, ...tags])];
     return { entry, before, after: { ...before, tag, series: series === undefined ? before.series : series },
-      explicitClear: series === null };
+      explicitClear: series === null ? 'series' : undefined };
   });
+}
+
+/** 预览后模型可能又有了结果。沿用预览时看到的标注，只核对文件、来源和人工草稿的变化。 */
+function matchesPreview(entry: Entry, row: Plan) {
+  const original = labelsFor({ ...entry, model: row.entry.model, suggestion: row.entry.suggestion });
+  return entry.name === row.entry.name && equal(original, row.before);
 }
 
 async function pending() {
@@ -45,7 +51,7 @@ async function pending() {
 /** 以点开铅笔时的草稿为基准，避免用过期的编辑框覆盖其他窗口的改动。 */
 export function renamePlan(entry: Entry, before: Labels, text: string): Plan {
   const name = text.trim() || null;
-  return { entry, before, after: { ...before, name }, explicitClear: !name };
+  return { entry, before, after: { ...before, name }, explicitClear: name ? undefined : 'name' };
 }
 
 export async function savePlan(plan: readonly Plan[]) {
@@ -58,14 +64,12 @@ export async function savePlan(plan: readonly Plan[]) {
     if (!entry) continue;
     current.push(entry);
     const { digest } = entry;
-    // 校验人工草稿和来源是否改变。单是建议更新，不应丢掉正在编辑的名称或标注。
-    const original = labelsFor({ ...entry, suggestion: row.entry.suggestion });
-    if (entry.name !== row.entry.name || !equal(original, row.before)) {
+    if (!matchesPreview(entry, row)) {
       failed.add(digest);
       continue;
     }
     const draft = readStoredDraft(digest);
-    if (equal(row.before, row.after) && (!row.explicitClear || draft)) continue;
+    if (equal(row.before, row.after) && (!row.explicitClear || draft?.[row.explicitClear] === null)) continue;
     if (replaceDraft(digest, row.after)) saved.push({ ...row, draft });
     else failed.add(digest);
   }
@@ -98,12 +102,8 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
     await doEach(plan, reason ? '正在退回' : '正在通过', async (row) => {
       const { digest } = row.entry;
       const entry = queue.get(digest);
-      if (!entry || entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
+      if (!entry || !matchesPreview(entry, row)) {
         problem ||= '部分图片或草稿已改变';
-        return;
-      }
-      if (!reason && !sameSuggestion(entry.suggestion, row.entry.suggestion)) {
-        problem ||= '模型建议已变化，请重新预览';
         return;
       }
       if (!reason && (entry.similar !== row.entry.similar || entry.twin !== row.entry.twin ||

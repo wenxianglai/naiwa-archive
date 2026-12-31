@@ -194,14 +194,14 @@ test('无法核对待审队列时不写草稿', async t => {
 })
 
 test('待审名称去扩展名，保留中间的点和 Unicode 字符，已有名称和手动清空都优先', async t => {
-  const { reviewName, labelsFor, keepDraft, suggestionFor, storage } = await review(t)
+  const { reviewName, labelsFor, keepDraft, storage } = await review(t)
   assert.equal(labelsFor(waiting).name, '不发奶龙从我做起')
   assert.equal(reviewName('我.在.笑.JPEG'), '我.在.笑')
   assert.equal(reviewName('蛙'.repeat(39) + '🐸图.PNG'), '蛙'.repeat(39) + '🐸')
   storage.setItem('naiwa:v1:one', JSON.stringify({ tag: ['大笑'], series: null }))
   assert.equal(labelsFor(waiting).name, '不发奶龙从我做起')
   for (const name of ['自己起的名字', null]) {
-    keepDraft('one', { name, tag: [], series: null }, suggestionFor(waiting))
+    keepDraft('one', { name, tag: [], series: null })
     assert.equal(labelsFor(waiting).name, name)
   }
 })
@@ -241,7 +241,7 @@ test('部分草稿保存失败时报告对应图片，其余草稿照常保存',
 
 test('四位序号只从默认名称中去掉，手写同名标题在批量保存后仍保留', async t => {
   const entry = { ...waiting, name: '0002 不发奶龙，从我做起.jpg', bytes: 8192 }
-  const { reviewName, numberedSize, labelsFor, replaceDraft, applyLabels, readDraft, keepDraft, suggestionFor } =
+  const { reviewName, numberedSize, labelsFor, replaceDraft, applyLabels, readDraft, keepDraft } =
     await review(t, [entry])
   assert.equal(numberedSize(entry), '0002 · 8 KB')
   assert.equal(labelsFor(entry).name, '不发奶龙，从我做起')
@@ -253,7 +253,7 @@ test('四位序号只从默认名称中去掉，手写同名标题在批量保�
   }
 
   const labels = { name: '0002 不发奶龙，从我做起', tag: ['经典'], series: '康神' }
-  keepDraft(entry.digest, labels, suggestionFor(entry))
+  keepDraft(entry.digest, labels)
   assert.deepEqual(labelsFor(entry), labels)
   await applyLabels([entry], ['大笑'])
   assert.deepEqual(readDraft(entry.digest), { ...labels, tag: ['经典', '大笑'] })
@@ -408,7 +408,7 @@ test('云端建议仅作默认值，来源、旧清单、手写草稿和显式�
   assert.deepEqual(accept.mock.calls.map(({ arguments: args }) => args[1]), expected)
 })
 
-test('云端建议迟到或在预览后变动，批量通过须先重新预览，明确清除的合集保持为空', async t => {
+test('云端建议迟到或在预览后变动，按人工预览的标注通过，明确清除的合集保持为空', async t => {
   const rows = [waiting, suggested]
   const { api, preview, savePlan, decidePlan, labelsFor } = await review(t, rows)
   await savePlan(preview([waiting], { mode: 'add', tags: [], series: null }))
@@ -419,9 +419,8 @@ test('云端建议迟到或在预览后变动，批量通过须先重新预览�
   assert.equal(labelsFor(rows[0]).series, null)
   assert.equal(labelsFor(rows[1]).series, '模型合集')
   const accept = t.mock.method(api, 'accept', async entry => ({ status: 'imported', id: rows.indexOf(entry) }))
-  assert.equal((await decidePlan(before, null)).changed, 0)
-  assert.equal(accept.mock.callCount(), 0)
-  assert.equal((await decidePlan(preview(rows), null)).changed, 2)
+  assert.equal((await decidePlan(before, null)).changed, 2)
+  assert.deepEqual(accept.mock.calls.map(({ arguments: args }) => args[1]), before.map(row => row.before))
 })
 
 test('图片页上传与审核页共用待审队列，未标注的接收模型建议，清单与手动清空不会被覆盖', async t => {
@@ -435,7 +434,11 @@ test('图片页上传与审核页共用待审队列，未标注的接收模型�
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     requests.push(path)
     if (path === 'inbox/undo') return Response.json({ removed: JSON.parse(options.body).digests })
-    assert.equal(path, 'inbox?name=' + encodeURIComponent(options.body.name))
+    const [endpoint, query] = path.split('?')
+    const params = new URLSearchParams(query)
+    assert.equal(endpoint, 'inbox')
+    assert.equal(params.get('name'), options.body.name)
+    assert.match(params.get('operation_id'), /^[A-Za-z0-9_-]{1,80}$/)
     assert.equal(options.method, 'POST')
     return Response.json({ digest: options.body.name, state: 'waiting', added: true, undo_token: 'undo' })
   })

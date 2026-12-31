@@ -65,7 +65,7 @@ export interface RestoreJob {
   readonly error: string | null;
 }
 
-/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。由 backend/scripts/ask_model.py 写在 inbox/.model.jsonl 里 */
+/** 模型怎么看一张图片，和它选的合集和标签。它不起名称。 */
 export interface Opinion extends Omit<Labels, 'name'> {
   /** 是不是奶蛙，unsure 是说不准 */
   readonly answer: 'yes' | 'no' | 'unsure';
@@ -77,18 +77,11 @@ export interface ModelSuggestion extends Opinion {
   readonly version: string;
 }
 
-export interface ModelReview {
-  readonly operator: boolean;
-  readonly connected: boolean;
-  readonly inbox_revision?: string;
-  readonly jobs: Readonly<Record<string, 'queued' | 'running' | 'failed'>>;
-  readonly results: Readonly<Record<string, ModelSuggestion>>;
-}
-
 export interface Inbox {
   readonly folder: string;
   readonly pictures: Entry[];
   readonly allow_local_analysis?: boolean;
+  readonly light?: boolean;
   readonly inbox_revision?: string;
 }
 
@@ -99,6 +92,14 @@ export interface Analysis {
   readonly twin?: string | null;
   readonly indexing?: boolean;
   readonly message?: string;
+}
+
+export interface ModelReview {
+  readonly operator: boolean;
+  readonly connected: boolean;
+  readonly inbox_revision?: string;
+  readonly jobs: Readonly<Record<string, 'queued' | 'running' | 'failed'>>;
+  readonly results: Readonly<Record<string, ModelSuggestion>>;
 }
 
 /** inbox/ 里的一张图片 */
@@ -122,8 +123,9 @@ export interface Entry {
   /** 也在等审核、和它很像的那张图片的 digest。馆里有很像的一张时，就没有 */
   readonly twin: string | null;
   /** 模型还没有看过，或者已经通过了，就没有 */
-  readonly model: Opinion | null;
+  readonly model?: Opinion | null;
   readonly suggestion?: ModelSuggestion | null;
+  readonly draft?: Partial<Labels>;
   /** 模型已有建议，仍在比对其余图片。 */
   readonly indexing?: boolean;
   readonly restore_issues?: readonly RestoreIssue[];
@@ -334,7 +336,7 @@ export interface LabelChange {
 
 export const api = {
   /** 有几张图片等审核，用的是不是示例图库 */
-  status: () => request<{ readonly waiting: number; readonly temporary: boolean }>('status'),
+  status: () => request<{ readonly waiting: number; readonly temporary: boolean; readonly cloud?: boolean }>('status'),
   overview: () => request<Overview>('overview'),
 
   /** 所有图片，下架的排在后面 */
@@ -372,12 +374,13 @@ export const api = {
       raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
     ),
 
-  /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
-  inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
-
   modelReview: (signal: AbortSignal) => request<ModelReview>('model-review', { signal, cache: 'no-store' }),
   startModelReview: (digests: readonly string[]) =>
     request<{ queued: number }>('model-review/start', json('POST', { digests })),
+
+  /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
+  inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
+
   analyze: (digest: string, signal: AbortSignal) =>
     request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
   /** 等审核、已通过和已退回的图片 */
@@ -387,7 +390,14 @@ export const api = {
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),
   stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
-  addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
+  async addToInbox(file: File, operationId: string): Promise<AddedEntry> {
+    const params = new URLSearchParams({ name: file.name, operation_id: operationId });
+    const response = await send(`inbox?${params}`, raw('POST', file));
+    // 收到成功状态后连接仍可能中断。保留操作标识和清单，重试可取回撤销凭据。
+    return response.json().catch(() => {
+      throw new NoConnection('未收到完整的送审结果，请检查网络或重新登录后重试');
+    });
+  },
   crawlStatus: () => request<CrawlStatus>('inbox/crawl'),
   setCrawling: (start: boolean, newSites: boolean) => request<CrawlStatus>(
     start ? 'inbox/crawl' + (newSites ? '?new_sites=true' : '') : 'inbox/crawl/stop', json('POST', {}),

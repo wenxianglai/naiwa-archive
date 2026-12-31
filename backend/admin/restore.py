@@ -49,7 +49,7 @@ def _read_report(file: Path) -> Preview | None:
 def _reviews(folder: Path) -> dict[str, dict]:
     try:
         return read_reviews(folder)
-    except (OSError, ValueError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         raise HTTPException(503, "无法读取人工复审记录，请检查 .restore/scenes.json") from exc
 
 
@@ -72,7 +72,7 @@ def add_reports(root: Path, pictures: list[dict]) -> None:
         return
     try:
         reviews = read_reviews(folder)
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         return
     candidates = waiting.keys() & reviews.keys()
     with suppress(OSError):
@@ -101,9 +101,9 @@ def _cached(target: Path, review_dir: Path | None = None) -> tuple[Preview, byte
     if not result.issues and result.restored is None:
         return result, None
     with suppress(OSError):
-        if result.issues and result.restored and target.is_file():
+        if result.issues and result.restored and not target.is_symlink() and target.is_file():
             raw = target.read_bytes()
-            if sha256(raw).hexdigest() == result.restored:
+            if raw.startswith(b"\x89PNG\r\n\x1a\n") and sha256(raw).hexdigest() == result.restored:
                 return result, raw
     return None
 
@@ -169,12 +169,16 @@ def _worker(command: list[str], env: dict[str, str]):
         try:
             yield proc
         finally:
-            if proc.poll() is None:
+            code = proc.poll()
+            if code is None:
                 with _deadline(proc):
                     assert proc.stdin is not None
-                    proc.stdin.close()
-                    if proc.wait():
-                        raise RuntimeError("模型进程异常退出")
+                    with suppress(BrokenPipeError):
+                        proc.stdin.close()
+                    code = proc.wait()
+        # A killed process exits nonzero. Preserve the timeout from the request in that case.
+        if code:
+            raise RuntimeError("模型进程异常退出")
 
 
 def preview(root: Path, raw: bytes) -> Preview:
@@ -237,7 +241,6 @@ class Jobs:
         self.root = root
         self.lock = Lock()
         self.job = Job()
-        self.pending: set[str] = set()
         self.previews: set[str] = set()
 
     @contextmanager
@@ -251,14 +254,6 @@ class Jobs:
         finally:
             with self.lock:
                 self.previews.remove(digest)
-
-    def check_bulk(self, digest: str) -> None:
-        with self.lock:
-            if digest in self.pending or digest in self.previews:
-                raise HTTPException(409, "正在去水印高清，请等任务结束后再试")
-        folder = _report_folder(self.root)
-        if folder and _issues(folder, digest, _reviews(folder)):
-            raise HTTPException(409, "图片待修复，请单独审核")
 
     def status(self) -> Job:
         with self.lock:
@@ -290,7 +285,6 @@ class Jobs:
                 self.job.state = "failed"
                 self.job.error = "无法启动修复任务"
                 raise HTTPException(503, self.job.error) from exc
-            self.pending = set(files)
             return self.job.model_copy(deep=True)
 
     def _run(self, files: dict[str, Path], command: list[str], env: dict[str, str]) -> None:
@@ -314,14 +308,12 @@ class Jobs:
                         else:
                             raise ValueError("模型未返回处理结果")
                         self.job.completed += 1
-                        self.pending.remove(digest)
         except subprocess.TimeoutExpired:
             error = "处理图片超时，请稍后再试"
         except (OSError, ValueError, RuntimeError):
             error = "修复任务中断，请检查模型环境和后台日志"
         finally:
             with self.lock:
-                self.pending.clear()
                 self.job.current = None
                 self.job.error = error
                 self.job.state = "failed" if error else "stopped" if self.job.state == "stopping" else "done"

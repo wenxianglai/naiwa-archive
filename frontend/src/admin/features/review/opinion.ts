@@ -31,14 +31,18 @@ interface Doubt {
   readonly reason: string | null;
 }
 
-/** 没有什么要注意时返回 null */
-export function doubtAbout({ similar, twin, model, suggestion }: Entry): Doubt | null {
-  if (similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
-  if (twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+function modelDoubt({ model, suggestion }: Entry): Doubt | null {
   if (suggestion) return null; // 云端建议不预选退回原因
   if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
   if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
   return null;
+}
+
+/** 没有什么要注意时返回 null */
+export function doubtAbout(entry: Entry): Doubt | null {
+  if (entry.similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
+  if (entry.twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+  return modelDoubt(entry);
 }
 
 export function isIn(group: Group, entry: Entry): boolean {
@@ -69,7 +73,7 @@ function filenameSuggestion(name: string): string | null {
 }
 
 /** 清单和人工草稿优先。只有没有指定名称时，才依次尝试来源、模型建议和文件名。 */
-export function suggestionFor({ model, suggestion, name, state, source_title }: Entry): Labels {
+export function suggestionFor({ model, suggestion, name, state, draft, source_title }: Entry): Labels {
   const advice = suggestion ?? model;
   return {
     name: state === 'waiting'
@@ -77,6 +81,7 @@ export function suggestionFor({ model, suggestion, name, state, source_title }: 
       : null,
     tag: advice?.tag ?? [],
     series: advice?.series ?? null,
+    ...(state === 'waiting' && draft),
   };
 }
 

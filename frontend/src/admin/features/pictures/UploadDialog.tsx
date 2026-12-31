@@ -79,7 +79,7 @@ function UploadDialog({ upload }: { upload: Upload }) {
         <CloseButton />
       </div>
       <div className="dialog-body">
-        <p className="muted upload-help">上传后可在「审核」和「跑模型」查看，人工通过后才会上架。草稿仅保存在此浏览器。</p>
+        <p className="muted upload-help">上传后请到「审核」页核对图片，人工通过后才会上架。草稿仅保存在此浏览器。</p>
         <div className="drop-grid">
           <PressButton className="drop" ref={chooseRef} onPress={async () => upload.addFiles(await chooseFiles())}>
             <Icon name="plus" />
