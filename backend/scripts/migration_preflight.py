@@ -187,6 +187,37 @@ def production_checks(conn: Connection, report: Report) -> None:
         report.add("publish_queue", not pending, warning=not stale, pending=pending, overdue=stale)
 
 
+def sequence_capacity(conn: Connection, schema: str, report: Report) -> dict[str, int]:
+    # Only read the catalogue. Even a rolled-back nextval would consume an ID.
+    sequences = conn.exec_driver_sql("""
+        SELECT name, coalesce(highest, 0) AS highest, s.last_value, s.start_value, s.max_value,
+               s.increment_by, s.cache_size, s.cycle,
+               has_sequence_privilege(pg_get_serial_sequence(name,'id'), 'USAGE') AS usable
+        FROM (VALUES ('memes', (SELECT max(id) FROM memes)), ('tags', (SELECT max(id) FROM tags)),
+                     ('series', (SELECT max(id) FROM series))) AS required(name, highest)
+        JOIN pg_sequences s ON s.schemaname=%s AND s.sequencename=name || '_id_seq'
+          AND pg_get_serial_sequence(name,'id')::regclass=to_regclass(s.sequencename)
+    """, (schema,)).all()
+    if len(sequences) != 3:
+        raise ValueError("缺少关联的 ID 序列")
+    remaining = {}
+    invalid = []
+    for seq in sequences:
+        # A never-used sequence has no last_value. Only allow that for an empty table.
+        if seq.last_value is None:
+            ready = not seq.highest and (seq.name != "memes" or not report.production)
+            remaining[seq.name] = seq.max_value - seq.start_value + 1
+        else:
+            ready = seq.highest <= seq.last_value < seq.max_value
+            remaining[seq.name] = seq.max_value - seq.last_value
+        if not (ready and seq.usable and seq.increment_by == 1 and not seq.cycle and seq.cache_size == 1):
+            invalid.append(seq.name)
+    memes = next(seq for seq in sequences if seq.name == "memes")
+    report.add("identity", not invalid, maxId=memes.highest, sequenceLast=memes.last_value,
+               invalidSequences=sorted(invalid))
+    return remaining
+
+
 def inspect_database(engine: Engine, report: Report):
     with Session(engine) as db:
         conn = db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
@@ -217,8 +248,13 @@ def inspect_database(engine: Engine, report: Report):
                 SELECT FROM pg_attribute WHERE attrelid='memes'::regclass AND attname='id'
                 AND attidentity IN ('a','d') AND NOT attisdropped
             ), EXISTS (
-                SELECT FROM pg_index WHERE indrelid='memes'::regclass
-                AND indexrelid=to_regclass('ix_memes_visible_rank') AND indisvalid AND indisready
+                SELECT FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
+                JOIN pg_am am ON am.oid=idx.relam
+                WHERE i.indrelid='memes'::regclass AND i.indexrelid=to_regclass('ix_memes_visible_rank')
+                  AND i.indisvalid AND i.indisready AND NOT i.indisunique AND am.amname='btree'
+                  AND i.indnkeyatts=2 AND i.indoption[0]=0 AND i.indoption[1]=0
+                  AND pg_get_indexdef(i.indexrelid,1,true)='likes' AND pg_get_indexdef(i.indexrelid,2,true)='id'
+                  AND pg_get_expr(i.indpred,i.indrelid)='((deleted_at IS NULL) AND (merged_into_id IS NULL))'
             ), EXISTS (
                 SELECT FROM pg_index i JOIN pg_attribute a
                   ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
@@ -228,32 +264,23 @@ def inspect_database(engine: Engine, report: Report):
         """).one()
         report.add("schema_objects", identity and ranking and unique_digest,
                    identityColumn=identity, visibleRank=ranking, uniqueDigest=unique_digest)
-        # Read the catalogue only. nextval would consume an ID, including in a dry run.
-        sequence = conn.exec_driver_sql("""
-            SELECT last_value, increment_by, cycle, max_value, cache_size FROM pg_sequences
-            WHERE schemaname=%s AND sequencename='memes_id_seq'
-              AND pg_get_serial_sequence('memes', 'id')::regclass='memes_id_seq'::regclass
-        """, (schema,)).one()
+        remaining = sequence_capacity(conn, schema, report)
         rows, known = migration.snapshot_rows(db)
         tags = set(db.scalars(select(Tag.name)))
         series = set(db.scalars(select(Series.name)))
-        highest = max((row.id for row in rows), default=0)
-        value = sequence.last_value
-        ready = (value is not None and value >= highest and value < sequence.max_value) or (
-            value is None and not rows and not report.production)
-        report.add("identity", ready and sequence.increment_by == 1 and not sequence.cycle and sequence.cache_size == 1,
-                   maxId=highest, sequenceLast=value)
-        return rows, known, tags, series
+        return rows, known, tags, series, remaining
 
 
 def inspect_files(media: Path, queue: Path, rows: list[ArchiveItem], known: dict[int, set[str]],
                   required: int, report: Report) -> None:
+    destinations = {media if report.production else media.parent}
     for path in (media, media / "original", media / "320", media / "640", queue):
         if report.production or os.path.lexists(path):
             check_root(path)
-    volume = media if report.production else media.parent
-    free = shutil.disk_usage(volume).free
-    report.add("storage", free >= required and os.access(volume, os.W_OK), freeBytes=free, estimatedBytes=required)
+            destinations.add(path)
+    free = min(shutil.disk_usage(path).free for path in destinations)
+    writable = all(os.access(path, os.W_OK | os.X_OK) for path in destinations)
+    report.add("storage", free >= required and writable, freeBytes=free, estimatedBytes=required, writable=writable)
     broken = incomplete = 0
     for row, original, _, missing in migration.originals(media, rows, known):
         incomplete += int(missing)
@@ -311,11 +338,14 @@ def inspect_target(engine: Engine, root: Path, report: Report, package: Path | N
                    waiting=manifest["waiting"], draftsMatched=manifest["draftsMatched"])
     else:
         report.add("package", False, warning=True, reason="inventory_only")
-    rows, known, tags, series = inspect_database(engine, report)
+    rows, known, tags, series, remaining = inspect_database(engine, report)
     inspect_files(media, queue, rows, known, required, report)
     if catalog:
         decisions, new_tags, new_series = plan_media(catalog, media, queue, rows, known, tags, series)
         counts = dict(Counter(d.status for d in decisions))
+        demand = {"memes": counts.get("publish", 0), "tags": len(new_tags), "series": len(new_series)}
+        insufficient = [table for table, required_ids in demand.items() if required_ids > remaining[table]]
+        report.add("id_capacity", not insufficient, insufficient=insufficient)
         review = set(counts) - {"publish", "queue", "duplicate", "waiting"}
         report.add("projection", not review, warning=True, counts=counts, newTags=len(new_tags), newSeries=len(new_series))
     if report.production:

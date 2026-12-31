@@ -168,3 +168,54 @@ def test_cloud_missing_snapshot_is_blocked(tmp_path):
     assert {r["check"] for r in report.checks if r["status"] == "BLOCKED"} == {
         "r2_sample", "remote_backup", "full_restore_record"
     }
+
+
+@pytest.mark.parametrize("leaf", ["original", "320", "640", "inbox"])
+def test_read_only_destination_blocks_storage(tmp_path, monkeypatch, leaf):
+    for name in ("original", "320", "640", "inbox"):
+        (tmp_path / name).mkdir()
+    report = preflight.Report(True)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "access", lambda path, mode: path != tmp_path / leaf or not mode & os.W_OK)
+        preflight.inspect_files(tmp_path, tmp_path / "inbox", [], {}, 1, report)
+    assert next(c for c in report.checks if c["check"] == "storage")["status"] == "BLOCKED"
+
+
+@pytest.mark.skipif(os.getenv("NAIWA_TEST_POSTGRES") != "1", reason="requires isolated PostgreSQL")
+@pytest.mark.parametrize("definition", [
+    "(id) WHERE deleted_at IS NULL AND merged_into_id IS NULL",
+    "(likes, id) WHERE deleted_at IS NULL",
+])
+def test_rank_index_name_alone_does_not_prove_coverage(tmp_path, definition):
+    with store(tmp_path) as engine:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP INDEX ix_memes_visible_rank")
+            conn.exec_driver_sql("CREATE INDEX ix_memes_visible_rank ON memes " + definition)
+        report = preflight.Report(False)
+        preflight.inspect_database(engine, report)
+        assert next(c for c in report.checks if c["check"] == "schema_objects")["visibleRank"] is False
+        assert report.result()["status"] == "BLOCKED"
+
+
+@pytest.mark.skipif(os.getenv("NAIWA_TEST_POSTGRES") != "1", reason="requires isolated PostgreSQL")
+@pytest.mark.parametrize("table", ["memes", "tags", "series"])
+def test_projected_ids_must_fit_without_consuming_a_value(tmp_path, table):
+    source, target = tmp_path / "source", tmp_path / "target"
+    with store(source) as left, store(target / "media") as right:
+        for n in range(3):
+            raw = sample((120 + n, 50))
+            labels = Metadata(tag=[f"tag{n}"], series=f"series{n}")
+            assert ingest(raw, labels, source, left).id == n + 1
+            if n == 0:
+                assert ingest(raw, labels, target / "media", right).id == 1
+        path, _ = package(left, source, "fixture", tmp_path / "packages")
+        # One duplicate and two new rows. An exact fit must pass.
+        for limit, expected in [(3, "PASS"), (2, "BLOCKED")]:
+            with right.begin() as conn:
+                conn.exec_driver_sql(f"ALTER SEQUENCE {table}_id_seq MAXVALUE {limit}")
+            report = preflight.Report(False)
+            preflight.inspect_target(right, target, report, path)
+            assert report.result()["status"] == expected
+            with right.connect() as conn:
+                assert conn.exec_driver_sql(f"SELECT last_value FROM {table}_id_seq").scalar_one() == 1
+        assert next(c for c in report.checks if c["check"] == "id_capacity")["insufficient"] == [table]
