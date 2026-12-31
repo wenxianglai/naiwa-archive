@@ -16,8 +16,12 @@ import { formOf, labelsIn, LONGEST_NAME, seriesIn, tagsIn } from '../../labels';
 import { attempt, say } from '../../messages';
 import { ContributorDialog } from './ContributorDialog';
 
+export interface EditorHandle {
+  canLeave: () => boolean;
+}
+
 interface PictureEditorProps {
-  readonly ref: Ref<{ changed: boolean }>;
+  readonly ref: Ref<EditorHandle>;
   readonly picture: Picture;
   readonly ids: readonly number[];
   readonly onShow: (id: number) => void;
@@ -60,7 +64,7 @@ function PicturePreview({ image, picture }: { image: HTMLImageElement; picture: 
 export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEditorProps) {
   const editor = useRef<HTMLElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  const moving = useRef(false);
+  const [saving, setSaving] = useState(false);
   const image = useMemo(() => largeImage(picture), [picture.id, picture.digest, picture.name]);
   const [editingCredit, setEditingCredit] = useState(false);
   const allNames = names.use();
@@ -69,16 +73,55 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
   const form = draft?.form ?? formOf(picture);
   const old = draft ? { ...draft.before, digest: picture.digest } : picture;
   const changed = JSON.stringify(labelsIn(form)) !== JSON.stringify(labelsOf(old));
-  useImperativeHandle(ref, () => ({ changed }), [changed]);
+  function canLeave() {
+    if (saving) return false;
+    if (!changed) return true;
+    if (!window.confirm('放弃这张图片尚未保存的修改？')) return false;
+    setDraft(null);
+    return true;
+  }
+  useImperativeHandle(ref, () => ({ canLeave }));
+
+  useEffect(() => {
+    if (!changed && !saving) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    function leave(event: Event) {
+      if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+      if (!(event.target instanceof Element) || !event.target.closest('.header a, .nav-search')) return;
+      if (event.type === 'click' && !event.target.closest('a')) return;
+      if (!canLeave()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    window.addEventListener('beforeunload', warn);
+    document.addEventListener('click', leave, true);
+    document.addEventListener('submit', leave, true);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      document.removeEventListener('click', leave, true);
+      document.removeEventListener('submit', leave, true);
+    };
+  }, [changed, saving]);
 
   function edit(next: LabelForm) {
     setDraft({ before: old, form: next });
   }
 
+  async function write(action: () => Promise<void>) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await action();
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function save() {
     const saved = await api.saveLabels(old, labelsIn(form));
     await readLibrary();
-    setDraft((now) => now === draft ? null : now);
+    setDraft(null);
     say(`${mention(saved)}已保存`, async () => {
       await api.saveLabels(saved, labelsOf(old));
       await readLibrary();
@@ -88,14 +131,9 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
   async function move(step: 1 | -1) {
     const index = ids.indexOf(picture.id);
     const next = ids[index + step];
-    if (index < 0 || !next || moving.current) return;
-    moving.current = true;
-    try {
-      if (changed) await save();
-      if (editor.current) onShow(next);
-    } finally {
-      moving.current = false;
-    }
+    if (index < 0 || !next || saving) return;
+    if (changed) await save();
+    if (editor.current) onShow(next);
   }
 
   useKeys((event) => {
@@ -111,7 +149,7 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
     if (target.closest('input, select, textarea, [aria-haspopup], [role="tablist"]')) return;
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    attempt(() => move(event.key === 'ArrowLeft' ? -1 : 1));
+    attempt(() => write(() => move(event.key === 'ArrowLeft' ? -1 : 1)));
   });
 
   async function flip() {
@@ -141,7 +179,7 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
   }
 
   return (
-    <aside className="edit-layout" aria-label="编辑图片" ref={editor} tabIndex={-1}>
+    <aside className="edit-layout" inert={saving} aria-label="编辑图片" ref={editor} tabIndex={-1}>
       <div className="edit-picture">
         <PicturePreview image={image} picture={picture} />
         {!picture.deleted && (
@@ -201,11 +239,11 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
           <dd>{weightOf(picture.bytes)}</dd>
         </dl>
         <div className="button-pair">
-          <PressButton className="button button-quiet" onPress={flip}>
+          <PressButton className="button button-quiet" onPress={() => write(flip)}>
             {picture.deleted ? '上架' : '下架'}
           </PressButton>
           {!picture.deleted && (
-            <PressButton className="button button-save" ref={saveRef} onPress={save}>
+            <PressButton className="button button-save" ref={saveRef} onPress={() => write(save)}>
               保存
             </PressButton>
           )}

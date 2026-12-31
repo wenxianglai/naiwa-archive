@@ -32,6 +32,7 @@ test('审核快捷键只触发一次可用操作，输入、选字、弹窗或�
   };
   const button = { offsetWidth: 100, closest: () => false, click: () => { clicks++; } };
   globalThis.document = Object.assign(new HTMLElement(), {
+    documentElement: { toggleAttribute() {} },
     querySelector: (selector) => selector === 'dialog[open]' ? dialog : button,
   });
   await page.show(() => useShortcuts(() => {}));

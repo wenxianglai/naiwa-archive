@@ -21,19 +21,6 @@ export function useKeys(action: (event: KeyboardEvent) => void): void {
   }, []);
 }
 
-/** 按 ← 时做 move(-1)，按 → 时做 move(1)。输入框里有字的时候不算，因为那时是在移动光标 */
-export function useArrowKeys(move: (step: 1 | -1) => void): void {
-  useKeys((event) => {
-    const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : undefined;
-    const isShortcut = event.altKey || event.ctrlKey || event.metaKey; // Alt 加 ← 是浏览器的后退
-    const target = event.target as HTMLElement;
-    if (event.defaultPrevented || target.closest('[role="tab"]')) return;
-    if (!step || isShortcut || target.closest('select') || (target as HTMLInputElement).value) return;
-    event.preventDefault(); // 不要同时左右滚动
-    move(step);
-  });
-}
-
 /** 在 area 上松开拖来的文件时做 action。没有给 area 时，在整个网页上都可以 */
 export function useDrop(action: (selection: FileSelection) => unknown, area?: RefObject<HTMLElement | null>): void {
   const handleDrop = useEffectEvent(action);

@@ -14,7 +14,7 @@ import { ContributorDialog } from '../features/pictures/ContributorDialog';
 import type { Filter, Sort } from '../features/pictures/filter';
 import { isFound, NO_FILTER, readFilter, sortPictures, writeFilter } from '../features/pictures/filter';
 import { SeriesChips, StatusFilter } from '../features/pictures/FilterBar';
-import { PictureEditor } from '../features/pictures/PictureEditor';
+import { PictureEditor, type EditorHandle } from '../features/pictures/PictureEditor';
 import { PictureWall } from '../features/pictures/PictureWall';
 import { startUpload } from '../features/pictures/uploads';
 import { codeOf, count } from '../format';
@@ -26,8 +26,7 @@ const PAGE = 30; // 一次多显示几张
 
 export function PicturesPage() {
   useTitle('图片');
-  const { code } = useParams();
-  return <PageData read={readLibrary} skeleton={code ? 'picture-editor' : 'pictures'}>{() => <Library />}</PageData>;
+  return <PageData read={readLibrary} skeleton="pictures">{() => <Library />}</PageData>;
 }
 
 /** 画好以后，把键盘的焦点交给一张图片的那一行 */
@@ -74,11 +73,11 @@ function Library() {
   const isExpanded = shown > PAGE && rows.length > PAGE;
 
   const [collapsed, setCollapsed] = useState(false);
-  const current = collapsed ? undefined : pictureWith(Number(code?.replace('NW-', ''))) ?? rows[0];
-  const editor = useRef<{ changed: boolean }>(null);
+  const current = collapsed ? undefined : code ? pictureWith(Number(code.replace(/^NW-/, ''))) : rows[0];
+  const editor = useRef<EditorHandle>(null);
 
   function canLeave() {
-    return !editor.current?.changed || window.confirm('放弃这张图片尚未保存的修改？');
+    return editor.current?.canLeave() ?? true;
   }
   function show(id: number) {
     setCollapsed(false);
@@ -200,6 +199,7 @@ function Library() {
         </div>
       )}
 
+      {code && !current && !collapsed && <p className="notice-enter" role="alert">没有找到这张图片，请检查编号。</p>}
       <div className="picture-browser">
         <div>
           {found.length > 0 && (

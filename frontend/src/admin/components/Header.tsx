@@ -90,10 +90,14 @@ type Panel = 'search' | 'keys';
 
 export function useShortcuts(open: (panel: Panel) => void) {
   const keysEnabled = letterKeys.use();
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-letter-keys', keysEnabled);
+  }, [keysEnabled]);
+
   useKeys((event) => {
     if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || document.querySelector('dialog[open]')) return;
     const target = event.target;
-    if (!(target instanceof HTMLElement) || target.closest('input, textarea, select, [contenteditable]')) return;
+    if (!(target instanceof HTMLElement) || target.closest('input:not([type=checkbox], [type=radio]), textarea, select, [contenteditable]')) return;
     const key = event.key.toLowerCase();
     if (target.matches('[role="tab"]') && !event.ctrlKey && !event.metaKey && (key === 'arrowright' || key === 'arrowleft')) {
       const tabs = Array.from(target.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]:enabled') ?? []);
@@ -151,12 +155,16 @@ export function Header() {
     const nav = linksRef.current!;
     const current = nav.querySelector('a:focus-visible') ?? nav.querySelector('[aria-current]');
     if (!current) return;
-    const rail = nav.getBoundingClientRect();
-    const tab = current.getBoundingClientRect();
-    if (tab.left < rail.left) nav.scrollLeft += tab.left - rail.left;
-    else if (tab.right > rail.right) nav.scrollLeft += tab.right - rail.right;
-    if (tab.top < rail.top) nav.scrollTop += tab.top - rail.top;
-    else if (tab.bottom > rail.bottom) nav.scrollTop += tab.bottom - rail.bottom;
+    const observer = new ResizeObserver(() => {
+      const rail = nav.getBoundingClientRect();
+      const tab = current.getBoundingClientRect();
+      if (tab.left < rail.left) nav.scrollLeft += tab.left - rail.left;
+      else if (tab.right > rail.right) nav.scrollLeft += tab.right - rail.right;
+      if (tab.top < rail.top) nav.scrollTop += tab.top - rail.top;
+      else if (tab.bottom > rail.bottom) nav.scrollTop += tab.bottom - rail.bottom;
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
   }, [active, counts.review, counts.comments, counts.submissions, activity]);
 
   useShortcuts(setPanel);

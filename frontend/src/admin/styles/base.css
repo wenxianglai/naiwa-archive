@@ -506,6 +506,19 @@ html[data-over] .page::after {
   line-height: 20px;
 }
 
+@media (min-width: 1080px) and (pointer: fine) {
+  [data-letter-keys] main button[aria-keyshortcuts]::after {
+    content: attr(aria-keyshortcuts);
+    margin-left: 6px;
+    padding: 2px 5px;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--tag-ink);
+    font: 500 12px/16px var(--latin);
+    text-transform: uppercase;
+  }
+}
+
 /* 并排的两个按钮，一样宽 */
 .button-pair {
   display: grid;

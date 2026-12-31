@@ -13,10 +13,10 @@ function Caption({ index = 0 }: { index?: number }) {
   );
 }
 
-function Chips({ count = 8 }: { count?: number }) {
+function Chips() {
   return (
     <div className="chips sk-chips">
-      {Array.from({ length: count }, (_, i) => (
+      {Array.from({ length: 8 }, (_, i) => (
         <div key={i}>
           <Bone width={36} height={36} />
           <Bone width={[62, 84, 50][i % 3]} />
@@ -71,6 +71,7 @@ function Overview() {
     <>
       <div className="head"><Bone width={172} height={24} /><Bone width={96} height={44} /></div>
       <Preview />
+      <div className="queues">{[1, 2, 3].map((i) => <Bone height={64} radius={20} key={i} />)}</div>
       <div className="cols">
         <Chart days={14} />
         <div>
@@ -88,27 +89,20 @@ function Overview() {
   );
 }
 
-export function ReviewDeskSkeleton() {
+function Thumbnails() {
+  return Array.from({ length: Math.min(PAGE_SIZE, 9) }, (_, i) => (
+    <span className="queue-tile" key={i} />
+  ));
+}
+
+export function ReviewFocusSkeleton() {
   return (
-    <div className="desk">
-      <div className="queue-column">
-        <div className="queue">
-          {Array.from({ length: Math.min(PAGE_SIZE, 9) }, (_, i) => (
-            <div className="q row-button" key={i}>
-              <Bone width={56} height={56} radius={12} />
-              <Caption index={i} />
-            </div>
-          ))}
-        </div>
+    <div className="review-focus">
+      <div className="sk-stage" />
+      <div className="queue-labels">
+        {[1, 2, 3].map((i) => <Bone key={i} height={66} radius={16} />)}
       </div>
-      <div className="stage" />
-      <div className="sk-fields">
-        <span>名称</span><Bone height={48} radius={14} />
-        <span>标签</span>
-        <div className="sk-actions">{[52, 72, 56, 68].map((w) => <Bone key={w} width={w} height={36} />)}</div>
-        <Caption />
-        <div className="sk-actions"><Bone height={48} /><Bone height={48} /></div>
-      </div>
+      <div className="sk-actions"><Bone height={48} /><Bone height={48} /></div>
     </div>
   );
 }
@@ -117,11 +111,18 @@ function Review() {
   return (
     <>
       <div className="tools">
-        <Bone width={342} height={48} />
-        <Bone width={302} height={44} />
-        <div className="sk-actions"><Bone width={88} height={44} /><Bone width={104} height={44} /></div>
+        <h1 className="title-large">图片审核</h1>
+        <SkeletonTabs labels={['待审核', '已通过', '已退回']} counts />
+        <Bone width={200} height={44} />
       </div>
-      <ReviewDeskSkeleton />
+      <div className="desk">
+        <div className="queue-column">
+          <Bone height={44} />
+          <Bone width={124} />
+          <div className="queue"><Thumbnails /></div>
+        </div>
+        <ReviewFocusSkeleton />
+      </div>
     </>
   );
 }
@@ -131,15 +132,8 @@ function Submissions() {
     <>
       <div className="tools"><Bone width={80} /><h1 className="title-large">用户投稿</h1><Bone width={92} height={44} /></div>
       <div className="submission-desk">
-        <nav><List count={9} /></nav>
-        <figure><div className="sk-submission" /></figure>
-        <div className="submission-editor">
-          <Caption />
-          <Bone height={48} radius={16} />
-          <Bone height={48} radius={16} />
-          <Bone height={48} radius={16} />
-          <div className="button-pair"><Bone height={48} /><Bone height={48} /></div>
-        </div>
+        <nav><Thumbnails /></nav>
+        <ReviewFocusSkeleton />
       </div>
     </>
   );
@@ -161,80 +155,65 @@ export function SkeletonTabs({ labels, active = 0, counts = false }: {
   );
 }
 
+function ImageGrid() {
+  return Array.from({ length: 21 }, (_, i) => (
+    <li key={i}>
+      <div className="sk-tile-image" />
+      <Bone width={i % 2 ? '48%' : '68%'} />
+    </li>
+  ));
+}
+
 function BatchReview() {
   return (
     <>
       <div className="tools">
-        <h1 className="title">标签</h1>
-        <p><Bone width={428} /></p>
+        <h1 className="title-large">标签</h1>
+        <SkeletonTabs labels={['全部', '未标', '已标', '未设合集', '疑似重复']} counts />
       </div>
-      <div className="review-filters">
-        <div className="review-progress">
-          <Bone width={88} /><Bone width={140} height={8} />
-          {[80, 50, 76, 88].map((w) => <Bone key={w} width={w} />)}
-        </div>
-        {[116, 230, 138, 144].map((w) => <Bone key={w} width={w} height={36} />)}
-        <Bone width={72} />
-      </div>
-      <div className="batch-controls" data-expanded="false">
-        <div className="batch-expand"><Bone width={132} height={36} /></div>
-        <div className="batch-mode">
-          <SkeletonTabs labels={['追加', '移除', '替换全部']} />
-          <div className="search"><Icon name="search" /><Bone width={96} /></div>
-        </div>
-        <div className="label-editor">
-          {['标签', '合集'].map((label) => (
-            <div key={label}>
-              <div className="sk-actions">{label}<Bone width={120} height={36} /></div>
-              <div className="sk-picks">
-                {[126, 66, 82, 130, 58, 110, 152, 68, 142, 94, 86, 124].map((w) => (
-                  <Bone key={w} width={w} height={36} />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="batch-actions">
-          <span className="title-small">待审核</span>
-          <Bone width={58} height={36} /><Bone width={84} height={36} /><Bone width={58} height={36} />
-          <span className="selection-count"><Bone width={56} /></span>
-          <Bone width={110} height={38} /><Bone width={110} height={38} /><Bone width={110} height={38} />
-        </div>
-      </div>
-      <div className="batch-grid">
-        {Array.from({ length: 21 }, (_, i) => (
-          <div key={i} className="batch-tile">
-            <div className="sk-tile-image" />
-            <div className="tile-name"><Bone width={i % 2 ? '48%' : '36%'} /></div>
-            <Bone width="68%" height={10} />
-            <Bone width={i % 3 ? '88%' : '58%'} height={10} />
-          </div>
-        ))}
+      <div className="batch-mode"><Bone width={64} /><Bone width={320} height={44} /></div>
+      <div className="batch-workspace">
+        <ul className="batch-grid"><ImageGrid /></ul>
+        <Bone height={88} radius={20} />
       </div>
     </>
   );
 }
 
-function Table({ pictures = false, avatars = false }: { pictures?: boolean; avatars?: boolean }) {
-  const columns = pictures ? ['', '图片', '合集', '点赞', '收录时间', '状态'] : ['用户', '点赞', '加入时间', '上次登录'];
-  const size = pictures ? 56 : 44;
+function Pictures() {
   return (
     <>
-      {pictures && <Chips />}
       <div className="tools">
-        {pictures ? (
-          <div className="filters">
-            <Bone width={360} height={44} />
-            <Bone width={88} height={44} />
-            <Bone width={104} height={44} />
+        <h1 className="title-large">图片</h1>
+        <SkeletonTabs labels={['全部', '展示中', '已下架']} counts />
+        <Bone width={280} height={44} /><Bone width={110} height={44} />
+      </div>
+      <Chips />
+      <div className="picture-browser">
+        <div className="picture-wall">
+          <div className="wall-bar"><Bone width={64} /><Bone width={92} /></div>
+          <ul><ImageGrid /></ul>
+        </div>
+        <div className="edit-layout">
+          <Bone height={280} radius={20} />
+          <div className="sk-fields">
+            <Bone width={100} />
+            {[1, 2, 3].map((i) => <Bone key={i} height={48} radius={16} />)}
           </div>
-        ) : (
-          <>
-            <SkeletonTabs labels={['用户', '官方头像']} active={avatars ? 1 : 0} counts />
-            {avatars ? <Bone width={112} height={38} /> : (
-              <div className="search"><Icon name="search" /><Bone width={118} /></div>
-            )}
-          </>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Users({ avatars = false }: { avatars?: boolean }) {
+  return (
+    <>
+      <div className="tools">
+        <h1 className="title-large">用户</h1>
+        <SkeletonTabs labels={['用户', '官方头像']} active={avatars ? 1 : 0} counts />
+        {avatars ? <Bone width={112} height={38} /> : (
+          <div className="search"><Icon name="search" /><Bone width={118} /></div>
         )}
       </div>
       {avatars ? (
@@ -246,55 +225,20 @@ function Table({ pictures = false, avatars = false }: { pictures?: boolean; avat
           ))}
         </div>
       ) : (
-        <table className={pictures ? 'table pictures' : 'table users'}>
-          <thead><tr>{columns.map((name) => <th key={name}>{name}</th>)}</tr></thead>
-          <tbody>
-            {Array.from({ length: 14 }, (_, i) => (
-              <tr key={i}>
-                {pictures && <td><Bone width={18} height={18} radius={5} /></td>}
-                <th>
-                  <div className="row-button">
-                    <Bone width={size} height={size} radius={pictures ? 12 : 24} />
-                    <Caption index={i} />
-                  </div>
-                </th>
-                {(pictures ? [62, 30, 90, 44] : [30, 86, 120]).map((w) => <td key={w}><Bone width={w} /></td>)}
-              </tr>
+        <div className="user-browser">
+          <div>
+            <div className="user-head"><span>用户</span><span>点赞</span><span>加入时间</span><span>上次登录</span></div>
+            {Array.from({ length: 12 }, (_, i) => (
+              <div key={i} className="user-row">
+                <div className="identity"><Bone width={44} height={44} /><Bone width={96} /></div>
+                {[30, 86, 100].map((width) => <Bone key={width} width={width} />)}
+              </div>
             ))}
-          </tbody>
-        </table>
+          </div>
+          <div className="user-details"><Bone width={72} height={72} /><List count={3} /></div>
+        </div>
       )}
     </>
-  );
-}
-
-function PictureEditor() {
-  return (
-    <div className="sk-editor">
-      <div className="dialog-head"><h2><Bone width={104} height={16} /></h2></div>
-      <div className="edit-layout">
-        <div className="edit-picture">
-          <div className="shot"><span className="sk" /></div>
-          <div className="sk-actions"><Bone width={86} height={36} /><Bone width={96} height={36} /></div>
-        </div>
-        <div className="edit-side">
-          <Bone width={40} /><Bone height={48} radius={14} />
-          {['标签', '合集'].map((label) => (
-            <div className="sk-fields" key={label}>
-              {label}
-              <div className="sk-actions"><Bone height={36} /><Bone height={36} /><Bone height={36} /></div>
-            </div>
-          ))}
-          <Bone width="60%" />
-          <dl className="facts">
-            {['收录时间', '点赞', '尺寸', '大小'].map((name, i) => (
-              <div key={name} className="sk-fact"><dt>{name}</dt><dd><Bone width={[84, 32, 74, 54][i]} /></dd></div>
-            ))}
-          </dl>
-          <div className="button-pair"><Bone height={48} /><Bone height={48} /></div>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -304,12 +248,13 @@ function Categories({ tags = false }: { tags?: boolean }) {
       <div>
         <div className="head"><h1 className="title">{tags ? '趋势' : '合集'}</h1><Bone width={104} height={44} /></div>
         <div className="tools"><Bone width="74%" height={48} radius={16} /><Bone width={96} height={44} /></div>
-        {tags ? <Chips count={24} /> : Array.from({ length: 10 }, (_, i) => (
-          <div key={i} className="category-row">
-            <div className="trio">{[0, 1, 2].map((j) => <Bone key={j} height={60} radius={0} />)}</div>
-            <Caption index={i} />
+        {tags ? <List count={10} /> : (
+          <div className="category-list">
+            {Array.from({ length: 10 }, (_, i) => (
+              <div key={i} className="category-row"><div className="trio" /><Caption index={i} /></div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
       <div className="edit-form">
         <div className="field"><span className="label">名称</span><Bone height={48} radius={16} /></div>
@@ -381,12 +326,11 @@ const layouts = {
   'batch-review': BatchReview,
   review: Review,
   submissions: Submissions,
-  pictures: () => <Table pictures />,
-  'picture-editor': PictureEditor,
+  pictures: Pictures,
   categories: Categories,
   trends: () => <Categories tags />,
-  users: Table,
-  avatars: () => <Table avatars />,
+  users: Users,
+  avatars: () => <Users avatars />,
   activity: Activity,
   server: Server,
 };
@@ -396,7 +340,6 @@ export type SkeletonPage = keyof typeof layouts;
 const scopes: Partial<Record<SkeletonPage, string>> = {
   trends: 'categories',
   avatars: 'users',
-  'picture-editor': 'pictures',
 };
 
 export function PageSkeleton({ page }: { page: SkeletonPage }) {

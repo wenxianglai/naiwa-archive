@@ -65,7 +65,7 @@ function AcceptedForm({ entry }: { entry: Entry }) {
           <RejectPanel />
         </>
       ) : (
-        <button className="button button-danger" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
+        <button className="button button-quiet" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
           退回
         </button>
       )}
@@ -139,7 +139,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
             通过修复图
           </PressButton>
           <div className="button-pair" id="decide">
-            <button className="button button-danger" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
+            <button className="button button-quiet" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
               退回
             </button>
             <PressButton className="button button-quiet" id="accept" onPress={() => accept()}>
@@ -149,7 +149,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         </div>
       ) : (
         <div className="button-pair" id="decide">
-          <button className="button button-danger" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
+          <button className="button button-quiet" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
             退回
           </button>
           <PressButton className="button" id="accept" aria-keyshortcuts="a" onPress={() => accept()}>

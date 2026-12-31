@@ -5,7 +5,7 @@ import { Icon } from '../../components/Icon';
 import { Dialog, CloseButton } from '../components/Dialog';
 import { QueueSteps } from '../features/review/QueueControls';
 import { PageData } from '../components/PageData';
-import { ReviewDeskSkeleton } from '../components/PageSkeleton';
+import { ReviewFocusSkeleton } from '../components/PageSkeleton';
 import { LoadingStatus } from '../../components/Skeleton';
 import { PressButton } from '../components/PressButton';
 import { ReadyImage } from '../components/ReadyImage';
@@ -181,7 +181,7 @@ function ReviewDesk() {
         {loadingPage && (!history || !list.length || shown?.state !== 'accepted') ? (
           <>
             <LoadingStatus>正在读取已通过的图片…</LoadingStatus>
-            <div className="skeleton" aria-hidden="true"><ReviewDeskSkeleton /></div>
+            <div className="skeleton" aria-hidden="true"><ReviewFocusSkeleton /></div>
           </>
         ) : pageProblem ? (
           <section className="empty" role="alert">

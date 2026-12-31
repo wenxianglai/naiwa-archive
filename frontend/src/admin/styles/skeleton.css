@@ -71,23 +71,6 @@
 }
 
 .page-pictures {
-  .sk-editor {
-    max-width: 832px;
-    margin-inline: auto;
-  }
-
-  .sk-editor h2 > .sk {
-    margin-inline: auto;
-  }
-
-  .sk-fact {
-    display: contents;
-  }
-
-  .sk-fact dd {
-    align-self: center;
-  }
-
   .shot > .sk {
     width: min(100%, 460px);
     height: auto;
@@ -100,68 +83,22 @@
   }
 }
 
-.page-batch-review.skeleton {
-  .tools p {
-    padding-block: 4px;
-  }
+.skeleton .sk-tile-image {
+  aspect-ratio: 4 / 5;
+  margin-bottom: 8px;
+  background: var(--sk-fill);
+  border-radius: 16px;
+}
 
-  .review-progress {
-    min-height: 24px;
-  }
+.skeleton .queue-tile { aspect-ratio: 1; background: var(--sk-fill); }
+.skeleton .sk-stage {
+  height: clamp(300px, 100dvh - 356px, 820px);
+  border-radius: 24px;
+  background: var(--sk-fill);
+}
 
-  .batch-controls {
-    position: static;
-    background: none;
-    z-index: auto;
-  }
-
-  .label-editor {
-    display: grid;
-  }
-
-  .sk-picks {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    height: 80px;
-    margin-top: 10px;
-    overflow: clip;
-  }
-
-  .sk-tile-image {
-    aspect-ratio: 1;
-    background: var(--sk-fill);
-    border-radius: 16px;
-  }
-
-  .sk-tile-image::after {
-    content: '';
-    position: absolute;
-    top: 9px;
-    right: 9px;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    background: var(--page);
-  }
-
-  .batch-tile > .sk {
-    margin-block: 6px;
-  }
-
-  @media (max-width: 640px) {
-    .review-filters > .sk {
-      max-width: 45%;
-    }
-
-    .batch-actions > .sk:last-child {
-      display: none;
-    }
-
-    .selection-count ~ .sk {
-      flex: 1 0 42%;
-    }
-  }
+@media (max-width: 900px) {
+  .skeleton .sk-stage { height: clamp(260px, 42vh, 500px); }
 }
 
 .page.admin-wait {
@@ -169,11 +106,11 @@
 }
 
 .admin-wait > .skeleton {
-  max-height: calc(100dvh - 104px);
+  max-height: calc(100dvh - 24px);
   overflow: clip;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 900px), (max-height: 520px) {
   .admin-wait > .skeleton {
     max-height: calc(100dvh - 124px);
   }
@@ -254,27 +191,12 @@
     overflow: clip;
   }
 
-  .submission-desk .sk-item {
-    padding-inline: 8px;
-  }
-
-  .submission-desk .sk-item > :last-child {
-    display: none;
-  }
-
   .people > div {
     display: grid;
     justify-items: center;
     min-width: 90px;
     gap: 12px;
     padding-block: 4px;
-  }
-
-  .stage {
-    width: min(100%, 480px);
-    justify-self: center;
-    border-radius: 20px;
-    background: var(--sk-fill);
   }
 
   .sk-chips > div {
@@ -294,32 +216,5 @@
 
   .sk-chips > div, .row-button > .sk {
     flex: none;
-  }
-
-  /* 占位表格不可横滑，窄屏只展示能完整放下的列。 */
-  @media (max-width: 666px) {
-    .page-users .users {
-      min-width: 0;
-
-      tr > :last-child {
-        display: none;
-      }
-    }
-  }
-
-  @media (max-width: 440px) {
-    .users tr > :nth-child(3) {
-      display: none;
-    }
-
-    .page-users .users th:first-child {
-      width: 75%;
-    }
-  }
-
-  @media (max-width: 480px) {
-    .filters > .sk:first-child {
-      flex-basis: 100%;
-    }
   }
 }

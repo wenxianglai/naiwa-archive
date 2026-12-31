@@ -31,7 +31,9 @@
     background: var(--panel);
   }
 
-  .queue-tile:hover { outline: 1px solid var(--line); }
+  @media (hover: hover) and (pointer: fine) {
+    .queue-tile:hover:enabled { outline: 1px solid var(--line); }
+  }
   .queue-tile:is([aria-pressed=true], [aria-current=true]) { box-shadow: var(--ring); }
   .queue-tile img {
     display: block;
@@ -534,9 +536,6 @@
 .decide-stack { justify-content: end; }
 .warn .icon { color: var(--red); }
 .review-focus { position: sticky; top: 12px; }
-.desk > .skeleton .desk { display: block; }
-.desk > .skeleton .queue-column { display: none; }
-.skeleton .stage { min-height: 320px; }
 
 .form .picks {
   gap: 6px;

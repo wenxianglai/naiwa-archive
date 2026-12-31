@@ -194,7 +194,6 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
     for (const entry of slowCalls) {
       if (wayOf(entry, website.writes, avatar) === 'visitor' && !(await calls.testOne(entry))) return;
     }
-    // 用测试账号的接口一次全测完。
     const account = slowCalls.find((entry) => wayOf(entry, website.writes, avatar) === 'account');
     if (account) await calls.testOne(account);
   }
