@@ -9,7 +9,7 @@ NAIWA_TEST_POSTGRES=0 python -m pytest -q -rs tests/test_cloud_vote_recovery.py
 NAIWA_TEST_POSTGRES=1 python -m pytest -q -rs tests/test_cloud_vote_recovery.py
 ```
 
-两条命令只调用进程内的 ASGI 应用。测试在导入应用时隔离本机配置，生成一张 PNG 和两个账号。PostgreSQL 模式使用临时 cluster、私有 Unix socket 和独立 schema，并将密码文件路径指向测试目录。服务端工具不可用时，查看 pytest 的跳过原因。请勿向整个终端导出测试开关，其他测试可能连接已配置的数据库。
+两条命令只调用进程内的 ASGI 应用。测试在导入应用时隔离本机配置，生成一张 PNG 和两个账号。PostgreSQL 模式复用[合成图库的隔离逻辑](cloud-gallery.md)，临时清除继承的 `PG*` 设置，校验临时实例的私有 Unix socket 和数据目录，再释放启动连接池并使用独立 schema。服务端工具不可用时，查看 pytest 的跳过原因。请勿向整个终端导出测试开关，其他测试可能连接已配置的数据库。
 
 ## 如何判断结果
 

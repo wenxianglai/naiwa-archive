@@ -1,8 +1,6 @@
 """A failed like transaction must stay invisible and leave retries safe."""
 import asyncio
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 from unittest.mock import patch
 
@@ -16,37 +14,16 @@ from app.api import routes
 from app.models import ArchiveItem, UserLike
 from app.services.ingest import Metadata, ingest
 from tests.auth_helpers import signup
+from tests.cloud_support.gallery import (
+    _APP_KEYS, create_app, local_postgres as local_postgres, project as project, verify_private_postgres,
+)
 from tests.stores import store
 from tests.test_ingest import sample
-
-# Importing the restore fixture also constructs app.main.app. Keep that startup
-# independent of the developer's files without changing PROJECT in other modules.
-_APP_KEYS = ("NAIWA_ORIGINS", "NAIWA_SEARCH_URL", "NAIWA_SEARCH_MODELS",
-             "NAIWA_ALLOW_CUSTOM_AVATAR", "NAIWA_SECURE_COOKIE")
-with pytest.MonkeyPatch.context() as _startup:
-    _startup.setattr(database, "dotenv_values", lambda *args, **kwargs: {})
-    for _key in _APP_KEYS:
-        _startup.delenv(_key, raising=False)
-    from app.main import create_app
-    from tests.test_live_api import client
-    from tests.test_restore_drill import local_postgres as local_postgres
+from tests.test_live_api import client
 
 PATH = "memes/1/like"
 LEGACY = 7
 TIMEOUT = 10
-
-
-@pytest.fixture
-def project(tmp_path, monkeypatch):
-    """Keep even the server used by local_postgres inside this test's directory."""
-    monkeypatch.setattr(database, "PROJECT", tmp_path)
-    for key in (*_APP_KEYS, "NAIWA_REQUIRE_RUNTIME_ROLE", "NAIWA_PRODUCTION",
-                "NAIWA_DB_SSLMODE", "NAIWA_DB_SSLROOTCERT", "PGHOSTADDR", "PGSERVICE",
-                "PGOPTIONS", "PGPASSWORD", "PGSSLMODE"):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("PGPASSFILE", str(tmp_path / "unused.pgpass"))
-    with TemporaryDirectory(dir=tmp_path) as folder:
-        yield Path(folder)
 
 
 def check_votes(conn, owners):
@@ -164,18 +141,11 @@ async def exercise(root, engine, verb):
 
 
 @pytest.mark.parametrize("verb", ["PUT", "DELETE"])
-def test_vote_rollback_and_concurrent_retries(project, request, verb):
+def test_vote_rollback_and_concurrent_retries(project, request, monkeypatch, verb):
+    for key in (*_APP_KEYS, "NAIWA_REQUIRE_RUNTIME_ROLE"):
+        monkeypatch.delenv(key, raising=False)
     if os.getenv("NAIWA_TEST_POSTGRES") == "1":
-        server = request.getfixturevalue("local_postgres")
-        if server.url != database.database_url() or not Path(server.url.host or "").is_absolute():
-            raise RuntimeError("Expected the private PostgreSQL socket")
-        with server.connect() as conn:
-            local, data = conn.exec_driver_sql(
-                "SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = '', "
-                "current_setting('data_directory')"
-            ).one()
-            if not local or Path(data).resolve() != (project / "cluster").resolve():
-                raise RuntimeError("Expected the private PostgreSQL cluster")
+        verify_private_postgres(request, monkeypatch)
     root = project / "media"
     with store(project / "db") as engine:
         assert ingest(sample(), Metadata(), root, engine).id == 1

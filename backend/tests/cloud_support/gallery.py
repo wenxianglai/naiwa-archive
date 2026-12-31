@@ -20,14 +20,15 @@ from app.services.labels import set_labels
 from tests.stores import store
 from tests.test_ingest import sample
 
-# Importing the restore fixture also constructs app.main.app. Keep that startup
-# independent of the developer's files without changing PROJECT in other modules.
+# Import both the app and the restore fixture under the same guard. The latter
+# also imports app.main indirectly via the admin checks.
 _APP_KEYS = ("NAIWA_ORIGINS", "NAIWA_SEARCH_URL", "NAIWA_SEARCH_MODELS",
              "NAIWA_ALLOW_CUSTOM_AVATAR", "NAIWA_SECURE_COOKIE")
 with pytest.MonkeyPatch.context() as _startup:
     _startup.setattr(database, "dotenv_values", lambda *args, **kwargs: {})
     for _key in _APP_KEYS:
         _startup.delenv(_key, raising=False)
+    from app.main import create_app as create_app
     from tests.test_restore_drill import local_postgres as local_postgres
 
 Mode = Literal["metadata", "media"]
@@ -83,9 +84,11 @@ def _populate(root: Path, engine: Engine, seed: int, size: int, mode: Mode) -> N
 
 
 def _isolate_postgres(project_dir: Path, monkeypatch) -> None:
-    for key in ("NAIWA_PRODUCTION", "NAIWA_DB_SSLMODE", "NAIWA_DB_SSLROOTCERT",
-                "PGHOSTADDR", "PGSERVICE", "PGOPTIONS", "PGPASSWORD", "PGSSLMODE"):
-        monkeypatch.delenv(key, raising=False)
+    # libpq also reads options absent from the URL, including client encoding
+    # and server selection. Keep the private NAIWA_DB_* address on repeat builds.
+    for key in tuple(os.environ):
+        if key.startswith("PG") or key in ("NAIWA_PRODUCTION", "NAIWA_DB_SSLMODE", "NAIWA_DB_SSLROOTCERT"):
+            monkeypatch.delenv(key)
     monkeypatch.setenv("PGPASSFILE", str(project_dir / "unused.pgpass"))
 
 
@@ -94,24 +97,29 @@ def project(tmp_path, monkeypatch):
     """Guard local_postgres even if a test requests it before gallery."""
     monkeypatch.setattr(database, "PROJECT", tmp_path)
     with TemporaryDirectory(dir=tmp_path) as folder:
-        _isolate_postgres(Path(folder), monkeypatch)
+        if os.getenv("NAIWA_TEST_POSTGRES") == "1":
+            _isolate_postgres(Path(folder), monkeypatch)
         yield Path(folder)
 
 
-def _private_postgres(request, monkeypatch) -> None:
+def verify_private_postgres(request, monkeypatch) -> None:
+    """Validate the private server before store() opens its own connections."""
     project_dir = request.getfixturevalue("project")
     _isolate_postgres(project_dir, monkeypatch)
     cluster = request.getfixturevalue("local_postgres")
-    if cluster.url != database.database_url() or not Path(cluster.url.host or "").is_absolute():
-        raise RuntimeError("Expected the fixture's private PostgreSQL socket")
-    with cluster.connect() as conn:
-        local, directory = conn.exec_driver_sql(
-            "SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = '', "
-            "current_setting('data_directory')"
-        ).one()
-    expected = project_dir / "cluster"
-    if not local or Path(directory).resolve() != expected.resolve():
-        raise RuntimeError("Expected the fixture's private PostgreSQL cluster")
+    try:
+        if cluster.url != database.database_url() or not Path(cluster.url.host or "").is_absolute():
+            raise RuntimeError("Expected the fixture's private PostgreSQL socket")
+        with cluster.connect() as conn:
+            local, directory = conn.exec_driver_sql(
+                "SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = '', "
+                "current_setting('data_directory')"
+            ).one()
+        if not local or Path(directory).resolve() != (project_dir / "cluster").resolve():
+            raise RuntimeError("Expected the fixture's private PostgreSQL cluster")
+    finally:
+        # store() opens its own engines. Release the idle bootstrap connection now.
+        cluster.dispose()
 
 
 @pytest.fixture
@@ -127,7 +135,7 @@ def gallery(tmp_path, monkeypatch, request):
         if mode not in ("metadata", "media"):
             raise ValueError("Expected metadata or media mode")
         if os.getenv("NAIWA_TEST_POSTGRES") == "1":
-            _private_postgres(request, monkeypatch)
+            verify_private_postgres(request, monkeypatch)
         with TemporaryDirectory(dir=tmp_path) as folder, store(Path(folder) / "db") as engine:
             root = Path(folder) / "media"
             root.mkdir()
