@@ -1,6 +1,9 @@
-"""Vote writers must wait for the archive lock before taking any row lock."""
+"""Vote writers must wait for the archive lock before locking an account or picture."""
 import asyncio
+from contextvars import ContextVar
+import re
 
+from httpx import Cookies
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
@@ -13,6 +16,7 @@ from tests.auth_helpers import PASSWORD, signup
 from tests.test_live_api import client
 
 VOTE = "memes/1/like"
+SHARED_LOCK = re.compile(r"\s*select\s+pg_advisory_xact_lock_shared\s*\(\s*\d+\s*\)\s*;?\s*", re.I)
 
 
 def check_state(engine, voters, members):
@@ -27,15 +31,33 @@ def check_state(engine, voters, members):
 async def under_lock(engine, clients, members):
     adding, undoing, leaving = clients
     _, b, c = members
-    errors = []
+    # AnyIO propagates each request's context to the sync database worker.
+    failures: ContextVar[list] = ContextVar("vote_failures")
     requests = []
 
     def capture(ctx):
-        # A statement timeout, an unrelated database error or waiting on a row
-        # first would also return HTTP 500. Record the actual cause, without values.
-        errors.append((getattr(ctx.original_exception, "sqlstate", None),
-                       "pg_advisory_xact_lock_shared" in (ctx.statement or "").lower(),
-                       ctx.connection.connection.driver_connection))
+        errors = failures.get(None)
+        if errors is not None:
+            # A batch or subquery can time out on a row before calling the lock
+            # function. Accept only the standalone call, without retaining SQL.
+            errors.append((getattr(ctx.original_exception, "sqlstate", None),
+                           SHARED_LOCK.fullmatch(ctx.statement or "") is not None,
+                           ctx.connection.connection.driver_connection is not blocker))
+
+    async def blocked(api, method, path, **kwargs):
+        errors: list = []
+        token = failures.set(errors)
+        try:
+            response = await api.request(method, path, **kwargs)
+        finally:
+            failures.reset(token)
+        assert response.status_code == 500 and "set-cookie" not in response.headers
+        assert response.json() == {"error": {"code": "INTERNAL_ERROR", "message": "服务暂时不可用"}}
+        assert len(errors) == 1, f"expected one database failure for {method} {path}"
+        sqlstate, shared_lock, independent = errors[0]
+        assert sqlstate == "55P03"
+        assert shared_lock, f"{method} {path} did not time out on the standalone shared lock"
+        assert independent
 
     event.listen(engine, "handle_error", capture)
     try:
@@ -46,21 +68,14 @@ async def under_lock(engine, clients, members):
             holder.get_one(ArchiveItem, 1, with_for_update=True)
             blocker = holder.connection().connection.driver_connection
             requests = [
-                asyncio.create_task(adding.put(VOTE)),
-                asyncio.create_task(undoing.delete(VOTE)),
-                asyncio.create_task(leaving.request("DELETE", "me", json={"current_password": PASSWORD})),
+                asyncio.create_task(blocked(adding, "PUT", VOTE)),
+                asyncio.create_task(blocked(undoing, "DELETE", VOTE)),
+                asyncio.create_task(blocked(leaving, "DELETE", "me", json={"current_password": PASSWORD})),
             ]
             _, pending = await asyncio.wait(requests, timeout=10)
             assert not pending, "API writes did not time out while the lock was held"
             for task in requests:
-                response = task.result()
-                assert response.status_code == 500 and "set-cookie" not in response.headers
-                assert response.json() == {"error": {"code": "INTERNAL_ERROR", "message": "服务暂时不可用"}}
-            assert len(errors) == len(requests)
-            for sqlstate, shared_lock, connection in errors:
-                assert sqlstate == "55P03"
-                assert shared_lock, "a writer tried to lock a row before the archive"
-                assert connection is not blocker
+                task.result()
 
             check_state(engine, {b, c}, members)
             for api, liked in ((adding, []), (undoing, [1]), (leaving, [1])):
@@ -83,6 +98,7 @@ async def exercise(root, engine):
         a, b, c = members
         for api in (undoing, leaving):
             assert (await api.put(VOTE)).status_code == 200
+        original = [Cookies(api.cookies) for api in clients]
         await under_lock(engine, clients, members)
 
         # Retry with the original cookies and verify whose vote survived.
@@ -101,6 +117,13 @@ async def exercise(root, engine):
         again = await adding.put(VOTE)
         assert again.status_code == 200 and again.json()["data"] == {"id": 1, "likes": 1, "liked": True}
         check_state(engine, {a}, {a, b})
+        for cookies, uid in zip(original, members, strict=True):
+            async with client(app, cookies) as device:
+                profile = await device.get("me")
+                if uid == c:
+                    assert profile.status_code == 401 and profile.json()["error"]["code"] == "AUTH_REQUIRED"
+                else:
+                    assert profile.status_code == 200 and profile.json()["data"]["id"] == uid
 
 
 def test_postgres_vote_writers_wait_for_archive_lock(gallery, local_postgres, monkeypatch):
