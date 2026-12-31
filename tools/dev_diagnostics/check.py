@@ -207,8 +207,17 @@ def main() -> int:
                         help="改查临时示例预览的端口，仅与 demo 搭配")
     args = parser.parse_args()
     mode, ports = args.mode, args.preview_ports
-    if ports and (mode != "demo" or ports[0] == ports[1] or not all(1024 <= port <= 65535 for port in ports)):
-        parser.error("--preview-ports 仅供 demo 使用，请指定两个不同的端口（1024 到 65535）")
+    if ports:
+        web, api = ports
+        if mode != "demo" or web == api or not all(1024 <= port <= 65535 for port in ports):
+            parser.error("--preview-ports 仅供 demo 使用，请指定两个不同的端口（1024 到 65535）")
+        try:
+            blocked = read("tools/demo_preview/blocked_web_ports.txt").split()
+        except (OSError, RuntimeError, ValueError):
+            parser.error("无法读取 tools/demo_preview/blocked_web_ports.txt")
+        if str(web) in blocked:
+            alternative = 5184 if api != 5184 else 5185
+            parser.error(f"浏览器会拦截网站端口 {web}，请改用其他端口，例如 --preview-ports {alternative} {api}")
     host = system()
     print(f"{host} · {mode} · 诊断解释器 Python {display(sys.version_info[:3])}")
     failed = False

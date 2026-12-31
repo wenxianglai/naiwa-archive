@@ -117,14 +117,18 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--web-port", type=int, default=5173, help="网站端口，默认 5173")
     parser.add_argument("--api-port", type=int, default=8100, help="示例 API 端口，默认 8100")
-    parser.add_argument("--check", action="store_true", help="验证示例图库后关闭两个服务")
+    parser.add_argument("--check", action="store_true", help="通过 HTTP 验证示例图库后关闭两个服务，不启动浏览器")
     args = parser.parse_args(argv)
     web, api = args.web_port, args.api_port
     if web == api:
         parser.error("网站和 API 需要不同的端口")
+    if not all(1024 <= port <= 65535 for port in (web, api)):
+        parser.error("端口范围是 1024 到 65535")
+    # 浏览器只访问网站，API 由 Vite 代理。
+    if str(web) in (HERE / "blocked_web_ports.txt").read_text(encoding="ascii").split():
+        alternative = 5184 if api != 5184 else 5185
+        parser.error(f"浏览器会拦截网站端口 {web}，请改用其他端口，例如 --web-port {alternative}")
     for port in (web, api):
-        if not 1024 <= port <= 65535:
-            parser.error("端口范围是 1024 到 65535")
         try:
             with socket.create_server((HOST, port)):
                 pass

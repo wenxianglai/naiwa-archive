@@ -60,6 +60,26 @@ class DemoPreviewTests(unittest.TestCase):
             stage.assert_not_called()
             self.assertEqual(existing.getsockname()[1], int(port))
 
+    def test_restricted_web_ports_fail_before_binding(self):
+        with patch.object(run.socket, "create_server", side_effect=AssertionError("unexpected bind")):
+            for port, api, suggestion in (("1719", "8117", "5184"), ("6000", "8117", "5184"),
+                                          ("6667", "8117", "5184"), ("10080", "5184", "5185")):
+                for flags in ([], ["--check"]):
+                    with self.subTest(port=port, flags=flags), redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit) as exc:
+                            run.main(["--web-port", port, "--api-port", api, *flags])
+                        self.assertEqual(exc.exception.code, 2)
+                        self.assertIn(f"浏览器会拦截网站端口 {port}", err.getvalue())
+                        self.assertIn(f"--web-port {suggestion}", err.getvalue())
+
+    def test_browser_restrictions_do_not_apply_to_proxied_api(self):
+        with patch.object(run.socket, "create_server") as bind, \
+                patch.object(run, "stage", side_effect=RuntimeError("stop before launch")):
+            with self.assertRaisesRegex(RuntimeError, "stop before launch"):
+                run.main(["--web-port", "5184", "--api-port", "6000", "--check"])
+            self.assertEqual([call.args[0] for call in bind.call_args_list],
+                             [(run.HOST, 5184), (run.HOST, 6000)])
+
     def test_unrelated_gallery_must_not_report_ready(self):
         wrong = {"temporary": True, "storage": str(self.tmp.parent / "other"), "waiting": 0}
         with patch.object(run, "get", return_value=json.dumps(wrong)) as request:

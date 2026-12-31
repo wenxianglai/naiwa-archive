@@ -12,6 +12,8 @@ python3 -I -S tools/dev_diagnostics/check.py --mode postgres
 
 Cloud 环境保留了 8000 端口，即使显示可绑定，也请给[临时预览](../demo_preview/README.md)另选端口。比如 `python3 -I -S tools/dev_diagnostics/check.py --preview-ports 5184 8117` 核对预览入口和 Git，依次检查网站和 API 端口。
 
+`--preview-ports` 的第一个端口供浏览器访问。若填 6000，浏览器会拒绝连接，诊断会提示换用 5184 等端口。第二个端口由 Vite 访问，可以使用空闲的 6000。
+
 ## 如何处理结果
 
 | 看到的结果 | 先检查什么 |

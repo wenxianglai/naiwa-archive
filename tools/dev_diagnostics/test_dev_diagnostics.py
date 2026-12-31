@@ -150,6 +150,23 @@ class DiagnosticTests(unittest.TestCase):
             self.assertNotIn("private", out.getvalue())
             self.assertNotIn(str(self.root), out.getvalue())
 
+    def test_browser_restrictions_only_apply_to_the_web_port(self):
+        # Use the real port list without probing the host or running version checks.
+        with patch.object(diag, "ROOT", Path(__file__).resolve().parents[2]), \
+                patch.object(diag, "checks", return_value=[]) as checks:
+            with patch.object(sys, "argv", ["check.py", "--preview-ports", "6000", "8117"]), \
+                    redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as exc:
+                    diag.main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("浏览器会拦截网站端口 6000", err.getvalue())
+                self.assertIn("--preview-ports 5184 8117", err.getvalue())
+                checks.assert_not_called()
+            with patch.object(sys, "argv", ["check.py", "--preview-ports", "5184", "6000"]), \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(diag.main(), 0)
+                self.assertEqual(checks.call_args.args[2], [5184, 6000])
+
 
 if __name__ == "__main__":
     unittest.main()
