@@ -147,7 +147,7 @@ async function serve() {
 async function main() {
   if (wsl && process.env.NAIWA_WSL_WINDOWS_DB === '1' &&
       (process.env.NAIWA_DB_HOST || host) === host &&
-      ['dev:real', 'dev:all', 'admin', 'db:status', 'db:schema', 'db:schema:export'].includes(mode)) {
+      ['dev:real', 'dev:all', 'admin', 'db:status', 'db:schema', 'db:schema:export', 'migration:package'].includes(mode)) {
     const { windowsPostgres } = await import('./scripts/wsl-postgres.mjs')
     windowsDb = await windowsPostgres()
     console.log('通过 WSL 连接 Windows 本机 PostgreSQL')
@@ -159,6 +159,11 @@ async function main() {
     case 'storage:check': return python('scripts.storage_check', ...args).exited
     case 'migration:restore': case 'migration:verify':
       return python('scripts.restore_drill', mode.split(':')[1], ...args).exited
+    case 'migration:package': return python('scripts.migration_package', ...args).exited
+    case 'migration:verify-import': case 'migration:rollback':
+      return python('scripts.migration_batch', mode.split(':')[1], ...args).exited
+    case 'migration:validate': case 'migration:dry-run': case 'migration:apply':
+      return python('scripts.migration_import', mode.split(':')[1], ...args).exited
     case 'migration:export': case 'migration:preview':
       return python('scripts.migration', mode.split(':')[1], ...args).exited
     case 'backup:preview': case 'backup:inbox': case 'backup:full': case 'backup:list':

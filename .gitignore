@@ -29,6 +29,8 @@ naiwa-drafts-*.json
 naiwa-catalog-*.json
 naiwa-preview-*.json
 naiwa-schema-*.json
+naiwa-migration-*.zip
+.incomplete-naiwa-migration-*
 
 /图片/
 /.naiwa-search/
