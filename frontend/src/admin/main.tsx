@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { showPressFeedback } from '../pressFeedback';
 import { App } from './App';
 import './styles/base.css';
+import './styles/navigation.css';
 import '../styles/loading.css';
 import '../styles/notices.css';
 import './styles/overview.css';

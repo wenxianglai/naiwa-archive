@@ -27,6 +27,7 @@ export function useArrowKeys(move: (step: 1 | -1) => void): void {
     const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : undefined;
     const isShortcut = event.altKey || event.ctrlKey || event.metaKey; // Alt 加 ← 是浏览器的后退
     const target = event.target as HTMLElement;
+    if (event.defaultPrevented || target.closest('[role="tab"]')) return;
     if (!step || isShortcut || target.closest('select') || (target as HTMLInputElement).value) return;
     event.preventDefault(); // 不要同时左右滚动
     move(step);

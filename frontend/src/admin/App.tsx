@@ -66,8 +66,10 @@ export function App() {
   return (
     <HashRouter useTransitions={false}>
       <IconSprite />
-      <Header />
-      <Pages />
+      <div className="admin-frame">
+        <Header />
+        <div id="content" tabIndex={-1}><Pages /></div>
+      </div>
       <UploadDialogs />
       <Message />
     </HashRouter>

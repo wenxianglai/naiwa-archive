@@ -1,20 +1,50 @@
-/* 后台所有页面共用的样式：颜色、重置、文字、顶栏、按钮、表单、表格、弹窗和提示。
+/* 后台所有页面共用的样式：颜色、重置、文字、导航、按钮、表单、表格、弹窗和提示。
    颜色和文字与网站的 frontend/src/styles/base.css 一致。只有一个页面用到的样式，在和页面同名的 css 文件里，都写在这个页面的 class 里面。 */
 
 :root {
-  --ink: #1D1D1F; /* 标题、正文、选中的按钮 */
-  --muted: #6A6A6F; /* 次要文字 */
-  --panel: #F2F2F7; /* 输入框、选中的一行 */
-  --line: #C7C7CC; /* 边框 */
-  --line-soft: rgba(199, 199, 204, .6); /* 分隔线 */
-  --quiet: #8E8E93; /* 图表里没选中的柱子、虚线框 */
-  --red: #BA1A1A; /* 出错 */
-  --page: #FFFFFF;
+  --page: #FFF;
+  --ink: #1D1D1F;
+  --ink-soft: #4A4A4F;
+  --surface: #F2F2F7;
+  --panel: var(--surface);
+  --strong: #E5E5EA;
+  --muted: #505055;
+  --tag-ink: #4A4A4F;
+  --line: #C7C7CC;
+  --hairline: rgba(199, 199, 204, .6);
+  --line-soft: var(--hairline);
+  --icon-quiet: #808085;
+  --edge: var(--icon-quiet);
+  --quiet: var(--icon-quiet);
+  --yellow: #F5C518;
+  --red: #A01414;
+  --green: #0E5C24;
+  --green-fill: #1A7F37;
+  --warn: #6E4700;
+  --warn-fill: #8A5A00;
+  --hl: #2F8CF0;
+  --ring: 0 0 0 2px var(--page), 0 0 0 5px var(--hl);
+  --font-body: TencentSans, 'Noto Sans SC', Inter, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-latin: var(--latin);
   --focus-halo: 0 0 0 4px rgba(29, 29, 31, .09);
   --popup-ease: cubic-bezier(.2, .85, .25, 1.05);
   --press-ease: cubic-bezier(.2, .85, .3, 1.15);
   --control-fade: 160ms ease-out;
   --latin: Inter, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; /* 数字和编号 */
+}
+
+:root[data-contrast] {
+  --muted: #3A3A3F;
+  --tag-ink: #2C2C2E;
+  --line: #6A6A6F;
+  --hairline: #8E8E93;
+  --icon-quiet: #5C5C61;
+  --edge: #3A3A3F;
+  --strong: #C7C7CC;
+  --hl: #0B57D0;
+  --green: #0A4A1C;
+  --warn: #5A3A00;
+  --red: #8A0F0F;
 }
 
 /* ---------- 重置 ---------- */
@@ -28,7 +58,7 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  scrollbar-gutter: stable;
+  scroll-padding-bottom: 96px;
 }
 
 /* 弹窗打开时，后面的页面不跟着滚动 */
@@ -40,7 +70,8 @@ body {
   margin: 0;
   background: var(--page);
   color: var(--ink);
-  font: 400 14px/20px TencentSans, 'Noto Sans SC', Inter, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font: 400 14px/20px var(--font-body);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -88,7 +119,7 @@ input[type='checkbox'] {
     place-items: center;
     appearance: none;
     -webkit-appearance: none;
-    border: 1.5px solid var(--line);
+    border: 1.5px solid var(--edge);
     border-radius: 6px;
     background: var(--page);
     transition: background-color var(--control-fade), border-color var(--control-fade),
@@ -275,68 +306,6 @@ button {
   fill: currentColor;
 }
 
-/* ---------- 顶栏 ---------- */
-
-.header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  max-width: 1280px;
-  min-height: 80px;
-  margin: 0 auto;
-  padding: 16px 24px;
-  background: var(--page);
-}
-
-.home {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  line-height: 22px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.home img {
-  width: 48px;
-  height: 48px;
-}
-
-.links {
-  display: flex;
-  gap: 20px;
-  margin-right: auto;
-}
-
-.links a,
-.out {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  color: var(--muted);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.links a[aria-current] {
-  color: var(--ink);
-}
-
-.out {
-  gap: 4px;
-  font-weight: 400;
-}
-
-.out .icon {
-  width: 16px;
-  height: 16px;
-}
-
 .badge {
   display: inline-flex;
   align-items: center;
@@ -354,9 +323,8 @@ button {
 /* ---------- 页面 ---------- */
 
 .page {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 24px 24px 96px;
+  min-width: 0;
+  padding: 24px 32px 56px;
 }
 
 /* 拖着文件经过页面时盖在上面的提示。文字写在 <main> 的 data-drop 里 */
@@ -382,8 +350,9 @@ html[data-over] .page::after {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 16px;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding-bottom: 24px;
 }
 
 /* 没有东西可以显示时，放在中间的一块 */
@@ -392,13 +361,15 @@ html[data-over] .page::after {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 364px;
-  padding: 24px;
-  border: 1px solid var(--line-soft);
-  border-radius: 20px;
-  background: var(--panel);
+  gap: 4px;
+  padding: 72px 16px;
   text-align: center;
+}
+
+.empty .title-large {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
 }
 
 .empty p {
@@ -451,7 +422,7 @@ html[data-over] .page::after {
 
   .task-progress > .task-progress-live {
     overflow: hidden;
-    background: #007AFF;
+    background: var(--hl);
     transition: transform 360ms cubic-bezier(.22, 1, .36, 1);
   }
 
@@ -500,7 +471,7 @@ html[data-over] .page::after {
   min-width: 160px;
   height: 48px;
   padding: 0 24px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ink);
   border-radius: 24px;
   background: var(--page);
   color: var(--ink);
@@ -681,14 +652,20 @@ html[data-over] .page::after {
 
 .tabs {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 4px;
   padding: 3px;
   border: 1px solid var(--line-soft);
   border-radius: 24px;
 }
 
+.tabs button:focus-visible { outline-offset: -2px; }
+
 .tabs button {
   display: inline-flex;
+  flex: none;
   isolation: isolate;
   align-items: center;
   gap: 8px;
@@ -772,11 +749,6 @@ html[data-over] .page::after {
       scale: .96;
     }
   }
-}
-
-.header a {
-  border-radius: 12px;
-  transition: color var(--control-fade), opacity var(--control-fade);
 }
 
 .text-button {
@@ -864,6 +836,7 @@ html[data-over] .page::after {
 }
 
 :is(.input, .small-input, .search) {
+  border: 1px solid var(--edge);
   background: var(--panel);
   transition: background-color var(--control-fade), box-shadow var(--control-fade), opacity var(--control-fade);
 }
@@ -878,7 +851,7 @@ html[data-over] .page::after {
 :is(.input, .small-input):focus,
 .search:focus-within {
   background-color: #FFFFFF;
-  box-shadow: 0 0 0 2px #007AFF;
+  box-shadow: 0 0 0 2px var(--hl);
 }
 
 .input {
@@ -918,7 +891,6 @@ html[data-over] .page::after {
   max-width: 360px;
   height: 44px;
   padding: 0 16px;
-  border: 0;
   border-radius: 22px;
   color: var(--muted);
 }
@@ -933,7 +905,7 @@ html[data-over] .page::after {
 
 :is(.input, .small-input):focus-visible:not([aria-invalid='true']),
 .search:has(input:focus-visible) {
-  outline: 2px solid #007AFF;
+  outline: 2px solid var(--hl);
   outline-offset: -1px;
 }
 
@@ -1017,7 +989,7 @@ html[data-over] .page::after {
   width: 100%;
   height: 48px;
   padding: 0 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 24px;
   font-size: 16px;
   line-height: 22px;
@@ -1527,46 +1499,11 @@ ul[role='listbox'][data-above] {
 
 /* ---------- 窄窗口 ---------- */
 
-@media (max-width: 1020px) {
-  .links {
-    gap: 14px;
-  }
-}
-
-@media (max-width: 860px) {
-  .header {
-    flex-wrap: wrap;
-    gap: 0 10px;
-    padding: 8px 16px;
-  }
-
-  /* 手机上导航链接自己一排，放不下时可以左右滚动。更宽时不再拉开 */
-  .links {
-    order: 1;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    max-width: 420px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-  }
-
-  .links a:focus-visible {
-    outline-offset: -2px;
-  }
-
-  .home {
-    margin-right: auto;
-  }
-
-  .page {
-    padding: 16px 16px 96px;
-  }
-
-  .tools {
-    flex-wrap: wrap;
-  }
+@media (max-width: 900px) {
+  .tools { padding-bottom: 16px; }
+  .page { padding: 16px 16px 96px; }
+  .button { height: 44px; }
+  .pick { height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

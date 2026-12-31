@@ -2,7 +2,7 @@
 .page:where(.page-duplicates, .page-comment-review):has(> .skeleton) {
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - 80px);
+  min-height: 100dvh;
   padding-bottom: 0;
 
   > .skeleton:last-child {
@@ -10,8 +10,8 @@
     flex: 1 0 0px;
   }
 
-  @media (max-width: 860px) {
-    min-height: calc(100dvh - 108px);
+  @media (max-width: 900px), (max-height: 520px) {
+    min-height: calc(100dvh - 113px);
   }
 }
 
