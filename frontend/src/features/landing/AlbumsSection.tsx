@@ -151,8 +151,9 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     if (restoreFocus) ringRef.current?.querySelectorAll('button')[picked.index].focus({ preventScroll: true });
   }
 
-  // 首圈已在开场解码。开始往下滚时再分批预取其余合集，末组只缺登录图。
+  // 手机上选中合集才加载。宽屏开始滚动后分批预取其余合集，末组只缺登录图。
   useEffect(() => {
+    if (isPhone) return;
     let next = 1;
     let frame = 0;
     function preload() {
@@ -175,7 +176,7 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
       window.removeEventListener('scroll', start);
       cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [isPhone]);
 
   // 点开了一张图片时，按 Esc，或者点这一节以外的地方，也收起来
   useEffect(() => {

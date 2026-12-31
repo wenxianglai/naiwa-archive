@@ -1,4 +1,4 @@
-"""对构建后的探索页做桌面和触屏冒烟测试。"""
+"""对构建后的首页和图库做桌面和触屏冒烟测试。"""
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
@@ -12,6 +12,7 @@ from playwright.sync_api import expect, sync_playwright
     ("chromium", None, 768),
     ("chromium", "Pixel 5", None),
     ("webkit", "iPhone 13", None),
+    ("webkit", "iPhone 6", None),
 ])
 def test_explore(engine, device, width):
     with sync_playwright() as playwright:
@@ -27,6 +28,8 @@ def test_explore(engine, device, width):
             expect(image).to_be_visible()
             image.evaluate("img => img.decode()")
             assert image.evaluate("img => img.naturalWidth") > 0
+            if device == "iPhone 6":
+                assert image.get_attribute("src").endswith("size=320")
             if device:
                 image.tap()
             else:
@@ -52,49 +55,77 @@ def test_explore(engine, device, width):
             browser.close()
 
 
-def test_mobile_baseline(capsys):
-    with sync_playwright() as p, capsys.disabled():
-        browser = p.chromium.launch()
-        for origin in ("http://127.0.0.1:5173", "https://naiwa-archive.com"):
-            page = browser.new_page(**p.devices["iPhone 6"])
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_phone_landing(engine, capsys):
+    with sync_playwright() as p:
+        browser = getattr(p, engine).launch()
+        page = browser.new_page(**p.devices["iPhone 6"])
+        if engine == "chromium":
             session = page.context.new_cdp_session(page)
             session.send("Emulation.setCPUThrottlingRate", {"rate": 6})
             session.send("Network.enable")
             session.send("Network.emulateNetworkConditions", {
-                "offline": False, "latency": 150, "downloadThroughput": 200000, "uploadThroughput": 90000,
+                "offline": False, "latency": 150,
+                "downloadThroughput": 200000, "uploadThroughput": 90000,
             })
-            page.set_default_timeout(20000)
-            try:
-                response = page.goto(origin + "/", wait_until="domcontentloaded")
-                print(origin, response.status, flush=True)
-                page.locator("h1").first.wait_for()
-                for y in (0, 100):
-                    page.evaluate("y => window.scrollTo({top:y,behavior:'instant'})", y)
-                    page.wait_for_timeout(4000)
-                    print(origin, y, page.evaluate("""() => {
-                        const entries = performance.getEntriesByType('resource')
-                        const images = entries.filter(e => e.name.includes('/images/'))
-                        return {ttfb: Math.round(performance.getEntriesByType('navigation')[0].responseStart),
-                          paints:performance.getEntriesByType('paint').map(e=>Math.round(e.startTime)),
-                          flyers: document.querySelectorAll('.flyer').length,
-                          images:images.length, bytes: images.reduce((n,e)=>n+e.transferSize,0),
-                          fonts:entries.filter(e=>e.name.includes('fonts.')).length}
-                    }"""), flush=True)
-                if origin.startswith("https"):
-                    for path in ("/api/v1/memes?limit=2", "/api/v1/memes?limit=2"):
-                        print("list", page.evaluate("""async path => {
-                            const t = performance.now()
-                            const res = await fetch(path)
-                            const data = await res.json()
-                            const list = Math.round(performance.now()-t)
-                            if (!data.data?.length) return [res.status,list]
-                            const img = new Image()
-                            img.src = '/api/v1/memes/'+data.data[0].id+'/image?size=320'
-                            await img.decode()
-                            return [res.status,list, Math.round(performance.now()-t)-list]
-                        }""", path), flush=True)
-            except Exception as err:
-                print(origin, str(err).splitlines()[0], flush=True)
-            finally:
-                page.close()
-        browser.close()
+        requests, errors = [], []
+        page.on("request", lambda request: requests.append(request.url))
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto("http://127.0.0.1:5173/")
+            expect(page.get_by_role("heading", name="奶蛙档案馆")).to_be_visible()
+            assert 0 < page.locator(".flyer").count() <= 14
+            page.get_by_role("link", name="往下看分类").tap()
+            expect(page.locator(".page-landing")).to_have_attribute("data-current", "albums", timeout=15000)
+            first = page.locator(".ring img").first
+            first.evaluate("img => img.decode()")
+            with capsys.disabled():
+                print(engine, page.evaluate("""() => {
+                    const images = performance.getEntriesByType('resource').filter(e => e.name.includes('/images/'))
+                    return {images: images.length, bytes: images.reduce((sum, e) => sum + e.transferSize, 0),
+                            paints: performance.getEntriesByType('paint').map(e => Math.round(e.startTime))}
+                }"""), flush=True)
+            assert not any("fonts.googleapis.com" in url for url in requests)
+            assert all("ring-classic-" in url for url in requests if "/images/ring-" in url)
+            page.get_by_role("button", name="抽象梗图", exact=True).tap()
+            page.locator('.ring img[src*="ring-meme-"]').first.evaluate("img => img.decode()")
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_legacy_gallery():
+    # 设备预设只模拟触屏和视口。另行移除 Safari 12 没有的 API，确保不启动主应用。
+    with sync_playwright() as p:
+        browser = p.webkit.launch()
+        page = browser.new_page(**p.devices["iPhone 6"])
+        page.add_init_script("""
+            delete window.ResizeObserver;
+            delete Element.prototype.getAnimations;
+            delete Promise.allSettled;
+        """)
+        requests, errors = [], []
+        page.on("request", lambda request: requests.append(request.url))
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto("http://127.0.0.1:5173/")
+            images = page.locator("section img")
+            expect(images).to_have_count(8)
+            images.first.evaluate("img => img.decode()")
+            assert images.first.get_attribute("src").endswith("size=320")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            first = images.first.get_attribute("src")
+            page.get_by_text("下一页", exact=True).tap()
+            expect(images.first).not_to_have_attribute("src", first)
+            page.get_by_role("searchbox").fill("向日葵")
+            page.get_by_role("button", name="搜索").tap()
+            expect(images).to_have_count(1)
+            images.first.tap()
+            expect(page.get_by_text("查看原图", exact=True)).to_have_attribute(
+                "href", "/api/v1/memes/9/image?size=original"
+            )
+            images.first.evaluate("img => img.decode()")
+            assert not any(".webp" in url or ".mp4" in url or "/assets/main-" in url for url in requests)
+            assert not errors, errors
+        finally:
+            browser.close()
