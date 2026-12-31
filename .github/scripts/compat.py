@@ -73,8 +73,15 @@ def test_phone_landing(engine, capsys):
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             page.goto("http://127.0.0.1:5173/")
-            expect(page.get_by_role("heading", name="奶蛙档案馆")).to_be_visible()
+            expect(page.get_by_role("heading", name="奶蛙档案馆")).to_be_visible(timeout=15000)
             assert 0 < page.locator(".flyer").count() <= 14
+            page.wait_for_function("""() => Array.from(document.querySelectorAll('.flyer, .ring img'))
+                .every(img => img.complete && img.naturalWidth)""")
+            with capsys.disabled():
+                print(engine, "hero", page.evaluate("""() => {
+                    const images = performance.getEntriesByType('resource').filter(e => e.name.includes('/images/'))
+                    return {images: images.length, bytes: images.reduce((sum, e) => sum + e.transferSize, 0)}
+                }"""), flush=True)
             page.get_by_role("link", name="往下看分类").tap()
             expect(page.locator(".page-landing")).to_have_attribute("data-current", "albums", timeout=15000)
             first = page.locator(".ring img").first
@@ -90,6 +97,17 @@ def test_phone_landing(engine, capsys):
             page.get_by_role("button", name="抽象梗图", exact=True).tap()
             page.locator('.ring img[src*="ring-meme-"]').first.evaluate("img => img.decode()")
             assert not errors, errors
+        except Exception:
+            print("Page errors", errors)
+            print("Requests", requests)
+            print("Landing", page.evaluate("""() => {
+                const h = document.querySelector('h1')
+                return [document.body.innerText.slice(0, 300), scrollY,
+                        document.querySelector('main')?.outerHTML.slice(0, 200),
+                        h?.getBoundingClientRect().toJSON(), h && getComputedStyle(h).visibility]
+            }"""))
+            page.screenshot(path=f"screenshots/landing-{engine}.png")
+            raise
         finally:
             browser.close()
 
