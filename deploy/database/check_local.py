@@ -20,6 +20,12 @@ QUEUE_COUNTS = (
 
 def check_admin_denials(conn):
     for statement in (
+        "SELECT visitor_hash FROM visitor_likes",
+        "SELECT visitor_hash FROM visitors",
+        "SELECT * FROM visitor_likes",
+        "INSERT INTO visitor_likes DEFAULT VALUES",
+        "UPDATE visitor_likes SET meme_id=1",
+        "DELETE FROM visitor_likes",
         "SELECT meme_id FROM naiwa_ops.publish",
         "SELECT digest FROM naiwa_ops.publish",
         "SELECT staged FROM naiwa_ops.publish",
@@ -57,6 +63,14 @@ def check(engine):
     for _ in range(2):  # 已授权的库也能重复执行。
         script("03_admin_health.sql")
     script("verify.sql")
+    script("04_migration_likes.sql")
+    script("04_migration_likes_rollback.sql")
+    with engine.connect() as conn:
+        assert not conn.exec_driver_sql(
+            "SELECT has_any_column_privilege('naiwa_admin','public.visitor_likes','SELECT')"
+        ).scalar_one()
+    script("04_migration_likes.sql")
+    script("verify.sql")
     script("supabase-disabled-api.sql")
     with engine.connect() as conn:
         assert conn.exec_driver_sql(
@@ -75,6 +89,11 @@ def check(engine):
                              "VALUES (repeat('a',64),'png',1,1,50)")
         assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
         assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (1, 0)
+        conn.exec_driver_sql("SET LOCAL ROLE naiwa_migrate")
+        conn.exec_driver_sql("INSERT INTO visitors (visitor_hash) VALUES (repeat('a',64))")
+        conn.exec_driver_sql("INSERT INTO visitor_likes (visitor_hash,meme_id) VALUES (repeat('a',64),1)")
+        conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+        assert conn.exec_driver_sql("SELECT EXISTS (SELECT meme_id FROM visitor_likes WHERE meme_id=1)").scalar_one()
         check_admin_denials(conn)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_publisher")
         assert conn.exec_driver_sql("SELECT count(*) FROM naiwa_ops.publish").scalar_one() == 1

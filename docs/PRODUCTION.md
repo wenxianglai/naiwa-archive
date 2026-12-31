@@ -30,6 +30,8 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 
 `naiwa_admin` 可以读取 `public.alembic_version.version_num` 和 `naiwa_ops.publish.queued_at`，用于显示当前版本、待处理数和等待超过 15 分钟的任务数。后台不能直接修改这两张表，也不能读取队列里的图片编号、摘要和暂存状态。部署后登录后台，在“服务器”页核对版本和队列状态。
 
+图库迁移使用的[旧匿名点赞临时权限](MIGRATION_PREFLIGHT.md#旧匿名点赞的临时权限)需另行审批。常规部署和 Admin Health 无需执行 04 脚本。
+
 ## 运行配置
 
 - 运行时使用 `NAIWA_PRODUCTION=1`、`NAIWA_DB_SSLMODE=verify-full` 和可信 CA。API 和发布器将 `NAIWA_DB_SSLROOTCERT` 指向镜像中的 `/srv/backend/deploy/prod-ca-2021.crt`，各自使用 `naiwa_api` 和 `naiwa_publisher`。管理、备份进程使用独立角色。

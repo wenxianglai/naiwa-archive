@@ -80,13 +80,17 @@ def plan(catalog: Catalog, target: Path, engine: Engine) -> tuple[list[Decision]
             raise ValueError(f"目标 Database 需要 {REVISION}")
         tags = set(db.scalars(select(Tag.name)))
         series = set(db.scalars(select(Series.name)))
+    return plan_media(catalog, target / "media", target / "inbox", rows, known, tags, series)
 
+
+def plan_media(catalog: Catalog, media: Path, queue: Path, rows: list[ArchiveItem], known: dict[int, set[str]],
+               tags: set[str], series: set[str]) -> tuple[list[Decision], list[str], list[str]]:
+    """Compare one read snapshot with the corresponding volume layout."""
     current = {}
     history = set()
-    for row, path, previous, _ in migration.originals(target / "media", rows, known):
+    for row, path, previous, _ in migration.originals(media, rows, known):
         current[row.sha256] = (row, path)
         history.update(previous)
-    queue = target / "inbox"
     pending = {}
     if queue.exists():
         pending = {digest: waiting for digest, _, waiting in migration.queue_files(queue, set(), include_rejected=True)}

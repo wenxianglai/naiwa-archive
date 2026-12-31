@@ -100,6 +100,8 @@ bun run migration:verify-import -- "$file" --sandbox "$work" --report "$report"
 
 Database 和文件系统分开写入。执行中断时，部分待审文件可能已经移入隔离目录。在原 sandbox 用同一报告重新预览，确认后继续即可。完成后查看 `rollback/completed.json` 和核验结果。重复执行会跳过已处理项，手动恢复过的图片会触发保护。
 
+在停止实例之前，还可以用同一 ZIP 和 sandbox 运行 [C4.1 只读 Preflight](MIGRATION_PREFLIGHT.md)，核对图库状态和预计新增数量。
+
 ## 7. 停止实例
 
 在启动 sandbox 的 Terminal 按 Enter。看到 `server stopped` 后，实例已退出。若需保留报告，请复制 `$work/reports` 到私有目录。临时目录包含原图、标注和演练库，系统可能清理这些文件。演练没有上传或发布到云端。
