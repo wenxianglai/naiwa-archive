@@ -94,6 +94,33 @@ def test_edit_visibility_and_replace_both_directions(tmp_path):
         assert not retained["added"] and retained["state"] == "accepted"
 
 
+def test_batch_undo_checks_explicit_previous_name_under_lock_and_accepts_legacy_rows(tmp_path):
+    with site(tmp_path) as client:
+        engine = client.app.state.engine
+        rows: list[dict] = []
+        for image in (sample(), gif_bytes()):
+            result = ingest(image, Metadata(), tmp_path, engine)
+            rows.append({"id": result.id, "digest": sha256(image).hexdigest(), "previous": {"name": None}})
+
+        def rename_before_lock(db):
+            with Session(engine) as other, other.begin():
+                lock_writes(other)
+                other.get_one(ArchiveItem, 2, with_for_update=True).name = "新名称"
+            lock_writes(db)
+
+        batch = {"action": "trash", "rows": rows}
+        with patch("admin.manage.lock_writes", rename_before_lock):
+            assert client.post("/batch", json=batch).status_code == 409
+        rows[1]["previous"] = {"name": "旧名称"}
+        assert client.post("/batch", json=batch).status_code == 409
+        assert not client.get("/library").json()["trash"]
+        rows[1]["previous"] = {}  # Legacy clients send only tag and series.
+        assert client.post("/batch", json=batch).json() == {"count": 2}
+        rows[1]["previous"] = {"name": "新名称"}
+        assert client.post("/batch", json={"action": "restore", "rows": rows}).json() == {"count": 2}
+        assert client.get("/library").json()["items"][0]["name"] == "新名称"
+
+
 def test_merge_borrowed_gif_then_replace_and_undo(tmp_path):
     raw = gif_bytes(frames=3, delay=110)
     first = sample()

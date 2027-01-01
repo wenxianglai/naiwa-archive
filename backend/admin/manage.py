@@ -145,6 +145,7 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
                 if (row.merged_into_id is not None or row.review_pending
                         or (row.deleted_at is not None) != (change.action == "restore")
                         or row.sha256 != old.digest or row.tag != old.previous.tag
+                        or ("name" in old.previous.model_fields_set and row.name != old.previous.name)
                         or row.series != old.previous.series):
                     raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
                 if change.action == "restore" and media_stamps(root, row, verify=False) != checked[row.id]:

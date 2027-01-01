@@ -18,7 +18,7 @@ from pathlib import Path
 from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from threading import Lock
-from typing import Literal, TypeVar, get_args
+from typing import Literal, NamedTuple, TypeVar, get_args
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -54,7 +54,24 @@ Reason = Literal["不是奶蛙", "重复了", "太模糊", "带广告", "不合�
 REASONS: tuple[str, ...] = get_args(Reason)
 FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
-Fingerprint = tuple[str, int | None, int, int, MediaType]
+
+class GifTiming(NamedTuple):
+    frame_count: int
+    duration_ms: int | None
+
+    def fields(self) -> dict:
+        return {"animated": self.frame_count > 1, "frame_count": self.frame_count, "duration_ms": self.duration_ms}
+
+
+class Fingerprint(NamedTuple):
+    digest: str
+    dhash: int | None
+    width: int
+    height: int
+    media_type: MediaType
+    timing: GifTiming | None = None
+
+
 T = TypeVar("T")
 _CACHE: dict[tuple[str, int, int], Fingerprint | Future[Fingerprint]] = {}
 _CACHE_LOCK = Lock()
@@ -99,6 +116,7 @@ class Entry:
     height: int
     imported_at: float
     media_type: MediaType
+    timing: GifTiming | None = None
     other_reasons: tuple[str, ...] = ()
     source_title: str | None = None
 
@@ -141,12 +159,17 @@ def _candidates(folder: Path, *, pending_only: bool, report: _ScanReport | None)
     return found
 
 
+def _inspect_gif(raw: bytes) -> tuple[int, int, GifTiming]:
+    decoded = decode_archive(raw)
+    with decoded.image as first:
+        return first.width, first.height, GifTiming(decoded.frame_count, decoded.duration_ms)
+
+
 def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
     try:
         if is_gif(raw):
-            # Validate every frame once per digest. GIFs never get a perceptual hash.
-            with decode_archive(raw).image as first:
-                return None, first.width, first.height
+            width, height, _ = _inspect_gif(raw)
+            return None, width, height
         with Image.open(BytesIO(raw), formats=["JPEG", "PNG"]) as source:
             width, height = source.size
             source.draft("L", (128, 128))
@@ -163,16 +186,28 @@ def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
     return bits, width, height
 
 
-def _fingerprint(path: Path) -> Fingerprint:
-    raw = read_picture(path)
-    digest = hashlib.sha256(raw).hexdigest()
+def _picture(raw: bytes, digest: str) -> Fingerprint:
     # 同一张图可能同时出现在待审、退回和图库中。只复用解码结果，每个文件仍独立核对内容。
     with _LOCKS[hash(digest) % len(_LOCKS)]:
         value = _PICTURES.get(digest)
         if value is None:
-            kind: MediaType = "gif" if is_gif(raw) else "static"
-            value = _PICTURES[digest] = (digest, *inspect_picture(raw), kind)
+            if is_gif(raw):
+                width, height, timing = _inspect_gif(raw)
+                value = Fingerprint(digest, None, width, height, "gif", timing)
+            else:
+                value = Fingerprint(digest, *inspect_picture(raw), "static")
+            _PICTURES[digest] = value
     return value
+
+
+def _fingerprint(path: Path) -> Fingerprint:
+    raw = read_picture(path)
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        return _picture(raw, digest)
+    except ValueError:
+        # 外部放入的坏 GIF 仍可人工退回，不能把失败结果当成校验成功的上传。
+        return Fingerprint(digest, None, 0, 0, "gif")
 
 
 def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
@@ -212,8 +247,8 @@ def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
     # 采集和入队查重需要完整的原图清单，读取失败时不能当作没有重复图。
     files = [(path, path.stat(), None) for path in paths]
     for path, _, _, picture in _fingerprints(files, skip_unreadable=False):
-        if picture[4] == "static":
-            yield path, picture[0]
+        if picture.media_type == "static":
+            yield path, picture.digest
 
 
 def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | None = None) -> Iterator[Entry]:
@@ -225,12 +260,12 @@ def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | No
             if report is not None:
                 report.incomplete = True
     for path, stat, reason, picture in _fingerprints(files, report=report):
-        digest, dhash, width, height, kind = picture
+        digest, dhash, width, height, kind, timing = picture
         if (kind == "gif") != (path.suffix.lower() == ".gif"):
             # A mismatched file placed directly in inbox can still be rejected by hand.
-            kind, dhash, width, height = "gif", None, 0, 0
+            kind, dhash, width, height, timing = "gif", None, 0, 0, None
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
-                    width, height, getattr(stat, "st_birthtime", stat.st_mtime), kind)
+                    width, height, getattr(stat, "st_birthtime", stat.st_mtime), kind, timing)
 
 
 def _scan(folder: Path) -> dict[str, Entry]:
@@ -250,7 +285,7 @@ def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
         path = root / item.media_key("original")
         with suppress(OSError):
             files.append((path, path.stat(), item.id))
-    return [(item_id, picture[1]) for _, _, item_id, picture in _fingerprints(files) if picture[1] is not None]
+    return [(item_id, picture.dhash) for _, _, item_id, picture in _fingerprints(files) if picture.dhash is not None]
 
 
 def _library(db: Session, root: Path) -> dict[str, Row]:
@@ -273,7 +308,7 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
                 with suppress(OSError):
                     files.append((Path(entry.path), entry.stat(), owner))
         for _, _, owner, picture in _fingerprints(files):
-            library.setdefault(picture[0], by_id[owner])
+            library.setdefault(picture.digest, by_id[owner])
     for digest, target_id in db.execute(reserved_media()):
         library[digest] = by_id[target_id]
     return {digest: by_id[row.merged_into_id or row.id] for digest, row in library.items()}
@@ -292,6 +327,7 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
         "media_type": entry.media_type,
+        **(entry.timing.fields() if entry.timing else {}),
         "width": entry.width, "height": entry.height, "imported_at": entry.imported_at,
         "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not meme else None,
         "meme": meme.id if meme else None, "title": meme.name if meme else None,
@@ -588,16 +624,19 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
 
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
              request: Download | None = None, operation_id: str | None = None):
+        facts = {}
         with validated_image(raw if source is None else b""):
             # Crawlers and third-party downloads keep their static-only decoder.
             extension: Extension
-            if source is not None:
-                extension, picture = decode(raw)
+            if source is None and is_gif(raw):
+                info = _picture(raw, digest)
+                assert info.timing is not None
+                facts = {"media_type": "gif", **info.timing.fields()}
+                extension, actual = "gif", (info.width, info.height)
             else:
-                decoded = decode_archive(raw)
-                extension, picture = decoded.extension, decoded.image
-            actual = picture.size
-            picture.close()
+                extension, picture = decode(raw)
+                with picture:
+                    actual = picture.size
         expected = dimensions(source) if source else (0, 0)
         if expected != (0, 0) and sorted(actual) != sorted(expected):
             raise HTTPException(422, "图片尺寸与原件索引不符")
@@ -646,11 +685,12 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                         and previous.path == entry.path):
                     with suppress(OSError):
                         if os.path.samestat(previous.image, entry.path.stat()):
-                            return {"digest": digest, "state": "waiting", "added": True, "undo_token": previous.token}
-                return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
+                            return {"digest": digest, "state": "waiting", "added": True,
+                                    "undo_token": previous.token, **facts}
+                return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False, **facts}
             uploaded = _write(raw, inbox / _file_name(name, extension), digest, source)
             state.changed(digest, replace(uploaded, operation_id=operation_id))
-            return {"digest": digest, "state": "waiting", "added": True, "undo_token": uploaded.token}
+            return {"digest": digest, "state": "waiting", "added": True, "undo_token": uploaded.token, **facts}
 
     @router.post("/inbox")
     def add(name: str, raw: bytes = Depends(archive_upload),

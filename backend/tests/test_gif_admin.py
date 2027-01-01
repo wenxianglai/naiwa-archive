@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from admin import inbox as admin_inbox
 from admin.auto_review import AutoReview
 from admin.analysis import Analyzer
 from admin.light_review import LightReview
@@ -92,6 +93,7 @@ def test_mixed_approval_rejection_and_undo(tmp_path):
         path = f"/inbox/{gif}"
         entry, still = client.get("/inbox").json()["pictures"]
         assert entry["media_type"] == "gif" and still["media_type"] == "static"
+        assert not {"animated", "frame_count", "duration_ms"}.intersection(still)
         assert entry["width"] == entry["height"] == 200
         assert entry["similar"] is entry["model"] is entry["twin"] is None
         thumb = client.get(path + "/image?thumbnail=true")
@@ -126,6 +128,47 @@ def test_mixed_approval_rejection_and_undo(tmp_path):
             assert client.get("/library/2/image?size=320").status_code == 404
         (tmp_path / "320/2.png").unlink()
         assert client.get("/library/2/image?size=320").status_code == 404
+
+
+@pytest.mark.parametrize(("frames", "delay"), [(1, 0), (3, 70)])
+def test_inbox_reuses_validated_gif_timing_across_upload_scan_and_rejection(tmp_path, frames, delay):
+    raw = gif_bytes(frames=frames, delay=delay)
+    facts = {"media_type": "gif", "animated": frames > 1, "frame_count": frames, "duration_ms": frames * delay}
+    with site(tmp_path) as client, patch.object(admin_inbox, "_PICTURES", {}), \
+            patch.object(admin_inbox, "decode_archive", wraps=admin_inbox.decode_archive) as decode:
+        receipt = upload(client, raw, operation_id="request")
+        assert upload(client, raw, operation_id="request") == receipt
+        (tmp_path / "inbox/copy.gif").write_bytes(raw)
+        path = f"/inbox/{receipt['digest']}"
+        waiting, = client.get("/inbox").json()["pictures"]
+        declined = client.put(path, json={"reason": "不合适", "waiting_only": True}).json()
+        rejected, = client.get("/inbox").json()["pictures"]
+        again = upload(client, raw)
+        undo = {"expected_reason": "不合适", "undo_token": declined["undo_token"]}
+        reopened = client.put(path, json=undo).json()
+        assert waiting["state"] == reopened["state"] == "waiting"
+        assert declined["state"] == rejected["state"] == again["state"] == "rejected"
+        for entry in (receipt, waiting, declined, rejected, again, reopened):
+            assert facts.items() <= entry.items()
+        assert decode.call_count == 1
+
+
+def test_inbox_invalid_gif_cannot_supply_cached_timing_or_authorize_upload(tmp_path):
+    raw = gif_bytes()[:-2]
+    digest = sha256(raw).hexdigest()
+    path = f"/inbox/{digest}"
+    with site(tmp_path) as client:
+        folder = tmp_path / "inbox"
+        folder.mkdir(exist_ok=True)
+        (folder / "broken.gif").write_bytes(raw)
+        entry, = client.get("/inbox").json()["pictures"]
+        assert entry["width"] == 0 and entry["media_type"] == "gif"
+        assert not {"animated", "frame_count", "duration_ms"}.intersection(entry)
+        assert client.get(path + "/image").status_code == 422
+        assert client.post("/inbox?name=other.gif", content=raw, headers=RAW).status_code == 422
+        assert client.post(path + "/accept", json={}).status_code == 422
+        assert client.put(path, json={"reason": "不合适"}).json()["state"] == "rejected"
+        assert not client.get("/library").json()["items"]
 
 
 def test_two_admins_accept_one_copy(tmp_path):
