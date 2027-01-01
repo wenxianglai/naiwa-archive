@@ -141,20 +141,23 @@ def tilted(original):
         yy, xx = np.indices(patch.shape[:2], dtype=np.float32)
         col = (xx + start)*ratio-x
         offset = (yy+top-y0)*ratio-y-center-slope*col
-        extent = np.minimum(np.minimum(col-u.min()+5, u.max()+5-col), 10-abs(offset))
+        extent = np.minimum(np.minimum(col-u.min()+8, u.max()+5-col), np.minimum(10+offset, 13-offset))
         below = (offset > 10) & (offset < 14)
         if not below.any() or np.mean(patch[below, 2]) > .19:
             continue
-        weight = np.clip(extent/2, 0, 1)[..., None]
+        weight = np.clip(extent/3, 0, 1)[..., None]
         middle = yy-offset/ratio
         upper, lower = [
             cv2.remap(patch, xx, middle + shift/ratio, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-            for shift in (-10, 11)
+            for shift in (-10, 13)
         ]
         if np.mean(upper[..., 0]-upper[..., 2]) < .15 or upper.mean()-lower.mean() < .10:
             continue
         # 补色向字行内侧逐渐扩散，避免把脚边的亮点拉成长条。
-        distance = np.clip((11 - offset) / 17, 0, 1)[..., None]
+        # 排除压缩引起的孤立亮点，避免将它们沿着账号下缘复制成竖纹。
+        span = round(8 / ratio)
+        lower = cv2.morphologyEx(lower, cv2.MORPH_OPEN, np.ones((1, 2*span+1), np.uint8))
+        distance = np.clip((13 - offset) / 17, 0, 1)[..., None]
         lower += distance * (cv2.GaussianBlur(lower, (0, 0), 6/ratio) - lower)
         upper = cv2.GaussianBlur(upper, (0, 0), 2/ratio)
         blend = np.clip((offset + 9) / 5, 0, 1)[..., None]
