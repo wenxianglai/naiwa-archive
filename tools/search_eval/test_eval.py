@@ -1,7 +1,11 @@
 """Synthetic rankings exercise reporting. Product scores are never CI thresholds."""
 import asyncio
 import os
+import subprocess
+import sys
 from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient, HTTPStatusError, MockTransport, Response
@@ -112,12 +116,15 @@ def test_first_nonempty_and_http_errors():
 def test_isolated_api_and_submitted_plan(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "backend"))
     from app import database
+    from tests import stores
 
     def forbidden(*args, **kwargs):
         raise AssertionError("读取了本机配置")
 
     monkeypatch.setattr(database, "dotenv_values", forbidden)
     monkeypatch.setattr(database, "database_url", forbidden)
+    monkeypatch.setattr(stores, "database", forbidden)
+    monkeypatch.setattr(stores, "database_url", forbidden)
     monkeypatch.setenv("NAIWA_TEST_POSTGRES", "1")
     monkeypatch.setenv("NAIWA_SEARCH_URL", "invalid")
     monkeypatch.setenv("NAIWA_SEARCH_MODELS", "invalid")
@@ -130,3 +137,47 @@ def test_isolated_api_and_submitted_plan(monkeypatch):
     assert rows["planSearch"]["code"]["requests"] == [{"q": "ＮＷ－０００００４"}, {"q": "000004"}]
     assert rows["planSearch"]["code"]["ids"] == [4]
     assert "laugh-old" in rows["legacy"] and "laugh-old" not in rows["planSearch"]
+
+
+def test_first_import_preserves_search_configuration(tmp_path):
+    # A preceding test may already have imported app.main or hybrid_search.
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
+    subprocess.run(
+        [sys.executable, "-B", "-c", "from tools.search_eval.test_eval import _first_import; _first_import()"],
+        cwd=ROOT, check=True, env={**env, "HOME": str(tmp_path), "TMPDIR": str(tmp_path)},
+    )
+
+
+def _first_import() -> None:
+    sys.path.insert(0, str(ROOT / "backend"))
+    from app import database
+
+    assert "app.main" not in sys.modules and "app.services.hybrid_search" not in sys.modules
+    url = "http://127.0.0.1:1"
+    root = Path(os.environ["TMPDIR"])
+    library, data = inputs()
+    sea = next(case for case in data["cases"] if case["id"] == "sea")
+    with (
+        patch.dict(os.environ, {"NAIWA_SEARCH_URL": url}),
+        patch.object(database, "PROJECT", root),
+        patch.object(database, "dotenv_values", return_value={}),
+        patch("socket.socket.connect", side_effect=AssertionError("不允许外连")),
+    ):
+        assert asyncio.run(measure(library, [sea]))["text"]["sea"]["ids"] == [3]
+        from app.main import app
+        from app.services import hybrid_search
+
+        index = root / "models/review/search_index.pt"
+        index.parent.mkdir(parents=True)
+        index.with_suffix(".json").write_text("{}", encoding="utf-8")
+        del os.environ["NAIWA_SEARCH_URL"]
+        os.environ["NAIWA_SEARCH_MODELS"] = "models"
+        with patch.object(hybrid_search, "local_finder") as load:
+            hybrid_search.configured_finder()
+            observed = load.call_count, app.state.finder.url
+            assert observed == (1, url), observed
+            assert load.call_args.args[0] == index
+            # A second evaluation must not replace the existing app or open that index.
+            assert asyncio.run(measure(library, [sea]))["hybrid"]["sea"]["ids"] == [3]
+            assert load.call_count == 1 and sys.modules["app.main"].app is app
+        assert hybrid_search.PROJECT == database.PROJECT == root

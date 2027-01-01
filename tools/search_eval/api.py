@@ -8,6 +8,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from runpy import run_module
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -100,10 +101,13 @@ async def measure(library: dict, cases: list[dict]) -> dict:
         patch.dict(os.environ, env, clear=True),
         patch.object(sys, "path", [str(ROOT / "backend"), *sys.path]),
         patch("socket.socket.connect", side_effect=AssertionError("仅允许进程内查询")),
-        patch("app.database.PROJECT", Path(tmp)),
         patch("app.database.dotenv_values", return_value={}),
     ):
-        from app.main import create_app
+        # Keep PROJECT intact for modules importing it by value. On first use, do
+        # not cache app.main.app with the evaluation's empty configuration.
+        loaded = sys.modules.get("app.main")
+        create_app = loaded.create_app if loaded is not None else run_module("app.main")["create_app"]
+
         from app.services.finder import Finder
         from tests.stores import store
 
