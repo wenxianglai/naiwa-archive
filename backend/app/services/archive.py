@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
 from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
 from app.services import search as search_engine
+from app.services.gif import check_cover_file
 from app.schemas.archive import (
     Categories, Category, Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -341,5 +342,7 @@ class Archive:
         row = self.media(item_id)
         path = self.root / row.media_key(size)
         if not path.is_file() or not path.resolve().is_relative_to(self.root):
+            raise MissingMeme
+        if row.extension == "gif" and size != "original" and not check_cover_file(path, row.width, row.height, int(size)):
             raise MissingMeme
         return path, row.media_file(size).extension

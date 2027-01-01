@@ -107,7 +107,10 @@ class GifAPI(IsolatedAsyncioTestCase):
             assert response.headers["content-type"] == "image/gif"
             assert response.headers["content-disposition"].endswith('filename="naiwa-2.gif"')
             assert response.headers["content-disposition"].startswith("attachment" if "download" in path else "inline")
-        (self.root / "320/2.png").unlink()
+        cover_path = self.root / "320/2.png"
+        cover_path.write_bytes(self.media[1])
+        assert (await self.api.get(url + "?size=320")).status_code == 404
+        cover_path.unlink()
         assert (await self.api.get(url + "?size=320")).status_code == 404
         for item_id, ext in [(1, "jpg"), (3, "png")]:
             response = await self.api.get(f"memes/{item_id}/image?size=320")
