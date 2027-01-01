@@ -1,11 +1,13 @@
 """本机手机探索页体验检查。需安装项目依赖和 Playwright Chromium。"""
 
 import argparse
+import os
 import subprocess
 import time
 from importlib.metadata import version
 from pathlib import Path
 from statistics import median
+from unittest.mock import patch
 
 from playwright.sync_api import Browser, Page, TimeoutError, sync_playwright
 
@@ -112,6 +114,16 @@ def report(browser: Browser, port: int, quick: bool) -> None:
         print(f"{width}px 单图失败、搜索、原图、返回与恢复均通过，冷、热各一次。")
 
 
+def driver_environment(folder: Path, port: int, chromium: str | None) -> dict[str, str]:
+    # 驱动在启动 Chromium 之前就创建 profile 和 artifacts，必须一起放在临时目录里。
+    env = demo.environment(folder, port)
+    if not chromium:
+        # 仅让驱动定位 Playwright 已安装的浏览器。
+        cache = ("HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH")
+        env.update({key: os.environ[key] for key in cache if key in os.environ})
+    return env
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", help="本机 Chromium 可执行文件，省略使用 Playwright 自带版本")
@@ -119,6 +131,7 @@ def main() -> None:
     args = parser.parse_args()
     with (
         fixture() as (folder, port),
+        patch.dict(os.environ, driver_environment(folder, port, args.chromium), clear=True),
         sync_playwright() as playwright,
         playwright.chromium.launch(
             executable_path=args.chromium,

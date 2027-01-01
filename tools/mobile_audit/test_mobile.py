@@ -1,10 +1,36 @@
 """计数器回归。完整浏览器路径用 run --quick 单独验证。"""
 
+import os
+import sys
 import unittest
-from unittest.mock import Mock
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
+from playwright.sync_api import Error
+
+from tools.mobile_audit import run
 from tools.mobile_audit.network import THUMB, Request, Traffic
 from tools.mobile_audit.run import summary
+
+
+class CleanupTest(unittest.TestCase):
+    def test_launch_failure_keeps_playwright_files_in_fixture(self) -> None:
+        # 只启动 Playwright 驱动。使用不存在的程序，避免下载或启动浏览器。
+        with TemporaryDirectory() as root:
+            outer = {key: root for key in ("TMPDIR", "TMP", "TEMP")}
+            missing = str(Path(root) / "missing-audit-browser")
+            with (
+                TemporaryDirectory(dir=root) as site,
+                patch.dict(os.environ, outer),
+                patch.object(run, "fixture", return_value=nullcontext((Path(site), 5173))),
+                patch.object(sys, "argv", ["run", "--chromium", missing]),
+            ):
+                with self.assertRaisesRegex(Error, "missing-audit-browser"):
+                    run.main()
+                self.assertEqual(os.environ["TMPDIR"], root)
+            self.assertEqual(list(Path(root).glob("playwright*")), [])
 
 
 class MetricsTest(unittest.TestCase):
