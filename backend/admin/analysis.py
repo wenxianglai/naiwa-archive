@@ -11,7 +11,9 @@ from time import monotonic
 
 from admin.opinions import Opinion, current_review_version
 from admin.review_head import ReviewHead
+from admin.uploads import read_picture
 from app.database import PROJECT, setting
+from app.services.gif import is_gif
 from scripts.ask_model import MODELS
 from scripts.naiwa_vision import Classifier, load_filter
 
@@ -111,8 +113,8 @@ class Analyzer:
                 self.review_head, self.review_version = head, version
             if not S_ISREG(path.lstat().st_mode):
                 raise ValueError("审核图片必须是普通文件")
-            raw = path.read_bytes()
-            if sha256(raw).hexdigest() != answer["digest"]:
+            raw = read_picture(path)
+            if is_gif(raw) or sha256(raw).hexdigest() != answer["digest"]:
                 raise ValueError("推理期间图片已改变")
             decision, score = self.review_head.classify(raw, answer["score"], answer["model"])
             if current_review_version(self.root) != version:
@@ -141,7 +143,10 @@ class Analyzer:
                 log.warning("爬虫视觉模型无法加载，本次只使用审核模型", exc_info=True)
                 return
         try:
-            score = self.vision(path.read_bytes())
+            raw = read_picture(path)
+            if is_gif(raw) or ("digest" in answer and sha256(raw).hexdigest() != answer["digest"]):
+                return
+            score = self.vision(raw)
         except Exception:
             log.warning("爬虫视觉模型无法判断当前图片", exc_info=True)
             return

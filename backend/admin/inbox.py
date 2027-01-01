@@ -212,7 +212,8 @@ def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
     # 采集和入队查重需要完整的原图清单，读取失败时不能当作没有重复图。
     files = [(path, path.stat(), None) for path in paths]
     for path, _, _, picture in _fingerprints(files, skip_unreadable=False):
-        yield path, picture[0]
+        if picture[4] == "static":
+            yield path, picture[0]
 
 
 def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | None = None) -> Iterator[Entry]:

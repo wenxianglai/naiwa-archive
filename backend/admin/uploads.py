@@ -9,7 +9,10 @@ from app.services.media import GIF_MAX_BYTES
 
 STATIC_SUFFIXES = {".jpg", ".jpeg", ".png"}
 PICTURE_SUFFIXES = STATIC_SUFFIXES | {".gif"}
-OTHER_FORMATS = {".webp", ".bmp", ".tif", ".tiff", ".avif", ".apng", ".heic", ".svg"}
+OTHER_FORMATS = {
+    ".webp", ".bmp", ".tif", ".tiff", ".avif", ".apng", ".heic", ".heif", ".svg", ".jfif", ".ico",
+    ".mp4", ".m4v", ".mov", ".webm", ".avi", ".mkv", ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ogv",
+}
 
 
 def check_format(raw: bytes, name: str, mime: str = "") -> None:

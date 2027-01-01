@@ -48,7 +48,7 @@ def decode(raw: bytes) -> tuple[Literal["jpg", "png"], Image.Image]:
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
-            if getattr(source, "is_animated", False):
+            if getattr(source, "is_animated", False) or source.get_format_mimetype() == "image/apng":
                 raise ValueError("暂不支持动画")
             source.verify()
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:

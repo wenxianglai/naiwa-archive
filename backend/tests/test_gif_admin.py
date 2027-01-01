@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from admin.auto_review import AutoReview
+from admin.analysis import Analyzer
 from admin.light_review import LightReview
 from admin.server import create_app
 from admin.uploads import archive_upload
@@ -23,6 +24,7 @@ from app.services.accounts import AccountError, encode_user_avatar
 from app.services.duplicates import active_images, pictures_in
 from scripts import ask_model, crawl_web, restore_images
 from tests.gif_samples import gif_bytes
+from tests.test_gif_covers import single_frame_apng
 from tests.stores import record_scan
 from tests.test_ingest import sample
 from tests.test_model_review import API, RAW, claim, finish, poll, site, start
@@ -41,12 +43,14 @@ def test_rejects_ambiguous_or_invalid_uploads_and_keeps_other_entry_points_stati
         for endpoint in ("/inbox", "/inspect", "/library/1/image"):
             method = client.put if endpoint.startswith("/library") else client.post
             for name, data, mime in (("a.png", raw, "image/gif"), ("a.gif.jpg", raw, "application/octet-stream"),
+                                     ("other.MP4", raw, "application/octet-stream"),
                                      ("a.gif", raw, "image/jpeg"), ("a.gif", sample(), "image/png"),
                                      ("a.png", sample(), "image/gif"), ("a.gif", raw[:-2], "image/gif")):
                 response = method(endpoint, params={"name": name}, content=data,
                                   headers={"content-type": mime, "x-previous-digest": "0" * 64})
                 assert response.status_code == 422 and "GIF" in response.json()["detail"]
         assert not client.get("/inbox").json()["pictures"]
+        assert client.post("/inbox?name=test.png", content=single_frame_apng(), headers=RAW).status_code == 422
         assert client.post("/avatars?name=测试", headers=RAW, content=raw).status_code == 422
         assert client.post("/inbox?name=test.gif", content=raw, headers={"X-Naiwa-Admin": "0"}).status_code == 403
         assert not (tmp_path / "original").exists()
@@ -136,6 +140,21 @@ def test_two_admins_accept_one_copy(tmp_path):
             assert [p.read_bytes() for p in (tmp_path / "original").iterdir()] == [raw]
 
 
+def test_failed_gif_publish_stays_pending_and_can_be_retried(tmp_path):
+    raw = gif_bytes()
+    with site(tmp_path) as client:
+        gif = upload(client, raw)["digest"]
+        path = f"/inbox/{gif}/accept"
+        (tmp_path / "640").touch()
+        blocked = client.post(path, json={})
+        assert blocked.status_code == 409 and "GIF" in blocked.json()["detail"]
+        assert client.get("/inbox").json()["pictures"][0]["state"] == "waiting"
+        assert not client.get("/library").json()["items"]
+        assert not list((tmp_path / "original").iterdir()) and not list((tmp_path / "320").iterdir())
+        (tmp_path / "640").unlink()
+        assert client.post(path, json={}).json()["status"] == "imported"
+
+
 def test_mixed_cloud_job_skips_gif_and_keeps_human_approval(tmp_path):
     with site(tmp_path) as client:
         gif = upload(client, gif_bytes(frames=1), name="no-extension")["digest"]
@@ -180,6 +199,12 @@ def test_model_and_restore_bypass_for_local_gif_and_forged_suffix(tmp_path, monk
             model.request.return_value = {"status": "unavailable"}
             worker = AutoReview(tmp_path, inbox, engine, model)
             worker.marker.parent.mkdir(exist_ok=True)
+            (worker.marker.parent / "naiwa-vision.json").touch()
+            analyzer = Analyzer(tmp_path, inbox)
+            vision = Mock()
+            analyzer.vision = vision
+            analyzer._check_crawler({"answer": "no", "digest": png}, forged)
+            vision.assert_not_called()
             worker.marker.touch()
             worker.model.write_text("{}")
             worker._poll()
