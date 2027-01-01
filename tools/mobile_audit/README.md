@@ -9,18 +9,21 @@ python -m playwright install chromium
 ```
 
 ```sh
+python -B -m tools.mobile_audit.check_observer --chromium /usr/bin/chromium
 python -B -m tools.mobile_audit.run --quick
 python -B -m tools.mobile_audit.run
 python -B -m unittest discover -s tools/mobile_audit
 ```
 
-如有本机 Chromium，在两条 `run` 命令后加 `--chromium /usr/bin/chromium`。快速检查重放正常和单张缩略图失败路径，冷、热各一次。完整检查输出场景对比表，耗时不设合格线。操作失败、原图未解码、故障未注入或热访问未命中静态缓存时命令失败。
+`check_observer` 单独在 Chromium 中加载实际的 `observe.js`。合成页面及图片由 Playwright 在本地应答，既不启动图库也不访问网络。检查预览图冒充或遮挡原图、只有内边距可见、编号和来源不符、重复尺寸等 12 个反例。每例随后恢复正确图片，检查视口仅露出 16×16 像素时仍能计时。普通单测无需安装浏览器。
+
+使用 Playwright 自带 Chromium 时可省略 `--chromium /usr/bin/chromium`，使用本机 Chromium 时两条 `run` 命令也可加上此参数。快速检查重放正常和单张缩略图失败路径，冷、热各一次。完整检查输出场景对比表，耗时不设合格线。操作失败、原图未解码、故障未注入或热访问未命中静态缓存时命令失败。
 
 Playwright 驱动在本次临时目录中创建浏览器配置与诊断目录。即使指定的浏览器无法启动，也会随临时图库清理。单测会使用一个不存在的可执行文件验证这条退出路径。
 
 ## 路径与计时口径
 
-- 从 `/explore` 打开列表。首图从页面导航的 `performance.timeOrigin` 计时，取视口内最先可用的一张。候选图须有固有宽高、未被 CSS 隐藏、可见部分的中心能命中当前卡片，且 `img.decode()` 成功。按动画帧检查，时间包含观察开销。
+- 从 `/explore` 打开列表。首图从页面导航的 `performance.timeOrigin` 计时，取视口内最先可用的一张。在 `img.decode()` 前后核对浏览器实际选中的 `currentSrc`，要求同源、图片编号匹配，且只有一个 `size` 参数。缩略图接受 320 或 640，详情只接受 original。图片须有固有宽高、未被 CSS 隐藏。扣除边框和内边距后，图片内容与视口相交的宽高都须大于零，交集中心须直接命中这张图。按动画帧检查，时间包含观察开销。
 - 输入“海边双笑”立即按 Enter。从表单 `submit` 到正确的搜索状态和 NW-000003 缩略图可用，排除旧列表、提交前已显示的预览。点卡片选中，再点“详细”，这是现有的两步操作。从第二次点击到对应 `size=original` 显示并解码，排除详情占位预览。
 - 点“返回”，不主动滚动，检查搜索词和原卡片仍可见。再点“清空搜索”，核实原列表 NW-000051 缩略图可用。单图故障只拦截它首次出现时的请求，等“图片未加载”提示出现后解除。验证的是重新进入列表后同一张图能恢复，未测原地自动重试。
 - 整条路径使用同一页面，从导航累计到清空后图片恢复且已发请求结束。请求计入缓存访问与浏览器拦截。图片只计 CDP 类型为 `Image` 的资源，排除 `Other` 类型的站点图标。确认网络传输完成的图片响应体按 `Content-Length` 计，缓存命中计 0 B。缺长度或中途取消只累加 `Network.dataReceived.encodedDataLength`，不含响应头，可能少计取消前的部分字节。失败包含 HTTP 4xx/5xx 和加载失败，浏览器主动取消单列。LCP、CLS 为 N/A，跨 SPA 操作不做归因。
