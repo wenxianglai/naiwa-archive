@@ -386,13 +386,14 @@ class ReviewState:
 
     def __init__(self, inbox: Path):
         self.inbox = inbox
-        self.models = model_review.Queue(inbox, Lock())
+        self.moving = Lock()
+        self.on_change: Callable[[str], None] | None = None
         self.added: dict[str, Added] = {}
 
     @contextmanager
     def changing(self, *, io_status: int = 409):
         try:
-            with self.models.moving:
+            with self.moving:
                 self.inbox.mkdir(parents=True, exist_ok=True)
                 with review_lock(self.inbox):
                     yield
@@ -403,9 +404,17 @@ class ReviewState:
     def replacing(self, digest: str):
         with self.changing(io_status=503):
             yield
-            # 换图事务正常提交后、释放审核锁之前，旧领取凭证和上传撤销凭证同时失效。
+            # 仅在换图事务正常提交后、释放审核锁之前，作废旧凭证。
+            self.changed(digest)
+
+    def changed(self, digest: str, upload: Added | None = None) -> None:
+        """在审核锁内先更新撤销凭证，再通知订阅待审变化的队列。"""
+        if upload is None:
             self.added.pop(digest, None)
-            self.models.discard(digest)
+        else:
+            self.added[digest] = upload
+        if self.on_change is not None:
+            self.on_change(digest)
 
 
 def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[..., Result],
@@ -418,19 +427,12 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     router.get("/inbox/crawl")(collection.status)
     router.post("/inbox/crawl")(collection.start)
     router.post("/inbox/crawl/stop")(collection.stop)
-    models, added = state.models, state.added
+    added = state.added
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
+    models = model_review.Queue(inbox, state.moving)
+    state.on_change = models.discard
     image_slots = asyncio.Semaphore(3)
-
-    def refresh() -> dict[str, Entry]:
-        nonlocal previews
-        entries = _scan(inbox)
-        for digest, title in source_titles(inbox).items():
-            if digest in entries:
-                entries[digest] = replace(entries[digest], source_title=title)
-        previews = entries
-        return entries
 
     def model_waiting() -> dict[str, Entry]:
         # 后续用户投稿经校验、隔离并转交同一待审目录后，也从这里领取，禁止按外部 URL 取图。
@@ -448,6 +450,15 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
 
     router.include_router(models.routes(cloud=cloud, changing=partial(changing, io_status=503),
                                         waiting=model_waiting, verified=partial(_verified, strict=True)))
+
+    def refresh() -> dict[str, Entry]:
+        nonlocal previews
+        entries = _scan(inbox)
+        for digest, title in source_titles(inbox).items():
+            if digest in entries:
+                entries[digest] = replace(entries[digest], source_title=title)
+        previews = entries
+        return entries
 
     @router.get("/inbox")
     def status():
@@ -531,12 +542,9 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                         if os.path.samestat(previous.image, entry.path.stat()):
                             return {"digest": digest, "state": "waiting", "added": True, "undo_token": previous.token}
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
-            if operation_id:
-                added[digest] = replace(added[digest], operation_id=operation_id)
-            # 轮询版本必须晚于文件和撤销记录。写入中读到旧列表的客户端才能发现新增图片。
-            models.inbox_revision = uuid4().hex
-            return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
+            uploaded = _write(raw, inbox / _file_name(name, extension), digest, source)
+            state.changed(digest, replace(uploaded, operation_id=operation_id))
+            return {"digest": digest, "state": "waiting", "added": True, "undo_token": uploaded.token}
 
     @router.post("/inbox")
     def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream"),
@@ -596,8 +604,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                             continue
                         staged.unlink()
                     uploaded.remove_source(digest)
-                    del added[digest]
-                    models.discard(digest)
+                    state.changed(digest)
                     removed.append(digest)
                 except PermissionError:
                     retry.append(digest)
@@ -723,8 +730,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                     result = approve(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
-            added.pop(digest, None)
-            models.discard(digest)
+            state.changed(digest)
             return result
 
     @router.put("/inbox/{digest}")
@@ -759,9 +765,8 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                 paths = [copy.path for copy in copies if copy.reason == entry.reason]
             if paths:
                 destinations = _relocate(paths, digest, change.reason, inbox)
-                added.pop(digest, None)
+                state.changed(digest)
                 rejections.pop(digest, None)
-                models.discard(digest)
                 if change.waiting_only and change.reason:
                     rejections[digest] = Rejection(uuid4().hex, change.reason, {p: p.stat() for p in destinations})
             moved = refresh().get(digest)

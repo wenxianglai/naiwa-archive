@@ -709,6 +709,19 @@ class TestInbox(IsolatedAsyncioTestCase):
         [entry] = (await self.admin.get("/inbox")).json()["pictures"]
         assert (entry["digest"], entry["state"]) == (digest, "waiting")
 
+    async def test_changed_upload_cannot_consume_the_preflight_receipt(self):
+        raw = _picture(1)
+        params = {"name": "test.png", "expected_digest": sha256(raw).hexdigest(), "operation_id": "retry"}
+        headers = {"Content-Type": "application/octet-stream"}
+        changed = await self.admin.post("/inbox", params=params, content=_picture(2), headers=headers)
+        assert changed.status_code == 409
+        assert not list(self.inbox.glob("*.png"))
+        saved = await self.admin.post("/inbox", params=params, content=raw, headers=headers)
+        assert saved.status_code == 200 and saved.json()["added"]
+        assert saved.json()["digest"] == params["expected_digest"]
+        again = await self.admin.post("/inbox", params=params, content=raw, headers=headers)
+        assert again.json() == saved.json()
+
     async def test_upload_retry_recognizes_only_the_same_waiting_copy(self):
         raw = _picture(1)
 
