@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from app.database import begin_request
 from app.models import ArchiveItem, MemeMerge, RestoreSource
+from app.services.gif import decode_gif, is_gif
 from app.services.labels import set_labels
+from app.services.media import DecodedImage
 from app.schemas.archive import Label, Size
 
 PREVIEW_SIZES: tuple[Size, ...] = ("320", "640")
@@ -39,7 +41,8 @@ class Result(BaseModel):
     message: str | None = None
 
 
-def decode(raw: bytes) -> tuple[str, Image.Image]:
+def decode(raw: bytes) -> tuple[Literal["jpg", "png"], Image.Image]:
+    """Static-only decoder shared with avatars, crawlers and restoration."""
     # Validate the actual stream, including PNG checksums, then force pixel decoding.
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -48,10 +51,17 @@ def decode(raw: bytes) -> tuple[str, Image.Image]:
                 raise ValueError("暂不支持动画")
             source.verify()
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
-            ext = "jpg" if source.format == "JPEG" else "png"
+            ext: Literal["jpg", "png"] = "jpg" if source.format == "JPEG" else "png"
             image = ImageOps.exif_transpose(source)
             image.load()
             return ext, image
+
+
+def decode_archive(raw: bytes) -> DecodedImage:
+    """Use only for the archive and its admin review queue."""
+    if is_gif(raw):
+        return decode_gif(raw)
+    return DecodedImage(*decode(raw))
 
 
 def preview(image: Image.Image, ext: str, limit: int) -> bytes:
@@ -69,15 +79,16 @@ def preview(image: Image.Image, ext: str, limit: int) -> bytes:
 
 
 def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
-    ext, image = decode(raw)
-    with image:
-        item = ArchiveItem(file_size=len(raw), extension=ext, width=image.width,
-                           height=image.height, sha256=digest)
+    decoded = decode_archive(raw)
+    with decoded.image as image:
+        item = ArchiveItem(file_size=len(raw), extension=decoded.extension, width=image.width,
+                           height=image.height, sha256=digest, frame_count=decoded.frame_count,
+                           duration_ms=decoded.duration_ms)
         files: dict[Size, bytes] = {"original": raw}
         for size in PREVIEW_SIZES:
-            limit = int(size)
-            if max(image.size) > limit:
-                files[size] = preview(image, ext, limit)
+            media = item.media_file(size)
+            if media.size != "original":
+                files[size] = preview(image, media.extension, int(size))
     return item, files
 
 
@@ -133,6 +144,8 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
     source_digest = None
     history = None
     if previous is not None:
+        if is_gif(previous) or is_gif(raw):
+            raise ValueError("GIF 不支持自动修复，请直接审核原图")
         extension, source = decode(previous)
         source.close()
         history = (extension, previous)
