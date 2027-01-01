@@ -83,6 +83,215 @@ def _fill(source, repaired, region, pad):
     return source + (patch - source) * weight[..., None]
 
 
+def _stacked(delta):
+    # 两层白字，第一行比第二行短，两侧不能有笔画。
+    density = cv2.resize((delta > 40 / 255).astype(np.float32), (6, 2), interpolation=cv2.INTER_AREA)
+    return (density[0, [0, -1]].max() < .05 and density[0, 2:4].min() > .2
+            and density[1].min() > .08 and density[1].max() < .72)
+
+
+def _note(delta):
+    # 底部居中的抖音号。音符右侧是一排分开的白字，不擦普通字幕。
+    h, w = delta.shape
+    ink = (delta > 65 / 255).astype(np.uint8)
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(ink)
+    letters = [(x, y, a, b) for x, y, a, b, _ in boxes[1:] if b > .4*h]
+    if len(letters) < 8 or not all(.04 < n < .55 for n in cv2.resize(
+            ink.astype(np.float32), (8, 1), interpolation=cv2.INTER_AREA)[0]):
+        return False
+    x, y, a, b = min(letters)
+    if x > h/3 or not .6 < a/b < 1.1:
+        return False
+    logo = cv2.resize(ink[y:y+b, x:x+a].astype(np.float32), (3, 3), interpolation=cv2.INTER_AREA)
+    return (logo[0, 0] < .12 and logo[0, 1] > .3 and logo[0, 2] > .15
+            and logo[2, 0] > .3 and logo[2, 2] < .25)
+
+
+def _handle(original, mask):
+    # 黑色留边中的白色账号。要求整条底边没有其他内容，且首字为带内圈的 @。
+    rows, cols = mask.shape
+    if rows < cols or cols < 320:
+        return None
+    depth = round(.06 * cols)
+    support = mask[-depth:] > .5
+    if not support.any():
+        return None
+    strip = original[-depth:]
+    x, y, w, h = cv2.boundingRect((strip.max(2) > 0).astype(np.uint8))
+    if (x < .6 * cols or y < 2 or cols-x-w < 2 or depth-y-h < 2 or h < 14
+            or not 3 < w/h < 10 or support[y:y+h, x:x+w].mean() < .3
+            or np.ptp(strip, axis=2).max() > .01):
+        return None
+    text = (strip[y:y+h, x:x+w, 0] > .5).astype(np.uint8)
+    boxes = cv2.connectedComponentsWithStats(text)[2][1:]
+    if not len(boxes):
+        return None
+    left, top, width, height, _ = boxes[boxes[:, 0].argmin()]
+    if left > 1 or not .8 < width/height < 1.2 or height < .7*h:
+        return None
+    letter = text[top:top+height, left:left+width]
+    # 首字符上半部从外到内至少四笔，下半部的外圈在右侧开口。
+    strokes = np.sum(np.diff(np.pad(letter.astype(np.int8), ((0, 0), (1, 1))), axis=1) > 0, axis=1)
+    if (np.median(strokes[height//3:height*2//3]) < 4 or letter[-height//5:, -width//4:].any()
+            or not letter[-height//6:, width//3:width*2//3].any()):
+        return None
+    return np.s_[rows-depth+y:rows-depth+y+h, x:x+w], np.zeros((h, w, 3), np.float32)
+
+
+def secondary_label(original, mask, prediction):
+    # 二次转载的左下斜排小字。只在右下已有平台字形时检查，同时要求掩膜呈细长斜线。
+    h, w = mask.shape
+    x, offset, a, b = cv2.boundingRect((mask[3*h//4:, :w//4] > 0).astype(np.uint8))
+    if not .08*w <= a <= .21*w or not .25*a < b < .85*a:
+        return None
+    y = 3*h//4 + offset
+    box = np.s_[y:y+b, x:x+a]
+    region = mask[box] > 0
+    v, u = np.where(region)
+    if (not .2 < region.mean() < .65 or np.corrcoef(u, v)[0, 1] > -.76
+            or np.ptp(original[box], axis=(0, 1)).max() > .35):
+        return None
+    delta = (original[box] - prediction[box]).mean(2)[region]
+    if np.mean(delta > .02) < .12 or np.mean(delta < -.02) > .1:
+        return None
+    area = np.s_[max(0, y-b):y+2*b, max(0, x-b):x+a+b]
+    ink = np.zeros(mask[area].shape, np.uint8)
+    i, j = min(b, y), min(b, x)
+    ink[i:i+b, j:j+a] = region
+    filled = cv2.inpaint(np.rint(original[area]*255).astype(np.uint8), ink, 3, cv2.INPAINT_NS)
+    patch = np.where(ink[..., None] > 0, filled / 255, original[area])
+    return area, patch
+
+
+def _edge_icon(original, mask, prediction):
+    rows, cols = mask.shape
+    side = min(rows, cols)
+    strip = mask[-round(.13*side):, -round(.36*side):]
+    x, y, w, h = cv2.boundingRect((strip > 0).astype(np.uint8))
+    if h < 8 or w < .1 * side:
+        return None
+    x += cols - strip.shape[1]
+    y += rows - strip.shape[0]
+    # 青色方图标和两行 GIF 字样。网络只圈出右侧文字，用左侧图标的配色核实。
+    if (2 < w/h < 3 and .09*side < h < .12*side and cols-x-w < .1*h
+            and rows-y-h < .12*h and x > h):
+        icon = original[y:y+h, x-h:x]
+        if (np.mean(icon[..., 2] - icon[..., 0] > .28) > .32
+                and np.mean(icon[..., 0] - icon[..., 2] > .25) > .04):
+            teal = icon[..., 2] - icon[..., 0] > .28
+            start = int(np.argmax(teal.sum(0) > h*.35))
+            if not (teal.sum(0) > h*.35).any():
+                return None
+            box = np.s_[y-3:, x-h+max(0, start-2):]
+            source = original[box]
+            if source[:3].min() > .8:
+                # 浅色底图沿用上方底色，保留伸入图标左下方的深色轮廓。
+                background = np.median(source[:3], axis=(0, 1))
+                patch = np.broadcast_to(background, source.shape).copy()
+                keep = (source[..., 1] < .64) & (source[..., 2] - source[..., 0] < .28)
+                patch[:, 0] = np.where(keep[:, :1], source[:, 0], background)
+                return box, patch
+    # 画面下缘截断的白字。上方是渐变时延伸斜率，遇到线条或纹理则不动。
+    if (rows == y+h and .12*side < w < .18*side and 4 < w/h < 6
+            and .01*side < cols-x-w < .05*side and np.mean(mask[y:, x:x+w] > 0) > .78):
+        box = np.s_[y-2:, x-2:x+w+2]
+        top = original[y-h:y-2, x-2:x+w+2]
+        ink = original[y:, x:x+w].min(2) > .68
+        if (.13 < ink.mean() < .6 and np.ptp(top, axis=(0, 1)).max() < .24
+                and np.max(np.abs(np.diff(top, axis=1))) < .1 and top.mean() < .6):
+            step = np.clip((top[-2:].mean(0)-top[:2].mean(0))/(len(top)-2), -.009, .009)
+            value = top[-2:].mean(0) + np.arange(1, h+3)[:, None, None]*step
+            return box, np.clip(value, 0, 1)
+    # 浅色胶囊与紧邻的长账号同时出现，分别擦除，保留两行之间的细缝。
+    if .2*side < w < .31*side and .07*side < h < .12*side:
+        region = mask[y:y+h, x:x+w] > 0
+        boxes = cv2.connectedComponentsWithStats(region.astype(np.uint8))[2][1:]
+        if len(boxes) == 2:
+            (left, t, a, b, n), (u, v, c, d, count) = boxes
+            if (1.7 < a/b < 2.35 and left > .55*w and t+b < v and c > .85*w and c/d > 5
+                    and n > .72*a*b and count > .6*c*d and cols-x-w < .04*side
+                    and original[y:y+b, x+left:x+left+a].min() > .9):
+                box = np.s_[y:y+h, x:x+w]
+                patch = prediction[box].copy()
+                patch[:b, left:left+a] = np.median(original[y-3:y, x+left:x+left+a], axis=0)
+                return box, np.where(region[..., None], patch, original[box])
+    return None
+
+
+def edge_label(original, mask, prediction=None):
+    """定位浅底角标、上下两行生成标记和带音符的底部账号。"""
+    rows, cols = mask.shape
+    side = min(rows, cols)
+    if side < 180:
+        return None
+    for upper in (True, False):
+        span = round(.1 * side)
+        start = 0 if upper else rows - span
+        end = cols // 4 if upper else cols
+        area = mask[start:start + span, :end]
+        x, offset, w, h = cv2.boundingRect((area > 0).astype(np.uint8))
+        y = start + offset
+        if h < 9 or min(x, y, rows-y-h, cols-x-w) < 2:
+            continue
+        if np.mean(area[offset:offset+h, x:x+w] > .5) < .48:
+            continue
+        left = upper and x < .03*side and 2 < w/h < 2.9 and .10 < w/side < .18
+        right = not upper and cols-x-w < .04*side and rows-y-h < .04*side
+        stack = right and 1.3 < w/h < 1.95 and .06 < w/side < .12
+        pale = right and 4.2 < w/h < 6 and .13 < w/side < .21
+        note = (not upper and 6 < w/h < 11 and .3 < w/side < .55
+                and abs(x + w/2 - cols/2) < .03*cols and rows-y-h < .05*side)
+        if not (left or stack or pale or note):
+            continue
+        pad = min(max(2, round(.13*h)), x-1, cols-x-w-1, rows-y-h-1, y-1)
+        box = np.s_[y-pad-1:y+h+pad+1, x-pad-1:x+w+pad+1]
+        patch = original[box]
+        t = np.linspace(0, 1, len(patch), dtype=np.float32)[:, None, None]
+        background = (1-t)*patch[0] + t*patch[-1]
+        core = np.s_[pad+1:-pad-1, pad+1:-pad-1]
+        delta = (patch[core] - background[core]).mean(2)
+        if note:
+            if not _note(delta):
+                continue
+            # 只补白色笔画，保留脚边等从侧面进入的轮廓。
+            ink = np.zeros(patch.shape[:2], np.uint8)
+            ink[core] = delta > .12
+            ink = cv2.dilate(ink, np.ones((3, 3), np.uint8))
+            filled = cv2.inpaint(np.rint(patch * 255).astype(np.uint8), ink, 3, cv2.INPAINT_NS)
+            restored = np.where(ink[..., None] > 0, filled / 255, patch)
+            # 暗草地、衣纹等背景的上下两端亮度接近，但不能把颗粒拉成竖线。
+            if (patch[0].mean() < .32 or patch[-1].mean() < .32
+                    or np.std(np.diff(patch[0], axis=0)) > .018):
+                return box, restored
+            # 数字间常残留压缩形成的暗点。平滑处沿列插值，靠近轮廓仍逐笔修。
+            ends = np.abs(patch[0] - patch[-1]).max(1)
+            weight = np.clip((.16 - ends) / .06, 0, 1)
+            weight[:pad+1] = weight[-pad-1:] = 0
+            return box, restored + weight[None, :, None] * (background - restored)
+        edge = np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1]))
+        if stack:
+            if np.ptp(edge, axis=0).max() > .25 or not _stacked(delta):
+                continue
+        else:
+            # 接近白色的背景上只有字的阴影。要求内部有字迹，外沿平滑且近白。
+            if (edge.min() < .86 or np.ptp(edge, axis=0).max() > .12
+                    or not .009 < delta.std() < .05 or np.mean(delta < -.035) < .04):
+                continue
+        if max(np.abs(np.diff(edge_part, axis=0)).max()
+               for edge_part in (patch[0], patch[-1], patch[:, 0], patch[:, -1])) > (.06 if stack else .025):
+            continue
+        # 仅在平滑处沿四边插值，保持原有的明暗渐变。
+        u = np.linspace(0, 1, patch.shape[1], dtype=np.float32)[None, :, None]
+        diff = patch[:, [0, -1]] - background[:, [0, -1]]
+        background += (1-u)*diff[:, :1] + u*diff[:, 1:]
+        return box, np.clip(background, 0, 1)
+    if prediction is not None:
+        icon = _edge_icon(original, mask, prediction)
+        if icon is not None:
+            return icon
+    return _handle(original, mask)
+
+
 def protect(original, clean, mask):
     """逐块放行安全的角标修复，连同插值产生的半透明边缘一起保留或撤回。"""
     radius = max(2, round(max(mask.shape) * .01))

@@ -214,7 +214,7 @@ def load_light(models: Path):
     from scripts.restore_date import dated, repair_date
     from scripts.restore_detail import enhance
     from scripts.restore_footer import footer, repair_footer
-    from scripts.restore_guard import protect
+    from scripts.restore_guard import edge_label, protect, secondary_label
     from scripts.restore_inset import inset, repair_inset
     from scripts.restore_signature import repair_signature, signature
     from scripts.restore_small import repair_small, small
@@ -249,14 +249,22 @@ def load_light(models: Path):
         signed = signature(original)
         cropped = footer(original)
         middle, tail = diagonal_fragments(original) if not scale else (False, False)
-        if not (marked or stamp or tiny or framed or handwritten or scale or transparent or signed or cropped or middle or tail):
+        label = None if stamp or tiny or framed else edge_label(original, mask, network)
+        if not (marked or label or stamp or tiny or framed or handwritten or scale or transparent or signed or cropped or middle or tail):
             return None
         if stamp:
             clean = repair_badge(original, clean, mask, stamp)
+            if stamp[0] == "rednote":
+                label = secondary_label(original, mask, network)
         elif tiny:
             clean = repair_small(original, clean, mask, tiny)
         else:
             clean = protect(original, clean, mask) if marked else original
+        if label:
+            box, replacement = label
+            if clean is original:
+                clean = original.copy()
+            clean[box] = replacement
         if framed:
             clean = repair_inset(original, clean, mask, network)
         if handwritten:

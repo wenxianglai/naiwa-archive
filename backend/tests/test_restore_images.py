@@ -42,6 +42,34 @@ def test_verification_detects_broken_strokes_without_widening_the_erase_mask():
     assert restore_images.visible_strokes(middle, middle * .5, preview=preview)
 
 
+def test_saved_preview_rechecks_fragments_that_would_not_trigger_erasure(tmp_path, monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    for name in restore_images.LIGHT_FILES:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+
+    def predict(pixels):
+        mask = np.zeros(pixels.shape[:2], np.float32)
+        mask[-15:-7, 60:67] = 1
+        mask[-15:-7, 91:98] = 1
+        return pixels - mask[..., None] * .03, mask
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, "student_restore", SimpleNamespace(
+        Restore=lambda library: SimpleNamespace(erase=predict),
+        to_array=lambda image: np.asarray(image, np.float32) / 255, to_image=Image.fromarray))
+    erase, _ = restore_images.load_light(tmp_path)
+    path = tmp_path / "preview.png"
+    image = Image.new("RGB", (320, 320), "#999999")
+    image.save(path)
+    assert not restore_images.residual_watermark(path, erase)
+    ImageDraw.Draw(image).line((61, 305, 61, 312), fill="#bbbbbb")
+    image.save(path)
+    assert erase(image) is None
+    assert restore_images.residual_watermark(path, erase)
+
+
 @pytest.mark.parametrize(("row", "color", "marked"), [
     (0, 254, False),
     (0, 240, True),
