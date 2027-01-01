@@ -20,7 +20,8 @@ export function useInboxScan(active: boolean) {
           if (!document.querySelector('.page-review :is(:active, [data-press])')) {
             applyScan(entries, scan);
             if (scan.unavailable) delay = 15_000;
-            else if (desk.get().entries.every((entry) => entry.state !== 'waiting' || entry.model)) delay = 30_000;
+            else if (desk.get().entries.every((entry) =>
+              entry.state !== 'waiting' || entry.media_type === 'gif' || entry.model)) delay = 30_000;
           }
         } catch (error) {
           if (!(error instanceof NoConnection)) return;

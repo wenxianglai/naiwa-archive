@@ -84,6 +84,26 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 - **搜索看编号、名字、标签和系列。** 访客会写“第 15 号”或“圣诞节快乐”，所以 `src/data/search.ts` 先换成接口找得到的。页面不知道所有图片的名字，所以先找访客写的整句话。一张也没有时再放宽：先去掉“奶蛙”“表情包”这样的词。剩下几个词，就找每个词都符合的。只剩一个词，还找不到时从末尾去掉几个字。原话也一起给接口，后端开着[搜索模型](../docs/SEARCH.md)时，图里看得出这个意思的图片排在最前面。个人主页的搜索只在自己点过赞的图片里找，不用模型。
 - **打字时会猜访客想搜什么。** 输入时只查询联想词和文字匹配结果。配置[本地混合搜索](../docs/SEARCH.md)后，示例图库里输入“haol”或“hl”可以选“好累”。按回车、选中提示、点击“搜索相关图片”或打开带搜索词的链接后，先查预先算好的结果，未收录的词再交给模型。未配置索引或模型时，只提示标签和系列。
 
+## GIF 预览与本地验证
+
+探索、分类、排行将格式写入网址，搜索和翻页都带上 `media_type=gif` 或 `media_type=static`，全部格式省略该参数。个人主页沿用已点赞列表的全量搜索。单帧 GIF 也有 GIF 标识，老响应没有格式字段时按静态图浏览。
+
+图墙和相关推荐只取 320 或 640 的封面。打开详情默认播放原件，系统开启减少动态效果时先显示封面。停止播放会回到封面。复制或分享使用封面 PNG，保存原图下载 GIF。后台支持文件、拖放和文件夹导入，点播放查看动画，GIF 仅供人工审核。详见 [GIF 媒体约定](../docs/GIF.md)。
+
+在干净的 checkout 和隔离 Python 环境中，从仓库根目录打开 VS Code 终端运行以下命令。测试用合成图片和拦截的接口，原生下载通过本机 5361 端口验证，无需连接数据库。
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+npm --prefix frontend run build:admin
+python -m pip install -r backend/requirements-dev.txt playwright==1.56.0
+python -m playwright install chromium
+python -m pytest -q frontend/tests/browser/gif_support.py
+```
+
+可将 `GIF_UI_PROOF` 指向临时目录保留截图和请求记录，`GIF_UI_PORT` 可改用其他空闲端口。已安装 Chromium 时可通过 `CHROMIUM` 指定可执行文件，省略浏览器安装步骤。
+
 ## 目录结构
 
 ```text

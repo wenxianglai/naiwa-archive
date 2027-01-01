@@ -6,7 +6,7 @@ import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { ReadyImage } from '../components/ReadyImage';
 import type { Entry, EntryState } from '../data/api';
-import { imageOf, waitingImageOf } from '../data/api';
+import { imageOf, waitingImageOf, waitingThumbnailOf } from '../data/api';
 import { chooseFiles } from '../data/files';
 import {
   batchEntries,
@@ -47,7 +47,7 @@ const TABS: readonly (readonly [EntryState, string])[] = [
   ['rejected', '已退回'],
 ];
 
-const pickFiles = async () => takeFiles(await chooseFiles());
+const pickFiles = async () => takeFiles(await chooseFiles({ archive: true }));
 const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
 
 export function ReviewPage() {
@@ -67,7 +67,7 @@ function ReviewDesk() {
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
-  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
+  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.some((entry) => entry.media_type !== 'gif'));
   const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
@@ -190,9 +190,9 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >
-      <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
+      <img src={waitingThumbnailOf(entry)} alt="" width="56" height="56" loading="lazy" />
       <span>
-        <b>{title ?? fallback}</b>
+        <b>{entry.media_type === 'gif' && <span className="gif-badge">GIF</span>}{title ?? fallback}</b>
         {fileInfo && <small className="file-info">{fileInfo}</small>}
         {(note || !fileInfo) && <small>{note || weightOf(entry.bytes)}</small>}
       </span>
@@ -206,7 +206,7 @@ function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: r
   return (
     <div className="stage">
       <figure id="picture">
-        <ReadyImage image={image} href={waitingImageOf(entry.digest)} />
+        <ReadyImage mediaInfo={entry} image={image} href={waitingImageOf(entry.digest)} />
         {otherImage && (
           <figcaption>
             <b>等审核的这张</b>

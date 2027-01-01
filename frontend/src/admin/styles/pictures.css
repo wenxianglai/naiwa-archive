@@ -12,6 +12,7 @@
 /* 搜索框和状态 */
 .filters {
   display: flex;
+  flex-wrap: wrap;
   flex: 1;
   align-items: center;
   gap: 12px;
@@ -20,6 +21,10 @@
 
 .filters .search {
   min-width: 0;
+}
+
+.filters select {
+  height: 44px;
 }
 
 #open-upload {

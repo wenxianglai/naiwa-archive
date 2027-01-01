@@ -1,6 +1,6 @@
 // 图片页的上传弹窗，每个文件一行。文件和入队的事在 uploads.ts。
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { memo, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
@@ -62,10 +62,10 @@ function UploadDialog({ upload }: { upload: Upload }) {
       <div className="dialog-body">
         <p className="muted upload-help">上传后请到「审核」页核对图片，人工通过后才会上架。草稿仅保存在此浏览器。</p>
         <div className="drop-grid">
-          <PressButton className="drop" ref={chooseRef} onPress={async () => upload.addFiles(await chooseFiles())}>
+          <PressButton className="drop" ref={chooseRef} onPress={async () => upload.addFiles(await chooseFiles({ archive: true }))}>
             <Icon name="plus" />
             <span className="title-small">选图片，或者拖到这里</span>
-            <span className="muted">JPG、PNG，可一次多选</span>
+            <span className="muted">JPG、PNG、GIF，可一次多选</span>
           </PressButton>
           <PressButton className="drop" onPress={async () => upload.addFiles(await chooseFiles({ folder: true }))}>
             <Icon name="folder" />
@@ -73,6 +73,7 @@ function UploadDialog({ upload }: { upload: Upload }) {
             <span className="muted">选择整个文件夹导入</span>
           </PressButton>
         </div>
+        <p className="muted upload-limits">GIF 上限为 10 MiB、长边 1920 像素、300 帧、单轮 30 秒、累计 1 亿像素，仅人工审核。</p>
         <div ref={listRef}>
           {rows.map((row) => (
             <Row key={row.key} row={row} series={series} upload={upload} onRemove={handleRemove} />
@@ -104,6 +105,12 @@ const Row = memo(
   function Row({ row, series, upload, onRemove }: RowProps) {
     const selectRef = useRef<HTMLSelectElement>(null);
     const [isBroken, setIsBroken] = useState(false); // 不是图片，或者坏了
+    const showPreview = useCallback((node: HTMLImageElement | null) => {
+      if (!node || !row.preview) return;
+      const url = URL.createObjectURL(row.preview);
+      node.src = url;
+      return () => URL.revokeObjectURL(url);
+    }, [row.preview]);
     const isLocked = row.state === 'locked';
     const disabled = row.isSending || row.state === 'checking';
 
@@ -123,8 +130,9 @@ const Row = memo(
 
     return (
       <div className="upload-row" role="group" aria-label={row.file.name} data-locked={isLocked || undefined}>
-        {!isBroken && <img src={row.url} alt="" onError={() => setIsBroken(true)} />}
+        {!isBroken && row.preview && <img ref={showPreview} alt="" onError={() => setIsBroken(true)} />}
         <b className="upload-file" title={row.file.name}>
+          {row.gif && <span className="gif-badge">GIF</span>}
           {row.file.name}
         </b>
         {!isLocked && (

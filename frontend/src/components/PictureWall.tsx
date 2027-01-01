@@ -140,7 +140,9 @@ interface WallTileProps extends WallPlace {
 const WallTile = memo(function WallTile({ picture, column, top, height, children }: WallTileProps) {
   return (
     <article style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
-      {children(picture, <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />)}
+      {children(picture, (
+        <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} gif={picture.record.media_type === 'gif'} />
+      ))}
       {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
     </article>
   );

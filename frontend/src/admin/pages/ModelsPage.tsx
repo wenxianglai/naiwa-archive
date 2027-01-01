@@ -41,8 +41,9 @@ function Models({ inbox }: { inbox: Inbox }) {
     if (!status?.operator || !status.connected || busy || !digests.length || digests.length > PAGE_SIZE) return;
     setBusy(true);
     try {
-      const { queued } = await api.startModelReview(digests);
-      say(queued ? `已提交 ${count(queued)} 张图片，完成后结果会回传到云端` : '所选图片已在模型队列中');
+      const { queued, skipped } = await api.startModelReview(digests);
+      if (skipped) say(`已提交 ${count(queued)} 张，跳过 ${count(skipped)} 张 GIF，请人工审核`);
+      else say(queued ? `已提交 ${count(queued)} 张图片，完成后结果会回传到云端` : '所选图片已在模型队列中');
     } finally {
       // 失败也重新确认权限和任务状态。未读到最新状态前禁止再次提交。
       setStatus(undefined);

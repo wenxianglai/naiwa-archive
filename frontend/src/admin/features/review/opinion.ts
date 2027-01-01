@@ -47,6 +47,7 @@ export function doubtAbout(entry: Entry): Doubt | null {
 
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
+  if (entry.media_type === 'gif') return group === 'rest';
   if (entry.restore_issues?.length) return group === 'restore';
   const clear = !entry.suggestion && entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
@@ -54,7 +55,7 @@ export function isIn(group: Group, entry: Entry): boolean {
 
 // 本地文件的四位序号与收录后的 NW 编号无关。只拆开「四位数字 + 空白 + 标题」。
 const PREFIX = /^(\d{4})\s+(?=\S)/;
-const stemOf = (filename: string) => filename.replace(/\.(?:jpe?g|png)$/i, '').trim();
+const stemOf = (filename: string) => filename.replace(/\.(?:jpe?g|png|gif)$/i, '').trim();
 const limited = (text: string) => [...text].slice(0, LONGEST_NAME).join('').trimEnd() || null;
 
 export function reviewName(filename: string): string | null {

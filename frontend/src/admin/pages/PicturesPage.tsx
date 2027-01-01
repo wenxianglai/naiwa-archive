@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { MediaSelect } from '../components/MediaSelect';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Picture } from '../data/api';
@@ -160,6 +161,7 @@ function Library() {
             />
           </label>
           <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
+          <MediaSelect value={filter.format} change={(format) => changeFilter({ format })} />
           <button className="button button-quiet" type="button" id="open-upload" onClick={() => startUpload()}>
             上传图片
             <Icon name="plus" />

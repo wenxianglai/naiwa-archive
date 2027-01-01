@@ -137,7 +137,7 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
   async function replace() {
     const {
       files: [file],
-    } = await chooseFiles({ many: false });
+    } = await chooseFiles({ many: false, archive: true });
     if (file && window.confirm(`已核对「${file.name}」的内容和水印？确认后将替换当前图片并立即公开。`)) {
       await replaceWith(file);
     }
@@ -167,13 +167,14 @@ export function PictureDialog({ first, ids, onShow, onClosed }: PictureDialogPro
       </div>
       <div className="dialog-body edit-layout">
         <div className="edit-picture">
-          <ReadyImage className="shot" image={image} href={imageOf(picture.id, 'original', picture.digest)} />
+          <ReadyImage className="shot" mediaInfo={picture} image={image} href={imageOf(picture.id, 'original', picture.digest)} />
           {!picture.deleted && (
             <div className="picture-actions">
               <PressButton className="text-button" onPress={replace}>
                 替换图片
               </PressButton>
-              {restoreEnabled && (
+              {picture.media_type === 'gif' && <span className="muted">GIF 不支持自动修复</span>}
+              {restoreEnabled && picture.media_type !== 'gif' && (
                 <RestoreButton
                   key={picture.digest}
                   source={picture}

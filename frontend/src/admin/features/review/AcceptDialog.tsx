@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import type { Entry } from '../../data/api';
-import { waitingImageOf } from '../../data/api';
+import { waitingThumbnailOf } from '../../data/api';
 import { count } from '../../format';
 import { acceptTogether } from './desk';
 import { labelsFor } from './opinion';
@@ -66,7 +66,7 @@ export function AcceptDialog({ entries, kept, onKept, onClosed }: AcceptDialogPr
                   aria-label={`留下 ${entry.name}`}
                   onClick={() => toggle(entry.digest)}
                 >
-                  <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" />
+                  <img src={waitingThumbnailOf(entry)} alt="" loading="lazy" />
                   <small>{kept.has(entry.digest) ? '留下' : labelsFor(entry).tag.join('、')}</small>
                 </button>
               ))}

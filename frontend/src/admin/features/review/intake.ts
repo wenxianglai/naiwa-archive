@@ -3,7 +3,7 @@ import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
 import { readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
-import { isPicture, sortFiles } from '../../data/files';
+import { archiveFormat, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
 import { doEach } from '../../messages';
 
@@ -56,7 +56,7 @@ export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!batch.operationId) {
-        if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
+        await archiveFormat(file);
         const labels = batch.labels.get(file.name);
         if (labels) {
           const { digest, existing } = await api.inspect(file);

@@ -13,7 +13,7 @@ export function queueFor(entries: readonly Entry[], status?: ModelReview) {
   return entries.filter((entry) => entry.state === 'waiting').map((entry) => {
     const job = status?.jobs[entry.digest];
     const result = status?.results[entry.digest] ?? entry.suggestion;
-    const manual = entry.bytes > MAX_BYTES ? '超过 32 MiB' :
+    const manual = entry.media_type === 'gif' ? 'GIF 仅人工审核' : entry.bytes > MAX_BYTES ? '超过 32 MiB' :
       (entry.width ?? 0) <= 0 || (entry.height ?? 0) <= 0 ? '无法读取尺寸' : null;
     const state = manual ? 'manual' : job === 'failed' ? 'failed' :
       job ? 'active' : result ? 'done' : 'idle';

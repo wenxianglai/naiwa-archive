@@ -82,6 +82,19 @@
   display: none;
 }
 
+.picture-stage:has(.gif-toggle) {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.picture-stage:has(.gif-toggle) img {
+  width: min(100%, (var(--tallest) - 56px) * var(--ratio), var(--largest));
+}
+
+.gif-toggle {
+  flex-shrink: 0;
+}
+
 /* ---------- 信息和按钮 ---------- */
 
 .picture-panel {

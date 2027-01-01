@@ -6,7 +6,15 @@ export type Meme = {
   series: string | null
   likes: number
 }
-export type MemeResponse = Meme & {
+export type MediaType = 'static' | 'gif'
+// 旧服务和浏览器缓存没有这些字段，沿用静态图片的显示方式。
+export type MediaInfo = {
+  media_type?: MediaType
+  animated?: boolean
+  frame_count?: number
+  duration_ms?: number | null
+}
+export type MemeResponse = Meme & MediaInfo & {
   name: string | null
   width: number
   height: number
@@ -15,7 +23,7 @@ export type MemeResponse = Meme & {
 export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
 export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
-export type Category = { name: string; count: number; covers: number[] }
+export type Category = { name: string; count: number; covers: number[]; gif_ids?: number[] }
 export type Categories = { tags: Category[]; series: Category[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = {
@@ -41,6 +49,7 @@ export type Pagination = { limit?: number; cursor?: string | null }
 /** 访客可能要写的搜索，最可能的在前 */
 export type Suggestions = { data: string[] }
 export type Search = Pagination & {
+  media_type?: MediaType
   q?: string
   /** 模型查询原文。text 模式不调用模型，hybrid 省略时使用 q。 */
   ask?: string

@@ -748,6 +748,7 @@ section + section {
     column-gap: 12px;
   }
 
+  .source .gif-cover,
   .source img {
     grid-row: span 2;
     width: 72px;

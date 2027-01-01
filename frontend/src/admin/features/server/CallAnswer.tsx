@@ -1,7 +1,8 @@
 // 接口回答了什么：图片、头像，或者每个名字有几张图片。
+import { LibraryCover } from '../../components/LibraryCover';
 import type { FoundPage, OfficialAvatar, User } from '../../data/api';
 import { avatarOf, imageOf } from '../../data/api';
-import { nameWith, pictureWith, thumbOf } from '../../data/library';
+import { nameWith, pictureWith } from '../../data/library';
 import { count } from '../../format';
 import type { Call } from './calls';
 import type { KeptAnswer } from './useCalls';
@@ -19,19 +20,23 @@ export function CallAnswer({ call, answer: { body, asked } }: CallAnswerProps) {
       return (
         <div className="got">
           {(body as FoundPage).data.slice(0, 8).map(({ id }) => (
-            <img key={id} src={thumbOf(id)} alt={nameWith(id)} title={nameWith(id)} />
+            <LibraryCover key={id} picture={id} alt={nameWith(id)} title={nameWith(id)} />
           ))}
         </div>
       );
-    case 'picture':
+    case 'picture': {
+      const picture = pictureWith(asked.picture);
+      const size = call.id === 'image' ? asked.size : 320;
       return (
         <div className="got">
-          <img
-            src={imageOf(asked.picture, call.id === 'image' ? asked.size : 320, pictureWith(asked.picture)?.digest)}
-            alt={nameWith(asked.picture)}
-          />
+          {size === 'original' && picture && picture.media_type !== 'gif' ? (
+            <img src={imageOf(asked.picture, size, picture.digest)} alt={nameWith(asked.picture)} />
+          ) : (
+            <LibraryCover picture={picture ?? asked.picture} size={size === 640 ? 640 : 320} alt={nameWith(asked.picture)} />
+          )}
         </div>
       );
+    }
     case 'faces':
       return (
         <div className="got">

@@ -3,7 +3,7 @@
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
 import type { Analysis, DownloadItem, Entry, EntryState, ModelReview, RestoreIssue } from '../../data/api';
-import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
+import { api, imageOf, NoConnection, waitingImageOf, waitingThumbnailOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { InboxScan } from '../../data/api';
 import type { FileSelection } from '../../data/files';
@@ -161,7 +161,7 @@ export function applyScan(before: readonly Entry[], scan: InboxScan): void {
   if (shown && (shown.state !== 'waiting' || accepting.has(shown.digest))) return;
   let changed = false;
   const next = entries.map((entry) => {
-    if (entry.state !== 'waiting' || accepting.has(entry.digest)) return entry;
+    if (entry.state !== 'waiting' || entry.media_type === 'gif' || accepting.has(entry.digest)) return entry;
     const answer = scan.answers[entry.digest];
     if (entry.model?.answer === answer) return entry;
     changed = true;
@@ -279,11 +279,16 @@ function imageAt(address: string, name: string): HTMLImageElement {
   return image;
 }
 
-/** 开始读大图，和跟它很像的那张。返回它们的 <img>，读过的不会再读一遍 */
-function loadImages({ digest, name, similar, twin }: Entry): readonly HTMLImageElement[] {
-  const own = imageAt(waitingImageOf(digest), name);
+/** 审核台还会预读下一张。GIF 这里只缓存静态封面，管理员按播放后再读原图。 */
+function reviewImage(entry: Entry) {
+  return imageAt(entry.media_type === 'gif' ? waitingThumbnailOf(entry) : waitingImageOf(entry.digest), entry.name);
+}
+
+function loadImages(entry: Entry): readonly HTMLImageElement[] {
+  const { similar, twin } = entry;
+  const own = reviewImage(entry);
   if (similar) return [own, imageAt(imageOf(similar, 640), codeOf(similar))];
-  if (twin) return [own, imageAt(waitingImageOf(twin), entryWith(twin)!.name)];
+  if (twin) return [own, reviewImage(entryWith(twin)!)];
   return [own];
 }
 
@@ -359,7 +364,7 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
   const representative = match?.state === 'waiting' ? match.twin ?? match.digest : null;
   const other = representative && entryWith(representative);
   if (!result.similar && other && other.state === 'waiting' && other.digest !== digest) {
-    await imageAt(waitingImageOf(other.digest), other.name).decode().catch(() => {});
+    await reviewImage(other).decode().catch(() => {});
   }
   if (signal.aborted) return;
   const shown = readyEntry();
@@ -404,7 +409,7 @@ export async function applySuggestions({ results }: ModelReview, batch = false) 
   let changed = false;
   const next = entries.map((entry) => {
     const suggestion = results[entry.digest];
-    if (!suggestion || entry.state !== 'waiting' || accepting.has(entry.digest) ||
+    if (!suggestion || entry.state !== 'waiting' || entry.media_type === 'gif' || accepting.has(entry.digest) ||
         sameSuggestion(suggestion, entry.suggestion)) return entry;
     changed = true;
     return { ...entry, suggestion };

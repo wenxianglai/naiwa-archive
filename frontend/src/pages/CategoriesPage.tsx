@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Link, useNavigationType, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { ListEnd } from '../components/ListEnd';
+import { MediaFilter, mediaTypeOf } from '../components/MediaFilter';
 import { PictureWall } from '../components/PictureWall';
 import { useCategories } from '../data/categories';
 import { allPictures, usePictures } from '../data/pictures';
@@ -35,7 +36,9 @@ export function CategoriesPage() {
   const series = knownName('series', searchParams.get('series'));
   const tag = knownName('tags', searchParams.get('tag'));
   const names = [series, tag].filter(Boolean);
-  const list = usePictures(allPictures({ series: series || undefined, tag: tag ? [tag] : undefined }));
+  const mediaType = mediaTypeOf(searchParams);
+  const format: Record<string, string> = mediaType ? { media_type: mediaType } : {};
+  const list = usePictures(allPictures({ series: series || undefined, tag: tag ? [tag] : undefined, media_type: mediaType }));
 
   // 从网址、链接或历史来到这里时，选中的可能在看不到的地方。
   // 在这一页点选用的是 REPLACE，那时它就在手指下面，不要动
@@ -49,11 +52,11 @@ export function CategoriesPage() {
     const last = lastPressRef.current;
     if (name === last.name && event.timeStamp - last.time < 500) return;
     lastPressRef.current = { name, time: event.timeStamp };
-    setSearchParams(names.includes(name) ? {} : { [kind]: name }, { replace: true });
+    setSearchParams(names.includes(name) ? format : { ...format, [kind]: name }, { replace: true });
   }
 
   function showAll() {
-    if (names.length > 0) setSearchParams({}, { replace: true });
+    if (names.length > 0) setSearchParams(format, { replace: true });
   }
 
   // 话题和图片常常一起没有取到，所以“再试一次”两样都取
@@ -104,6 +107,7 @@ export function CategoriesPage() {
             </button>
           )}
         </div>
+        <MediaFilter />
         <PictureWall list={list} label={names.join(' · ') || '全部图片'}>
           {(picture, image) => (
             <Link className="card" to={picture.href} aria-label={picture.label}>
@@ -111,7 +115,9 @@ export function CategoriesPage() {
             </Link>
           )}
         </PictureWall>
-        <ListEnd list={{ ...list, retry: handleRetry }} />
+        <ListEnd list={{ ...list, retry: handleRetry }}>
+          {mediaType && list.total === 0 && <p className="list-end body-md">没有这个格式的图片</p>}
+        </ListEnd>
       </section>
     </AppShell>
   );

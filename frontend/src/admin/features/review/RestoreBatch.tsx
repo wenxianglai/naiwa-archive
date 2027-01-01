@@ -48,7 +48,10 @@ export function useRestoreJob() {
     setSending(true);
     try {
       if (job && active(job)) await receive(await api.stopRestore(job.id));
-      else await receive(await api.startRestore(batchEntries().map((entry) => entry.digest)));
+      else {
+        const selected = batchEntries().filter((entry) => entry.media_type !== 'gif');
+        if (selected.length) await receive(await api.startRestore(selected.map((entry) => entry.digest)));
+      }
     } catch (error) {
       setJob(undefined);
       throw error;
@@ -68,7 +71,8 @@ export function useRestoreJob() {
 export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeof useRestoreJob>) {
   const stateNow = desk.use();
   const { accepting } = stateNow;
-  const list = batchEntries(stateNow);
+  const entries = batchEntries(stateNow);
+  const list = entries.filter((entry) => entry.media_type !== 'gif');
   if (problem) {
     return (
       <div className="restore-batch">
@@ -100,6 +104,7 @@ export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeo
           </p>
         )}
         {error && <p className="problem" role="alert">{error}</p>}
+        {entries.length > list.length && <p className="muted">自动修复跳过 GIF，仅处理静态图。</p>}
       </div>
       {active(job) ? (
         <PressButton

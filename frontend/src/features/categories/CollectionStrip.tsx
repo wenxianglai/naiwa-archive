@@ -55,7 +55,7 @@ export function CollectionStrip({ collections, chosen, onChoose }: CollectionStr
         <Icon name="chevron-left" />
       </button>
       <div ref={stripRef} className="strip">
-        {collections.map(({ name, count, covers }) => (
+        {collections.map(({ name, count, covers, gif_ids }) => (
           <button
             key={name}
             className="collection"
@@ -66,12 +66,10 @@ export function CollectionStrip({ collections, chosen, onChoose }: CollectionStr
             <span className="collection-pictures">
               {/* 不够三张，或者还没有取到时，留空的位置 */}
               {[0, 1, 2].map((index) => (
-                <img
-                  key={index}
-                  loading="lazy"
-                  src={covers[index] ? api.image(covers[index], 320) : undefined}
-                  alt=""
-                />
+                <span key={index} className="collection-cover">
+                  <img loading="lazy" src={covers[index] ? api.image(covers[index], 320) : undefined} alt="" />
+                  {gif_ids?.includes(covers[index]) && <span className="gif-badge">GIF</span>}
+                </span>
               ))}
             </span>
             <span className="collection-text">

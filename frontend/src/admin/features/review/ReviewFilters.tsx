@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { MediaSelect } from '../../components/MediaSelect';
 import type { Entry } from '../../data/api';
 import { useDraftVersion } from '../../data/drafts';
 import { names } from '../../data/library';
@@ -26,7 +27,7 @@ interface Props {
 export function ReviewFilters({ options, visible, value, initial = reviewDefaults, change, disabled }: Props) {
   const { stats, choices, total } = options;
   const percent = total ? Math.floor(stats.tagged * 100 / total) : 0;
-  const active = value.tag || value.series || value.order !== initial.order || value.state !== 'all';
+  const active = value.tag || value.series || value.format || value.order !== initial.order || value.state !== 'all';
   function menu(field: 'tag' | 'series', label: string) {
     const current = value[field];
     const used = new Set(stats[field]);
@@ -59,6 +60,7 @@ export function ReviewFilters({ options, visible, value, initial = reviewDefault
       </select>
       {menu('tag', '标签')}
       {menu('series', '合集')}
+      <MediaSelect value={value.format} change={(format) => change({ ...value, format })} />
       <select aria-label="待审排序" value={value.order}
         onChange={(e) => change({ ...value, order: e.target.value as Filters['order'] })}>
         {Object.entries(orders).map(([key, text]) => <option key={key} value={key}>{text}</option>)}

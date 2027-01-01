@@ -364,7 +364,8 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   font: 400 13px/18px var(--latin);
 }
 
-.now > img {
+.now > img,
+.now > .gif-cover img {
   flex: none;
   width: 44px;
   height: 44px;

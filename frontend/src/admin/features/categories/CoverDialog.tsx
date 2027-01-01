@@ -2,7 +2,7 @@
 import { useRef } from 'react';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import type { Kind, Picture } from '../../data/api';
-import { imageOf } from '../../data/api';
+import { LibraryCover } from '../../components/LibraryCover';
 import { chooseCovers, chosenCovers, useSavedCovers } from '../../data/covers';
 import { nameOf } from '../../format';
 import { say } from '../../messages';
@@ -43,7 +43,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
       </div>
       <div className="dialog-body">
         <div className="cover-picker-grid">
-          {pictures.map(({ id, digest, name }) => (
+          {pictures.map(({ id, digest, name, media_type }) => (
             <button
               className="cover-option"
               key={id}
@@ -51,7 +51,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
               aria-pressed={id === covers[slot]?.id}
               onClick={() => choose(id)}
             >
-              <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
+              <LibraryCover picture={{ id, digest, media_type }} size={640} alt={nameOf({ id, name })} loading="lazy" />
             </button>
           ))}
           <button className="cover-option cover-option-reset" type="button" onClick={() => change([], '已恢复默认封面')}>

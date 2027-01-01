@@ -1,8 +1,9 @@
 // 刚刚：最新的五件事。按一下，看这个人那一天的动态。
+import { LibraryCover } from '../../components/LibraryCover';
 import { Icon } from '../../../components/Icon';
 import { Avatar } from '../../components/Avatar';
 import type { User } from '../../data/api';
-import { nameWith, thumbOf } from '../../data/library';
+import { nameWith } from '../../data/library';
 import type { DayAction } from './activity';
 import { clock, KINDS, shortDate } from './activity';
 
@@ -45,7 +46,7 @@ export function Newest({ actions, users, today, onOpen }: NewestProps) {
                 {user.username}
                 <small>{time}</small>
               </b>
-              <img src={thumbOf(picture)} alt="" />
+              <LibraryCover picture={picture} alt="" />
             </button>
           );
         })}

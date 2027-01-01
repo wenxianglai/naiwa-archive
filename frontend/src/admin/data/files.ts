@@ -31,10 +31,10 @@ function firstLevelOf(all: readonly File[]): FileSelection {
 }
 
 /** 打开系统的窗口选文件：默认选几张图片，也可以只选一张，或者选整个文件夹。没有选时 files 是空的 */
-export function chooseFiles({ folder = false, many = true } = {}): Promise<FileSelection> {
+export function chooseFiles({ folder = false, many = true, archive = false } = {}): Promise<FileSelection> {
   input.webkitdirectory = folder;
   input.multiple = many;
-  input.accept = folder ? '' : 'image/jpeg,image/png,.img'; // 有的软件把图片存成 .img
+  input.accept = folder ? '' : 'image/jpeg,image/png,.img' + (archive ? ',image/gif,.gif' : '');
   input.value = '';
   return new Promise((resolve) => {
     input.onchange = () => resolve(firstLevelOf([...(input.files ?? [])]));
@@ -127,13 +127,25 @@ export function onDrop(area: HTMLElement, action: (selection: FileSelection) => 
 
 /* ---------- 整理选来的文件 ---------- */
 
-/** 看开头是不是 JPG 或 PNG，不管文件叫什么名字。图片完不完整，由服务器检查 */
-export async function isPicture(file: File): Promise<boolean> {
+/** 只用文件头分流。完整性、扩展名和每一帧的限制都由后台检查。 */
+async function imageFormat(file: File) {
   await checkReadable(file);
-  const [first, second, third] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+  const bytes = new Uint8Array(await file.slice(0, 6).arrayBuffer());
+  const [first, second, third] = bytes;
   const isJpeg = first === 0xff && second === 0xd8 && third === 0xff;
   const isPng = first === 0x89 && second === 0x50 && third === 0x4e;
-  return isJpeg || isPng;
+  if (isJpeg || isPng) return 'static';
+  return /^GIF8[79]a$/.test(String.fromCharCode(...bytes)) ? 'gif' : null;
+}
+
+/** 头像仍只收 JPG 和 PNG。 */
+export const isPicture = async (file: File) => (await imageFormat(file)) === 'static';
+
+export async function archiveFormat(file: File) {
+  const format = await imageFormat(file);
+  if (!format) throw new Error('只收 JPG、PNG 和 GIF 图片');
+  if (format === 'gif' && file.size > 10 * 1024 * 1024) throw new Error('GIF 不能超过 10 MiB');
+  return format;
 }
 
 /** 以前的记事本会存成 GBK，当成 UTF-8 来读，里面的中文就成了乱码 */

@@ -24,7 +24,7 @@ function observe(image: HTMLImageElement, start: (time: number) => void) {
 }
 
 /** 换图时用图片编号作 key。快到的图片直接显示，等到占位出现后才到的轻轻淡入。 */
-export function Thumbnail({ src, alt, loading }: { src: string; alt: string; loading?: 'lazy' }) {
+export function Thumbnail({ src, alt, loading, gif }: { src: string; alt: string; loading?: 'lazy'; gif?: boolean }) {
   const [state, setState] = useState<'waiting' | 'ready' | 'failed'>('waiting');
   const imageRef = useRef<HTMLImageElement>(null);
   const deferred = loading === 'lazy' && typeof IntersectionObserver !== 'undefined';
@@ -62,6 +62,7 @@ export function Thumbnail({ src, alt, loading }: { src: string; alt: string; loa
         }}
         onError={() => setState('failed')}
       />
+      {gif && <span className="gif-badge">GIF</span>}
     </>
   );
 }

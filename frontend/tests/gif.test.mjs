@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { act } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import detail from '../../docs/mock/detail.json' with { type: 'json' };
+import { openPage } from './page.mjs';
+
+const gif = { media_type: 'gif', animated: true, frame_count: 2, duration_ms: 160 };
+
+test('切换格式和搜索都从接口筛选，回到已取过的格式时从第一页开始', async (t) => {
+  const page = await openPage(t);
+  const { allPictures, usePictures } = await page.load('data/pictures.ts');
+  const { mediaTypeOf } = await page.load('components/MediaFilter.tsx');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const params = new URL(url, 'http://127.0.0.1').searchParams;
+    const type = params.get('media_type');
+    const cursor = params.get('cursor');
+    calls.push([type, cursor, params.get('q'), params.get('tag')]);
+    const record = { ...detail.data, id: cursor ? 2 : 1, ...(type === 'gif' && gif) };
+    return Response.json({ data: [record], total: 2, next_cursor: cursor ? null : 'more', liked_ids: [1] });
+  });
+  const shown = await page.show(() => {
+    const [params, change] = useSearchParams();
+    const source = allPictures({ q: '春天', tag: ['田野'], media_type: mediaTypeOf(params) }, 1);
+    return { ...usePictures(source), select: (value) => change({ media_type: value }, { replace: true }) };
+  });
+  assert.doesNotMatch(shown().pictures[0].label, /GIF/);
+  await act(() => shown().select('gif'));
+  assert.match(shown().pictures[0].label, /GIF.*已点赞/);
+  await act(() => shown().loadMore());
+  assert.equal(shown().pictures.length, 2);
+  await act(() => shown().select('static'));
+  assert.doesNotMatch(shown().pictures[0].label, /GIF/);
+  await act(() => shown().select('gif'));
+  assert.equal(shown().pictures.length, 1);
+  assert.deepEqual(calls, [
+    [null, null], ['gif', null], ['gif', 'more'], ['static', null], ['gif', null],
+  ].map((params) => [...params, '春天', '田野']));
+});
+
+test('详情刷新时同一编号和尺寸的静态图、单帧 GIF 和动图不能共用旧标识', async (t) => {
+  const page = await openPage(t);
+  const { usePicture } = await page.load('data/pictures.ts');
+  let media = {};
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    data: { ...detail.data, id: 1, ...media }, liked_ids: [],
+  }));
+  const shown = await page.show(() => usePicture(1));
+  for (media of [{ ...gif, animated: false, frame_count: 1, duration_ms: 0 }, gif, { ...gif, duration_ms: 180 }]) {
+    await act(() => shown().retry());
+    assert.deepEqual(shown().picture.record, { ...detail.data, id: 1, ...media });
+    assert.match(shown().picture.label, /GIF/);
+  }
+});
+
+test('原图只在允许播放时挂载，偏好改变、失败和停止都会释放原图', async (t) => {
+  const page = await openPage(t);
+  const { GifPlayer } = await page.load('components/GifPlayer.tsx');
+  const motion = Object.assign(new EventTarget(), { matches: true });
+  window.matchMedia = () => motion;
+  const tree = await page.show(() => GifPlayer({ original: '/original', alt: '测试', autoPlay: true,
+    children: (image, loaded) => ({ image, loaded }),
+  }).props.children);
+  const button = () => tree()[1].props;
+  const frame = () => tree()[0];
+  assert.equal(frame().image, false);
+  await act(button().onClick);
+  await act(frame().image.props.onError);
+  assert.match(button().children, /重试/);
+  await act(button().onClick);
+  await act(frame().image.props.onLoad);
+  assert.equal(frame().loaded, true);
+  await act(button().onClick);
+  assert.equal(frame().image, false);
+  await act(button().onClick);
+  await act(() => { motion.dispatchEvent(new Event('change')); });
+  assert.equal(frame().image, false);
+});
+
+test('管理员预检和替换传文件名和原始字节，头像仍限静态，GIF 超限在上传前提示', async (t) => {
+  const page = await openPage(t);
+  globalThis.document = { createElement: () => ({}) };
+  const { archiveFormat, isPicture } = await page.load('admin/data/files.ts');
+  const { api } = await page.load('admin/data/api.ts');
+  const file = new File(['GIF89a'], '测试&1.gif', { type: 'image/jpeg' });
+  assert.equal(await archiveFormat(file), 'gif');
+  assert.equal(await isPicture(file), false);
+  assert.equal(await isPicture(new File([Uint8Array.of(255, 216, 255)], '1.jpg')), true);
+  await assert.rejects(archiveFormat(new File([file, new Uint8Array(10 * 1024 * 1024)], '超限.gif')), /10 MiB/);
+  await assert.rejects(archiveFormat(new File(['RIFF'], '假的.gif')), /JPG、PNG 和 GIF/);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.body, file);
+    assert.equal(init.headers['Content-Type'], 'application/octet-stream');
+    calls.push(url);
+    return Response.json({});
+  });
+  await api.inspect(file);
+  await api.replaceOriginal({ id: 9, digest: 'before' }, file);
+  assert.deepEqual(calls, ['inspect', 'library/9/image'].map((path) => path + '?name=' + encodeURIComponent(file.name)));
+});
+
+test('单帧和多帧 GIF 都只允许人工审核，名称去掉扩展名，筛选不漏掉旧静态图', async (t) => {
+  const page = await openPage(t);
+  const { queueFor } = await page.load('admin/features/models/queue.ts');
+  const { waitingThumbnailOf } = await page.load('admin/data/api.ts');
+  const { isIn, reviewName } = await page.load('admin/features/review/opinion.ts');
+  const { filterEntries, defaults } = await page.load('admin/features/review/filters.ts');
+  const photo = { name: '1.jpg', state: 'waiting', digest: 'a', width: 200, height: 200 };
+  const entries = [photo, { ...photo, ...gif, digest: 'b' }, { ...photo, ...gif, digest: 'c', animated: false }];
+  assert.deepEqual([...entries, { ...photo, media_type: 'static' }].map(waitingThumbnailOf), [
+    'inbox/a/image', 'inbox/b/image?thumbnail=true', 'inbox/c/image?thumbnail=true', 'inbox/a/image?thumbnail=true',
+  ]);
+  const rows = queueFor(entries, { operator: true, connected: true, jobs: {}, results: {} });
+  assert.deepEqual(rows.map((row) => row.selectable), [true, false, false]);
+  assert.equal(reviewName('1041  试一下.GIF'), '试一下');
+  assert.equal(isIn('clear', { ...entries[1], model: { answer: 'yes' } }), false);
+  const filtered = (format) => filterEntries(entries, { ...defaults, format }).map(({ digest }) => digest);
+  assert.deepEqual(filtered('gif'), ['b', 'c']);
+  assert.deepEqual(filtered('static'), ['a']);
+});

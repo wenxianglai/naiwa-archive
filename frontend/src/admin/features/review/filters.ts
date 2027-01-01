@@ -12,6 +12,7 @@ export const orders = {
 };
 
 export interface Filters {
+  format?: Entry['media_type'];
   state: keyof typeof states;
   order: keyof typeof orders;
   seed: number;
@@ -71,6 +72,7 @@ function position(entry: Entry, { order, seed }: Filters) {
 export function filterEntries(entries: readonly Entry[], filters: Filters, query = '') {
   const q = query.trim().toLowerCase();
   const result = entries.filter((entry) => {
+    if (filters.format && (entry.media_type ?? 'static') !== filters.format) return false;
     if (!q && !filters.tag && !filters.series && filters.state === 'all') return true;
     const { name, tag, series } = labelsFor(entry);
     if (filters.tag && !tag.includes(filters.tag)) return false;

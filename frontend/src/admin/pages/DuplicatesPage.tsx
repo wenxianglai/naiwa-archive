@@ -211,7 +211,7 @@ function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
           {items.map((row, i) => (
             <button key={row.id} disabled={busy} className="row-button" aria-pressed={index === i} onClick={() => { dismiss(); setIndex(i); }}>
               {[row.a, row.b].map((pic) => <img key={pic.id} loading="lazy" src={imageOf(pic.id, 320, pic.digest)} alt="" />)}
-              <span><b>{score(row)} 相似</b><small>#{row.a.id} · #{row.b.id}</small></span>
+              <span><b>{score(row)} 相似</b><small>#{row.a.id}{row.a.media_type === 'gif' && ' GIF'} · #{row.b.id}{row.b.media_type === 'gif' && ' GIF'}</small></span>
             </button>
           ))}
         </div>

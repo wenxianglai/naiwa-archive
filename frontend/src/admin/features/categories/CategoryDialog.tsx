@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
-import { api, imageOf, type Kind, type MergePreview } from '../../data/api';
+import { LibraryCover } from '../../components/LibraryCover';
+import { api, type Kind, type MergePreview } from '../../data/api';
 import { count, nameOf } from '../../format';
 import type { Category } from './useCategories';
 
@@ -77,7 +78,7 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
               <div className="batch-preview">
                 {(preview ? chosen : category.shown).map((p) => (
                   <label key={p.id}>
-                    <img loading="lazy" src={imageOf(p.id, 320, p.digest)} alt="" />
+                    <LibraryCover loading="lazy" picture={p} alt="" />
                     {!preview && <input type="checkbox" checked={selected.has(p.id)} onChange={() => {
                       const next = new Set(selected);
                       if (!next.delete(p.id)) next.add(p.id);
@@ -97,7 +98,7 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
               <div className="batch-preview">
                 {preview.items.map((item) => (
                   <div key={item.id}>
-                    {!item.merged && <img loading="lazy" src={imageOf(item.id, 320)} alt="" />}
+                    {!item.merged && <LibraryCover loading="lazy" picture={item} alt="" />}
                     <small>#{item.id} {item.name} {item.deleted ? '已下架' : item.merged ? '已合并' : ''}</small>
                   </div>
                 ))}

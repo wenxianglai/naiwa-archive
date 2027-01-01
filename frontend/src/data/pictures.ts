@@ -54,6 +54,7 @@ interface PictureList {
 /** 从哪里取图片。key 相同的是同一个列表 */
 export interface Source {
   readonly key: string;
+  readonly mediaType?: Search['media_type'];
   /** 第一次取多少张 */
   readonly first: number;
   readonly getPage: (page: Pagination) => Promise<Page>;
@@ -65,6 +66,7 @@ const NO_PICTURES: PictureList = { ids: [], total: 0, cursor: null, status: 'loa
 export function allPictures(search: Omit<Search, 'limit' | 'cursor'> = {}, first = PAGE): Source {
   return {
     key: 'all ' + JSON.stringify(search),
+    mediaType: search.media_type,
     first,
     getPage: (page) => api.list({ ...search, ...page }),
   };
@@ -123,7 +125,7 @@ function describePicture(record: MemeResponse, liked: boolean, likeNote: string 
     likeNote,
     liked,
     heart: liked ? 'heart-filled' : 'heart',
-    label: [title, tag.join('、'), liked && '已点赞'].filter(Boolean).join('，'),
+    label: [title, record.media_type === 'gif' && 'GIF', tag.join('、'), liked && '已点赞'].filter(Boolean).join('，'),
     toggleLiked: () => toggleLiked(id),
     record,
   };
@@ -211,6 +213,8 @@ const likesChangedAt = new Map<number, number>();
 function sameRecord(a: MemeResponse, b: MemeResponse): boolean {
   return a.id === b.id && a.name === b.name && a.series === b.series && a.likes === b.likes &&
     a.width === b.width && a.height === b.height && a.created_at === b.created_at &&
+    a.media_type === b.media_type && a.animated === b.animated &&
+    a.frame_count === b.frame_count && a.duration_ms === b.duration_ms &&
     a.tag.length === b.tag.length && a.tag.every((tag, i) => tag === b.tag[i]);
 }
 
@@ -317,10 +321,15 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
   const shown = shownRef.current;
   const list = lists.get(shown.key) ?? NO_PICTURES;
 
-  // 点链接来的，从第一页重新取。返回、前进和刷新时留着原来的，页面才能回到原来滚动到的地方
+  // 点链接、切换格式从第一页重新取。返回、前进和刷新时保留原来的滚动位置和分页。
+  const previousType = useRef(source.mediaType);
   useEffect(() => {
-    if (navigationType === 'PUSH') for (const each of inUse) void reload(each, each.first);
-  }, []);
+    const changed = previousType.current !== source.mediaType;
+    previousType.current = source.mediaType;
+    if (navigationType === 'PUSH' || (changed && navigationType === 'REPLACE')) {
+      for (const each of inUse) void reload(each, each.first);
+    }
+  }, [source.mediaType]);
 
   // 没有取过，或者那以后换过账号
   useEffect(() => {
@@ -358,7 +367,7 @@ export function usePicture(id: number | null) {
       ({ data, liked_ids }) => {
         if (isLate) return;
         keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
-        setCanonical(data.id === id ? null : { from: id, to: data.id });
+        setCanonical({ from: id, to: data.id });
       },
       (error: unknown) => {
         if (!isLate) setProblem(isError(error, 'NOT_FOUND') ? 'missing' : 'failed');
@@ -373,6 +382,7 @@ export function usePicture(id: number | null) {
   const isMissing = id === null || problem === 'missing';
   return {
     picture: isMissing ? undefined : known,
+    confirmed: canonical?.from === id,
     isMissing,
     hasFailed: problem === 'failed' && !known,
     retry: () => setAttempt((count) => count + 1),

@@ -6,7 +6,8 @@ import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Kind, Picture } from '../data/api';
-import { api, imageOf } from '../data/api';
+import { api } from '../data/api';
+import { LibraryCover } from '../components/LibraryCover';
 import { chooseCovers, copyCovers, COVER_COUNT, coversAmong } from '../data/covers';
 import { names, readLibrary } from '../data/library';
 import { CategoryDialog } from '../features/categories/CategoryDialog';
@@ -303,9 +304,9 @@ function Categories({ kind }: { kind: Kind }) {
             </button>
           </div>
           <div className="gallery-grid">
-            {category.shown.map(({ id, digest, name }) => (
+            {category.shown.map(({ id, digest, name, media_type }) => (
               <Link className="gallery-card" key={id} to={`/pictures/${codeOf(id)}`}>
-                <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
+                <LibraryCover picture={{ id, digest, media_type }} size={640} alt={nameOf({ id, name })} loading="lazy" />
               </Link>
             ))}
           </div>
@@ -340,6 +341,6 @@ function Categories({ kind }: { kind: Kind }) {
   );
 }
 
-const Cover = ({ picture: { id, digest } }: { picture: Picture }) => (
-  <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
+const Cover = ({ picture }: { picture: Picture }) => (
+  <LibraryCover picture={picture} alt="" loading="lazy" />
 );

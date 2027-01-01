@@ -1,5 +1,5 @@
 // 相关奶蛙：每张推荐的图片上面叠着它和左边那张有什么一样。按合集和标签找的，叠得越高，排得越前。
-import { thumbOf } from '../../data/library';
+import { LibraryCover } from '../../components/LibraryCover';
 import { nameOf, shortCount } from '../../format';
 import type { Related } from './algorithms';
 
@@ -18,7 +18,7 @@ export function RelatedChart({ related: { source, found }, onChoose }: RelatedCh
       </div>
       <div className="related">
         <div className="source">
-          <img src={thumbOf(source.id)} alt="" />
+          <LibraryCover picture={source.id} alt="" />
           <p>{nameOf(source)}</p>
           <small>{[source.series, ...source.tag].filter(Boolean).join(' · ') || '没有合集和标签'}</small>
         </div>
@@ -35,7 +35,7 @@ export function RelatedChart({ related: { source, found }, onChoose }: RelatedCh
                 aria-label={`${nameOf({ id, name })}，${isSameSeries ? '同合集，' : ''}${common} 个相同标签，看它的相关奶蛙`}
                 onClick={() => onChoose(id)}
               >
-                <img src={thumbOf(id)} alt="" />
+                <LibraryCover picture={id} alt="" />
               </button>
               <p>♡ {shortCount(likes)}</p>
             </div>

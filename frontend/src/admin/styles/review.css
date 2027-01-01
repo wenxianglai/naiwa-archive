@@ -711,6 +711,7 @@
 }
 
 .review-filters select,
+.page-pictures .filters select,
 .page-categories select {
   font: inherit;
   color: inherit;

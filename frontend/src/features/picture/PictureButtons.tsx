@@ -33,12 +33,14 @@ async function asPng(image: HTMLImageElement | null): Promise<Blob> {
 interface PictureButtonsProps {
   readonly id: number;
   readonly code: string;
-  /** 页面上的那张原图，复制和分享的就是它 */
+  readonly gif: boolean;
+  /** 静态图复制原图，GIF 只复制或分享静态封面。 */
   readonly imageRef: RefObject<HTMLImageElement | null>;
 }
 
-export function PictureButtons({ id, code, imageRef }: PictureButtonsProps) {
+export function PictureButtons({ id, code, imageRef, gif }: PictureButtonsProps) {
   const canShare = canShareFiles();
+  const sendLabel = gif ? (canShare ? '分享封面' : '复制封面') : (canShare ? '分享' : '复制图片');
 
   // 按下“分享”或“保存原图”以后，按钮上的文字换成结果，过一会儿再换回来
   const [result, setResult] = useState<{ button: 'send' | 'download'; text: string } | null>(null);
@@ -56,7 +58,7 @@ export function PictureButtons({ id, code, imageRef }: PictureButtonsProps) {
         return;
       }
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': asPng(imageRef.current) })]);
-      setResult({ button: 'send', text: '已复制' });
+      setResult({ button: 'send', text: gif ? '已复制封面' : '已复制' });
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return; // 打开了分享面板，又取消了
       setResult({ button: 'send', text: '没有成功' });
@@ -65,14 +67,18 @@ export function PictureButtons({ id, code, imageRef }: PictureButtonsProps) {
 
   // 微信和 QQ 里的网页不能下载图片，也没有分享面板，但是可以长按图片
   if (/MicroMessenger| QQ\//.test(navigator.userAgent)) {
-    return <p className="picture-buttons picture-hint body-md">长按图片，可以保存或发给朋友</p>;
+    return (
+      <p className="picture-buttons picture-hint body-md">
+        {gif ? '请用浏览器打开此页面，保存 GIF 原图' : '长按图片，可以保存或发给朋友'}
+      </p>
+    );
   }
 
   return (
     <div className="picture-buttons label-lg">
       <button className="picture-send" type="button" onClick={handleSend}>
         <Icon name="share" />
-        <span aria-live="polite">{labelOf('send', canShare ? '分享' : '复制图片')}</span>
+        <span aria-live="polite">{labelOf('send', sendLabel)}</span>
       </button>
       {/* 图片由浏览器去保存，存好了没有，页面不知道。文件名由后端决定 */}
       <a

@@ -847,6 +847,48 @@ html[data-over] .page::after {
   border-radius: 0 12px 12px 0;
 }
 
+/* 所有列表只展示 GIF 封面。审核和编辑详情可以手动播放。 */
+.gif-badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--page);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.gif-toggle {
+  flex-shrink: 0;
+}
+
+.gif-cover {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.gif-cover .gif-badge {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  margin: 0;
+  padding: 0 4px;
+  background-color: rgba(29, 29, 31, .82);
+  pointer-events: none;
+}
+
+:is(.cover-option, .gallery-card, .track) .gif-cover {
+  height: 100%;
+}
+
+.page-review .stage a[hidden],
+.page-pictures .edit-picture a[hidden] {
+  display: none;
+}
+
 /* 每一行最前面的按钮：小图、名字和下面的一行小字。按下去打开弹窗 */
 .row-button {
   display: flex;
