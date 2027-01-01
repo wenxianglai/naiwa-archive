@@ -34,10 +34,18 @@ async def fail_reset(api, engine, body, cookie, caplog, capsys):
         assert len(conn.scalars(sessions).all()) == 2
 
     transaction = accounts.transaction
+    rotate_recovery = accounts.rotate_recovery
     statement, bound, driver = "reset-probe-sql", "reset-probe-value", "reset-probe-driver"
     private = [statement, bound, driver, USERNAME, body["new_password"], body["recovery_code"], cookie, *before]
     private.extend((EDGE_HEADERS["X-Naiwa-Origin"], EDGE_HEADERS["X-Naiwa-IP"]))
     injected = False
+    pending_code: str | None = None
+
+    def capture_rotation(user):
+        nonlocal pending_code
+        result = rotate_recovery(user)
+        pending_code = result.recovery_code
+        return result
 
     @contextmanager
     def abort(request, *, write=True):
@@ -58,25 +66,37 @@ async def fail_reset(api, engine, body, cookie, caplog, capsys):
 
     caplog.clear()
     capsys.readouterr()
-    with patch.object(accounts, "transaction", abort), caplog.at_level(logging.DEBUG, logger="app"):
+    app_logger = logging.getLogger("app")
+    with (
+        patch.object(accounts, "transaction", abort),
+        patch.object(accounts, "rotate_recovery", capture_rotation),
+        # Capture leaked values for the assertion without echoing them in pytest's failure report.
+        patch.object(app_logger, "handlers", [*app_logger.handlers, caplog.handler]),
+        patch.object(app_logger, "propagate", False),
+        caplog.at_level(logging.DEBUG, logger="app"),
+    ):
         failed = await api.post(RESET, json=body)
     assert injected
+    assert pending_code is not None
+    private.append(pending_code)
+
+    # Check for secrets before pytest can display a response or event mismatch.
+    captured = capsys.readouterr()
+    formatter = logging.Formatter()
+    logs = (formatter.format(r) for r in caplog.records if r.name.partition(".")[0] == "app")
+    output = "\n".join((failed.text, *failed.headers.values(), captured.out, captured.err, *logs))
+    assert all(value not in output for value in private)
+
     assert failed.status_code == 500 and "set-cookie" not in failed.headers
     assert failed.headers["cache-control"] == "private, no-store"
     assert failed.json() == {"error": {"code": "INTERNAL_ERROR", "message": "服务暂时不可用"}}
 
     # The edge middleware emits JSON to stdout outside Python's logging handlers.
-    captured = capsys.readouterr()
     event = json.loads(captured.out)
     duration = event.pop("ms")
     assert type(duration) is int and duration >= 0
     assert event == {"event": "http", "route": "/api/v1/auth/reset-password", "method": "POST", "status": 500}
 
-    # Include exception text while excluding third-party SQL tracing.
-    formatter = logging.Formatter()
-    logs = (formatter.format(r) for r in caplog.records if r.name.partition(".")[0] == "app")
-    output = "\n".join((failed.text, *failed.headers.values(), captured.out, captured.err, *logs))
-    assert all(value not in output for value in private)
     with engine.connect() as conn:
         # Keep hashes out of pytest's comparison output.
         restored = conn.execute(credentials).one() == before
