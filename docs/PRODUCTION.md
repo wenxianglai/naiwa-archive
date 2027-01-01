@@ -4,7 +4,7 @@
 
 ## 已有环境升级
 
-1. 核对实际发布提交、备份恢复记录和 `SELECT version_num FROM public.alembic_version`。已在 `pg_0019` 的专用库按下文补齐[后台检查权限](#后台检查权限)，不要重跑初始化、降级或重写版本号。较旧的库先在备份副本演练升级。
+1. 核对实际发布提交、备份恢复记录和 `SELECT version_num FROM public.alembic_version`。使用 [Phase 5.2A 顺序](GIF.md#人工发布与回退)先演练、再暂停写入，升级到 `pg_0020`，按下文补齐[后台检查权限](#后台检查权限)，不要重跑初始化、降级或重写版本号。较旧的库先在备份副本演练升级。
 2. 先为 API 和管理端配置一致的 `AVATAR_API_SERVICE` 与 `AVATAR_BACKUP_KEY`。按[云端运行说明](CLOUD_RUNTIME.md)检查持久卷、头像备份、图库、同步和 Access。保留现有服务的历史发布状态和备份。
 3. 迁移、部署脚本和权限变化需人工复核。按[独立发布说明](CLOUD_RELEASE.md)重新生成发布镜像，先执行检查模式。持续发布只从审核后的主分支构建，不加载本机补丁。发布器不执行数据库迁移。
 4. 确认源站 `/readyz` 返回 200，未授权直连图库返回 403，公开站图库能读取，未登录访问管理端跳转 Access。登录后核对图库和缩略图。用隔离样例验证图片下架后不可读取。
@@ -26,7 +26,7 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 
 ## 后台检查权限
 
-保持 Data API 关闭。项目管理员复核后手动执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，再运行只读的 [verify.sql](../deploy/database/verify.sql)。授权脚本可以重复执行，不修改迁移版本和队列数据。
+保持 Data API 关闭。项目管理员复核后手动执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，再运行只读的 [verify.sql](../deploy/database/verify.sql)。脚本同时给存量 `naiwa_publisher` 补齐 `frame_count`、`duration_ms` 两列的 SELECT。授权脚本可以重复执行，不修改迁移版本和队列数据。
 
 `naiwa_admin` 可以读取 `public.alembic_version.version_num` 和 `naiwa_ops.publish.queued_at`，用于显示当前版本、待处理数和等待超过 15 分钟的任务数。后台不能直接修改这两张表，也不能读取队列里的图片编号、摘要和暂存状态。部署后登录后台，在“服务器”页核对版本和队列状态。
 

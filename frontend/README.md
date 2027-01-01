@@ -90,7 +90,7 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 
 图墙和相关推荐只取 320 或 640 的封面。打开详情默认播放原件，系统开启减少动态效果时先显示封面。停止播放会回到封面。复制或分享使用封面 PNG，保存原图下载 GIF。后台支持文件、拖放和文件夹导入，点播放查看动画，GIF 仅供人工审核。详见 [GIF 媒体约定](../docs/GIF.md)。
 
-在干净的 checkout 和隔离 Python 环境中，从仓库根目录打开 VS Code 终端运行以下命令。测试用合成图片和拦截的接口，原生下载通过本机 5361 端口验证，无需连接数据库。
+在干净的 checkout 和隔离 Python 环境中，从仓库根目录打开 VS Code 终端运行以下命令。第一组使用合成响应和本机 5361 下载端口。第二组在随机回环端口启动真实的 Admin 和公开 API，用临时 SQLite 检查文件夹混合上传、审核、下载、下架及原静态图。两组均使用合成媒体。
 
 ```bash
 npm --prefix frontend ci
@@ -99,7 +99,7 @@ npm --prefix frontend run build
 npm --prefix frontend run build:admin
 python -m pip install -r backend/requirements-dev.txt playwright==1.56.0
 python -m playwright install chromium
-python -m pytest -q frontend/tests/browser/gif_support.py
+python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py
 ```
 
 可将 `GIF_UI_PROOF` 指向临时目录保留截图和请求记录，`GIF_UI_PORT` 可改用其他空闲端口。已安装 Chromium 时可通过 `CHROMIUM` 指定可执行文件，省略浏览器安装步骤。

@@ -11,7 +11,7 @@ file='storage/migrations/你的迁移包.zip'
 bun run migration:validate -- "$file"
 ```
 
-检查 `source`、`schemaRevision`、`published`、`waiting` 和 `draftsMatched`。该命令不连接 Database。它核对 ZIP 条目、清单、SHA-256、图片格式、尺寸和 dHash。只接收 C1 的 v1 格式、`pg_0019`、未压缩的静态 JPEG 和 PNG。每个条目最多 64 MiB，整包条目合计最多 4 GiB，最多 10 万张。超限时分批导出。校验只能发现不一致，请确认文件来源可信。
+检查 `source`、`schemaRevision`、`published`、`waiting` 和 `draftsMatched`。该命令不连接 Database。它核对 ZIP 条目、清单、SHA-256、图片格式、尺寸和 dHash。只接收 C1 的 v1 格式、`pg_0020`、未压缩的静态 JPEG 和 PNG。每个条目最多 64 MiB，整包条目合计最多 4 GiB，最多 10 万张。超限时分批导出。校验只能发现不一致，请确认文件来源可信。
 
 ## 2. 启动独立的 PostgreSQL
 

@@ -28,3 +28,52 @@ GIF 仅用于管理员导入与人工审核，沿用 memes 的 ID、NW 编号和
 ```
 
 测试共用 `tests.gif_samples.gif_bytes()`，默认 200×200、透明、两帧，每帧 80 ms。
+
+## 导入与浏览
+
+1. 管理员在 **图片** 或 **审核** 页选择文件、拖放图片或导入第一层文件夹，也可用[批量送审](IMPORT.md)。按实际内容解码，声明类型、已知后缀与 GIF 冲突时拒绝该文件。无扩展名或 `.img` 可按内容识别。每个 GIF 须同时满足 **10 MiB、长边 1920 px、300 帧、单轮 30,000 ms、累计 100,000,000 像素**。累计值按逻辑画布宽 × 高 × 帧数计算，局部更新也占一整个画布。每进程最多两个 GIF 并行解码。
+2. 缩略图取首帧合成后的完整画面。待审列表使用 `?thumbnail=true` 的 192 px 以内静态 PNG。管理员点 **播放 GIF** 检查原件，可改名、选标签和合集、退回或通过。单帧 GIF 可点 **查看 GIF 原图**。相同原件只收录一次。文件名相同、字节不同的两张图可分别处理。失败后按文件名核对，重试保留已成功的结果。批量审核沿用现有查重和确认规则。
+3. 已通过的图片共用 NW 编号。探索、分类、排行可切换 **全部 / 静态图 / GIF**。换格式从第一页重新取，返回时保留格式和列表位置。收藏状态沿用 **已点赞**。列表和相关推荐只请求预览，单张详情由浏览器按原文件的延时和循环播放。开启系统“减少动态效果”时需手动播放。停止回到静态封面。复制或分享的是封面，**保存原图** 才保留 GIF。
+4. 换图保留编号，更新媒体属性、版本和实际对象。人工合并和撤销保留媒体归属。下架后公开入口重新验证可见性，已缓存的私有对象不能绕过源站。下架无法收回访客已下载的副本。小尺寸 JPEG、PNG 沿用原件复用和原 URL。
+
+## 备份与恢复
+
+- [Full Backup](ADMIN.md#backup) 同批保存数据库、媒体和 Inbox。离线演练必须使用独立空目录与独立数据库。原件逐字节核对 SHA-256、长度、宽高、帧数和单轮时长，封面核对 PNG 校验和、实际像素和尺寸。再比对编号、标签、合集、点赞关联、可见性和合并状态。损坏或缺失的必要文件阻止通过。独立预览没有持久化内容摘要，不能仅靠尺寸和格式证明它来自某张原图。
+- Full Restore 按备份时的 revision 核对。旧包不查询新列，旧 Inbox 清单不把曾忽略的 GIF 计入队列。新 Inbox-only 的 `verification.version` 为 3，完整包沿用逐表指纹的既有版本。旧版静态图库导出工具不会迁移 GIF，检测到 GIF 会中止。禁止删除原件来绕过检查。
+- 云端快照另存数据库导出、原件、人工合并保留项、可识别的换图历史、头像和 Inbox。不要用空桶替代历史备份。仅靠当前数据库和 R2 不能找回无数据库引用的历次换图。冷启动按摘要核对本地或私有桶的 GIF 原件，核实元数据后重建两份静态 PNG。重放 Inbox 种子时保留同名文件和已退回副本。
+- 云端恢复先在隔离库比对快照、摘要和可见性。导出不含原授权，另行复核运行角色、所有者、RLS 与 grants。核验每个在架 GIF 的三个私有对象。已有 `staged=true` 的任务不会重新上传原件，`initial_sync.sql` 也会跳过已在队列的编号。若桶缺原件，先找回并校验可信原件，由维护者在停止写入期间仅对匹配当前摘要的条目重新入队或置 `staged=false`，再依次暂存原件、发布预览。缺封面且没有待处理任务时需补入队。核对实际对象和下载，空队列本身不能证明完整。
+
+## 本地复现
+
+在 VS Code Terminal 使用单独的干净 checkout，确保无 `.env`、真实图库挂载或云端连接变量。以下示例用 Bash、Python 3.11 隔离虚拟环境与 Node 24。从仓库根目录执行。浏览器依赖、构建和截图选项见 [Frontend](../frontend/README.md#gif-预览与本地验证)。
+
+```bash
+python -m pip install -r backend/requirements-dev.txt playwright==1.56.0
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+npm --prefix frontend run build:admin
+python -m playwright install chromium
+export NAIWA_TEST_POSTGRES=0
+export NAIWA_LIGHT_MODELS=""
+export GIF_UI_PROOF="$(mktemp -d)"
+python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py
+python -m pytest -q deploy/cloud/tests
+(cd backend && python -m pytest -q tests/test_gif_*.py)
+(cd backend && python -m benchmarks.gif_media)
+```
+
+`gif_support.py` 使用合成响应，覆盖滚动、换图、播放偏好、失败重试和保存。`gif_roundtrip.py` 用真实本机 Admin 与公开 API、临时 SQLite 以及同一批透明 GIF 和 JPEG，核对手审、手机筛选、下载和下架。截图与 Network JSON 只写到指定目录。需要手动查看时，可在干净的 checkout 从根目录运行 `python -m uvicorn --app-dir backend frontend.demo.library:create_gif_demo_app --factory --host 127.0.0.1 --port 8000`，另开终端运行 `npm --prefix frontend run dev`，打开 `http://127.0.0.1:5173/explore?media_type=gif`。示例数据随进程清除。
+
+仅在 POSIX 机器上，确认 PostgreSQL 的 `initdb`、`pg_ctl`、`pg_config`、`pg_dump` 与 `pg_restore` 指向同一版本后运行以下专项。选中的测试通过 `local_postgres` 创建临时 cluster，仅监听私有 Unix socket。全量 PostgreSQL 测试还须为其他测试单独准备隔离数据库，不能只改环境开关后直接运行。
+
+```bash
+(cd backend && NAIWA_TEST_POSTGRES=1 python -m pytest -q -rs tests/test_gif_restore.py -k 'full or legacy_database')
+```
+
+## 人工发布与回退
+
+1. 人工审核受保护路径 `backend/migrations/` 和 `deploy/`。合入 main 可能触发构建或发布，先协调维护窗口与[发布镜像](CLOUD_RELEASE.md)，保留现有发布保护。先核验旧版可恢复备份，暂停导入、审核写入和后台发布任务。
+2. 在备份副本演练，核对现有 Alembic head，按正常流程升至 `pg_0020`。存量云库由管理员复核并执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，补齐 Publisher 两列只读权限，再跑 [verify.sql](../deploy/database/verify.sql) 和 [Schema Audit](SCHEMA_AUDIT.md)。存量环境不要重跑角色和 schema 初始化。
+3. 更新 API、Worker、两阶段 Publisher、后台读取端、备份、恢复及前端。先用隔离样本确认旧图、静态小图、游客与登录状态、下载、下架、私有桶访问控制和恢复，再允许管理员写入首张 GIF。没有新增独立的发布开关，维护窗口内须由运维控制写入口。
+4. 出现故障先停新导入和替换，保存数据库、Inbox、媒体、历史、对象和队列。已有 GIF 记录或合并快照时 migration 会拒绝降级。修复或恢复兼容 GIF 的读写及备份服务，禁止把旧代码直接指向已有 GIF 的库。确需回到上线前时，由维护者在另一环境恢复同批次库和媒体，评估后续新增数据，再决定是否切换。另行核对未入库文件及无数据库引用的历史，数据库降级检查无法覆盖这些目录。
