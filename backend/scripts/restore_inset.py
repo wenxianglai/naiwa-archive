@@ -58,6 +58,17 @@ def _mark(gray):
     if score > .42 and u >= 2:
         return left + u, top + v, left + u + 25, top + v + 13
 
+    # 白底上外框会消失，只剩几级灰度的字影。上下两侧都要比字行亮，
+    # 且横向能辨出多处独立笔画，排除压缩色带和单调渐变。
+    corner = frame[1:16, :27]
+    if corner.min() > 226:
+        letters = corner[5:11, 2:22].mean(0)
+        below = corner[12:, 2:22]
+        if (below.std() < 3 and corner[:3, 2:22].mean() - letters.mean() > 1.5
+                and np.count_nonzero(below.mean(0) - letters > 3) >= 12
+                and np.count_nonzero(abs(np.diff(letters)) > 1.3) >= 4):
+            return left + 2, top + 2, left + 26, top + 13
+
     # 底部正中的音符图标必须和一整行账号同时出现。
     center = (left + right) // 2
     note = np.zeros((9, 12), np.float32)
@@ -147,6 +158,31 @@ def _bounds(original):
     return None
 
 
+def _clipped_label(original):
+    """白底图片顶部只剩圆角框底边时，检查双重投影和两端的留白。"""
+    import cv2
+    import numpy as np
+
+    scale = min(original.shape[:2]) / 900
+    if scale < .7:
+        return None
+    patch = original[:round(29 * scale), :round(150 * scale)]
+    if patch.min() < .90 or np.ptp(patch, axis=2).max() > .04:
+        return None
+    gray = cv2.resize(patch.mean(2), (150, 29), interpolation=cv2.INTER_AREA) * 255
+    if min(gray[:, :10].min(), gray[:, -10:].min(), gray[-4:].min()) < 249:
+        return None
+    # 细白边夹在两道阴影中间，横贯标签的左右两半。
+    halves = gray[:, 30:114].reshape(29, 2, -1).mean(2)
+    for j in range(7, 17):
+        if (halves[j].min() > 252 and (halves[j] - halves[j-2]).min() > 6
+                and (halves[j] - halves[j+3]).min() > 9
+                and gray[:j, 12:25].mean(0).min() < 252
+                and gray[:j, 124:135].mean(0).min() < 252):
+            return round(10 * scale), 0, round(139 * scale), round(24 * scale), "rim"
+    return None
+
+
 def _platform(original, mask):
     """只核对网络已经定位的角标，避开同图中的校徽、插画文字等。"""
     if mask is None:
@@ -179,7 +215,7 @@ def _platform(original, mask):
                             and cv2.matchTemplate(left, right, cv2.TM_CCOEFF_NORMED).item() > .42):
                         return box_left, t, r, d, "bili"
                 continue
-            if min(w, h) < 480 or min(w-r, h-d) < 3 or max(w-r, h-d) > .7*b:
+            if min(w, h) < 480 or min(w-r, h-d) < 3 or max(w-r, h-d) > 1.85*b:
                 continue
             if .94 < a/b < 1.06 and .04 < b/min(w, h) < .08:
                 # 四角星，中心横竖贯穿，四个角内凹。
@@ -187,8 +223,13 @@ def _platform(original, mask):
                 xx = np.abs(np.linspace(-1, 1, a))[None, :]
                 star = np.sqrt(xx) + np.sqrt(yy) < 1.30
                 support = mask[t:d, box_left:r] > 0
-                if (support ^ star).mean() < .13 and gray[star].mean() > gray[~star].mean() + .07:
+                # 压在明暗交界上的星标会缺少一侧的尖角，只有强反差时才容许这类缺口。
+                contrast = gray[star].mean() - gray[~star].mean()
+                tolerance = .17 if contrast > .18 else .13
+                if (support ^ star).mean() < tolerance and contrast > (.05 if (support ^ star).mean() < .08 else .07):
                     return box_left, t, r, d, "star"
+            if max(w-r, h-d) > .7*b:
+                continue
             if 2.45 < a/b < 2.95 and .024 < b/w < .045:
                 # Grok 的斜杠穿过圆环。
                 icon = cv2.resize(gray[:, :b], (37, 37))
@@ -208,7 +249,7 @@ def _platform(original, mask):
 
 
 def inset(original, mask=None) -> bool:
-    return _bounds(original) is not None or _platform(original, mask) is not None
+    return bool(_bounds(original) or _platform(original, mask) or _clipped_label(original))
 
 
 def _detail(above, height):
@@ -236,12 +277,16 @@ def repair_inset(original, clean, mask=None, network=None):
     import cv2
     import numpy as np
 
-    bounds = _bounds(original) or _platform(original, mask)
+    bounds = _bounds(original) or _platform(original, mask) or _clipped_label(original)
     if not bounds:
         return clean
     box_left, t, r, b, kind = bounds
     result = clean.copy()
     block = result[t:b, box_left:r]
+    if kind == "rim":
+        background = clean[b:b+3, box_left:r].mean(0)
+        block[:] = cv2.GaussianBlur(background[None], (5, 1), 1)
+        return result
     if kind in ("grok", "star", "light", "bili"):
         region = mask[t:b, box_left:r] > 0
         if kind == "grok":
@@ -256,6 +301,38 @@ def repair_inset(original, clean, mask=None, network=None):
             block[region] = cv2.inpaint(pixels, area, 3, cv2.INPAINT_NS)[area > 0] / 255
             if network is not None:
                 block[region] = .6 * network[t:b, box_left:r][region] + .4 * block[region]
+                # 星形中心是半透明白色。只在离笔画外沿足够远的地方还原底下的明暗分界。
+                source = original[t:b, box_left:r]
+                core = region & (source.min(2) > .4)
+                if core.any() and np.ptp(source[core].mean(1)) > .18:
+                    distance = cv2.distanceTransform(core.astype(np.uint8), cv2.DIST_L2, 5)
+                    weight = np.clip((distance / (b-t) - .045) / .09, 0, 1)
+                    opacity = min(.5, float(np.percentile(source[core], 5)))
+                    recovered = np.clip((source - opacity) / (1 - opacity), 0, 1)
+                    block += weight[..., None] * (recovered - block)
+            # 低对比度星标落在光滑斜面上时，沿相邻两边的明暗分界插值。
+            edge = np.concatenate((patch[:2].reshape(-1, 3), patch[-2:].reshape(-1, 3)))
+            if np.ptp(edge, axis=0).max() < .35 and np.max(np.std(np.diff(patch[0], axis=0), axis=0)) < .012:
+                upper = patch[:2, 3:-3].mean(0)
+                lower = patch[-2:, 3:-3].mean(0)
+                radius = (b-t)//2
+                offsets = range(-radius, radius+1)
+                errors = [np.mean(abs(upper[max(0,-i):len(upper)-max(0,i)] -
+                                      lower[max(0,i):len(lower)-max(0,-i)])) for i in offsets]
+                shift = int(np.argmin(errors))-radius
+                if min(errors) < min(.018, .6 * errors[radius]) and abs(shift) > 1:
+                    weight = np.linspace(0, 1, b-t+6, dtype=np.float32)[3:-3, None]
+                    grid_x = np.arange(r-box_left, dtype=np.float32)[None]
+                    def sample(row, xx):
+                        return cv2.remap(row[None], xx, np.zeros_like(xx), cv2.INTER_LINEAR,
+                                         borderMode=cv2.BORDER_REPLICATE)
+                    u = grid_x-shift*weight
+                    v = grid_x+shift*(1-weight)
+                    blend = np.where((u < 0) | (u >= len(upper)-1), 1,
+                                     np.where((v < 0) | (v >= len(lower)-1), 0, weight))[..., None]
+                    interp = (1-blend)*sample(upper, u) + blend*sample(lower, v)
+                    alpha = cv2.GaussianBlur(region.astype(np.float32), (0, 0), max(1., .045*(b-t)))
+                    block += np.minimum(1., 2*alpha[..., None]) * (interp-block)
         elif kind == "light":
             edge = np.concatenate((original[t-2:t, box_left:r], original[b:b+2, box_left:r]))
             if np.max(edge.std((0, 1))) < .015:
@@ -268,6 +345,12 @@ def repair_inset(original, clean, mask=None, network=None):
             # 顶部账号下方常有竖直的窗框、灯柱。
             rows = original[b:b+3, box_left:r].mean(0)
             values = np.broadcast_to(rows, block.shape).copy()
+            # 暗场景中，右侧的一小段亮边不能铺满整条署名。
+            if rows.max() < .15 and t >= 3 and original[t-3:t, box_left:r].max() < .2:
+                upper = original[t-3:t, box_left:r].mean(0)
+                weight = np.linspace(0, 1, b-t+2, dtype=np.float32)[1:-1, None, None]
+                block[region] = (upper + weight * (rows-upper))[region]
+                return result
             # 在同色底上延伸右边的横线，遇到竖框即停。
             if r + 3 < clean.shape[1]:
                 side = clean[t:b, r:r+3].mean(1)
@@ -280,6 +363,12 @@ def repair_inset(original, clean, mask=None, network=None):
         # 被内框切断的文字下方没有可用样本，延续上方轮廓和亮度斜率。
         slope = np.clip((clean[t-2, box_left:r] - clean[t-6, box_left:r]) / 4, -.012, .012)
         block[:] = np.clip(clean[t-2, box_left:r] + slope * np.arange(2, b-t+2)[:, None, None], 0, 1)
+        # 缩略图压缩会把白字的轮廓扩散到内框外。外框均匀时只平滑紧贴的几行。
+        rim = result[b:b+9, box_left:r]
+        if len(rim) >= 7 and np.max(rim.std(axis=(0, 1))) < .035:
+            background = cv2.GaussianBlur(rim[-3:].mean(0)[None], (7, 1), 1.6)
+            blend = np.clip((np.arange(len(rim)) - 5) / (len(rim) - 6), 0, 1)
+            rim[:] = background + blend[:, None, None] * (rim-background)
         return result
     if kind in ("dots", "grid", "line", "account"):
         above = clean[:t, box_left:r]
@@ -293,6 +382,14 @@ def repair_inset(original, clean, mask=None, network=None):
             # 投影覆盖了字形上下几行。用背景的中位数估计明度，避开贴近字的手脚。
             backdrop = np.median(above[-6:], axis=(0, 1))
             sides = np.stack([clean[t:b, box_left-2:box_left].mean(1), clean[t:b, r:r+2].mean(1)])
+            # 深色主体与浅色背景交界时，最底一行常混入外框色。
+            # 从字下方第一行干净像素过渡，保持两侧原有的明暗分界。
+            lower = clean[b-2:b, box_left:r]
+            if (backdrop.mean() < .5 and np.ptp(a.mean(1)) > .45
+                    and lower.mean(2).max() < .5):
+                ramp = np.linspace(0, 1, b-t, dtype=np.float32)[1:-1, None, None]
+                block[:-2] = a + ramp * (lower.mean(0)-a)
+                return result
             if np.max(np.abs(sides[0] - sides[1])) < .09:
                 # 两侧同色时沿水平方向接续渐变，叠回前面估计的网点。
                 band = cv2.GaussianBlur(sides.mean(0)[:, None], (1, 5), 1.2)

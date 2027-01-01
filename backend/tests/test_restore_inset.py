@@ -94,3 +94,63 @@ def test_four_point_star_needs_matching_shape_and_contrast():
     assert np.array_equal(restored[mask == 0], marked[mask == 0])
     mask[548:585, 548:585] = 1
     assert not inset(marked, mask)
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_white_inset_needs_separate_strokes_for_faint_shadow(scale):
+    image = framed()
+    image[24:53, 31:69] = .96
+    image[30:35, 34:53] = .94
+    assert not inset(image)
+    image[30:35, 35:52:3] = .925
+    image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    restored = repair_inset(image, image)
+    assert inset(image) and not inset(restored)
+    np.testing.assert_allclose(restored[30*scale:35*scale, 34*scale:53*scale], .96, atol=3/255)
+    assert np.array_equal(restored[:26*scale], image[:26*scale])
+    assert np.array_equal(restored[37*scale:], image[37*scale:])
+
+
+def test_clipped_top_label_requires_both_shadows_and_white_margins():
+    image = np.ones((990, 900, 3), np.float32)
+    image[:14, 17:20] = image[:14, 127:130] = .95
+    image[14:16, 20:128] = .94
+    assert not inset(image)
+    image[8:10, 20:128] = .96
+    assert inset(image)
+    clean = image.copy()
+    clean[-30:] = .7
+    restored = repair_inset(image, clean)
+    assert not inset(restored)
+    np.testing.assert_allclose(restored[:24], 1)
+    np.testing.assert_array_equal(restored[24:], clean[24:])
+    image[:20, :4] = .72
+    assert not inset(image)
+
+
+def test_dark_corner_keeps_the_boundary_above_the_frame():
+    image = framed()
+    image[190:228, 182:235] = .06
+    image[190:216, 182:210] = .81
+    image[227, 182:235] = .55
+    for x in (202, 207, 212, 219, 224):
+        image[217:222, x:x+4] = .9
+    assert inset(image)
+    out = repair_inset(image, image)
+    assert out[218, 204, 0] > .3
+    assert out[217:222, 215:228].max() < .1
+    assert np.array_equal(out[226:], image[226:])
+    assert not inset(out)
+
+
+def test_dark_signature_does_not_extend_a_red_side_light():
+    image = np.full((270, 360, 3), .03, np.float32)
+    image[6:27, 102:108, 0] = .17
+    mask = np.zeros(image.shape[:2], np.float32)
+    mask[6:27, 6:102] = 1
+    marked = image.copy()
+    marked[9:23, 10:102:6] = 1
+    assert inset(marked, mask)
+    restored = repair_inset(marked, marked, mask)
+    np.testing.assert_allclose(restored, image, atol=1/255)
+    assert not inset(restored, mask)
