@@ -1,6 +1,7 @@
 """Bounded decoding for administrator-imported GIFs. Only keep the first canvas."""
 from collections.abc import Iterator
 from io import BytesIO
+import math
 from struct import error as StructError, unpack, unpack_from
 from threading import BoundedSemaphore
 from typing import BinaryIO
@@ -20,6 +21,38 @@ _TOO_LARGE = "GIF 文件超过 10 MiB"
 
 def is_gif(raw: bytes) -> bool:
     return raw.startswith((b"GIF87a", b"GIF89a"))
+
+
+def preview_dimensions(width: int, height: int, limit: int) -> tuple[int, int]:
+    """Match Pillow thumbnail's nearest aspect ratio, including ties and no upscaling."""
+    if max(width, height) <= limit:
+        return width, height
+    aspect = width / height
+    if width <= height:
+        short = limit * aspect
+        candidates = ((max(1, math.floor(short)), limit), (math.ceil(short), limit))
+    else:
+        short = limit / aspect
+        candidates = ((limit, max(1, math.floor(short))), (limit, math.ceil(short)))
+    return min(candidates, key=lambda size: abs(aspect - size[0] / size[1]))
+
+
+def validate_cover(raw: bytes, width: int, height: int, limit: int) -> None:
+    """A complete, static PNG at the exact stored resolution, even for tiny GIFs."""
+    invalid = "GIF 封面必须是尺寸正确的完整静态 PNG"
+    if (min(width, height, limit) < 1 or max(width, height) > MAX_SIDE or len(raw) > GIF_MAX_BYTES
+            or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
+        raise ValueError(invalid)
+    try:
+        with Image.open(BytesIO(raw), formats=("PNG",)) as image:
+            # APNG can have only one frame, so is_animated alone is insufficient.
+            if image.size != preview_dimensions(width, height, limit) or image.get_format_mimetype() != "image/png":
+                raise ValueError(invalid)
+            image.verify()
+        with Image.open(BytesIO(raw), formats=("PNG",)) as image:
+            image.load()
+    except (OSError, SyntaxError, StructError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ValueError(invalid) from exc
 
 
 def read_media(stream: BinaryIO, *, gif: bool = False) -> bytes:
