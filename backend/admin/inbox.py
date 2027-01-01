@@ -104,19 +104,32 @@ def _is_picture(entry: os.DirEntry) -> bool:
             and entry.is_file(follow_symlinks=False))
 
 
-def _listing(folder: Path, *, strict: bool = False) -> list[os.DirEntry]:
+@dataclass
+class _ScanReport:
+    incomplete: bool = False
+
+
+def _listing(folder: Path, *, report: _ScanReport | None = None) -> list[os.DirEntry]:
+    pictures = []
     try:
         with os.scandir(folder) as it:
-            pictures = [entry for entry in it if _is_picture(entry)]
+            for entry in it:
+                try:
+                    if _is_picture(entry):
+                        pictures.append(entry)
+                except OSError:
+                    if report is not None:
+                        report.incomplete = True
     except OSError:
-        if strict:
+        # 目录本身无法枚举时，不可根据部分目录结果领取或提交。
+        if report is not None:
             raise
         return []
     return sorted(pictures, key=lambda entry: natural_key(Path(entry.name)))
 
 
-def _candidates(folder: Path, *, pending_only: bool, strict: bool) -> list[tuple[os.DirEntry, str | None]]:
-    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder, strict=strict)]
+def _candidates(folder: Path, *, pending_only: bool, report: _ScanReport | None) -> list[tuple[os.DirEntry, str | None]]:
+    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder, report=report)]
     if pending_only:
         return found
     for reason in REASONS:
@@ -154,7 +167,8 @@ def _fingerprint(path: Path) -> Fingerprint:
 
 
 def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
-                  skip_unreadable: bool = True) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
+                  skip_unreadable: bool = True,
+                  report: _ScanReport | None = None) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
     # 状态栏和审核页会同时扫描。共享进行中的读取，按原顺序返回以保留审核优先级。
     pending = []
     for path, stat, label in files:
@@ -174,6 +188,8 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
                         del _CACHE[key]
                 if not skip_unreadable:
                     raise
+                if report is not None:
+                    report.incomplete = True
                 continue
             with _CACHE_LOCK:
                 if _CACHE.get(key) is result:
@@ -190,15 +206,15 @@ def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
         yield path, picture[0]
 
 
-def _files(folder: Path, *, pending_only: bool = False, strict: bool = False) -> Iterator[Entry]:
+def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | None = None) -> Iterator[Entry]:
     files = []
-    for dir_entry, reason in _candidates(folder, pending_only=pending_only, strict=strict):
+    for dir_entry, reason in _candidates(folder, pending_only=pending_only, report=report):
         try:
             files.append((Path(dir_entry.path), dir_entry.stat(), reason))
         except OSError:
-            if strict:
-                raise
-    for path, stat, reason, picture in _fingerprints(files, skip_unreadable=not strict):
+            if report is not None:
+                report.incomplete = True
+    for path, stat, reason, picture in _fingerprints(files, report=report):
         digest, dhash, width, height = picture
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
                     width, height, getattr(stat, "st_birthtime", stat.st_mtime))
@@ -487,19 +503,21 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     state.on_change = models.discard
     image_slots = asyncio.Semaphore(3)
 
-    def model_waiting() -> dict[str, Entry]:
+    def model_waiting() -> model_review.Waiting:
         # 后续用户投稿经校验、隔离并转交同一待审目录后，也从这里领取，禁止按外部 URL 取图。
-        # 列表可以跳过暂不可读的文件，但不能据此判定领取凭证已失效。
+        # 单个文件暂不可读时，仍可核对其他摘要。缺失的摘要需要区分已入库和暂时未知。
+        report = _ScanReport()
         entries: dict[str, Entry] = {}
         try:
-            for entry in _files(inbox, pending_only=True, strict=True):
+            for entry in _files(inbox, pending_only=True, report=report):
                 entries.setdefault(entry.digest, entry)
         except OSError as exc:
             raise HTTPException(503, "暂时无法读取审核图片，请稍后重试") from exc
         with Session(engine) as db:
             begin_request(db, write=False)
             library = _library(db, root)
-        return {key: entry for key, entry in entries.items() if key not in library}
+        pending = {key: entry for key, entry in entries.items() if key not in library}
+        return model_review.Waiting(pending, library.keys(), report.incomplete)
 
     router.include_router(models.routes(cloud=cloud, changing=partial(changing, io_status=503),
                                         waiting=model_waiting, verified=partial(_verified, strict=True)))

@@ -6,7 +6,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 from threading import Event, Lock
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -183,13 +183,9 @@ def test_failed_and_mismatched_upload_do_not_publish_revision(client):
     assert client.get(API).json()["inbox_revision"] == after
 
 
-@pytest.mark.parametrize("fault", ["lock", "save", "read", "cold-read", "directory"])
-def test_temporary_result_failure_preserves_lease(client, tmp_path, monkeypatch, fault):
-    key = upload(client, photo())
-    poll(client)
-    start(client, key)
-    lease = claim(client, key)
-    path = tmp_path / "inbox/test.png"
+def block_read(monkeypatch, path, *, cold=True):
+    if cold:
+        inbox._forget(path)
     read = Path.read_bytes
 
     def unavailable(file):
@@ -197,9 +193,79 @@ def test_temporary_result_failure_preserves_lease(client, tmp_path, monkeypatch,
             raise PermissionError
         return read(file)
 
-    def busy(*args, **kwargs):
-        raise PermissionError
+    monkeypatch.setattr(Path, "read_bytes", unavailable)
 
+
+def test_initial_partial_scan_does_not_permanently_hide_saved_suggestions(tmp_path, monkeypatch):
+    with site(tmp_path) as client:
+        first, second = upload(client, photo()), upload(client, photo("blue"))
+        poll(client)
+        assert start(client, first, second).status_code == 200
+        for key in (first, second):
+            assert finish(client, key, claim(client, key)).status_code == 204
+    with site(tmp_path) as restarted:
+        with monkeypatch.context() as failure:
+            block_read(failure, tmp_path / "inbox/test.png")
+            assert restarted.get(API).json()["results"] == {second: SUGGESTION}
+        assert restarted.get(API).json()["results"] == {first: SUGGESTION, second: SUGGESTION}
+
+
+@pytest.mark.parametrize("fault_at", ["start", "result", "claim"])
+def test_unreadable_accepted_copy_does_not_block_other_pictures(client, tmp_path, monkeypatch, fault_at):
+    accepted = upload(client, photo())
+    assert client.post(f"/inbox/{accepted}/accept", json={}).status_code == 200
+    first, second = upload(client, photo("blue")), upload(client, photo("green"))
+    path = tmp_path / "inbox/test.png"
+    poll(client)
+    if fault_at == "start":
+        block_read(monkeypatch, path)
+    assert start(client, first, second).json() == {"queued": 2}
+    lease = claim(client, first)
+    if fault_at == "result":
+        block_read(monkeypatch, path)
+    assert finish(client, first, lease).status_code == 204
+    if fault_at == "claim":
+        block_read(monkeypatch, path)
+    assert finish(client, second, claim(client, second)).status_code == 204
+    assert client.get(API).json()["results"] == {first: SUGGESTION, second: SUGGESTION}
+    assert start(client, accepted).status_code == 409
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["scan", "verify"])
+def test_unreadable_queue_head_is_skipped_but_stays_queued(client, tmp_path, monkeypatch, cold):
+    first, second = upload(client, photo()), upload(client, photo("blue"))
+    poll(client)
+    assert start(client, first, second).json() == {"queued": 2}
+    with monkeypatch.context() as failure:
+        block_read(failure, tmp_path / "inbox/test.png", cold=cold)
+        assert finish(client, second, claim(client, second)).status_code == 204
+        assert poll(client).status_code == 503
+        assert client.get(API).json()["jobs"] == {first: "queued"}
+    claim(client, first)
+
+
+@pytest.mark.parametrize("fault", ["directory", "file"])
+def test_incomplete_scan_does_not_partially_enqueue(client, tmp_path, monkeypatch, fault):
+    first, second = upload(client, photo()), upload(client, photo("blue"))
+    poll(client)
+    with monkeypatch.context() as failure:
+        if fault == "directory":
+            failure.setattr(os, "scandir", Mock(side_effect=PermissionError))
+        else:
+            block_read(failure, tmp_path / "inbox/test.png")
+        assert start(client, second, first).status_code == 503
+    assert client.get(API).json()["jobs"] == {}
+    assert start(client, first, second).json() == {"queued": 2}
+
+
+@pytest.mark.parametrize("fault", ["lock", "save", "read", "cold-read", "directory"])
+def test_temporary_result_failure_preserves_lease(client, tmp_path, monkeypatch, fault):
+    key = upload(client, photo())
+    poll(client)
+    start(client, key)
+    lease = claim(client, key)
+
+    busy = Mock(side_effect=PermissionError)
     with monkeypatch.context() as failure:
         if fault == "lock":
             failure.setattr(inbox, "review_lock", busy)
@@ -208,9 +274,7 @@ def test_temporary_result_failure_preserves_lease(client, tmp_path, monkeypatch,
         elif fault == "save":
             failure.setattr(model_review.Queue, "_save", busy)
         else:
-            if fault == "cold-read":
-                inbox._forget(path)
-            failure.setattr(Path, "read_bytes", unavailable)
+            block_read(failure, tmp_path / "inbox/test.png", cold=fault == "cold-read")
         assert finish(client, key, lease).status_code == 503
     status = client.get(API).json()
     assert status["jobs"] == {key: "running"} and not status["results"]
@@ -346,8 +410,8 @@ def test_results_survive_restart_but_leases_do_not(tmp_path):
         assert client.put(f"/inbox/{second}", json={"reason": "不合适"}).status_code == 200
 
 
-@pytest.mark.parametrize("action", ["accept", "reject", "reject-undo", "undo-reupload", "import"])
-def test_late_results_never_override_human_review(client, tmp_path, action):
+@pytest.mark.parametrize("action", ["accept", "reject", "reject-undo", "undo-reupload", "import", "import-unreadable"])
+def test_late_results_never_override_human_review(client, tmp_path, monkeypatch, action):
     raw = photo()
     added = client.post("/inbox?name=test.png", content=raw, headers=RAW).json()
     key = added["digest"]
@@ -357,10 +421,12 @@ def test_late_results_never_override_human_review(client, tmp_path, action):
     lease = claim(client, key)
     if action == "accept":
         assert client.post(url + "/accept", json={"tag": ["人工标签"]}).status_code == 200
-    elif action == "import":
+    elif action in ("import", "import-unreadable"):
         headers = {**RAW, "X-Digest": key, "X-Metadata": "{}"}
         assert client.post("/import", headers=headers, content=raw).status_code == 409
         assert ingest(raw, Metadata(), tmp_path, client.app.state.engine).status == "imported"
+        if action == "import-unreadable":
+            block_read(monkeypatch, tmp_path / "inbox/test.png")
     elif action == "undo-reupload":
         body = {"digests": [key], "undo_tokens": {key: added["undo_token"]}}
         assert client.post("/inbox/undo", json=body).json()["removed"] == [key]

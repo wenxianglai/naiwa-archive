@@ -1,5 +1,5 @@
 """云端只分发待审原图和保存建议。任务属于一个管理进程，不跨重启恢复租约。"""
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +50,13 @@ class Job:
     state: Literal["queued", "running", "failed"]
     lease: str = ""
     deadline: float = 0
+
+
+@dataclass(frozen=True)
+class Waiting:
+    entries: dict[str, "Entry"]
+    accepted: Container[str]
+    incomplete: bool
 
 
 class Queue:
@@ -115,7 +122,7 @@ class Queue:
                 self.jobs[digest] = Job("failed")
 
     def routes(self, *, cloud: bool, changing: Callable[[], AbstractContextManager],
-               waiting: Callable[[], dict[str, "Entry"]],
+               waiting: Callable[[], Waiting],
                verified: Callable[["Entry"], bytes | None]) -> APIRouter:
         router = APIRouter(prefix="/model-review")
 
@@ -131,16 +138,22 @@ class Queue:
             if getattr(request.state, "model_worker", False) is not True:
                 raise HTTPException(403, "仅限已验证的模型设备")
 
-        def candidate(entries: dict[str, "Entry"], digest: str) -> "Entry":
-            entry = entries.get(digest)
+        def candidate(scan: Waiting, digest: str) -> "Entry":
+            entry = scan.entries.get(digest)
+            if entry is None and scan.incomplete and digest not in scan.accepted:
+                raise HTTPException(503, "暂时无法确认待审图片，请稍后重试")
             if not entry or not entry.width or not entry.height:
                 raise HTTPException(409, "图片已处理或已改变，请刷新待审列表")
             if entry.size > MAX_IMAGE:
                 raise HTTPException(413, "模型只处理不超过 32 MiB 的原图，仍可手动审核")
             return entry
 
-        def image(entries: dict[str, "Entry"], digest: str) -> bytes:
-            raw = verified(candidate(entries, digest))
+        def image(scan: Waiting, digest: str) -> bytes:
+            try:
+                raw = verified(candidate(scan, digest))
+            except OSError as exc:
+                # 命中摘要缓存后，读取原图仍可能暂时失败。
+                raise HTTPException(503, "暂时无法读取审核图片，请稍后重试") from exc
             if not raw or not raw.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
                 raise HTTPException(409, "图片已处理或已改变，请刷新待审列表")
             return raw
@@ -149,12 +162,17 @@ class Queue:
         def status(request: Request):
             with self.moving:
                 self._expire()
-                # 重启后首次访问可能早于 /inbox。后续轮询不扫描图片和图库。
-                if self.results is None:
-                    self.results = self._load(waiting()) if self.folder.is_dir() else {}
+                # 重启后首次轮询可能早于 /inbox。扫描不完整时只返回本次可确认的建议，
+                # 避免把暂时不可读的原图永久排除在缓存之外。
+                results = self.results
+                if results is None:
+                    scan = waiting() if self.folder.is_dir() else None
+                    results = self._load(scan.entries) if scan else {}
+                    if scan is None or not scan.incomplete:
+                        self.results = results
                 return {"operator": operator(request), "connected": monotonic() < self.last_seen + ONLINE,
                         **({"inbox_revision": self.inbox_revision} if cloud else {}),
-                        "jobs": {key: job.state for key, job in self.jobs.items()}, "results": self.results.copy()}
+                        "jobs": {key: job.state for key, job in self.jobs.items()}, "results": results.copy()}
 
         @router.post("/start", dependencies=[Depends(require_operator)])
         def start(selection: Selection):
@@ -167,9 +185,9 @@ class Queue:
                 if len(active) + len(new) > MAX_JOBS:
                     raise HTTPException(429, "模型队列已满，请稍后重试")
                 if new:
-                    entries = waiting()
+                    scan = waiting()
                     for digest in new:
-                        candidate(entries, digest)
+                        candidate(scan, digest)
                 # 整批验证成功才入队。手动重试排到队尾，空间不足时只清理旧失败记录。
                 for digest in new:
                     self.jobs.pop(digest, None)
@@ -199,17 +217,24 @@ class Queue:
             with changing():
                 pending = [key for key, job in self.jobs.items() if job.state == "queued"]
                 if pending:
-                    entries = waiting()
+                    scan = waiting()
+                    unavailable = None
                     for digest in pending:
                         try:
-                            raw = image(entries, digest)
-                        except HTTPException:
-                            self.discard(digest)
+                            raw = image(scan, digest)
+                        except HTTPException as exc:
+                            if exc.status_code == 503:
+                                # 保留原排队位置，继续尝试本轮其余图片。
+                                unavailable = exc
+                            else:
+                                self.discard(digest)
                             continue
                         lease = uuid4().hex
                         self.jobs[digest] = Job("running", lease, monotonic() + LEASE)
                         return Response(raw, media_type="image/png" if raw.startswith(b"\x89PNG") else "image/jpeg",
                                         headers={"X-Naiwa-Digest": digest, "X-Naiwa-Lease": lease})
+                    if unavailable is not None:
+                        raise unavailable
                 return Response(status_code=204)
 
         @router.post("/result", dependencies=[Depends(require_worker)])
@@ -220,11 +245,12 @@ class Queue:
                 job = self.jobs.get(digest)
                 if not job or job.state != "running" or job.lease != answer.lease:
                     raise HTTPException(409, "任务已失效，请重新领取")
-                entries = waiting()
+                scan = waiting()
                 try:
-                    image(entries, digest)
-                except HTTPException:
-                    self.discard(digest)
+                    image(scan, digest)
+                except HTTPException as exc:
+                    if exc.status_code != 503:
+                        self.discard(digest)
                     raise
                 if monotonic() >= job.deadline:
                     self.jobs[digest] = Job("failed")
