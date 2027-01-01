@@ -9,11 +9,14 @@ export interface MessageButton {
   readonly action: () => unknown;
 }
 
+type Failures = readonly { readonly name: string; readonly reason: string }[];
+
 interface Message {
   /** 每个提示一个新的。进度往前走时不变，提示就不会每一步都重新弹出来 */
   readonly key: number;
   readonly text: string;
   readonly buttons: readonly MessageButton[];
+  readonly failures: Failures;
   readonly isProblem: boolean;
   /** 说的是还没做完的事 */
   readonly isProgress: boolean;
@@ -24,6 +27,7 @@ interface Message {
 interface Options {
   readonly buttons?: readonly MessageButton[];
   readonly isProblem?: boolean;
+  readonly failures?: Failures;
 }
 
 export const message = createStore<Message | null>(null);
@@ -35,10 +39,10 @@ let hideTimer: number | undefined;
 let pressed: Promise<unknown> = Promise.resolve(); // 提示里刚按过的按钮正在做的事
 const later: (() => void)[] = []; // 后台做完的事，等现在的提示消失了再说
 
-function show(text: string, { buttons = [], isProblem = false }: Options, isProgress = false): void {
+function show(text: string, { buttons = [], isProblem = false, failures = [] }: Options, isProgress = false): void {
   window.clearTimeout(hideTimer);
   key += 1;
-  message.set({ key, text, buttons, isProblem, isProgress, dialog: openDialogs().at(-1) ?? null });
+  message.set({ key, text, buttons, failures, isProblem, isProgress, dialog: openDialogs().at(-1) ?? null });
 }
 
 /** 用户又开始做别的事了，就收起上一个提示，不然看不到新的进度 */
@@ -84,8 +88,8 @@ export function say(text: string, undo?: () => unknown): void {
 }
 
 /** 告诉用户一件要看清楚的事，按了一个按钮才消失。最后总有“知道了” */
-export function tell(text: string, { buttons = [], isProblem }: Options = {}): void {
-  show(text, { buttons: [...buttons, { label: '知道了', action: () => {} }], isProblem });
+export function tell(text: string, { buttons = [], ...options }: Options = {}): void {
+  show(text, { ...options, buttons: [...buttons, { label: '知道了', action: () => {} }] });
 }
 
 /**

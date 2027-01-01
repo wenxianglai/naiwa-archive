@@ -1102,6 +1102,34 @@ html[data-over] .page::after {
   color: var(--red);
 }
 
+.message:has(.message-failures) {
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.message-failures {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.message-failures summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.message-failures ol {
+  list-style: decimal;
+  padding: 4px 12px 4px 40px;
+  max-height: min(240px, 35dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.message-failures li + li {
+  margin-top: 6px;
+}
+
 @keyframes rise-in {
   from {
     opacity: 0;

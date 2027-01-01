@@ -2,7 +2,7 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Analysis, DownloadItem, Entry, EntryState, ModelReview, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, Labels, ModelReview, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf, waitingThumbnailOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { InboxScan } from '../../data/api';
@@ -457,6 +457,9 @@ function readyEntry(): Entry | undefined {
   return shown?.digest === wanted ? shown : undefined;
 }
 
+const sameLabels = (a: Labels, b: Labels) => a.name === b.name && a.series === b.series &&
+  a.tag.length === b.tag.length && a.tag.every((tag, i) => tag === b.tag[i]);
+
 /** 同一个按钮可能已经换图。核对按下时看到的图片、实际要提交的标注和退回对象。 */
 export function reviewGuard(entry: Entry, { form, reason, twin }: {
   form?: LabelForm; reason?: string | null; twin?: string;
@@ -474,10 +477,7 @@ export function reviewGuard(entry: Entry, { form, reason, twin }: {
       !state.accepting.has(twin) && entryWith(twin)?.state === 'waiting';
     if (reason !== undefined) return state.isAsking && state.reason === reason;
     if (state.isAsking) return false;
-    if (!labels) return true;
-    const next = labelsIn(state.form);
-    return labels.name === next.name && labels.series === next.series &&
-      labels.tag.length === next.tag.length && labels.tag.every((tag, i) => tag === next.tag[i]);
+    return !labels || sameLabels(labels, labelsIn(state.form));
   };
 }
 
@@ -530,7 +530,7 @@ export function markRestore(digest: string, issues: readonly RestoreIssue[]) {
 
 export async function accept(restored?: string): Promise<void> {
   const entry = readyEntry();
-  if (!entry) return;
+  if (entry?.state !== 'waiting') return;
   const labels = labelsIn(desk.get().form);
   const { status, id } = await decide(entry, async () => {
     const result = await api.accept(entry, labels, { restored });
@@ -538,19 +538,30 @@ export async function accept(restored?: string): Promise<void> {
     return result;
   });
   keepFocus('#accept');
-  const picture = mention({ id, name: labels.name });
-  if (status === 'duplicate') say(`${codeOf(id)} 已经在图库里了`);
-  else say(`${picture}已通过`, () => undoAccept([id], `${picture}已下架`));
+  // 采用修复图时，实际收录的是预览 PNG，restored 是这份文件的摘要。
+  const picture = { ...labels, id, digest: restored ?? entry.digest };
+  if (status === 'imported') say(`${mention(picture)}已通过`, () => undoAccept([picture]));
+  else say(`${codeOf(id)} 已经在图库里了`);
 }
 
-/** 图库从来不删除图片，所以撤销通过就是下架 */
-async function undoAccept(ids: readonly number[], text: string): Promise<void> {
-  const library = await api.pictures();
-  const left = library.filter(({ id, deleted }) => ids.includes(id) && !deleted); // 有的可能已经在图片页下架了
-  if (left.length > 0) await api.takeDown(left);
+/** 同一编号的原图或标注可能已经被别的管理员改过。下架请求也带上通过时的快照。 */
+async function undoAccept(accepted: Round['accepted']): Promise<void> {
+  const library = new Map((await api.pictures()).map((item) => [item.id, item]));
+  const left = accepted.filter((before) => {
+    const item = library.get(before.id);
+    return item && !item.deleted && item.digest === before.digest && sameLabels(before, item);
+  });
+  const limit = 5000; // /batch 单次请求上限
+  for (let start = 0; start < left.length; start += limit) await api.takeDown(left.slice(start, start + limit));
   await readInbox(); // 画面上的图片可能只和这几张像
   await draw(wanted);
-  say(`${text}，在图片页可以再上架`);
+  if (left.length !== accepted.length) {
+    const changed = count(accepted.length - left.length);
+    tell(`${count(left.length)} 张已下架，另有 ${changed} 张已更改或已下架，未撤销`, { isProblem: true });
+    return;
+  }
+  const text = accepted.length === 1 ? mention(accepted[0]) : `${count(left.length)} 张`;
+  say(`${text}已下架，在图片页可以再上架`);
 }
 
 export const REASONS = ['不是奶蛙', '重复了', '太模糊', '带广告', '不合适'];
@@ -572,30 +583,35 @@ export const pickReason = (reason: string) => update({ reason, problem: '' });
 
 export async function reject(): Promise<void> {
   const entry = readyEntry();
-  if (!entry) return;
+  if (entry?.state !== 'waiting') return;
   const { reason } = desk.get();
   if (!reason) {
     update({ problem: '请选一个原因' });
     return;
   }
-  await decide(entry, () => api.reject(entry, reason));
-  keepFocus('#open-reject');
-  say(`${entry.name} 已退回`, () => reopen(entry));
+  await rejectWaiting(entry, reason);
 }
 
 /** 队列里有两张很像的，留下打开的这张，退回另一张 */
 export async function rejectTwin(): Promise<void> {
   const entry = readyEntry();
   const twin = entry?.twin && entryWith(entry.twin);
-  if (!entry || !twin) return;
-  await decide(entry, () => api.reject(twin, '重复了'));
-  keepFocus('#open-reject');
-  say(`${twin.name} 已退回`, () => reopen(twin, entry));
+  if (entry?.state !== 'waiting' || !twin || twin.state !== 'waiting') return;
+  await rejectWaiting(twin, '重复了', entry);
 }
 
-/** 重新审核 entry，再打开 next */
-async function reopen(entry: Entry, next = entry): Promise<void> {
-  await api.reopen(entry);
+/** 撤销只针对刚才这次退回，同一文件再次被退回也不能误撤。 */
+async function rejectWaiting(entry: Entry, reason: string, current = entry): Promise<void> {
+  const { undo_token } = await decide(current, () => api.rejectWaiting(entry, reason));
+  keepFocus('#open-reject');
+  const undo = async () => {
+    await api.undoRejection(entry.digest, reason, undo_token);
+    await showReopened(current);
+  };
+  say(`${entry.name} 已退回`, undo_token ? undo : undefined);
+}
+
+async function showReopened(next: Entry): Promise<void> {
   await readInbox();
   await goTo(next.digest);
   keepFocus('#open-reject');
@@ -603,7 +619,9 @@ async function reopen(entry: Entry, next = entry): Promise<void> {
 
 export async function reopenShown(): Promise<void> {
   const entry = readyEntry();
-  if (entry) await reopen(entry);
+  if (entry?.state !== 'rejected') return;
+  await api.reopen(entry);
+  await showReopened(entry);
 }
 
 /* ---------- 一起通过，和收新图片 ---------- */
@@ -644,7 +662,7 @@ async function finishRound(round: Round): Promise<void> {
   }
 
   const { accepted, refused } = round;
-  const undo = { label: '撤销', action: () => undoAccept(accepted, `${count(accepted.length)} 张已下架`) };
+  const undo = { label: '撤销', action: () => undoAccept(accepted) };
   const buttons = accepted.length > 0 ? [undo] : [];
   afterMessage(() => tell(describeRound(round), { buttons, isProblem: refused.length > 0 }));
 }
@@ -673,7 +691,7 @@ async function addBatch(batch: FileBatch): Promise<void> {
     if (!(error instanceof NoConnection)) throw error;
     const goOn = { label: '再试一次', action: () => enqueue(() => addBatch(batch)) };
     const text = `${describeBatch(batch)}。${error.message}`;
-    afterMessage(() => tell(text, { buttons: [goOn], isProblem: true }));
+    afterMessage(() => tell(text, { buttons: [goOn], isProblem: true, failures: batch.refused }));
     return;
   }
   await showBatch(batch, before);
@@ -685,7 +703,7 @@ async function showBatch(batch: Batch, before?: string): Promise<void> {
   } catch (error) {
     const retry = { label: '刷新队列', action: () => enqueue(() => showBatch(batch, before)) };
     const text = `${describeBatch(batch)}。队列还没刷新。${(error as Error).message}`;
-    afterMessage(() => tell(text, { buttons: [retry], isProblem: true }));
+    afterMessage(() => tell(text, { buttons: [retry], isProblem: true, failures: batch.refused }));
     return;
   }
 
@@ -700,7 +718,7 @@ async function showBatch(batch: Batch, before?: string): Promise<void> {
   const undo = { label: '撤销', action: () => undoBatch(batch, before) };
   const buttons = batch.pictures.some(({ added, draft }) => added || draft) ? [undo] : [];
   const isProblem = batch.refused.length > 0 || batch.pictures.some((row) => row.warning);
-  afterMessage(() => tell(describeBatch(batch), { buttons, isProblem }));
+  afterMessage(() => tell(describeBatch(batch), { buttons, isProblem, failures: batch.refused }));
 }
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */

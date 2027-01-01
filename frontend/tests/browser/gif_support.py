@@ -465,6 +465,37 @@ def test_admin_upload(visit, tmp_path):
     assert len(archive.originals()) == 1
 
 
+def test_review_folder_failures(visit, tmp_path):
+    page, archive, _ = visit
+    folder = tmp_path / "batch"
+    folder.mkdir()
+    bad = [f"{i:02d}-尾帧损坏.gif" for i in range(26)]
+    for name in bad:
+        (folder / name).write_bytes(GIF[:-3])
+    (folder / "正常.gif").write_bytes(GIF)
+    page.goto(BASE + "/admin/#/review")
+    with page.expect_file_chooser() as choose:
+        page.get_by_role("button", name="选文件夹", exact=True).first.click()
+    choose.value.set_files(folder)
+    notice = page.get_by_role("alert")
+    expect(notice).to_contain_text("26 个文件收不了")
+    summary = notice.locator("summary")
+    summary.focus()
+    page.keyboard.press("Enter")
+    listing = notice.get_by_role("list", name="失败文件和原因")
+    expect(listing.get_by_role("listitem")).to_have_text([f"{name}（GIF 尾帧损坏）" for name in bad])
+    page.keyboard.press("Tab")
+    expect(listing).to_be_focused()
+    page.keyboard.press("End")
+    expect(listing.get_by_role("listitem").last).to_be_in_viewport()
+    expect(notice.get_by_role("button", name="撤销")).to_be_in_viewport()
+    assert not archive.originals()
+    assert archive.uploaded == [("正常.gif", GIF)]
+    screenshot(page, "admin-failures")
+    notice.get_by_role("button", name="知道了").click()
+    expect(notice).to_have_count(0)
+
+
 def test_replaced_static_cache(visit):
     page, archive, _ = visit
     page.emulate_media(reduced_motion="reduce")
