@@ -53,6 +53,7 @@ function BatchReview() {
   const anchor = useRef<string | null>(null);
   useSuggestions(queue);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
+  const flagged = chosen.filter((entry) => entry.restore_issues?.length).length;
   const additions = tagsIn(tags);
   const collection = seriesIn(series);
   const action = mode === 'remove' ? '移除标签' : mode === 'replace' ? '替换全部标签'
@@ -173,7 +174,7 @@ function BatchReview() {
         <section className="empty"><h2 className="title-large">没有待审核的图片</h2></section>
       ) : (
         <>
-          <ReviewFilters options={options} visible={waiting.length} value={filters} disabled={saving}
+          <ReviewFilters initial={defaults} options={options} visible={waiting.length} value={filters} disabled={saving}
             change={(next) => { selectAll(false); setFilters(next); }} />
           <div className="batch-controls" data-expanded={expanded || unsaved}>
             <button className="batch-expand text-button" type="button" hidden={unsaved} aria-expanded={expanded}
@@ -238,6 +239,11 @@ function BatchReview() {
             </div>
           </div>
           {unsaved && <p className="muted">请先应用或清空编辑内容，再通过或退回图片。</p>}
+          {flagged > 0 && (
+            <p className="muted" role="status">
+              已选图片中有 {count(flagged)} 张疑似有水印或清晰度问题。批量通过将收录原图。
+            </p>
+          )}
           {waiting.length === 0 && <p className="muted">没有符合条件的待审图片，请调整筛选或搜索。</p>}
           <div className="batch-grid" role="group" aria-label="待审核图片" inert={saving}>
             {waiting.map((entry) => (

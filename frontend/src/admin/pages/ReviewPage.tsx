@@ -1,6 +1,6 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
@@ -33,8 +33,9 @@ import { DraftButton } from '../features/backup/DraftDialog';
 import { DownloadDialog } from '../features/review/DownloadDialog';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
-import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
+import { doubtAbout, numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
+import { useInboxScan } from '../features/review/useInboxScan';
 import { codeOf, count, sizeOf, weightOf } from '../format';
 import { useArrowKeys, useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
@@ -50,8 +51,9 @@ const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
 
 export function ReviewPage() {
   const { digest } = useParams();
+  const { state } = useLocation();
   useTitle('审核');
-  return <PageData read={() => openDesk(digest)}>{() => <ReviewDesk />}</PageData>;
+  return <PageData read={() => openDesk(digest, state?.review)}>{() => <ReviewDesk />}</PageData>;
 }
 
 function ReviewDesk() {
@@ -60,9 +62,11 @@ function ReviewDesk() {
   const { tab, query, list, shown, images, filters, entries, accepting } = state;
   const visible = batchEntries(state).length;
   const { rows, start, total } = queuePage();
+  const { group } = state;
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
+  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
@@ -70,8 +74,10 @@ function ReviewDesk() {
   useSuggestions(queue);
 
   useEffect(() => {
-    navigate(shown ? `/review/${shown.digest}` : '/review', { replace: true });
-  }, [shown]);
+    navigate(shown ? `/review/${shown.digest}` : '/review', {
+      replace: true, state: { review: { tab, group, filters, query } },
+    });
+  }, [shown, tab, group, filters, query]);
   useLayoutEffect(scrollToRow, []); // 队列刚画出来
 
   return (
@@ -179,6 +185,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       type="button"
       data-id={entry.digest}
       data-checked={entry.state === 'waiting' && !!entry.restore_issues}
+      data-warning={entry.state === 'waiting' && !!doubtAbout(entry)}
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >

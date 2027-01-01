@@ -22,7 +22,7 @@ from app.services.labels import set_labels
 from scripts import migration, storage_check
 from scripts.migration_preview import compare
 from tests.auth_helpers import PASSWORD, signup
-from tests.stores import store
+from tests.stores import record_scan, store
 from tests.test_ingest import sample
 from tests.test_live_api import client
 
@@ -103,6 +103,23 @@ class TestMerges(IsolatedAsyncioTestCase):
         for i, likes in ((1, 12), (2, 7)):
             assert (await self.api.get(f"memes/{i}")).json()["data"]["likes"] == likes
             assert (await self.api.get(f"memes/{i}/image")).content == self.images[i-1]
+
+    async def test_undo_checks_the_hidden_original_even_when_the_merge_swapped_files(self):
+        await self.run_action(target_id=1, media_id=2)
+        path = "/merges/1/undo"
+        hidden = sha256(self.images[0]).hexdigest()
+        with patch("admin.restore.preview", side_effect=AssertionError("unexpected inference")):
+            body = await self.request(path)
+            original = self.root / "original/1.png"
+            original.write_bytes(self.images[1])
+            blocked = await self.local.post(path, json=body)
+            assert blocked.status_code == 409, blocked.text
+            assert (await self.api.get("memes/2/image")).status_code == 307
+            assert (await self.api.get("memes/1/image")).content == self.images[1]
+            original.write_bytes(self.images[0])
+            record_scan(self.root, hidden, ["watermark"])
+            assert (await self.local.post(path, json=body)).status_code == 200
+            assert (await self.api.get("memes/1/image")).content == self.images[0]
 
     async def test_stack_and_changed_votes(self):
         await signup(self.api)

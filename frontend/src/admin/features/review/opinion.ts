@@ -1,4 +1,4 @@
-// 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。模型没有看过时，审核页和以前一样。
+// 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。
 import type { Entry, Labels } from '../../data/api';
 import { readDraft, useDraft } from '../../data/drafts';
 import { codeOf, restoreAction, weightOf } from '../../format';
@@ -16,8 +16,8 @@ export function sameSuggestion(a: Entry['suggestion'], b: Entry['suggestion']) {
 
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
-  ['clear', '是奶蛙'],
-  ['rest', '要自己看'],
+  ['clear', '模型建议通过'],
+  ['rest', '其他待审'],
   ['restore', '待修复'],
 ];
 
@@ -99,7 +99,6 @@ export function useEntryLabels(entry: Entry): Labels {
   return useDraft(entry.digest, defaults.name) ?? defaults;
 }
 
-/** 退回的原因就是模型觉得的。多半是 ask_model.py 自己退回的，还没有人看过 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';
 
 /** 队列里最要紧的一句：编号、为什么退回，或者为什么要自己看。都没有就是 '' */
@@ -107,5 +106,6 @@ export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
   const action = entry.restore_issues && restoreAction(entry.restore_issues);
-  return [action, doubtAbout(entry)?.note, entry.indexing && '查重中'].filter(Boolean).join(' · ');
+  const duplicate = (entry.similar || entry.twin) && '可能重复';
+  return [action, modelDoubt(entry)?.note, duplicate, entry.indexing && '查重中'].filter(Boolean).join(' · ');
 }

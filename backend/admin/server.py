@@ -4,13 +4,12 @@ from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import NotRequired, TypedDict
-from urllib.parse import unquote
 
-from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, joinedload, raiseload
@@ -22,7 +21,9 @@ from admin import category_merge, checks, dashboard, duplicates, merges, restore
 from admin import inbox as inbox_routes
 from admin.analysis import Analyzer
 from admin.auto_review import AutoReview
+from admin.light_review import LightReview
 from admin.manage import describe, routes as manage_routes
+from app.light_models import light_models
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
@@ -61,7 +62,12 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     inbox = inbox or (PROJECT / "inbox")
 
     analyzer = Analyzer(root, inbox)
-    auto_review = AutoReview(root, inbox, engine, analyzer)
+    models = None if cloud else light_models()
+    auto_review: AutoReview | LightReview
+    if models:
+        auto_review = LightReview(root, inbox, models, engine)
+    else:
+        auto_review = AutoReview(root, inbox, engine, analyzer)
     duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
@@ -201,23 +207,6 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as exc:
             raise HTTPException(422, "无法读取，请使用完整的静态 JPEG 或 PNG") from exc
-
-    @app.post("/import")
-    def import_image(x_digest: str = Header(), x_metadata: str = Header(),
-                     raw: bytes = Body(media_type="application/octet-stream")):
-        if sha256(raw).hexdigest() != x_digest:
-            raise HTTPException(409, "文件已改变，请重新选择")
-        try:
-            metadata = Metadata.model_validate_json(unquote(x_metadata))
-        except ValidationError as exc:
-            raise HTTPException(422, "图片名称、合集和标签要写 1 到 40 个字") from exc
-        try:
-            return ingest(raw, metadata, root, engine)
-        except FileExistsError as exc:
-            raise HTTPException(409, "目标文件已存在，请检查 storage") from exc
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
-                Image.DecompressionBombWarning) as exc:
-            raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
 
     @app.get("/")
     def page():

@@ -268,6 +268,41 @@ test('只识别当前图，等待后填入合集和标签，索引完成后从�
   }
 });
 
+for (const view of ['single', 'batch']) {
+  const title = view === 'batch' ? '批量页' : '逐张页';
+  test(title + '轻量扫描开启时，上传和撤销仍可更新空队列，并保留筛选和优先顺序', async (t) => {
+    const inbox = { pictures: [], light: true };
+    const r = await review(t, (_, path) => {
+      assert.equal(path, 'status');
+      return { waiting: inbox.pictures.length };
+    }, undefined, inbox);
+    const { openDesk, readInbox, useReviewRefresh, searchFor } = await r.load('admin/features/review/desk.ts');
+    const { notifyInboxChange, waiting } = await r.load('admin/data/status.ts');
+    const ids = () => (view === 'batch' ? r.current().entries : r.current().list).map(row => row.digest);
+    if (view === 'batch') await readInbox();
+    else {
+      await openDesk();
+      await searchFor('.png');
+    }
+    await r.show(() => useReviewRefresh(true, view));
+    assert.deepEqual(ids(), []);
+    inbox.pictures = [picture('a'), { ...picture('b'), model: { ...model, answer: 'no' } }];
+    await act(notifyInboxChange);
+    assert.equal(waiting.get(), 2);
+    assert.deepEqual(ids(), view === 'batch' ? ['a', 'b'] : ['b', 'a']);
+    if (view === 'single') {
+      assert.equal(r.current().query, '.png');
+      assert.equal(r.current().shown.digest, 'b');
+    }
+    inbox.pictures = [];
+    await act(notifyInboxChange);
+    assert.deepEqual(ids(), []);
+    assert.equal(r.current().shown, undefined);
+    assert.equal(waiting.get(), 0);
+    assert.equal(r.reads.length, 3);
+  });
+}
+
 test('查重中即使没有重复提示也要留在队列，查完后才能一起通过', async (t) => {
   const r = await review(t, (n) => ({ status: 'ready', model, indexing: n === 1 }));
   await r.start();
@@ -377,6 +412,7 @@ test('缺少模型或断网时保留缓存和手动审核，停止重试', async
     throw new Error('断网');
   }, { ...picture('a'), model });
   const notice = await r.start();
+  await r.move('a'); // 存疑优先时，已有肯定结果的图片排在未扫描图片之后
   await r.tick(150);
   assert.equal(notice(), '没有安装模型');
   assert.equal(r.labels().series, model.series);

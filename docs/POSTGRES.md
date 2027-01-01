@@ -4,9 +4,9 @@
 
 ## 1. 先分清各个程序的职责
 
-[![本机后台和批量导入工具把图片信息写到 PostgreSQL，把文件写到图片目录。pgAdmin 查看记录，图库 API 同时读取记录和文件。](diagrams/postgres.svg)](diagrams/postgres.svg)
+[![本机后台审核通过后把图片信息写到 PostgreSQL，把文件写到图片目录。pgAdmin 查看记录，图库 API 同时读取记录和文件。](diagrams/postgres.svg)](diagrams/postgres.svg)
 
-本机后台（`8765`）、批量导入工具和图库 API（`8000`）共用同一套数据。用 pgAdmin 或 psql 连接 PostgreSQL（`5432`），可以在 `naiwa_archive` 的 `public` 下查到图片编号和标签。原图和缩略图默认保存在 `storage/postgres/`。备份时两处都要保存。
+批量送审脚本只查重和写入审核队列。管理员在本机后台（`8765`）审核通过后，图库 API（`8000`）才会展示图片。用 pgAdmin 或 psql 连接 PostgreSQL（`5432`），可以在 `naiwa_archive` 的 `public` 下查到图片编号和标签。原图和缩略图默认保存在 `storage/postgres/`。备份时两处都要保存。
 
 - **PostgreSQL Server** 是存取数据的后台进程。它可以同时管理多个 database。项目使用 `naiwa_archive`，其中的 `public` 是 schema，像存放 tables 的目录。schema 名叫 public 并不代表网站可以公开访问它。
 - **pgAdmin 4** 是可视化 client。**psql** 是命令行 client。它们连接同一个 Server。退出 client 后，Server 和数据仍在。浏览器里不要把 5432 当网站打开。
@@ -166,6 +166,6 @@ pg_restore --list "$backup/archive.dump"
 | password authentication failed | 区分 postgres 管理员密码、naiwa_app 项目密码和 pgAdmin Master Password |
 | relation does not exist | 核对当前 database、public 和 migration，运行 Naiwa: Database Status |
 | pgAdmin 是 0，网页有 24 张图 | 检查是否在运行 API (Mock)，停止后再运行 API (PostgreSQL) |
-| 旧目录有图但新库为空 | Phase 3.0 使用空库，旧 SQLite 只作备份，需通过 Local Admin 或 CLI 导入 |
+| 旧目录有图但新库为空 | Phase 3.0 使用空库，旧 SQLite 只作备份，可用 CLI 送审，再由管理员审核 |
 | 有行但图片 404 | 检查 Database Status 的 Media 路径与 original、320、640 实际文件。小图只有原图是正常的 |
 | 8000 或 8765 被占用 | 先查 VS Code 正在运行的 Tasks。用原 Terminal 的 Ctrl+C 停止对应进程，不需要换端口 |

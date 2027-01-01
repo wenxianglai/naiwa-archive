@@ -313,12 +313,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         return next(p for p in pictures if p["name"] == name)
 
     async def inspect_and_import(self, raw: bytes) -> dict:
-        digest = (await self.admin.post("/inspect", content=raw,
-                  headers={"Content-Type": "application/octet-stream"})).json()["digest"]
-        response = await self.admin.post("/import", content=raw, headers={
-            "Content-Type": "application/octet-stream", "X-Digest": digest, "X-Metadata": "%7B%7D"})
-        assert response.status_code == 200
-        return response.json()
+        return ingest(raw, Metadata(), self.root, self.engine).model_dump()
 
     async def test_bulk_accept_checks_for_new_duplicates_at_submission(self):
         raw = _picture(1)
@@ -669,8 +664,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         self.drop("a.jpg", raw)
         digest = (await self.admin.post("/inspect", content=raw,
                   headers={"Content-Type": "application/octet-stream"})).json()["digest"]
-        await self.admin.post("/import", content=raw, headers={
-            "Content-Type": "application/octet-stream", "X-Digest": digest, "X-Metadata": "%7B%7D"})
+        await self.inspect_and_import(raw)
         response = await self.admin.put(f"/inbox/{digest}", json={"reason": "重复了"})
         assert response.status_code == 409
         assert response.json()["detail"] == "这张图片已经通过了，要下架请到图片页"

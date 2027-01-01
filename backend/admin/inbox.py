@@ -36,8 +36,9 @@ from admin.downloads import (
 )
 from admin.manage import validated_image
 from admin.analysis import Analyzer
-from admin.opinions import add_opinions, current_review_version, save_opinion
+from admin.opinions import add_opinions, current_review_version, light_answers, save_opinion
 from app.database import begin_request
+from app.light_models import light_models
 from app.models import ArchiveItem as Item, RestoreSource
 from app.services.ingest import Metadata, Result, decode, reserved_media
 from scripts import crawl_store
@@ -294,6 +295,55 @@ def _file_name(name: str, extension: str) -> str:
     return f"{stem or '图片'}{suffix}"
 
 
+def save_pending(inbox: Path, name: str, raw: bytes, digest: str, extension: str,
+                 metadata: Metadata | None = None) -> tuple[Path, os.stat_result]:
+    """持有审核锁时调用。先写草稿，再原子放入待审核图片，永不覆盖同名文件。"""
+    target = inbox / _file_name(name, extension)
+    with TemporaryDirectory(dir=inbox, prefix=".upload-") as folder:
+        part = Path(folder) / "image"
+        part.write_bytes(raw)
+        identity = part.stat()
+        if metadata and metadata.model_fields_set:
+            drafts = inbox / ".drafts"
+            drafts.mkdir(exist_ok=True)
+            if drafts.resolve() != inbox.resolve() / ".drafts":
+                raise ValueError("待审核草稿目录无效")
+            draft = Path(folder) / "draft.json"
+            draft.write_text(metadata.model_dump_json(exclude_unset=True), encoding="utf-8")
+            record = drafts / f"{digest}.json"
+            previous = Path(folder) / "previous.json"
+            if os.path.lexists(record):
+                if not S_ISREG(record.lstat().st_mode):
+                    raise ValueError("待审核草稿文件无效")
+                os.link(record, previous)
+            try:
+                draft.replace(record)
+                return move_without_overwrite(part, target, digest), identity
+            except (OSError, KeyboardInterrupt):
+                # POSIX 可能在创建硬链接后、移除临时文件前中断。已入队的图片应保留新草稿。
+                if part.exists() and part.stat().st_nlink == 1 and not draft.exists():
+                    if previous.exists():
+                        previous.replace(record)
+                    else:
+                        record.unlink(missing_ok=True)
+                raise
+        return move_without_overwrite(part, target, digest), identity
+
+
+def _add_drafts(inbox: Path, pictures: list[dict]) -> None:
+    drafts = inbox / ".drafts"
+    if not drafts.is_dir() or drafts.resolve() != inbox.resolve() / ".drafts":
+        return
+    for picture in pictures:
+        if picture["state"] != "waiting":
+            continue
+        path = drafts / f"{picture['digest']}.json"
+        with suppress(OSError, ValueError):
+            if S_ISREG(path.lstat().st_mode):
+                metadata = Metadata.model_validate_json(path.read_bytes())
+                picture["draft"] = metadata.model_dump(exclude_unset=True)
+
+
 @dataclass(frozen=True)
 class Added:
     path: Path
@@ -422,6 +472,9 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     inbox, changing = state.inbox, state.changing
     router = APIRouter()
     jobs = restore.Jobs(root)
+    light = None if cloud else light_models()
+    if light:
+        analyzer = None
     downloads = Downloads(root)
     collection = crawler.Jobs(root, inbox)
     router.get("/inbox/crawl")(collection.status)
@@ -450,6 +503,14 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
 
     router.include_router(models.routes(cloud=cloud, changing=partial(changing, io_status=503),
                                         waiting=model_waiting, verified=partial(_verified, strict=True)))
+
+    @router.get("/inbox/scan")
+    def scan_results():
+        """轮询只读缓存，审核页只合并仍在待审列表中的摘要。"""
+        version, answers = light_answers(inbox, light)
+        if light is not None and version is None:
+            return {"version": None, "answers": {}, "unavailable": True}
+        return {"version": version, "answers": answers}
 
     def refresh() -> dict[str, Entry]:
         nonlocal previews
@@ -481,7 +542,10 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
             originals = {digest: row.id for digest, row in library.items() if row.id in shown_ids}
-            add_opinions(pictures, inbox, originals, root=root)
+            add_opinions(pictures, inbox, originals, root=root, models=light)
+            _add_drafts(inbox, pictures)
+            if light:
+                flags["light"] = True
             restore.add_reports(root, pictures)
         if pictures and analyzer and not cloud:
             flags["allow_local_analysis"] = True
@@ -659,7 +723,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                 waiting = [view if item.digest == digest else dict(digest=item.digest, state="waiting", similar=None)
                            for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
                            if not item.reason and item.digest not in library]
-                add_opinions(waiting, inbox, originals, root=root)
+                add_opinions(waiting, inbox, originals, root=root, models=light)
                 if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
         raw = _verified(entry)

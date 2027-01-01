@@ -18,7 +18,7 @@ from PIL import Image
 from admin.server import create_app
 from admin import restore
 from scripts.backup import backup, inventory
-from tests.stores import store
+from tests.stores import record_scan, store
 
 
 def picture(size: int, kind: str) -> bytes:
@@ -44,18 +44,19 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         self.preview = f"/restored/{self.digest}/{self.restored}"
         self.accept = f"{self.path}/accept?restored={self.restored}"
         self.issues = ["watermark", "unclear"]
-        engine = self.enterContext(store(self.root))
-        app = create_app(self.root, engine=engine, inbox=self.source.parent)
+        self.engine = self.enterContext(store(self.root))
+        app = create_app(self.root, engine=self.engine, inbox=self.source.parent)
         self.admin = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=app), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}))
         for file in ("scripts/restore.py", "model/restore.pt"):
             (tmp / file).parent.mkdir()
             (tmp / file).touch()
-        self.enterContext(patch.dict(os.environ, NAIWA_YOLO_MODELS=str(tmp)))
+        self.enterContext(patch.dict(os.environ, NAIWA_YOLO_MODELS=str(tmp), NAIWA_RESTORE_PYTHON=""))
         self.enterContext(patch("admin.restore._run_preview", self.run_model))
 
     def run_model(self, args, env):
         source = Path(args[args.index("--source") + 1])
+        assert "--scan-only" not in args
         assert source != self.source and source.read_bytes() == self.original
         out = Path(args[args.index("--out") + 1])
         report = {"version": restore.REPORT_VERSION, "issues": self.issues,
@@ -126,6 +127,72 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert (await self.admin.post(self.path + "/accept", json={})).status_code == 409
         assert (await self.admin.post(self.path + "/restore")).status_code == 409
 
+    def use_light_models(self):
+        models = self.root.parent / "轻量模型"
+        for file in ("scripts/student_restore.py", "scripts/student_core.py", "model/student/restore_erase.onnx",
+                     "model/student/restore_grow2.onnx", "model/student/restore_grow4.onnx"):
+            (models / file).parent.mkdir(parents=True, exist_ok=True)
+            (models / file).touch()
+        self.enterContext(patch.dict(os.environ, NAIWA_LIGHT_MODELS=str(models),
+                                     NAIWA_YOLO_MODELS=str(self.root / "missing")))
+        return models
+
+    async def test_light_preview_ignores_legacy_reports_and_checks_shared_review(self):
+        record_scan(self.root, self.digest)
+        record_scan(self.root, self.restored)
+        models = self.use_light_models()
+        assert "restore_issues" not in await self.entry()
+        folder = self.scenes.parent / "light"
+        folder.mkdir()
+        (folder / f"{self.digest}.json").write_bytes(b'{"issues":[]}')
+        assert "restore_issues" not in await self.entry()
+        with patch("admin.restore._run_preview", side_effect=self.run_model) as launch:
+            assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
+            command = launch.call_args.args[0]
+            assert command[:2] == [sys.executable, "-I"] and "--light" in command
+            assert command[command.index("--models") + 1] == str(models.resolve())
+            assert (await self.admin.get(self.preview)).content == self.output
+            assert (await self.entry())["restore_issues"] == self.issues
+            launch.assert_called_once()
+        assert not (folder / f"{self.restored}.json").exists()
+        assert (await self.entry())["state"] == "waiting"
+        self.scenes.write_text(json.dumps({self.digest: {"scene": "both"}}))
+        assert (await self.admin.get(self.preview)).status_code == 409
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        self.scenes.write_bytes(b"{")
+        assert (await self.admin.post(self.accept, json={})).status_code == 503
+
+    async def test_light_batch_uses_shared_review_and_requires_all_weights(self):
+        models = self.use_light_models()
+        path = "/inbox/restore-jobs"
+        selection = {"digests": [self.digest]}
+        with patch.dict(os.environ, NAIWA_RESTORE_PYTHON="custom-python"), patch("admin.restore.subprocess.Popen") as launch:
+            launch.return_value.__enter__.return_value.poll.return_value = 0
+            launch.return_value.__enter__.return_value.stdout.readline.return_value = "keep\n"
+            assert (await self.admin.post(path, json=selection)).status_code == 200
+            assert (await self.wait_finished())["counts"]["keep"] == 1
+            command = launch.call_args.args[0]
+            assert command[:2] == ["custom-python", "-I"] and "--light" in command and "--worker" in command
+            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light")
+            assert command[command.index("--review-dir") + 1] == str(self.root.resolve() / ".restore")
+        (models / "model/student/restore_grow2.onnx").unlink()
+        assert (await self.admin.post(path, json=selection)).status_code == 503
+        assert (await self.admin.post(self.path + "/restore")).status_code == 503
+        assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
+
+    async def test_partial_light_cache_and_negative_suggestion_do_not_block_bulk_approval(self):
+        self.use_light_models()
+        cache = self.source.parent / ".model.light.jsonl"
+        row = {"digest": self.digest, "answer": "no", "review_version": "synthetic"}
+        cache.write_bytes(json.dumps(row).encode() + b'\n{"digest":')
+        app = create_app(self.root, engine=self.engine, inbox=self.source.parent)
+        with patch("admin.opinions.light_version", return_value="synthetic"):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost",
+                                   headers={"X-Naiwa-Admin": "1"}) as client:
+                entry = (await client.get("/inbox")).json()["pictures"][0]
+                assert entry["model"]["answer"] == "no" and entry["state"] == "waiting"
+                assert (await client.post(self.path + "/accept?bulk=true", json={})).status_code == 200
+
     async def test_import_does_not_republish_the_original_after_restoration(self):
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
         item_id = (await self.admin.post(self.accept, json={})).json()["id"]
@@ -135,8 +202,8 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         headers = {"content-type": "application/octet-stream", "x-digest": self.digest, "x-metadata": "{}"}
         inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
         imported = await self.admin.post("/import", content=self.original, headers=headers)
-        assert imported.json()["status"] == "duplicate"
-        assert inspected.json()["existing"]["id"] == imported.json()["id"] == item_id
+        assert imported.status_code == 404
+        assert inspected.json()["existing"]["id"] == item_id
         assert len((await self.admin.get("/library")).json()["items"]) == 1
         assert (await self.entry())["state"] == "accepted"
 
@@ -208,7 +275,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         folder.mkdir()
         report = folder / f"{self.digest}.json"
         report.write_bytes(b'{"issues":["unclear"]}')
-        assert (await self.entry())["restore_issues"] == ["unclear"]
+        assert "restore_issues" not in await self.entry()
         report.write_bytes(b'{"issues":["unknown"]}')
         assert "restore_issues" not in await self.entry()
         self.issues = []
@@ -218,6 +285,16 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         assert (await self.admin.post(self.accept, json={})).status_code == 409
         assert (await self.admin.put(self.path, json={"reason": "不合适"})).status_code == 200
         assert (await self.admin.post(self.path + "/restore")).status_code == 409
+
+    async def test_flagged_repair_needs_explicit_approval_but_no_second_scan(self):
+        assert (await self.admin.post(self.path + "/restore")).status_code == 200
+        record_scan(self.root, self.restored, ["watermark"])
+        assert (await self.entry())["state"] == "waiting"
+        assert not (await self.admin.get("/library")).json()["items"]
+        with patch("admin.restore.preview", side_effect=AssertionError("unexpected inference")):
+            result = await self.admin.post(self.accept, json={})
+        assert result.status_code == 200
+        assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.output
 
     async def test_library_preview_checks_current_version(self):
         item_id = (await self.admin.post(self.path + "/accept", json={})).json()["id"]
@@ -233,6 +310,10 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         self.scenes.write_text(json.dumps({self.digest: {"scene": "keep"}}))
         assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
         self.scenes.unlink()
+        original = self.root / "original" / f"{item_id}.jpg"
+        original.write_bytes(picture(33, "JPEG"))
+        assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
+        original.write_bytes(self.original)
         assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 200
         inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
         assert inspected.json()["existing"]["id"] == item_id
@@ -251,6 +332,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         headers["x-previous-digest"] = digest
         url = f"{path}?restored={self.restored}"
         assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
+        assert not (self.root / ".restore" / f"{digest}.json").exists()
         with patch.multiple(self, original=other, digest=digest):
             assert (await self.admin.post(f"/library/{item_id}/restore?digest={digest}")).status_code == 200
         result = await self.admin.put(url, content=self.output, headers=headers)
@@ -429,3 +511,39 @@ def test_backup_excludes_restore_workspace(tmp_path):
           patch("scripts.backup.create_engine"), patch("scripts.backup.utility", side_effect=dump)):
         saved = backup()
     assert {Path(key).as_posix() for key in inventory(saved)} == {"archive.dump", "media/original/1.jpg", "media/original/.restore/old.png"}
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.parametrize("report", [
+    None, "{", "{}", '{"version":3,"issues":[]}',
+    json.dumps({"version": restore.REPORT_VERSION, "issues": ["watermark"]}),
+    json.dumps({"version": restore.REPORT_VERSION, "issues": [], "failed": True}),
+    json.dumps({"version": restore.REPORT_VERSION, "issues": [], "restored": "invalid"}),
+])
+def test_manual_approval_of_original_is_independent_of_reports(tmp_path, bulk, report):
+    root = tmp_path / "library"
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    raw = picture(96, "JPEG")
+    digest = sha256(raw).hexdigest()
+    (inbox / "sample.jpg").write_bytes(raw)
+    if report is not None:
+        (root / ".restore").mkdir(parents=True)
+        (root / ".restore" / f"{digest}.json").write_text(report)
+
+    async def check(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost",
+                               headers={"X-Naiwa-Admin": "1"}) as client:
+            entry = (await client.get("/inbox")).json()["pictures"][0]
+            assert entry["state"] == "waiting"
+            if report and "watermark" in report:
+                assert entry["restore_issues"] == ["watermark"]
+            else:
+                assert "restore_issues" not in entry
+            result = await client.post(f"/inbox/{digest}/accept", params={"bulk": bulk}, json={})
+            assert result.status_code == 200, result.text
+            assert (await client.get(f"/library/{result.json()['id']}/image")).content == raw
+            assert (await client.post(f"/inbox/{digest}/accept", params={"bulk": bulk}, json={})).status_code == 409
+
+    with store(root) as engine, patch("admin.restore.preview", side_effect=AssertionError("unexpected inference")):
+        asyncio.run(check(create_app(root, engine=engine, inbox=inbox)))

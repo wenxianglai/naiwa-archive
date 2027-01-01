@@ -143,6 +143,12 @@ export interface AddedEntry {
   readonly deleted?: boolean;
 }
 
+export interface InboxScan {
+  readonly version: string | null;
+  readonly unavailable?: boolean;
+  readonly answers: Readonly<Record<string, Opinion['answer']>>;
+}
+
 export interface CrawlStatus {
   readonly running: boolean;
   readonly message: string;
@@ -383,6 +389,7 @@ export const api = {
 
   analyze: (digest: string, signal: AbortSignal) =>
     request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
+  inboxScan: (signal: AbortSignal) => request<InboxScan>('inbox/scan', { signal, cache: 'no-store' }),
   /** 等审核、已通过和已退回的图片 */
   inbox: (signal?: AbortSignal) => request<Inbox>('inbox', { signal }),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),

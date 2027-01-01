@@ -1,11 +1,9 @@
 import asyncio
 from hashlib import sha256
 from io import BytesIO
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
-from urllib.parse import quote
 
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
@@ -44,9 +42,8 @@ class TestAdmin(IsolatedAsyncioTestCase):
     async def insert(self, metadata=ORIGINAL, digest=None):
         if digest is None:
             digest = (await self.inspect())["digest"]
-        return await self.client.post("/import", content=self.raw, headers={
-            **RAW, "X-Digest": digest,
-            "X-Metadata": quote(json.dumps(metadata, ensure_ascii=False))})
+        await self.client.post("/inbox?name=test.png", content=self.raw, headers=RAW)
+        return await self.client.post(f"/inbox/{digest}/accept", json=metadata)
 
     async def test_admin_is_separate_and_local(self):
         assert (await self.client.get("/status")).status_code == 200
@@ -61,7 +58,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
         assert not (await self.client.get("/library")).json()["items"]
         assert (await self.insert()).json()["status"] == "imported"
         assert (await self.inspect())["existing"]["id"] == 1
-        assert (await self.insert(CHANGE)).json()["status"] == "duplicate"
+        assert (await self.insert(CHANGE)).status_code == 409
         assert (await self.inspect())["existing"]["tag"] == ORIGINAL["tag"]
         assert (await self.client.get("/library/1/image")).content == self.raw
         thumb = await self.client.get("/library/1/image?size=320")
@@ -138,7 +135,8 @@ class TestAdmin(IsolatedAsyncioTestCase):
         for raw in (b"invalid", b""):
             response = await self.client.post("/inspect", headers=RAW, content=raw)
             assert (response.status_code, response.json()["detail"]) == (422, "无法读取，请使用完整的静态 JPEG 或 PNG")
-        assert (await self.insert(digest="changed")).status_code == 409
+        assert (await self.client.post("/import", content=self.raw, headers=RAW)).status_code == 404
+        assert (await self.insert(digest="0" * 64)).status_code == 409
         assert (await self.insert({"likes": 99})).status_code == 422
         assert not (await self.client.get("/library")).json()["items"]
 

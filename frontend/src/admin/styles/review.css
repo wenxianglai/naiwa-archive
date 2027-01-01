@@ -222,6 +222,12 @@
   background: var(--panel);
 }
 
+.q[data-warning='true'] small:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
 .q img {
   width: 56px;
   height: 56px;
@@ -463,11 +469,11 @@
     width: auto;
   }
 
-  .q:not([data-checked='true']) small:not(.file-info) {
+  .q:not([data-checked='true'], [data-warning='true']) small:not(.file-info) {
     display: none;
   }
 
-  .q[data-checked='true'] {
+  .q:is([data-checked='true'], [data-warning='true']) {
     max-width: 232px;
   }
 

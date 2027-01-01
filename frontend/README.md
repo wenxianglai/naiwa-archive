@@ -187,6 +187,7 @@ frontend/
 - **只在 `data/` 里请求后台。** 请求都写在 `data/api.ts` 里。
 - **后台禁止 `data:` 图片、写在 HTML 里的脚本和 `style` 属性。** 规则在 `backend/admin/server.py`。所以图片都是 `src/admin/images/` 里的文件，不要写进 CSS。React 的 `style` 可以用。
 - **图片的名称可以没有，也可以重复。** 显示时用 `format.ts` 的 `nameOf`，没有名称时它给编号。地址、`key` 和要找图片的地方，一直用编号。
+- **本机轻量扫描** 从 `GET /inbox/scan` 读取本版本的角色判断，复用 `inbox/.model.light.jsonl`。见[本机轻量审核](../docs/ADMIN.md#light)。
 - **没有写完的东西存在浏览器里。** 审核和上传时写的名称、合集和标签，键是 `naiwa:v1:` 加文件的 SHA-256。合集和趋势的封面在 `naiwa-admin-covers`，服务器页最近的测试在 `naiwa-admin-tests`。键变了，以前存的就看不到了。
 - **本地模型只提供审核建议。** 手审不依赖扫描、水印或分类结果。后台验证待审状态、重复提示和文件摘要，已编辑的草稿优先。详见[管理端说明](../docs/ADMIN.md)。
 - **动态页里只有点赞是真的。** 图库还没有地方存评论、收藏和投稿。示例图库里的来自 `demo/activity.json`，头像在 `demo/faces/`，由 `demo/library.py` 加上。所以这一页在正式图库里叫“点赞动态”，名字在 `data/status.ts` 里。图库以后有了它们，就在 `backend/admin/dashboard.py` 的 `read_activity` 里一起返回，再改这个名字，页面不用改。
