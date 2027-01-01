@@ -92,13 +92,32 @@ test('管理员预检和替换传文件名和原始字节，头像仍限静态�
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(init.body, file);
-    assert.equal(init.headers['Content-Type'], 'application/octet-stream');
+    assert.equal(init.headers['Content-Type'], 'image/jpeg');
     calls.push(url);
     return Response.json({});
   });
   await api.inspect(file);
   await api.replaceOriginal({ id: 9, digest: 'before' }, file);
   assert.deepEqual(calls, ['inspect', 'library/9/image'].map((path) => path + '?name=' + encodeURIComponent(file.name)));
+});
+
+test('文件夹送审保留 MIME 冲突，无声明时让后台识别，头像仍沿用原请求格式', async (t) => {
+  const page = await openPage(t);
+  const { api } = await page.load('admin/data/api.ts');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url.split('?')[0], init.headers['Content-Type']]);
+    return Response.json({});
+  });
+  await api.addToInbox(new File(['GIF89a'], 'typed.gif', { type: 'image/png' }), 'a');
+  await api.addToInbox(new File(['GIF89a'], 'ok.gif', { type: 'image/gif' }), 'b');
+  await api.addToInbox(new File(['GIF89a'], 'unknown.img'), 'c');
+  await api.inspect(new File(['GIF89a'], 'unknown.img'));
+  await api.addAvatar('测试', new File(['PNG'], 'face.png', { type: 'image/png' }));
+  assert.deepEqual(calls, [
+    ['inbox', 'image/png'], ['inbox', 'image/gif'], ['inbox', 'application/octet-stream'],
+    ['inspect', 'application/octet-stream'], ['avatars', 'application/octet-stream'],
+  ]);
 });
 
 test('单帧和多帧 GIF 都只允许人工审核，名称去掉扩展名，筛选不漏掉旧静态图', async (t) => {

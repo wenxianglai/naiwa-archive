@@ -324,6 +324,10 @@ const raw = (method: string, file: Blob, headers?: Record<string, string>): Requ
   headers: { 'Content-Type': 'application/octet-stream', ...headers },
 });
 
+// 后台按原始字节验证图库格式。保留浏览器声明的 MIME，冲突时由同一校验入口拒绝。
+const archiveBody = (method: string, file: Blob, headers?: Record<string, string>) =>
+  raw(method, file, { 'Content-Type': file.type || 'application/octet-stream', ...headers });
+
 export const labelsOf = ({ name, tag, series }: Labels): Labels => ({ name, tag, series });
 
 type Old = Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>;
@@ -381,7 +385,7 @@ export const api = {
     if (file instanceof File) params.set('name', file.name);
     return request<Picture>(
       `library/${picture.id}/image${params.size ? '?' + params : ''}`,
-      raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
+      archiveBody('PUT', file, { 'X-Previous-Digest': picture.digest }),
     );
   },
 
@@ -391,7 +395,7 @@ export const api = {
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) =>
-    request<{ digest: string; existing?: Picture }>(`inspect?${new URLSearchParams({ name: file.name })}`, raw('POST', file)),
+    request<{ digest: string; existing?: Picture }>(`inspect?${new URLSearchParams({ name: file.name })}`, archiveBody('POST', file)),
 
   analyze: (digest: string, signal: AbortSignal) =>
     request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
@@ -406,7 +410,7 @@ export const api = {
   async addToInbox(file: File, operationId: string, expectedDigest?: string): Promise<AddedEntry> {
     const params = new URLSearchParams({ name: file.name, operation_id: operationId });
     if (expectedDigest) params.set('expected_digest', expectedDigest);
-    const response = await send(`inbox?${params}`, raw('POST', file));
+    const response = await send(`inbox?${params}`, archiveBody('POST', file));
     // 收到成功状态后连接仍可能中断。保留操作标识和清单，重试可取回撤销凭据。
     return response.json().catch(() => {
       throw new NoConnection('未收到完整的送审结果，请检查网络或重新登录后重试');
