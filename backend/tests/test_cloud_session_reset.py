@@ -1,6 +1,7 @@
 """A failed password reset must leave the recovery code and both devices usable."""
 import asyncio
 from contextlib import contextmanager
+import json
 import logging
 from unittest.mock import patch
 
@@ -11,14 +12,21 @@ from tests.cloud_support.gallery import (
     _APP_KEYS, create_app, gallery as gallery, local_postgres as local_postgres, project as project,
 )
 from app.models import User, UserSession
+from app.production import configure_edge
 from app.services import accounts
 from tests.auth_helpers import NEW, PASSWORD, USERNAME, signup
 from tests.test_live_api import client
 
 RESET = "auth/reset-password"
+EDGE_HEADERS = {
+    "Origin": "https://archive.example",
+    "X-Naiwa-Origin": "test-only" * 5,
+    "X-Naiwa-IP": "192.0.2.17",
+    "X-Naiwa-Verified": "1",
+}
 
 
-async def fail_reset(api, engine, body, cookie, caplog):
+async def fail_reset(api, engine, body, cookie, caplog, capsys):
     credentials = select(User.password_hash, User.recovery_code_hash).where(User.id == body["user_id"])
     sessions = select(UserSession.user_id).where(UserSession.user_id == body["user_id"])
     with engine.connect() as conn:
@@ -28,6 +36,7 @@ async def fail_reset(api, engine, body, cookie, caplog):
     transaction = accounts.transaction
     statement, bound, driver = "reset-probe-sql", "reset-probe-value", "reset-probe-driver"
     private = [statement, bound, driver, USERNAME, body["new_password"], body["recovery_code"], cookie, *before]
+    private.extend((EDGE_HEADERS["X-Naiwa-Origin"], EDGE_HEADERS["X-Naiwa-IP"]))
     injected = False
 
     @contextmanager
@@ -48,16 +57,25 @@ async def fail_reset(api, engine, body, cookie, caplog):
             raise OperationalError(statement, {"probe": bound}, RuntimeError(driver))
 
     caplog.clear()
+    capsys.readouterr()
     with patch.object(accounts, "transaction", abort), caplog.at_level(logging.DEBUG, logger="app"):
         failed = await api.post(RESET, json=body)
     assert injected
     assert failed.status_code == 500 and "set-cookie" not in failed.headers
     assert failed.headers["cache-control"] == "private, no-store"
     assert failed.json() == {"error": {"code": "INTERNAL_ERROR", "message": "服务暂时不可用"}}
+
+    # The edge middleware emits JSON to stdout outside Python's logging handlers.
+    captured = capsys.readouterr()
+    event = json.loads(captured.out)
+    duration = event.pop("ms")
+    assert type(duration) is int and duration >= 0
+    assert event == {"event": "http", "route": "/api/v1/auth/reset-password", "method": "POST", "status": 500}
+
     # Include exception text while excluding third-party SQL tracing.
     formatter = logging.Formatter()
     logs = (formatter.format(r) for r in caplog.records if r.name.partition(".")[0] == "app")
-    output = "\n".join((failed.text, *failed.headers.values(), *logs))
+    output = "\n".join((failed.text, *failed.headers.values(), captured.out, captured.err, *logs))
     assert all(value not in output for value in private)
     with engine.connect() as conn:
         # Keep hashes out of pytest's comparison output.
@@ -65,10 +83,13 @@ async def fail_reset(api, engine, body, cookie, caplog):
         assert restored
 
 
-async def exercise(root, engine, caplog):
+async def exercise(root, engine, caplog, capsys):
     app = create_app(root, engine=engine)
+    configure_edge(app, EDGE_HEADERS["X-Naiwa-Origin"])
     name = app.state.session_cookie
     async with app.router.lifespan_context(app), client(app) as first, client(app) as second, client(app) as other:
+        for device in (first, second, other):
+            device.headers.update(EDGE_HEADERS)
         account = await signup(first)
         profile = account["data"]
         login = {"user_id": profile["id"], "password": PASSWORD}
@@ -81,7 +102,8 @@ async def exercise(root, engine, caplog):
 
         # Keep the first device's cookie for replay even if the retry clears its copy.
         async with client(app, first.cookies) as requester:
-            await fail_reset(requester, engine, reset, first.cookies[name], caplog)
+            requester.headers.update(EDGE_HEADERS)
+            await fail_reset(requester, engine, reset, first.cookies[name], caplog, capsys)
             for device in (requester, second):
                 me = await device.get("me")
                 assert me.status_code == 200 and me.json()["data"] == profile
@@ -106,8 +128,9 @@ async def exercise(root, engine, caplog):
         assert fresh.status_code == 200 and fresh.json()["data"] == profile
 
 
-def test_password_reset_rolls_back_without_consuming_recovery_code(gallery, monkeypatch, caplog):
+def test_password_reset_rolls_back_without_consuming_recovery_code(gallery, monkeypatch, caplog, capsys):
     for key in (*_APP_KEYS, "NAIWA_REQUIRE_RUNTIME_ROLE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("NAIWA_ORIGINS", EDGE_HEADERS["Origin"])
     with gallery(seed=17, size=1) as (root, engine):
-        asyncio.run(asyncio.wait_for(exercise(root, engine, caplog), timeout=45))
+        asyncio.run(asyncio.wait_for(exercise(root, engine, caplog, capsys), timeout=45))
