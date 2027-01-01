@@ -44,6 +44,14 @@ def _quilt(source, guide, region, scale):
     ly, lx = ly.ravel(), lx.ravel()
     candidates = context[sy[:, None] + ly, sx[:, None] + lx].reshape(len(sx), -1)
     squares = candidates * candidates
+    # 仅比较底色会优先选中没有纹理的平块。用遮挡周边的细节强度约束候选，
+    # 排除水印及其高斯滤波影响范围，避免把白字当成底纹。
+    grain = np.minimum(abs(source - context).max(2), .08)
+    known = (distance > max(3, r // 2)).astype(np.float32)
+    support = (r * 6 + 1,) * 2
+    nearby = cv2.blur(grain * known, support) / np.maximum(cv2.blur(known, support), .01)
+    texture = cv2.blur(grain, (2 * r + 1,) * 2)[sy, sx]
+    reused = np.zeros_like(texture)
     iy, ix = np.ogrid[-r : r + 1, -r : r + 1]
     mix = np.clip(2.55 - np.maximum(abs(ix), abs(iy)) / r * 2.65, 0, 1).astype(np.float32)
     filled = (~region).astype(np.float32)
@@ -59,14 +67,20 @@ def _quilt(source, guide, region, scale):
         # 加权平方距离省去目标自身的常数项，以免逐块分配候选矩阵。
         cost = cv2.gemm(squares, weight[:, None], 1, None, 0).ravel()
         cost -= 2 * cv2.gemm(candidates, (weight * vector)[:, None], 1, None, 0).ravel()
+        cost += weight.sum() * (8 * (texture - nearby[y, x]) ** 2 + reused)
         cost += 0.000002 * ((sy - y) ** 2 + (sx - x) ** 2) / scale**2
         j = np.argmin(cost)
         a, c = sy[j], sx[j]
+        # 同一小块连续贴到相邻位置时，孤立的高光会排成规则的点线。
+        reused[(sy - a) ** 2 + (sx - c) ** 2 < r ** 2] += .0008
         donor = source[a - r : a + r + 1, c - r : c + r + 1]
         delta = small - context[a - r : a + r + 1, c - r : c + r + 1]
         # 仅校正底色。差异大的边界保留原有轮廓，避免把别处的字幕带进来。
         correction = cv2.GaussianBlur(delta, (0, 0), r * 0.5)
         candidate = np.clip(donor + 0.90 * correction, 0, 1)
+        # 细颗粒附近的亮点可能来自不相关的反光或字幕，不让它们盖过预测轮廓。
+        limit = np.maximum(.012, 4 * nearby[target])[..., None]
+        candidate = np.clip(candidate, current[target] - limit, current[target] + limit)
         confidence = 1 / (1 + (np.abs(delta).max(2) / 0.22) ** 4)
         blend = mix * (1 - filled[target]) * confidence
         current[target] += blend[..., None] * (candidate - current[target])
@@ -106,7 +120,7 @@ def finish(source, patch, stamp, account, s):
         delta = patch - clear
         p = cv2.GaussianBlur(delta, (0, 0), 4 * s)
         patch[account] = np.clip(clear + 0.55 * p, 0, 1)[account]
-    if smooth < 0.005:
+    if smooth < 0.0025:
         # 平滑渐变中保留跨过账号的物体边缘，仅消除低对比度颗粒。
         if account is not None and account.any():
             roi = cv2.bilateralFilter(patch, 0, 0.08, max(1.0, 4 * s))
@@ -116,4 +130,5 @@ def finish(source, patch, stamp, account, s):
     denoised = cv2.GaussianBlur(guide, (0, 0), max(1.0, 2.2 * s))
     guide[merged] = denoised[merged]
     matched = _quilt(source, guide, merged, s)
-    patch[merged] = matched[merged]
+    # 纹理块与原有预测混合，避免把邻处的高光和色偏完整移入修补区。
+    patch[merged] = .55 * matched[merged] + .45 * patch[merged]

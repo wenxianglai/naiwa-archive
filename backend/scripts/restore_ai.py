@@ -135,10 +135,25 @@ def repair_ai(original, clean, mask, mark):
         solid = source[(chroma > .5) & (distance < h)]
         if len(solid) > h and np.max(solid.std(0)) < .09:
             foreground = np.median(solid, axis=0)
-            strength = np.clip((chroma-.05)/.045, 0, 1)
-            strength = cv2.GaussianBlur(strength, (0, 0), 1)
-            touched = distance <= .14*h
-            patch[touched] = color + (foreground-color) * strength[touched, None]
+            # 压缩后的色度会溢出轮廓。单色图形的长直边由色度边界拟合，
+            # 避免把白字造成的局部色差当成笔画上的缺口。
+            ink = (chroma > .14 * np.ptp(foreground)).astype(np.uint8)
+            radius = max(1, round(.04*h))
+            ink = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((2*radius+1,) * 2, np.uint8))
+            contours, _ = cv2.findContours(ink, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            outline = np.zeros_like(ink)
+            edges = [cv2.approxPolyDP(c, min(.09*h, .016*cv2.arcLength(c, True)), True)
+                     for c in contours]
+            # 只有另一个笔画也落在同一基线上时，才对齐被压缩噪声抬高的端点。
+            for edge in edges:
+                points = edge[:, 0]
+                baseline = points[:, 1].max()
+                if np.count_nonzero(points[:, 1] >= baseline - .06*h) >= 3:
+                    points[points[:, 1] >= baseline - .16*h, 1] = baseline
+            cv2.drawContours(outline, edges, -1, 255, cv2.FILLED, cv2.LINE_AA)
+            strength = outline.astype(np.float32) / 255
+            blend = np.clip((.24*h-distance) / (.14*h), 0, 1)
+            patch += blend[..., None] * (color + (foreground-color) * strength[..., None] - patch)
         return result
     if rows-end < 2:
         return None

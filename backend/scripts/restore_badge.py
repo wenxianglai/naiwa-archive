@@ -135,10 +135,12 @@ def _texture(source, patch, region, unit, avoid=None):
     below = source[end:end+gap, left:right]
     a, b = above.mean(0), below.mean(0)
     error = np.abs(a - b).max(1)
-    if np.quantile(error, .8) < .07 and (np.max(a.std(axis=0)) > .05 or error.max() < .02):
+    if np.quantile(error, .95) < .04 and (np.max(a.std(axis=0)) > .05 or error.max() < .02):
         t = ((y - top + 1) / (end - top + 1)).astype(np.float32)[:, None]
         lines = a[x - left] * (1-t) + b[x - left] * t
-        weight = np.clip(1.2 - error[x - left, None] * 8, 0, 1)
+        # 轮廓可能只在少数列向外凸出。上下两端相同但预测中段不同，保留预测。
+        deviation = np.abs(patch[y, x] - lines).max(1)
+        weight = np.clip(1.2 - np.maximum(error[x - left], deviation)[:, None] * 8, 0, 1)
         patch[y, x] += weight * (lines - patch[y, x])
         return
     # 用相邻完整区域的高频成分延续颗粒和笔触，不把相邻的轮廓移入底图。
@@ -216,6 +218,9 @@ def repair_badge(original, clean, mask, mark):
             line = ((yy >= y + 1.31*h) & (yy <= y + 2.08*h)
                     & (xx >= x - 2.65*w) & (xx <= x + 1.10*w))
             account |= line
+            # 局部响应小于一个像素时，放大后的掩膜边缘仍会留下彩色点。
+            account = cv2.dilate(account.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+            account &= ~stamp
         if np.count_nonzero(account.any(axis=1)) > 32*s and w < 75*s:
             # 重叠署名遮住账号下半部时，掩膜会在交界处留下一排半截字符。
             account = cv2.morphologyEx(account.astype(np.uint8), cv2.MORPH_CLOSE,

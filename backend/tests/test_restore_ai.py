@@ -55,3 +55,17 @@ def test_partial_doubao_match_requires_network_and_bridges_edge():
     repaired = repair_ai(image, base, mask, mark)
     np.testing.assert_allclose(repaired, base, atol=1e-5)
     assert detect_ai(repaired, mask) is None
+
+
+def test_colored_stroke_keeps_straight_edge_under_white_letters():
+    image = np.ones((900, 900, 3), np.float32)
+    image[-100:-32, -143:-127] = (.92, .86, .18)
+    base = image.copy()
+    region = np.s_[-48:-19, -159:-21]
+    image[region] += template("doubao_stencil")[..., None] * .74 * (1-image[region])
+    mark = ("doubao", 159, 48, 138, 29)
+    repaired = repair_ai(image, image, np.zeros(image.shape[:2]), mark)
+    assert repaired is not None
+    np.testing.assert_allclose(repaired[-47:-33, -142:-128], base[-47:-33, -142:-128], atol=.01)
+    np.testing.assert_allclose(repaired[-30:, :], 1, atol=.01)
+    np.testing.assert_array_equal(repaired[:-100], base[:-100])

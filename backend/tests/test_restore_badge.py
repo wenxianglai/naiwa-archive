@@ -6,7 +6,7 @@ from PIL import Image
 np = pytest.importorskip("numpy")
 cv2 = pytest.importorskip("cv2")
 
-from scripts.restore_badge import badge, repair_badge
+from scripts.restore_badge import _texture, badge, repair_badge
 
 
 def stencil(name):
@@ -74,3 +74,15 @@ def test_ordinary_caption_does_not_match_corner_badge():
     cv2.putText(text, "Sunny day!", (698, 868), cv2.FONT_HERSHEY_SIMPLEX, .9, 255, 2)
     image[text > 0] = 1
     assert badge(image, np.ones(image.shape[:2], np.float32)) is None
+
+
+def test_vertical_interpolation_preserves_curved_outline_inside_account():
+    base = np.ones((120, 260, 3), np.float32)
+    cv2.circle(base, (54, 73), 43, (.25, .35, .45), -1)
+    account = np.zeros(base.shape[:2], bool)
+    account[53:94, 38:218] = True
+    source = base.copy()
+    source[account] = 1
+    patch = base.copy()
+    _texture(source, patch, account, 1)
+    np.testing.assert_allclose(patch, base, atol=1e-6)
