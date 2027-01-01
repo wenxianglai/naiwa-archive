@@ -154,3 +154,32 @@ def test_dark_signature_does_not_extend_a_red_side_light():
     restored = repair_inset(marked, marked, mask)
     np.testing.assert_allclose(restored, image, atol=1/255)
     assert not inset(restored, mask)
+
+
+def test_truncated_account_does_not_extend_compression_noise():
+    image = framed()
+    image[195:228, 160:235] = .69
+    image[195:228, 175:190] = .35
+    image[221, 206] += .037
+    image[224:228, 175:190] += .19
+    image[224:228, 214:234:2] += .17
+    assert inset(image)
+    restored = repair_inset(image, image)
+    assert not inset(restored)
+    assert np.ptp(restored[224:228, 196:232]) < .02
+    assert restored[224:228, 178:187].max() < .4
+    np.testing.assert_array_equal(restored[:220], image[:220])
+
+
+def test_truncated_account_continues_a_slanted_silhouette():
+    image = framed()
+    y, x = np.indices((33, 75))
+    dist = np.abs(x-22) + (y-29) * .25
+    clean = .35 + .34*np.clip((dist - 8) / 2, 0, 1)
+    image[195:228, 160:235] = clean[..., None]
+    image[224:228, 175:190] += .18
+    image[224:228, 214:234:2] += .17
+    assert inset(image)
+    restored = repair_inset(image, image)
+    assert not inset(restored)
+    assert np.abs(restored[227, 160:235, 0] - clean[-1]).max() < .10

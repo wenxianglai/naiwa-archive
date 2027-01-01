@@ -113,7 +113,10 @@ def _sloped_background(patch):
     fill = (1-t[..., None])*warp(0) + t[..., None]*warp(1)
     if np.mean(np.abs(fill-patch).max(2) < .045) < .55:
         return None
-    return fill
+    # 留白处渐变衔接，避免在账号左右两端留下接缝。
+    width = max(1, h // 10)
+    weight = np.clip(np.minimum(x, w-1-x) / width, 0, 1).astype(np.float32)
+    return patch + weight[None, :, None] * (fill-patch)
 
 
 def _note(delta, *, gap=False):

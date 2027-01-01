@@ -361,8 +361,25 @@ def repair_inset(original, clean, mask=None, network=None):
         return result
     if kind == "cut":
         # 被内框切断的文字下方没有可用样本，延续上方轮廓和亮度斜率。
-        slope = np.clip((clean[t-2, box_left:r] - clean[t-6, box_left:r]) / 4, -.012, .012)
-        block[:] = np.clip(clean[t-2, box_left:r] + slope * np.arange(2, b-t+2)[:, None, None], 0, 1)
+        # 低反差压缩噪声不能沿列拉成竖线。用每段轮廓自身的水平位移延续斜边。
+        strip = clean[t-8:t, box_left:r]
+        smooth = cv2.bilateralFilter(strip, 5, .09, 1.5)
+        result[t-2:t, box_left:r] = smooth[-2:]
+        upper, lower = smooth[0], smooth[-1]
+        grad = np.gradient((upper + lower).mean(1) / 2)
+        delta = (lower - upper).mean(1)
+        def local(values):
+            return cv2.GaussianBlur(values[None], (9, 1), 2)[0]
+        motion = np.clip(-local(grad * delta) / (local(grad ** 2) + .0005), -4, 4)
+        cols = np.arange(r-box_left, dtype=np.float32)[None]
+        def sample(line, position):
+            return cv2.remap(line[None], position, np.zeros_like(position), cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_REPLICATE)
+        step = np.arange(1, b-t+1, dtype=np.float32)[:, None] / (len(strip)-1)
+        aligned = sample(upper, cols - motion)
+        slope = np.clip(lower - aligned[0], -.08, .08)
+        coords = cols - step * motion
+        block[:] = np.clip(sample(lower, coords) + step[..., None] * sample(slope, coords), 0, 1)
         # 缩略图压缩会把白字的轮廓扩散到内框外。外框均匀时只平滑紧贴的几行。
         rim = result[b:b+9, box_left:r]
         if len(rim) >= 7 and np.max(rim.std(axis=(0, 1))) < .035:

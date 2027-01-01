@@ -238,6 +238,7 @@ def test_account_with_gap_follows_sloping_edges_and_preserves_caption():
     cv2.line(marked, (123, 384), (123, 372), (1.,)*3, 2)
     cv2.line(marked, (123, 373), (128, 376), (1.,)*3, 2)
     box, patch = edge_label(marked, mask)
+    np.testing.assert_array_equal(patch[:, [0, -1]], marked[box][:, [0, -1]])
     marked[box] = patch
     assert np.abs(marked - base).max() < .05
     assert edge_label(marked, mask) is None
