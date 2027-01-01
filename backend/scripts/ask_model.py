@@ -2,13 +2,8 @@
 # requires-python = ">=3.12,<3.15"
 # dependencies = ["ultralytics==8.4.253", "transformers==5.13.0", "torch==2.14.1", "torchvision==0.29.1"]
 # ///
-"""Shows the pictures in inbox/ to the four models of naiwa-yolo-model. 审核 in the admin then says what they think.
-
-Run it in the project folder with uv run backend/scripts/ask_model.py. uv gives it a Python and a PyTorch of its own,
-so the backend needs neither. It adds one line per picture to inbox/.model.jsonl, and it can stop and go on at any time.
-A picture that is clearly not 奶蛙 moves to 退回 by itself.
-
-管理端使用 --serve。这个模式只计算建议和相似特征，不写审核意见，也不移动图片。
+"""为待审图片生成建议，管理员决定是否通过。脚本不会退回或移动图片。
+管理端使用 --serve 模式，只计算建议和相似特征，不写入审核意见。
 """
 import argparse
 import json
@@ -20,27 +15,62 @@ from contextlib import redirect_stdout, suppress
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from stat import S_ISREG
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from threading import Thread
-from typing import TYPE_CHECKING, BinaryIO
-
-if TYPE_CHECKING or __package__:
-    from .inbox_files import move_copies, review_lock
-else:
-    from inbox_files import move_copies, review_lock
+from typing import BinaryIO
 
 PROJECT = Path(__file__).resolve().parents[2]
 RESULTS = ".model.jsonl"  # admin/opinions.py reads it
 LOOKS = ".similar.db"  # What each picture looks like, to find copies of it later.
 SUFFIXES = {".jpg", ".jpeg", ".png"}
 MODELS = ("gallery.json", "naiwa.pt", "similar.pt", "tags.pt", "collections.pt")
-RETURNED = Path("退回", "不是奶蛙")  # admin/inbox.py moves a picture there when somebody returns it for this reason.
 
 
 def version_of(models: Path) -> str:
     """Differs after every change of a model. A new version looks at all pictures again."""
     return sha256(b"".join(sha256((models / "model" / name).read_bytes()).digest() for name in MODELS)).hexdigest()[:12]
+
+
+@lru_cache(maxsize=8)
+def _weight_digest(path: Path, size: int, modified: int, inode: int) -> bytes:
+    return sha256(path.read_bytes()).digest()
+
+
+def light_version(models: Path) -> str:
+    """与已有的轻量建议缓存共用版本号。轮询时仅在权重变化后重新计算摘要。"""
+    folder = models / "model/student"
+    weights = folder / "detect.onnx"
+    stat = weights.stat()
+    digest = _weight_digest(weights, stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    return "light-" + sha256(digest + (folder / "detect.json").read_bytes()).hexdigest()
+
+
+def serve_light(models: Path, inbox: Path) -> int:
+    """独立推理环境只读取待审图，每行返回一条结果。缓存由调用方核对后写入。"""
+    output = sys.stdout
+    with redirect_stdout(sys.stderr):
+        version = light_version(models)
+        sys.path.insert(0, str(models / "scripts"))
+        from student_detect import Checker  # type: ignore[import-not-found]
+
+        checker = Checker()
+        for line in sys.stdin:
+            row = None
+            try:
+                digest, name = json.loads(line)
+                path = inbox / name
+                if (path.parent == inbox and not name.startswith(".") and path.suffix.lower() in SUFFIXES
+                        and S_ISREG(path.lstat().st_mode) and digest_of(path) == digest):
+                    result = checker.check(path)
+                    if result["score"] is not None and digest_of(path) == digest:
+                        row = dict(digest=digest, model=version, review_version=version,
+                                   answer=result["answer"], score=result["score"])
+            except Exception as exc:
+                print(f"轻量模型未能识别图片，{type(exc).__name__}", file=sys.stderr)
+            print(json.dumps(row, allow_nan=False), file=output, flush=True)
+    return 0
 
 
 def digest_of(path: Path) -> str | None:
@@ -52,7 +82,7 @@ def digest_of(path: Path) -> str | None:
 
 
 def pictures_in(folder: Path) -> dict[str, list[Path]]:
-    """只读第一层目录。相同内容只推理一次，退回时保留每份文件。"""
+    """只读第一层目录。相同内容只推理一次，保留每份文件。"""
     files = sorted(path for path in (folder.iterdir() if folder.is_dir() else [])
                    if path.suffix.lower() in SUFFIXES and not path.name.startswith(".") and path.is_file())
     groups: dict[str, list[Path]] = {}
@@ -74,34 +104,14 @@ def rows_in(results: Path) -> dict[str, dict]:
     return rows
 
 
-def send_back(paths: list[Path], digest: str, originals: Path | None = None) -> bool:
-    """推理结束后，在审核锁内核对图库和每份待审文件。"""
-    inbox = paths[0].parent
-    try:
-        with review_lock(inbox):
-            # 推理时有人通过了这张图。原图按字节保存，只有大小相同的才需要重读。
-            if originals is not None and originals.is_dir():
-                size = paths[0].stat().st_size
-                for original in originals.iterdir():
-                    if original.suffix.lower() in SUFFIXES and original.stat().st_size == size:
-                        if sha256(original.read_bytes()).hexdigest() == digest:
-                            return False
-            move_copies(paths, inbox / RETURNED, digest)
-    except OSError:
-        return False  # Another program has the file open. The picture stays on 审核, which shows the answer.
-    return True
-
-
-def load(models: Path, looks: Path, indexed: set[str] | None = None):
-    """Opens the four models. The first function remembers what a library picture looks like. The second one asks about
-    a new picture, and compares it with the ones in `known`, by digest."""
+def load_classifier(models: Path, *, people: Path | None = None):
+    """共享检测、标签和合集推理。独立使用时无需查重模型或相似图片索引。"""
     os.environ.setdefault("YOLO_OFFLINE", "true")  # Without it, ultralytics reports how it is used.
     sys.path.insert(0, str(models / "scripts"))
     import collect  # type: ignore[import-not-found]
     import tag  # type: ignore[import-not-found]
     import torch  # type: ignore[import-not-found]
     from gallery_check import Checker  # type: ignore[import-not-found]
-    from similar import Similar  # type: ignore[import-not-found]
 
     # The tag model and the collection model start with the same steps, which take nearly all the time.
     encode = tag.encode
@@ -115,9 +125,27 @@ def load(models: Path, looks: Path, indexed: set[str] | None = None):
     tag.encode = collect.encode = encode_once
     checker = Checker()
     checker.check = lru_cache(maxsize=1)(checker.check)
-    tagger = tag.Tagger(checker=checker)
+    tagger = tag.Tagger(checker=checker) if people is None else tag.Tagger(checker=checker, people=people)
     collector = collect.Collector(tagger=tagger)
-    similar = Similar(db=looks, device=tagger.device)
+
+    def predict(path: Path) -> dict:
+        checker.check.cache_clear()
+        seen = checker.check(path)
+        answer = {"answer": seen["answer"], "score": seen["score"]}
+        if seen["score"] is None:
+            return answer
+        return {**answer, "tag": tagger.tag(path)["tag"], "series": collector.collect(path)["title"]}
+
+    return checker, tagger.device, predict
+
+
+def load(models: Path, looks: Path, indexed: set[str] | None = None):
+    """Opens the four models. The first function remembers what a library picture looks like. The second one asks about
+    a new picture, and compares it with the ones in `known`, by digest."""
+    checker, device, predict = load_classifier(models)
+    from similar import Similar  # type: ignore[import-not-found]
+
+    similar = Similar(db=looks, device=device)
     similar.checker = checker
     if indexed is not None:
         names, ids, _, _ = similar.load()
@@ -139,13 +167,10 @@ def load(models: Path, looks: Path, indexed: set[str] | None = None):
 
     @lru_cache(maxsize=128)
     def classify(digest: str, path: Path) -> dict:
-        checker.check.cache_clear()
-        seen = checker.check(path)
-        answer = {"answer": seen["answer"], "score": seen["score"]}
-        if seen["score"] is None:
-            return answer
+        row = predict(path)
+        if row["score"] is None:
+            return row
         similar.add(path, digest)
-        row = {**answer, "tag": tagger.tag(path)["tag"], "series": collector.collect(path)["title"]}
         if indexed is not None and digest_of(path) != digest:
             raise ValueError("推理期间图片已改变")
         return row
@@ -305,9 +330,9 @@ def look_at(pictures: dict[str, Path], known: set[str], ask):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="让模型先看一遍等审核的图片。结果写进 inbox/.model.jsonl，后台的审核页会读它")
-    parser.add_argument("--models", type=Path, default=PROJECT.parent / "naiwa-yolo-model",
-                        help="naiwa-yolo-model 的文件夹，默认在项目文件夹的旁边")
+    parser = argparse.ArgumentParser(description="为待审图片生成模型建议，不更改审核状态")
+    parser.add_argument("--models", type=Path, help="模型文件夹，使用轻量版时请同时指定 --light")
+    parser.add_argument("--light", action="store_true", help="只用轻量版识别奶蛙，结果写入 inbox/.model.light.jsonl")
     parser.add_argument("--inbox", type=Path, default=PROJECT / "inbox", help="图片的文件夹，默认是项目里的 inbox/")
     parser.add_argument("--library", type=Path, default=PROJECT / "storage" / "postgres",
                         help="图库的文件夹，就是 .env 里的 NAIWA_STORAGE，默认是 storage/postgres。用来找馆里已经有的图片")
@@ -315,6 +340,26 @@ def main() -> int:
     mode.add_argument("--serve", action="store_true", help="逐行读写审核建议，不移动图片，也不写入审核意见")
     mode.add_argument("--prepare", action="store_true", help="准备审核模型，不扫描图库或移动任何图片")
     args = parser.parse_args()
+    if args.serve and args.light:
+        if not args.models:
+            parser.error("--serve 需要 --light 和 --models")
+        return serve_light(args.models.resolve(), args.inbox.resolve())
+    if args.light or (__package__ and not args.models and not args.serve and not args.prepare):
+        if not __package__:
+            sys.path.insert(0, str(PROJECT / "backend"))
+        from admin.light_review import LightReview
+        from app.light_models import light_models
+
+        models = args.models or light_models()
+        if models:
+            try:
+                return LightReview(args.library, args.inbox, models).scan_once()
+            except (OSError, ValueError) as exc:
+                print(f"无法完成轻量扫描，请检查模型和目录。{exc}", file=sys.stderr)
+                return 1
+        if args.light:
+            parser.error("请先安装轻量模型，或用 --models 指定模型文件夹")
+    args.models = args.models or PROJECT.parent / "naiwa-yolo-model"
     if args.prepare:
         with TemporaryDirectory() as folder:
             load(args.models.resolve(), Path(folder) / LOOKS)
@@ -335,7 +380,6 @@ def main() -> int:
     before = rows_in(results)
     answers = {digest: row["answer"] for digest, row in before.items() if row["model"] == version}
     left = {digest: paths[-1] for digest, paths in waiting.items() if digest not in answers}
-    returned: set[str] = set()
     status = 0
     if left:
         print(f"有 {len(left)} 张新图片，正在打开模型。第一次要下载 1.5 GB", flush=True)
@@ -349,20 +393,11 @@ def main() -> int:
                     answers[digest] = row["answer"]
                     line = json.dumps({"digest": digest, "model": version, **row}, ensure_ascii=False)
                     print(line, file=file, flush=True)
-                    was_no = before.get(digest, {}).get("answer") == "no"  # Then somebody has brought it back since.
-                    if row["answer"] == "no" and not was_no:
-                        if send_back(waiting[digest], digest, args.library / "original"):
-                            returned.add(digest)
         except KeyboardInterrupt:
             print("\n停下了。看过的都存好了，再运行一次会接着看")
             status = 130
     count = Counter(answers.get(digest) for digest in waiting)
     print(f"是奶蛙 {count['yes']} 张，说不准 {count['unsure']} 张，不是奶蛙 {count['no']} 张。刷新后台的审核页，就看得到")
-    if returned:
-        # 推理期间可能有新副本进入待审目录。整批结束后只核对一次。
-        returned.difference_update(pictures_in(args.inbox))
-    if returned:
-        print(f"不是奶蛙的 {len(returned)} 张已经退回。请在“已退回”里看一眼，不对的可以重新审核")
     return status
 
 

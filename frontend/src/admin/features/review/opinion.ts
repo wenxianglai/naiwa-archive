@@ -1,4 +1,4 @@
-// 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。模型没有看过时，审核页和以前一样。
+// 模型怎么看等审核的图片：哪些可以一起通过，哪些要自己看。
 import type { Entry, Labels } from '../../data/api';
 import { readDraft, useDraft } from '../../data/drafts';
 import { codeOf, restoreAction, weightOf } from '../../format';
@@ -8,8 +8,8 @@ export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
-  ['clear', '是奶蛙'],
-  ['rest', '要自己看'],
+  ['clear', '模型建议通过'],
+  ['rest', '其他待审'],
   ['restore', '待修复'],
 ];
 
@@ -23,19 +23,24 @@ interface Doubt {
   readonly reason: string | null;
 }
 
-/** 没有什么要注意时返回 null */
-export function doubtAbout({ similar, twin, model }: Entry): Doubt | null {
-  if (similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
-  if (twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+function modelDoubt({ model, suggestion }: Entry): Doubt | null {
+  if (suggestion) return null; // 云端建议不预选退回原因
   if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
   if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
   return null;
 }
 
+/** 没有什么要注意时返回 null */
+export function doubtAbout(entry: Entry): Doubt | null {
+  if (entry.similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
+  if (entry.twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+  return modelDoubt(entry);
+}
+
 export function isIn(group: Group, entry: Entry): boolean {
   if (group === 'all') return true;
   if (entry.restore_issues?.length) return group === 'restore';
-  const clear = entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
+  const clear = !entry.suggestion && entry.model?.answer === 'yes' && !entry.indexing && !doubtAbout(entry);
   return group === (clear ? 'clear' : 'rest');
 }
 
@@ -59,12 +64,18 @@ function filenameSuggestion(name: string): string | null {
   return /^(?:(?:NW-)?\d+|[a-f\d]{32,})$/i.test(stem) ? null : limited(stem);
 }
 
-/** 待审核图片的默认名称，以及模型选的合集和标签 */
-export const suggestionFor = ({ model, name, state, source_title }: Entry): Labels => ({
-  name: state === 'waiting' ? limited(source_title?.trim() || '') ?? filenameSuggestion(name) : null,
-  tag: model?.tag ?? [],
-  series: model?.series ?? null,
-});
+/** 清单和人工草稿优先。只有没有指定名称时，才依次尝试来源、模型建议和文件名。 */
+export function suggestionFor({ model, suggestion, name, state, draft, source_title }: Entry): Labels {
+  const advice = suggestion ?? model;
+  return {
+    name: state === 'waiting'
+      ? limited(source_title?.trim() || '') ?? limited(suggestion?.name?.trim() || '') ?? filenameSuggestion(name)
+      : null,
+    tag: advice?.tag ?? [],
+    series: advice?.series ?? null,
+    ...(state === 'waiting' && draft),
+  };
+}
 
 /** 合集和标签都还是模型选的，没有改过 */
 export const isSuggested = ({ model }: Entry, { tag, series }: Labels) =>
@@ -80,7 +91,6 @@ export function useEntryLabels(entry: Entry): Labels {
   return useDraft(entry.digest, defaults.name) ?? defaults;
 }
 
-/** 退回的原因就是模型觉得的。多半是 ask_model.py 自己退回的，还没有人看过 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';
 
 /** 队列里最要紧的一句：编号、为什么退回，或者为什么要自己看。都没有就是 '' */
@@ -88,5 +98,6 @@ export function remarkOn(entry: Entry): string {
   if (entry.state === 'accepted') return codeOf(entry.meme!);
   if (entry.state === 'rejected') return isModelsReason(entry) ? '模型觉得不是奶蛙' : entry.reason!;
   const action = entry.restore_issues && restoreAction(entry.restore_issues);
-  return [action, doubtAbout(entry)?.note, entry.indexing && '查重中'].filter(Boolean).join(' · ');
+  const duplicate = (entry.similar || entry.twin) && '可能重复';
+  return [action, modelDoubt(entry)?.note, duplicate, entry.indexing && '查重中'].filter(Boolean).join(' · ');
 }

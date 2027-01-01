@@ -5,7 +5,8 @@ import { LabelEditor, Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry, Names } from '../../data/api';
-import { codeOf, sizeOf, weightOf } from '../../format';
+import { canRestore } from '../../data/status';
+import { codeOf, restoreReason, sizeOf, weightOf } from '../../format';
 import { labelsIn } from '../../labels';
 import {
   accept,
@@ -62,6 +63,7 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const restoreEnabled = canRestore.use();
   const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
   const opinion = [
@@ -108,7 +110,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <dd className="number" id="fact-bytes">
           {numberedSize(entry) ?? weightOf(entry.bytes)}
         </dd>
-        {!isAsking && (
+        {!isAsking && restoreEnabled && (
           <>
             <dt>修复</dt>
             <dd>
@@ -118,6 +120,11 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         )}
       </dl>
 
+      {!isAsking && !!entry.restore_issues?.length && (
+        <p className="muted" role="status">
+          疑似{restoreReason(entry.restore_issues)}。{restoreEnabled && '可先查看修复效果。'}核对后可直接通过原图。
+        </p>
+      )}
       {isAsking ? (
         <RejectPanel />
       ) : (

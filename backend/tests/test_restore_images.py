@@ -2,6 +2,7 @@ import json
 import sys
 from hashlib import sha256
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageDraw, ImageFilter
@@ -24,6 +25,90 @@ def test_watermark_needs_visible_change_inside_the_mask():
     specks[:, :, 2:8, 2:8] = 1
     specks[:, :, 2:8, 80:86] = 1
     assert not restore_images.has_watermark(image, image + specks, specks)
+
+
+@pytest.mark.parametrize(("row", "color", "marked"), [
+    (0, 254, False),
+    (0, 240, True),
+    (32, 240, False),
+    (32, 0, True),
+])
+def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch, run, row, color, marked):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    for file in restore_images.LIGHT_FILES:
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).touch()
+
+    class Restore:
+        def __init__(self, *, library):
+            assert library is None
+
+        def erase(self, rgb):
+            mask = np.zeros(rgb.shape[:2])
+            mask[row:row + 5, :20] = 1
+            clean = rgb.copy()
+            clean[mask > 0] = color / 255
+            return clean, mask
+
+        def grow(self, rgb, height, width):
+            return np.broadcast_to(rgb[row, 0], (height, width, 3))
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, "student_restore", SimpleNamespace(
+        Restore=Restore, to_array=lambda image: np.asarray(image, np.float32) / 255,
+        to_image=lambda rgb: Image.fromarray(np.rint(rgb * 255).astype(np.uint8)),
+    ))
+    source = tmp_path / "待审.png"
+    Image.new("RGBA", (96, 64), (255, 255, 255, 123)).save(source)
+    digest = sha256(source.read_bytes()).hexdigest()
+    args = ["--light", "--models", str(tmp_path)]
+    assert run(source, *args) == 0
+    out = tmp_path / "out"
+    report = json.loads((out / f"{digest}.json").read_bytes())
+    assert report["version"] == 4
+    assert report["issues"] == (["watermark", "unclear"] if marked else ["unclear"])
+    with Image.open(out / f"{digest}.png") as result:
+        assert result.size == (384, 256)
+        assert result.getpixel((0, 0)) == (color if marked else 255,) * 3 + (123,)
+    (out / "scenes.json").write_text(json.dumps({digest: {"scene": "erase"}}))
+    assert run(source, *args) == 0
+    with Image.open(out / f"{digest}.png") as result:
+        assert result.size == (96, 64)
+        assert result.getpixel((0, row)) == (color,) * 3 + (123,)
+    assert sha256(source.read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize("output", [".restore", ".restore/light"])
+@pytest.mark.parametrize(("scene", "issues"), [("keep", []), ("enhance", ["unclear"])])
+def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, scene, issues):
+    source = tmp_path / "待审.png"
+    digest = picture(source, 128)
+    folder = tmp_path / ".restore"
+    folder.mkdir()
+    review = {"scene": scene}
+    (folder / "scenes.json").write_text(json.dumps({digest: review}))
+    monkeypatch.setattr(sys, "argv", ["restore_images.py", "--source", str(source), "--light",
+                                      "--out", str(tmp_path / output), "--scan-only"])
+
+    def unexpected_erase(rgb):
+        pytest.fail("manual keep/enhance must not erase")
+
+    monkeypatch.setattr(restore_images, "load_light", lambda _: (unexpected_erase, None))
+    assert restore_images.main() == 0
+    report = json.loads((folder / "light" / f"{digest}.json").read_bytes())
+    assert report == {"version": 4, "review": review, "issues": issues}
+    assert not list(folder.rglob("*.png"))
+
+
+def test_legacy_scan_cannot_write_light_report(tmp_path, monkeypatch):
+    source = tmp_path / "待审.png"
+    picture(source)
+    out = tmp_path / ".restore/light"
+    monkeypatch.setattr(sys, "argv", ["restore_images.py", "--source", str(source), "--out", str(out)])
+    with pytest.raises(SystemExit):
+        restore_images.main()
+    assert not out.exists()
 
 
 def test_dithered_small_frame_needs_enhancement():
@@ -201,6 +286,13 @@ def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
     assert run(path, mark=True) == 0
     report = out / f"{digest}.json"
     assert json.loads(report.read_bytes())["issues"] == []
+    assert not report.with_suffix(".png").exists()
+    reviews.write_text(json.dumps({digest: {"scene": "enhance"}}))
+    assert run(path, mark=True) == 0
+    assert json.loads(report.read_bytes())["issues"] == ["unclear"]
+    with Image.open(report.with_suffix(".png")) as preview:
+        assert preview.size == (512, 512)
+        assert preview.convert("RGB").getpixel((1, 1)) == (0, 0, 0)
     box = [32, 32, 230, 230]
     review = {"scene": "both", "box": box}
     reviews.write_text(json.dumps({digest: review}))

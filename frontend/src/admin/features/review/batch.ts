@@ -1,10 +1,9 @@
 import type { Entry, Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
-import { dropDraft, readDraft, replaceDraft, takeAwayDraft } from '../../data/drafts';
-import { waiting } from '../../data/status';
+import { dropDraft, readStoredDraft, replaceDraft, type Draft } from '../../data/drafts';
 import { doEach } from '../../messages';
 import { entriesIn, readInbox } from './desk';
-import { labelsFor, suggestionFor } from './opinion';
+import { labelsFor } from './opinion';
 
 export type TagMode = 'add' | 'remove' | 'replace';
 export interface Change {
@@ -16,6 +15,8 @@ export interface Plan {
   entry: Entry;
   before: Labels;
   after: Labels;
+  /** 明确清空名称或合集时，即使暂时没有建议也要记住。 */
+  explicitClear?: 'name' | 'series';
 }
 export type Undo = () => Promise<number>;
 const equal = (a: Labels, b: Labels) => a.name === b.name && a.series === b.series &&
@@ -28,48 +29,55 @@ export function preview(entries: readonly Entry[], change?: Change): Plan[] {
     const { mode, tags, series } = change;
     const tag = mode === 'remove' ? before.tag.filter((name) => !tags.includes(name))
       : mode === 'replace' ? tags : [...new Set([...before.tag, ...tags])];
-    return { entry, before, after: { ...before, tag, series: series === undefined ? before.series : series } };
+    return { entry, before, after: { ...before, tag, series: series === undefined ? before.series : series },
+      explicitClear: series === null ? 'series' : undefined };
   });
+}
+
+/** 预览后模型可能又有了结果。沿用预览时看到的标注，只核对文件、来源和人工草稿的变化。 */
+function matchesPreview(entry: Entry, row: Plan) {
+  const original = labelsFor({ ...entry, model: row.entry.model, suggestion: row.entry.suggestion });
+  return entry.name === row.entry.name && equal(original, row.before);
 }
 
 async function pending() {
   await readInbox();
   const entries = entriesIn('waiting');
-  waiting.set(entries.length);
   return new Map(entries.map((entry) => [entry.digest, entry]));
 }
 
 /** 以点开铅笔时的草稿为基准，避免用过期的编辑框覆盖其他窗口的改动。 */
 export function renamePlan(entry: Entry, before: Labels, text: string): Plan {
-  return { entry, before, after: { ...before, name: text.trim() || null } };
+  const name = text.trim() || null;
+  return { entry, before, after: { ...before, name }, explicitClear: name ? undefined : 'name' };
 }
 
 export async function savePlan(plan: readonly Plan[]) {
   const queue = await pending();
   const failed = new Set<string>();
   const current: Entry[] = [];
-  const saved: (Plan & { hadDraft: boolean })[] = [];
+  const saved: (Plan & { draft: Draft | null })[] = [];
   for (const row of plan) {
     const entry = queue.get(row.entry.digest);
     if (!entry) continue;
     current.push(entry);
     const { digest } = entry;
-    if (entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
+    if (!matchesPreview(entry, row)) {
       failed.add(digest);
       continue;
     }
-    if (equal(row.before, row.after)) continue;
-    const hadDraft = !!readDraft(digest, suggestionFor(entry).name);
-    if (replaceDraft(digest, row.after)) saved.push({ ...row, hadDraft });
+    const draft = readStoredDraft(digest);
+    if (equal(row.before, row.after) && (!row.explicitClear || draft?.[row.explicitClear] === null)) continue;
+    if (replaceDraft(digest, row.after)) saved.push({ ...row, draft });
     else failed.add(digest);
   }
   const undo = async () => {
     const queue = await pending();
     let undone = 0;
-    for (const { entry: { digest }, before, after, hadDraft } of saved) {
+    for (const { entry: { digest }, after, draft } of saved) {
       const entry = queue.get(digest);
       if (!entry || !equal(labelsFor(entry), after)) continue;
-      if (hadDraft ? replaceDraft(digest, before) : takeAwayDraft(digest)) undone++;
+      if (replaceDraft(digest, draft)) undone++;
     }
     return undone;
   };
@@ -92,7 +100,7 @@ export async function decidePlan(plan: readonly Plan[], reason: string | null) {
     await doEach(plan, reason ? '正在退回' : '正在通过', async (row) => {
       const { digest } = row.entry;
       const entry = queue.get(digest);
-      if (!entry || entry.name !== row.entry.name || !equal(labelsFor(entry), row.before)) {
+      if (!entry || !matchesPreview(entry, row)) {
         problem ||= '部分图片或草稿已改变';
         return;
       }

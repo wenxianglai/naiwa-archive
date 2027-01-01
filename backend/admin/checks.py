@@ -261,7 +261,6 @@ def try_import() -> dict[str, bool]:
 
 
 def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
-    """The milliseconds of each of the STEPS. `ingest` takes the same steps, and a test compares what both store."""
     ticks = [perf_counter()]
 
     def done():
@@ -327,10 +326,13 @@ def probe(name: str, answer: Answer) -> Check:
                  ms=answer.ms)
 
 
-def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool = False) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, model_root: Path, *, cloud: bool = False) -> APIRouter:
+    from admin.health import review_model_files
+
     router = APIRouter(prefix="/checks")
 
     cloud = cloud or os.environ.get("NAIWA_PRODUCTION") == "1"
+    models = () if cloud else review_model_files(model_root)
     staging = os.environ.get("NAIWA_CHECKS_ENV") == "staging"
 
     def website(request: Request) -> tuple[str, bool]:

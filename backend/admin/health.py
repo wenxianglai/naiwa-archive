@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.light_models import light_models
 from app.services.duplicates import configured_adapter
 from scripts.ask_model import MODELS
 
@@ -82,7 +83,15 @@ def database_checks(engine: Engine, cloud: bool) -> list[Check]:
     return results
 
 
-def local_checks(root: Path, inbox: Path, models: Path) -> list[Check]:
+def review_model_files(model_root: Path) -> tuple[Path, ...]:
+    active = light_models()
+    if active:
+        student = active / "model/student"
+        return student / "detect.onnx", student / "detect.json"
+    return tuple(model_root / "model" / name for name in MODELS)
+
+
+def local_checks(root: Path, inbox: Path, model_files: tuple[Path, ...]) -> list[Check]:
     results = []
     for label, directory in (("图库存储", root), ("收件箱", inbox)):
         try:
@@ -93,7 +102,9 @@ def local_checks(root: Path, inbox: Path, models: Path) -> list[Check]:
             results.append(Check(name=label, state="ok" if free >= 1024**3 else "slow", detail=detail))
         except OSError:
             results.append(Check(name=label, state="down", detail="目录不存在或无法读取"))
-    if all((models / "model" / file).is_file() for file in MODELS):
+    if not model_files:
+        results.append(Check(name="审核模型", state="skip", detail="云端不运行审核模型，仍可人工审核"))
+    elif all(path.is_file() for path in model_files):
         results.append(Check(name="审核模型", state="ok", detail="模型文件齐全 · 未执行推理"))
     else:
         results.append(Check(name="审核模型", state="skip", detail="模型文件不全，仍可人工审核"))

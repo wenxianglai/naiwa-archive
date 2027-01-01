@@ -48,7 +48,7 @@ def read_activity(db: Session) -> list[dict]:
     return [{"user": user, "picture": picture, "kind": "like", "at": to_iso(at)} for user, picture, at in rows]
 
 
-def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> APIRouter:
     router = APIRouter()
 
     @router.get("/status")
@@ -56,7 +56,7 @@ def routes(root: Path, engine: Engine, inbox: Path) -> APIRouter:
         dialect = engine.dialect.name
         library = "" if dialect == "sqlite" else (engine.url.database or "")
         return {"library": library, "temporary": dialect == "sqlite", "storage": str(root),
-                "waiting": count_waiting(inbox, engine, root)}
+                "waiting": count_waiting(inbox, engine, root), **({"cloud": True} if cloud else {})}
 
     @router.get("/overview")
     def overview():

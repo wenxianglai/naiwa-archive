@@ -84,8 +84,6 @@ function parse(text: string | null, defaultName: string | null = null): Labels |
 export const readDraft = (digest: string, defaultName?: string | null): Labels | null =>
   parse(savedText(digest), defaultName);
 
-const textOf = ({ name, tag, series }: Labels) => JSON.stringify({ name, tag, series });
-
 function save(digest: string, labels: Draft | null, isElsewhere: boolean): boolean {
   try {
     if (labels === null) localStorage.removeItem(PREFIX + digest);
@@ -97,9 +95,8 @@ function save(digest: string, labels: Draft | null, isElsewhere: boolean): boole
   return true;
 }
 
-/** 用户在编辑控件里写的。original 是控件里本来有的 */
-export const keepDraft = (digest: string, labels: Labels, original?: Labels) =>
-  save(digest, original && textOf(labels) === textOf(original) ? null : labels, false);
+/** 即使清空后和最初一样，也留下人工选择，避免迟到的建议重新填入。 */
+export const keepDraft = (digest: string, labels: Labels) => save(digest, labels, false);
 
 /** 不是在编辑控件里写的，例如 manifest.json 里的。正打开着这张图片的控件会换上它 */
 export const replaceDraft = (digest: string, labels: Draft | null) => save(digest, labels, true);

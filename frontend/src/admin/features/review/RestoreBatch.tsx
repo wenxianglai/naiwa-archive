@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { PressButton } from '../../components/PressButton';
 import type { RestoreJob } from '../../data/api';
 import { api } from '../../data/api';
+import { canRestore } from '../../data/status';
 import { count } from '../../format';
-import { desk, refreshAfterRestore } from './desk';
+import { batchEntries, desk, refreshAfterRestore } from './desk';
 
 const active = (job: RestoreJob) => job.state === 'running' || job.state === 'stopping';
 const titles = {
@@ -16,6 +17,7 @@ const titles = {
 };
 
 export function useRestoreJob() {
+  const enabled = canRestore.use();
   const [job, setJob] = useState<RestoreJob>();
   const [problem, setProblem] = useState('');
   const [sending, setSending] = useState(false);
@@ -26,7 +28,7 @@ export function useRestoreJob() {
   }
 
   useEffect(() => {
-    if (sending || problem || (job && !active(job))) return;
+    if (!enabled || sending || problem || (job && !active(job))) return;
     let closed = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -40,13 +42,13 @@ export function useRestoreJob() {
       closed = true;
       window.clearTimeout(timer);
     };
-  }, [job, sending, problem]);
+  }, [enabled, job, sending, problem]);
 
   async function dispatch() {
     setSending(true);
     try {
       if (job && active(job)) await receive(await api.stopRestore(job.id));
-      else await receive(await api.startRestore(desk.get().list.map((entry) => entry.digest)));
+      else await receive(await api.startRestore(batchEntries().map((entry) => entry.digest)));
     } catch (error) {
       setJob(undefined);
       throw error;
@@ -55,11 +57,18 @@ export function useRestoreJob() {
     }
   }
 
-  return { job, problem, dispatch, retry: () => setProblem(''), blocked: sending || !job || active(job) || !!problem };
+  return {
+    job: enabled ? job : undefined,
+    problem: enabled ? problem : '',
+    dispatch,
+    retry: () => setProblem(''),
+  };
 }
 
 export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeof useRestoreJob>) {
-  const { list, accepting } = desk.use();
+  const stateNow = desk.use();
+  const { accepting } = stateNow;
+  const list = batchEntries(stateNow);
   if (problem) {
     return (
       <div className="restore-batch">
