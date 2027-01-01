@@ -14,6 +14,22 @@ import unittest
 
 
 class ReleaseGuard(unittest.TestCase):
+    def test_release_revision_is_exact_and_not_replaced(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "deploy").mkdir()
+            with self.assertRaises(ValueError):
+                ship.stamp_admin(root, "a" * 12)
+            ship.stamp_admin(root, "a" * 40)
+            marker = root / "deploy/release-commit.txt"
+            try:
+                self.assertEqual(marker.read_bytes(), b"a" * 40 + b"\n")
+                self.assertFalse(marker.stat().st_mode & 0o222)
+                with self.assertRaises(FileExistsError):
+                    ship.stamp_admin(root, "b" * 40)
+            finally:
+                marker.chmod(0o600)
+
     def test_database_script_change_requires_review(self):
         sha = "b" * 40
 
@@ -30,7 +46,7 @@ class ReleaseGuard(unittest.TestCase):
                 patch.object(ship, "REMOTE", "unused", create=True), \
                 patch.object(ship, "ANCHOR", "a" * 40, create=True), \
                 patch.object(ship.os, "chown", create=True):
-            with self.assertRaisesRegex(RuntimeError, "needs review"):
+            with self.assertRaisesRegex(ship.ReviewRequired, "needs review"):
                 ship.build(Path(root), sha, "a" * 40)
 
 
@@ -128,6 +144,40 @@ class Release(unittest.TestCase):
         self.assertEqual(ship.service.call_count, 4)
         self.assertEqual(self.state["sha"], self.new)
         ship.worker.assert_called_once()
+
+    def test_protected_diff_waits_for_review_without_spending_retries(self):
+        self.state.update(pending=self.new, tries=2)
+        with patch.object(ship, "ANCHOR", "b" * 40, create=True):
+            ship.build.side_effect = ship.ReviewRequired()
+            ship.update(self.state)
+            ship.update(self.state)
+            self.assertEqual(self.state["tries"], 2)
+            self.assertEqual(self.state["review_anchor"], ship.ANCHOR)
+            self.assertEqual(self.state["sha"], "0" * 40)
+            ship.build.assert_called_once()
+            ship.service.assert_not_called()
+            ship.worker.assert_not_called()
+            ship.ANCHOR = self.new
+            ship.ci.return_value = False
+            ship.update(self.state)
+            ship.build.assert_called_once()
+            ship.ci.return_value = True
+            ship.build.side_effect = None
+            ship.update(self.state)
+            self.assertEqual(ship.build.call_count, 2)
+            self.assertNotIn("review_anchor", self.state)
+            self.assertEqual(self.state["sha"], self.new)
+
+    def test_new_commit_still_checks_protected_paths(self):
+        with patch.object(ship, "ANCHOR", "b" * 40, create=True):
+            self.state.update(pending="c" * 40, tries=0, review_anchor=ship.ANCHOR)
+            ship.build.side_effect = ship.ReviewRequired()
+            ship.update(self.state)
+            ship.build.assert_called_once()
+            self.assertEqual(self.state["pending"], self.new)
+            self.assertEqual(self.state["tries"], 0)
+            ship.service.assert_not_called()
+            ship.worker.assert_not_called()
 
     def test_worker_error(self):
         ship.worker.side_effect = RuntimeError("worker unavailable")

@@ -69,7 +69,7 @@
 - 上线前确认 TLS 终止点、到应用的可信网络路径、scheme 和客户端 IP。由入口覆盖来自客户端的转发头，在 Uvicorn 只信任实际代理，不使用全局通配。不能确认 HTTPS 时应停止上线。参见 [Uvicorn 设置](https://uvicorn.dev/settings/#http)。
 - API 返回 private, no-store、nosniff、禁止嵌入、no-referrer 和 Permissions-Policy。JSON、图片和错误响应使用严格 CSP。本机 Swagger UI 保留脚本加载能力。Cloudflare Worker 对自行生成的错误和图片也设置相同的浏览器防护。参见 [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)。
 
-前端生产构建在 `frontend/dist/_headers` 中生成适用于所有静态路径的规则。页面禁止被嵌入，脚本只允许本站和 Cloudflare Turnstile，样式和字体允许 Google Fonts。页面布局仍需要内联样式。首页预加载逻辑在 `frontend/public/preload.js`，不要改回内联脚本或 HTML 事件属性。其他托管平台如果不读取 `_headers`，请在网关配置等效响应头。
+前端生产构建在 `frontend/dist/_headers` 中生成适用于所有静态路径的规则。页面禁止被嵌入，脚本只允许本站和 Cloudflare Turnstile，样式和字体允许 Google Fonts。页面布局仍需要内联样式。导览视频读取失败时会下载整段再播放，因此 `media-src` 允许本站和 `blob:`。首页在 `head` 中同步加载 `frontend/public/preload.js`，以便在首次布局前判断是否恢复滚动位置。该文件直接复制到产物，需兼容 Safari 12。其他托管平台如果不读取 `_headers`，请在网关配置等效响应头。
 
 发布后在浏览器网络面板核对首页和直接打开的 `/explore` 均有 Content-Security-Policy、X-Frame-Options 和 Strict-Transport-Security。确认字体、缩略图和登录验证正常，控制台没有策略拦截提示。Vite 本机预览不会自动应用 Cloudflare 规则。
 

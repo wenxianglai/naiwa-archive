@@ -117,3 +117,32 @@ def test_rejects_unbounded_or_random_inputs(gallery):
                     {"seed": 1, "mode": "unknown"}):
         with pytest.raises(ValueError), gallery(**options):
             pytest.fail("invalid input created a gallery")
+
+
+def test_postgres_isolates_libpq_settings_and_closes_bootstrap(request, monkeypatch):
+    def override_client_settings():
+        monkeypatch.setenv("PGTARGETSESSIONATTRS", "standby")
+        monkeypatch.setenv("PGCLIENTENCODING", "LATIN1")
+        monkeypatch.setenv("PGCHANNELBINDING", "require")
+
+    override_client_settings()
+    cluster = request.getfixturevalue("local_postgres")
+    build = request.getfixturevalue("gallery")
+    for seed in (1, 2):
+        with cluster.connect() as conn:
+            bootstrap = conn.connection.driver_connection
+        override_client_settings()
+        with build(seed=seed, size=2) as (_, engine), Session(engine) as db:
+            assert bootstrap.closed and not bootstrap.broken
+            item = db.get_one(ArchiveItem, 2)
+            assert item.tag == ["月亮", "晚安"] and item.series == "夜色"
+
+
+def test_postgres_closes_bootstrap_on_mismatch(gallery, local_postgres, monkeypatch):
+    with local_postgres.connect() as conn:
+        bootstrap = conn.connection.driver_connection
+    # Change only the engine's advertised URL. The real private socket stays put.
+    monkeypatch.setattr(local_postgres, "url", local_postgres.url.set(database="synthetic_mismatch"))
+    with pytest.raises(RuntimeError, match="private PostgreSQL socket"), gallery(seed=1):
+        pytest.fail("accepted a mismatched bootstrap URL")
+    assert bootstrap.closed and not bootstrap.broken

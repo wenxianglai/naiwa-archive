@@ -11,5 +11,6 @@ COPY --from=backup /usr/bin/restic /usr/local/bin/restic
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements-access.txt -r requirements-publisher.txt
 COPY . .
+RUN if [ -e deploy/release-commit.txt ]; then chmod 0444 deploy/release-commit.txt; fi
 RUN python -c "import admin.access, scripts.publish_r2, boto3, jwt" && restic version && cloudflared version && pg_dump --version
 CMD ["sh", "launch.sh"]

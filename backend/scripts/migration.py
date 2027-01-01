@@ -43,6 +43,11 @@ def library_rows(db: Session) -> tuple[list[ArchiveItem], dict[int, set[str]]]:
     begin_request(db, write=False)
     if db.get_bind().dialect.name == "postgresql":
         db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
+    return snapshot_rows(db)
+
+
+def snapshot_rows(db: Session) -> tuple[list[ArchiveItem], dict[int, set[str]]]:
+    """Use a read-only snapshot already opened by the caller."""
     rows = db.scalars(select(ArchiveItem).options(
         defer(ArchiveItem.likes), defer(ArchiveItem.legacy_likes)
     ).order_by(ArchiveItem.id)).all()

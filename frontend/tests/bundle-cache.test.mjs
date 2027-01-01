@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { parse } from 'acorn'
 import { build } from 'vite'
 
 test('只有带哈希的脚本和样式能长期缓存，首页插图只缓存五分钟', async () => {
@@ -37,10 +39,14 @@ test('只有带哈希的脚本和样式能长期缓存，首页插图只缓存�
   assert.match(global, /^  Strict-Transport-Security: max-age=31536000$/m)
   const policy = global.match(/^  Content-Security-Policy: (.+)$/m)[1].split('; ')
   assert.ok(policy.includes("script-src 'self' https://challenges.cloudflare.com"))
+  assert.ok(policy.includes("default-src 'self'"))
+  assert.ok(policy.includes("media-src 'self' blob:"))
   assert.ok(policy.includes("frame-src https://challenges.cloudflare.com"))
   assert.ok(policy.includes("frame-ancestors 'none'"))
   assert.ok(policy.includes("base-uri 'none'"))
   const html = output.find(file => file.fileName === 'index.html').source
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)|\son\w+=/i)
-  assert.match(html, /src="\/preload.js"/)
+  assert.match(html.split('</head>')[0], /<script src="\/preload\.js"><\/script>/)
+  // public 下的文件原样进构建，不会经过 Vite 的语法降级。
+  parse(readFileSync(new URL('../public/preload.js', import.meta.url), 'utf8'), { ecmaVersion: 2019 })
 })
