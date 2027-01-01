@@ -1,13 +1,14 @@
 """Exercise the actual admin routes without contacting a remote service."""
 from email.message import Message
 import json
+import stat
 from unittest.mock import MagicMock, Mock, patch
 
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from admin.health import database_checks
+from admin.health import admin_commit, database_checks
 from admin.server import create_app
 from tests.stores import store
 
@@ -39,28 +40,43 @@ def cloud(tmp_path, monkeypatch):
             yield client, https
 
 
-def test_health_checks_active_light_weights(tmp_path, monkeypatch):
-    models = tmp_path / "light"
-    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(models))
-    monkeypatch.delenv("NAIWA_CHECKS_ENV", raising=False)
-    student = models / "model/student"
-    student.mkdir(parents=True)
-    (student / "detect.onnx").touch()
-    inbox = tmp_path / "inbox"
-    inbox.mkdir()
-    with store(tmp_path) as db, patch("admin.checks.HTTPConnection") as http, patch("admin.server.LightReview.start"):
-        http.return_value.getresponse.side_effect = TimeoutError()
-        app = create_app(tmp_path, engine=db, inbox=inbox)
-        with TestClient(app, base_url="http://127.0.0.1") as client:
-            def model_state():
-                report = client.get("/checks/health").json()
-                assert report["environment"] == "Local" and not report["writes"]
-                return next(item["state"] for item in report["checks"] if item["name"] == "审核模型")
+def test_admin_commit_fallback_and_invalid_markers(monkeypatch):
+    with patch("admin.health.RELEASE_COMMIT") as marker:
+        marker.lstat.side_effect = FileNotFoundError
+        monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA", raising=False)
+        assert admin_commit() is None
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "bad")
+        assert admin_commit() is None
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "a" * 40)
+        assert admin_commit() == "aaaaaaaa"
+        marker.lstat.side_effect = PermissionError
+        assert admin_commit() is None
+        marker.lstat.side_effect = None
+        marker.read_bytes.return_value = b"a" * 40 + b"\n"
+        for owner, mode, size in [(1, 0o100444, 41), (0, 0o100644, 41), (0, stat.S_IFLNK, 41), (0, 0o100444, 42)]:
+            marker.lstat.return_value = Mock(st_uid=owner, st_mode=mode, st_size=size)
+            assert admin_commit() is None
+        marker.read_bytes.assert_not_called()
+        marker.lstat.return_value = Mock(st_uid=0, st_mode=0o100444, st_size=41)
+        assert admin_commit() == "aaaaaaaa"
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "b" * 40)
+        assert admin_commit() is None
+        monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA")
+        marker.read_bytes.return_value = b"x" * 40 + b"\n"
+        assert admin_commit() is None
+        marker.read_bytes.side_effect = PermissionError
+        assert admin_commit() is None
 
-            assert client.get("/inbox").json()["light"] is True
-            assert model_state() == "skip"
-            (student / "detect.json").write_bytes(b"{}")
-            assert model_state() == "ok"
+
+def test_health_reports_built_admin_revision_without_platform_sha(cloud, monkeypatch):
+    client, https = cloud
+    monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA", raising=False)
+    https.return_value.getresponse.side_effect = [
+        listing(), response(b'<div id="root"></div>', "text/html"), response(b"img", "image/png")]
+    with patch("admin.health.RELEASE_COMMIT") as marker:
+        marker.lstat.return_value = Mock(st_uid=0, st_mode=0o100444, st_size=41)
+        marker.read_bytes.return_value = b"0123456789" * 4 + b"\n"
+        assert client.get("/checks/health").json()["commit"] == "01234567"
 
 
 def test_health_uses_anonymous_https_and_real_sample(cloud):
@@ -157,6 +173,30 @@ def test_cloud_rejects_invalid_images_and_oversize_json(cloud):
     ]
     for path in ["/memes/1/image", "/memes"]:
         assert client.get("/checks/call", params={"path": path}).json()["code"] == 502
+
+
+def test_health_checks_active_light_weights(tmp_path, monkeypatch):
+    models = tmp_path / "light"
+    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(models))
+    monkeypatch.delenv("NAIWA_CHECKS_ENV", raising=False)
+    student = models / "model/student"
+    student.mkdir(parents=True)
+    (student / "detect.onnx").touch()
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    with store(tmp_path) as db, patch("admin.checks.HTTPConnection") as http, patch("admin.server.LightReview.start"):
+        http.return_value.getresponse.side_effect = TimeoutError()
+        app = create_app(tmp_path, engine=db, inbox=inbox)
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            def model_state():
+                report = client.get("/checks/health").json()
+                assert report["environment"] == "Local" and not report["writes"]
+                return next(item["state"] for item in report["checks"] if item["name"] == "审核模型")
+
+            assert client.get("/inbox").json()["light"] is True
+            assert model_state() == "skip"
+            (student / "detect.json").write_bytes(b"{}")
+            assert model_state() == "ok"
 
 
 def test_empty_library_and_staging(tmp_path, monkeypatch):

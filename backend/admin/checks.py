@@ -22,9 +22,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.light_models import light_models
-from scripts.ask_model import MODELS
-from admin.health import Check, database_checks, local_checks
+from admin.health import Check, admin_commit, database_checks, local_checks
 from app.production import SITE
 from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
@@ -328,17 +326,13 @@ def probe(name: str, answer: Answer) -> Check:
                  ms=answer.ms)
 
 
-def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool = False) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, model_root: Path, *, cloud: bool = False) -> APIRouter:
+    from admin.health import review_model_files
+
     router = APIRouter(prefix="/checks")
 
     cloud = cloud or os.environ.get("NAIWA_PRODUCTION") == "1"
-    active = None if cloud else light_models()
-    model_files: tuple[Path, ...] = ()
-    if active:
-        student = active / "model/student"
-        model_files = (student / "detect.onnx", student / "detect.json")
-    elif not cloud:
-        model_files = tuple(models / "model" / name for name in MODELS)
+    models = () if cloud else review_model_files(model_root)
     staging = os.environ.get("NAIWA_CHECKS_ENV") == "staging"
 
     def website(request: Request) -> tuple[str, bool]:
@@ -378,8 +372,7 @@ def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool
         else:
             checks.append(Check(name="图片分发", state="skip", detail="没有可用的样本图片"))
         checks.extend(database_checks(engine, remote))
-        checks.extend(local_checks(root, inbox, model_files))
-        commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
+        checks.extend(local_checks(root, inbox, models))
         deployed = None
         with suppress(ValueError):
             parsed = datetime.fromisoformat(os.environ.get("NAIWA_DEPLOYED_AT", ""))
@@ -388,7 +381,7 @@ def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool
         return {"website": address, "running": page.code == 200, "writes": writes,
                 "environment": environment, "checks": checks, "checked_at": datetime.now(timezone.utc),
                 "deployed_at": deployed,
-                "commit": commit[:8] if re.fullmatch("[a-fA-F0-9]{40}", commit) else None}
+                "commit": admin_commit()}
 
     @router.get("/call")
     def call(path: str, request: Request) -> Answer:
