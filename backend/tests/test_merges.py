@@ -271,12 +271,12 @@ class TestMerges(IsolatedAsyncioTestCase):
         assert (await self.local.put("/library/2/image", content=original, headers=headers)).status_code == 200
 
     async def test_inbox_tracks_restored_and_replaced_originals_across_merge(self):
+        self.inbox.mkdir()
         original, restored = sample((420, 260)), sample((900, 300))
         item = ingest(restored, Metadata(), self.root, self.engine, previous=original)
         headers = {"Content-Type": "application/octet-stream", "X-Previous-Digest": sha256(restored).hexdigest()}
         result = await self.local.put(f"/library/{item.id}/image", content=sample((990, 320)), headers=headers)
         assert result.status_code == 200
-        self.inbox.mkdir()
         (self.inbox / "original.png").write_bytes(original)
         (self.inbox / "restored.png").write_bytes(restored)
 

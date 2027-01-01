@@ -28,7 +28,7 @@ class TestAdmin(IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.engine = self.enterContext(store(self.root))
-        self.server = create_app(self.root, engine=self.engine)
+        self.server = create_app(self.root, engine=self.engine, inbox=self.root / "queue" / "inbox")
         self.client = AsyncClient(transport=ASGITransport(app=self.server), base_url=ORIGIN,
                                   headers={"X-Naiwa-Admin": "1", "Origin": ORIGIN})
         self.addAsyncCleanup(self.client.aclose)

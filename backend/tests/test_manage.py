@@ -33,7 +33,7 @@ class TestManage(IsolatedAsyncioTestCase):
         self.engine = self.enterContext(store(self.root))
         for name, labels in [("1.jpg", ["笑", "经典"]), ("2.png", ["笑"]), ("3.jpg", [])]:
             ingest(raw(name), Metadata(name="同名", tag=labels, series="旧"), self.root, self.engine)
-        app = create_app(self.root, engine=self.engine)
+        app = create_app(self.root, engine=self.engine, inbox=self.root / "inbox")
         self.admin = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=app), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}))
         api = public(self.root, engine=self.engine)
