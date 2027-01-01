@@ -120,8 +120,19 @@ def database(stage):
                 sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, name))
             ).fetchone()[0]
         items = conn.execute(
-            "SELECT coalesce(media_owner_id,id),media_version,extension,sha256 FROM memes"
+            # An active merge can retain the only reference to the file needed by Undo.
+            """
+            SELECT coalesce(media_owner_id,id), media_version, extension, sha256 FROM memes
+            UNION
+            SELECT (media->>'owner')::bigint, media->>'media_version', media->>'extension', media->>'sha256'
+              FROM (SELECT snapshot->'after'->'media' AS media FROM meme_merges WHERE undone_at IS NULL) AS active
+            """
         ).fetchall()
+        history = conn.execute("""
+            SELECT id, NULL::text FROM memes
+             WHERE id NOT IN (SELECT coalesce(media_owner_id, id) FROM memes)
+            UNION SELECT meme_id, sha256 FROM restore_sources
+        """).fetchall()
         avatars = [
             "user_avatars/" + str(uid) + "-" + version + ".png"
             for uid, version in conn.execute(
@@ -157,22 +168,35 @@ def database(stage):
         avatars=len(avatars),
         users=counts["public.users"],
     )
-    return counts, items, avatars
+    return counts, items, avatars, history
 
 
 def collect(stage):
-    counts, items, avatars = database(stage)
+    from app.services.media import media_name
+    from scripts.inbox_files import review_lock
+
+    counts, items, avatars, history = database(stage)
     expected = {}
+    replaced = {owner for owner, _ in history}
     for ident, version, ext, digest in items:
-        key = str(ident) + ("-" + version if version else "") + "." + ext
+        key = media_name(ident, version, ext)
+        if version:
+            replaced.add(ident)
         require(
-            re.fullmatch(r"[0-9]+(?:-[a-f0-9]{32})?\.(jpg|png)", key),
+            re.fullmatch(r"[0-9]+(?:-[a-f0-9]{32})?\.(jpg|png|gif)", key),
             "invalid filename",
         )
         require(expected.setdefault(key, digest) == digest, "ambiguous media")
     original = stage / "original"
     original.mkdir()
-    require(not getattr(MEDIA.lstat(), "st_reparse_tag", 0), "unsafe media folder")
+    require(MEDIA.resolve() == MEDIA and not getattr(MEDIA.lstat(), "st_reparse_tag", 0), "unsafe media folder")
+    # Retain prior, app-named originals used by exact duplicate checks after replacement.
+    for source in MEDIA.iterdir():
+        match = re.fullmatch(r"([0-9]+)(?:-[a-f0-9]{32})?\.(jpg|png|gif)", source.name)
+        if match and int(match[1]) in replaced and source.name not in expected:
+            expected[source.name] = sha(source)
+    copies = {(int(re.split(r"[-.]", name, 1)[0]), digest) for name, digest in expected.items()}
+    require(all((owner, digest) in copies for owner, digest in history if digest), "missing restore source")
     for filename, digest in expected.items():
         target = original / filename
         source = MEDIA / filename
@@ -193,15 +217,23 @@ def collect(stage):
         except Exception:
             missing.append(name)
     inbox = MEDIA.parent / "inbox"
-    for src in inbox.rglob("*"):
-        if (
-            src.is_file()
-            and src.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
-            and src.resolve() == src
-        ):
-            dest = stage / "inbox" / src.relative_to(inbox)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            os.link(src, dest)
+    require(inbox.is_dir() and inbox.resolve() == inbox, "unsafe inbox")
+    # Only freeze local file moves while taking hard links. The dump, network
+    # calls, hashing and backup run outside the review lock.
+    with review_lock(inbox):
+        seed = MEDIA.parent / ".inbox-seeded"
+        if seed.exists():
+            require(seed.resolve() == seed and seed.is_file(), "unsafe seed marker")
+            os.link(seed, stage / seed.name)
+        for src in inbox.rglob("*"):
+            if (
+                src.is_file()
+                and src.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+                and src.resolve() == src
+            ):
+                dest = stage / "inbox" / src.relative_to(inbox)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.link(src, dest)
     files = {p.relative_to(stage).as_posix(): sha(p) for p in stage.rglob("*") if p.is_file()}
     require(
         all(files["original/" + k] == v for k, v in expected.items()),
