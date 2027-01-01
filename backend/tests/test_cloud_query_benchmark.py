@@ -38,6 +38,35 @@ def test_read_guard(gallery, monkeypatch):
         bench.read(root, engine, None, SearchQuery.model_validate({}))
 
 
+def test_read_rejects_another_pooled_connection(gallery, monkeypatch):
+    search = Archive.search
+    caught = []
+
+    def extra_read(archive, query):
+        page = search(archive, query)
+        try:
+            with archive.db.get_bind().connect() as other:
+                other.exec_driver_sql("SELECT 1")
+        except AssertionError as exc:
+            caught.append(exc)  # Even if a helper swallows the error, discard the sample.
+        return page
+
+    with gallery(seed=bench.SEED) as (root, engine):
+        # Two existing pool entries distinguish a checkout from a new DBAPI connection.
+        with engine.connect(), engine.connect():
+            pass
+        query = SearchQuery.model_validate({})
+        samples: list[int] = []
+        with monkeypatch.context() as patch:
+            patch.setattr(Archive, "search", extra_read)
+            with pytest.raises(AssertionError, match="Additional connection"):
+                bench.read(root, engine, None, query, samples=samples)
+        assert len(caught) == 1 and not samples
+        assert engine.pool.checkedout() == 0
+        _, count, _ = bench.read(root, engine, None, query)
+        assert count == 1
+
+
 def test_plan_summary_and_nearest_rank():
     scan = {"Node Type": "Seq Scan", "Filter": "secret", "Relation Name": "private"}
     plan = {"Node Type": "Sort", "Sort Key": ["sensitive"], "Plans": [scan, scan],

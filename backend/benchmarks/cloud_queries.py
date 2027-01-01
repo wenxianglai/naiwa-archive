@@ -110,11 +110,20 @@ def plan_summary(plan):
 def read(root, engine, user_id, query, *, explain=False, samples=None):
     count = 0
     statements = []
+    violation = None
+
+    def reject(reason):
+        nonlocal violation
+        violation = reason
+        raise AssertionError(reason)
+
+    def reject_checkout(*_):
+        reject("Additional connection in a gallery read")
 
     def record(conn, cursor, statement, parameters, context, many):
         nonlocal count
         if statement.split(None, 1)[0].upper() not in {"SELECT", "WITH"}:
-            raise AssertionError("Unexpected operation in a gallery read")
+            reject("Unexpected operation in a gallery read")
         count += 1
         if explain and engine.name == "postgresql":
             statements.append((statement, parameters))
@@ -127,14 +136,20 @@ def read(root, engine, user_id, query, *, explain=False, samples=None):
         else:
             conn.exec_driver_sql("SET LOCAL work_mem='4MB'; SET LOCAL temp_file_limit='16MB'")
         archive = Archive(db, root, user_id)
+        # Only this connection has the SQL counter and read-only settings.
+        pool = engine.pool
         event.listen(conn, "before_cursor_execute", record)
+        event.listen(pool, "checkout", reject_checkout)
         try:
             if samples is not None:
                 start = perf_counter_ns()
             page = archive.search(query) if isinstance(query, SearchQuery) else archive.favorites(query)
+            if violation is not None:
+                raise AssertionError(violation)
             if samples is not None:
                 samples.append(perf_counter_ns() - start)
         finally:
+            event.remove(pool, "checkout", reject_checkout)
             event.remove(conn, "before_cursor_execute", record)
             if engine.name == "sqlite":
                 conn.exec_driver_sql("PRAGMA query_only=OFF")
