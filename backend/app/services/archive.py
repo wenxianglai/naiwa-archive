@@ -70,7 +70,7 @@ def cursor_id(key: str, value: str) -> int:
 def media_rows(db: Session, ids: Collection[int]) -> dict[int, Item]:
     rows = db.scalars(select(Item).where(Item.id.in_(ids), Item.deleted_at.is_(None)).options(
         load_only(Item.id, Item.width, Item.height, Item.media_version, Item.extension,
-                  Item.media_owner_id, Item.merged_into_id, Item.sha256),
+                  Item.media_owner_id, Item.merged_into_id, Item.sha256, Item.frame_count, Item.duration_ms),
         raiseload("*"),
     ))
     return {row.id: row for row in rows}

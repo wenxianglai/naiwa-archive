@@ -165,7 +165,7 @@ def check(engine):
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
         conn.exec_driver_sql("INSERT INTO memes (sha256,extension,width,height,file_size) "
                              "VALUES (repeat('a',64),'png',1,1,50)")
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0020"
         assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (1, 0)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_migrate")
         conn.exec_driver_sql("INSERT INTO visitors (visitor_hash) VALUES (repeat('a',64))")
@@ -174,6 +174,7 @@ def check(engine):
         assert conn.exec_driver_sql("SELECT EXISTS (SELECT meme_id FROM visitor_likes WHERE meme_id=1)").scalar_one()
         check_admin_denials(conn)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_publisher")
+        assert conn.exec_driver_sql("SELECT frame_count, duration_ms FROM memes").one() == (1, None)
         assert conn.exec_driver_sql("SELECT count(*) FROM naiwa_ops.publish").scalar_one() == 1
         conn.exec_driver_sql("UPDATE naiwa_ops.publish SET staged=true, queued_at=now() - interval '16 minutes'")
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
@@ -240,7 +241,7 @@ def main():
                 with recovered.connect() as conn:
                     assert conn.exec_driver_sql("SELECT review_pending FROM memes").scalar_one()
                     assert conn.exec_driver_sql("SELECT meme_id FROM visitor_likes").scalar_one() == 1
-                    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
+                    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0020"
                     assert conn.exec_driver_sql("SELECT count(*) FROM naiwa_ops.revision").scalar_one() == 1
             finally:
                 recovered.dispose()

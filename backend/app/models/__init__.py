@@ -1,12 +1,12 @@
 """Relational storage for the archive and accounts."""
 from datetime import datetime
-from typing import Literal
 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, false, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.schemas.archive import Meme, Size
+from app.services.media import Extension, MediaFile, MediaType, resolve_media
 
 ID = BigInteger().with_variant(Integer, "sqlite")
 
@@ -49,7 +49,14 @@ class ArchiveItem(Created, Base):
         CheckConstraint("NOT review_pending OR deleted_at IS NOT NULL", name="ck_review_hidden"),
         CheckConstraint("likes >= 0", name="ck_likes"),
         CheckConstraint("width > 0 AND height > 0 AND file_size > 0", name="ck_dimensions"),
-        CheckConstraint("extension IN ('jpg', 'png')", name="ck_extension"),
+        CheckConstraint("extension IN ('jpg', 'png', 'gif')", name="ck_extension"),
+        CheckConstraint("""
+            (extension <> 'gif' AND frame_count = 1 AND duration_ms IS NULL)
+            OR (extension = 'gif' AND frame_count BETWEEN 1 AND 300
+                AND duration_ms IS NOT NULL AND duration_ms BETWEEN 0 AND 30000
+                AND file_size <= 10485760 AND width <= 1920 AND height <= 1920
+                AND CAST(width AS BIGINT) * height <= 100000000 / NULLIF(frame_count, 0))
+        """, name="ck_media_frames"),
         {"sqlite_autoincrement": True},
     )
 
@@ -66,7 +73,9 @@ class ArchiveItem(Created, Base):
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("memes.id"), index=True)
     media_owner_id: Mapped[int | None] = mapped_column(ForeignKey("memes.id"))
     sha256: Mapped[str] = mapped_column(String(64), unique=True)
-    extension: Mapped[Literal["jpg", "png"]] = mapped_column(String(3))
+    extension: Mapped[Extension] = mapped_column(String(3))
+    frame_count: Mapped[int] = mapped_column(server_default="1")
+    duration_ms: Mapped[int | None]
     width: Mapped[int]
     height: Mapped[int]
     media_version: Mapped[str | None] = mapped_column(String(32))
@@ -91,14 +100,25 @@ class ArchiveItem(Created, Base):
     def visible(cls):
         return cls.deleted_at.is_(None) & cls.merged_into_id.is_(None)
 
+    @property
+    def media_type(self) -> MediaType:
+        return "gif" if self.extension == "gif" else "static"
+
+    @property
+    def animated(self) -> bool:
+        return self.extension == "gif" and self.frame_count > 1
+
+    def media_file(self, size: Size) -> MediaFile:
+        return resolve_media(self.extension, self.width, self.height, size)
+
     def media_key(self, size: Size) -> str:
-        folder = "original" if size == "original" or max(self.width, self.height) <= int(size) else size
+        file = self.media_file(size)
         suffix = f"-{self.media_version}" if self.media_version else ""
-        return f"{folder}/{self.media_owner_id or self.id}{suffix}.{self.extension}"
+        return f"{file.size}/{self.media_owner_id or self.id}{suffix}.{file.extension}"
 
     def r2_key(self, size: Size) -> str:
-        folder = self.media_key(size).partition("/")[0]
-        return f"archive/{self.sha256}/{folder}.{self.extension}"
+        file = self.media_file(size)
+        return f"archive/{self.sha256}/{file.size}.{file.extension}"
 
 
 class SimilarMeme(Base):

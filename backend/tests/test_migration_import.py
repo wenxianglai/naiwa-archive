@@ -27,7 +27,7 @@ def libraries(tmp_path):
             for engine in (left, right):
                 with engine.begin() as conn:
                     conn.exec_driver_sql("CREATE TABLE alembic_version (version_num text)")
-                    conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('pg_0019')")
+                    conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('pg_0020')")
         yield source, left, target, right
 
 
@@ -196,7 +196,7 @@ def test_wrong_destination_revision_blocks_changes(libraries, tmp_path):
     path, _ = package(left, source, "local", tmp_path / "out")
     with right.begin() as db:
         db.exec_driver_sql("UPDATE alembic_version SET version_num='pg_0018'")
-    with pytest.raises(ValueError, match="pg_0019"):
+    with pytest.raises(ValueError, match="pg_0020"):
         apply(path, target, right)
     assert not (target / "reports").exists()
     assert not (target / "media/original").exists()

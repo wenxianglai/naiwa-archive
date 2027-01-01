@@ -62,6 +62,8 @@ def snapshot_rows(db: Session) -> tuple[list[ArchiveItem], dict[int, set[str]]]:
 def originals(root: Path, rows: list[ArchiveItem], known: dict[int, set[str]]) -> Iterator[
     tuple[ArchiveItem, Path, list[str], bool]
 ]:
+    if any(r.extension == "gif" for r in rows):
+        raise ValueError("旧迁移工具不支持包含 GIF 的图库，请使用完整备份")
     current = {r.media_key("original") for r in rows}
     live: dict[int, set[str]] = defaultdict(set)
     unversioned: set[int] = set()
@@ -79,6 +81,8 @@ def originals(root: Path, rows: list[ArchiveItem], known: dict[int, set[str]]) -
     if os.path.lexists(folder):
         check_root(folder)
         for path in folder.iterdir():
+            if path.suffix.lower() == ".gif":
+                raise ValueError("旧迁移工具不支持 GIF 历史原件，请使用完整备份")
             match = ORIGINAL.fullmatch(path.name)
             if not match or "original/" + path.name in current:
                 continue
@@ -138,7 +142,11 @@ def queue_files(folder: Path, seen: set[str], *, include_rejected: bool) -> Iter
             continue
         check_root(directory)
         for path in sorted(directory.iterdir()):
-            if path.name.startswith(".") or path.suffix.lower() not in inbox.PICTURE_SUFFIXES:
+            if path.name.startswith("."):
+                continue
+            if path.suffix.lower() == ".gif":
+                raise ValueError("旧迁移工具不支持待审 GIF，请使用完整备份")
+            if path.suffix.lower() not in inbox.PICTURE_SUFFIXES:
                 continue
             raw = read_file(path)
             digest = sha256(raw).hexdigest()
