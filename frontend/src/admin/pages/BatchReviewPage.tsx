@@ -13,6 +13,7 @@ import { defaults, filterEntries } from '../features/review/filters';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { readInbox, useReviewRefresh } from '../features/review/desk';
 import { numberedSize, useEntryLabels } from '../features/review/opinion';
+import { useSuggestions } from '../features/review/useSuggestions';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
 import type { SeriesChoice, TagChoice } from '../labels';
@@ -50,6 +51,7 @@ function BatchReview() {
   const [series, setSeries] = useState(KEEP_SERIES);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<string | null>(null);
+  useSuggestions(queue);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
   const flagged = chosen.filter((entry) => entry.restore_issues?.length).length;
   const additions = tagsIn(tags);

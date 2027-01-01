@@ -6,6 +6,14 @@ import { LONGEST_NAME } from '../../labels';
 
 export type Group = 'all' | 'clear' | 'rest' | 'restore';
 
+export const assessment = { yes: '是奶蛙', no: '不是奶蛙', unsure: '不确定' };
+
+export function sameSuggestion(a: Entry['suggestion'], b: Entry['suggestion']) {
+  if (!a || !b) return !a && !b;
+  return a.version === b.version && a.answer === b.answer && a.name === b.name && a.series === b.series &&
+    a.tag.length === b.tag.length && a.tag.every((tag, i) => tag === b.tag[i]);
+}
+
 export const GROUPS: readonly (readonly [Group, string])[] = [
   ['all', '全部'],
   ['clear', '模型建议通过'],

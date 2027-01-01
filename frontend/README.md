@@ -173,6 +173,9 @@ frontend/
 | 用户、官方头像 | `#/users`、`#/users/avatars` | [UsersPage.tsx](./src/admin/pages/UsersPage.tsx) |
 | 点赞动态，在示例图库里叫动态 | `#/activity` | [ActivityPage.tsx](./src/admin/pages/ActivityPage.tsx)，图表在 `features/activity/` |
 | 服务器 | `#/server` | [ServerPage.tsx](./src/admin/pages/ServerPage.tsx)，接口、算法和图表在 `features/server/` |
+| 跑模型 | `#/models` | [ModelsPage.tsx](./src/admin/pages/ModelsPage.tsx)，共享待审列表、进度和建议，筛选和轮询在 `features/models/` |
+
+- **云端模型只给建议。** 两个上传入口都写入待审队列。审核台从 `GET /inbox` 的 `suggestion` 和 `GET /model-review` 读共享建议，保留手动修改和主动清空的字段。设备密钥只交给本地程序，不能写进前端。见[跑模型指南](../docs/MODEL_REVIEW.md)。
 
 示例图库和页面启动以后（见 [启动与构建](#启动与构建)），在 <http://127.0.0.1:5173/admin/> 马上就看得到改动。8765 端口的后台用的是打包好的页面，所以要先运行 `npm run build:admin`，再刷新浏览器。`npm run typecheck` 也检查后台，`npm run build` 打包的网站里没有后台。
 

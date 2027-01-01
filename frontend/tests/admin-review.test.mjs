@@ -693,3 +693,101 @@ test('点击铅笔后其他窗口修改草稿、改文件名或移出队列均�
   assert.deepEqual(readDraft('two'), plan[1].before)
   assert.equal(readDraft('gone'), null)
 })
+
+test('云端建议仅作默认值，来源、旧清单、手写草稿和显式清空在批量预览与通过时保持一致', async t => {
+  const suggestion = { answer: 'yes', name: '模型名称', series: '模型合集', tag: ['模型标签'], version: 'v1' }
+  const row = digest => ({ ...waiting, digest, name: digest + '.jpg', suggestion })
+  const rows = [row('普通'), { ...row('来源'), source_title: '来源名称' }, row('手写'), row('留空'), row('旧草稿')]
+  const { api, preview, decidePlan, replaceDraft, labelsFor, isIn } = await review(t, rows)
+  const draft = { name: '手写名称', series: '自选合集', tag: [] }
+  const clear = { name: null, series: null, tag: [] }
+  replaceDraft('手写', draft)
+  replaceDraft('留空', clear)
+  replaceDraft('旧草稿', { tag: ['保留'], series: null })
+  const labels = { name: '模型名称', series: '模型合集', tag: ['模型标签'] }
+  const expected = [labels, { ...labels, name: '来源名称' }, draft, clear,
+    { name: '模型名称', series: null, tag: ['保留'] }]
+  assert.deepEqual(rows.map(labelsFor), expected)
+  assert.ok(rows.every(entry => !isIn('clear', entry)))
+  const plan = preview(rows)
+  assert.deepEqual(plan.map(({ before }) => before), expected)
+  const accept = t.mock.method(api, 'accept', async entry => ({ status: 'imported', id: rows.indexOf(entry) }))
+  assert.equal((await decidePlan(plan, null)).changed, rows.length)
+  assert.deepEqual(accept.mock.calls.map(({ arguments: args }) => args[1]), expected)
+})
+
+test('云端建议迟到或在预览后变动，按人工预览的标注通过，明确清除的合集保持为空', async t => {
+  const rows = [waiting, suggested]
+  const { api, preview, savePlan, decidePlan, labelsFor } = await review(t, rows)
+  await savePlan(preview([waiting], { mode: 'add', tags: [], series: null }))
+  const before = preview(rows)
+  const suggestion = { name: '模型名', series: '模型合集', tag: ['模型标签'], answer: 'yes', version: 'v1' }
+  rows[0] = { ...waiting, suggestion }
+  rows[1] = { ...suggested, suggestion }
+  assert.equal(labelsFor(rows[0]).series, null)
+  assert.equal(labelsFor(rows[1]).series, '模型合集')
+  const accept = t.mock.method(api, 'accept', async entry => ({ status: 'imported', id: rows.indexOf(entry) }))
+  assert.equal((await decidePlan(before, null)).changed, 2)
+  assert.deepEqual(accept.mock.calls.map(({ arguments: args }) => args[1]), before.map(row => row.before))
+})
+
+test('图片页上传与审核页共用待审队列，未标注的接收模型建议，清单与手动清空不会被覆盖', async t => {
+  const { load, labelsFor, readStoredDraft, takeBack } = await review(t)
+  const { startUpload, openUploads } = await load('admin/features/pictures/uploads.ts')
+  const manifest = { '清单.jpg': { name: null, tag: [], series: null }, '空标签.jpg': { tag: [] }, '空对象.jpg': {} }
+  const names = ['清单.jpg', '空标签.jpg', '空对象.jpg', '手动.jpg', '普通.jpg']
+  const files = names.map(name => new File([Uint8Array.of(255, 216, 255)], name))
+  files.push(new File([JSON.stringify(manifest)], 'manifest.json'))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    requests.push(path)
+    if (path === 'inbox/undo') return Response.json({ removed: JSON.parse(options.body).digests })
+    const [endpoint, query] = path.split('?')
+    const params = new URLSearchParams(query)
+    assert.equal(endpoint, 'inbox')
+    assert.equal(params.get('name'), options.body.name)
+    assert.match(params.get('operation_id'), /^[A-Za-z0-9_-]{1,80}$/)
+    assert.equal(options.method, 'POST')
+    return Response.json({ digest: options.body.name, state: 'waiting', added: true, undo_token: 'undo' })
+  })
+  startUpload()
+  const [upload] = openUploads.get()
+  await upload.addFiles({ files, folders: 0 })
+  await new Promise(resolve => setImmediate(resolve))
+  const row = upload.state.get().rows.find(row => row.file.name === '手动.jpg')
+  upload.edit(row.key, { name: '曾经写过' })
+  upload.edit(row.key, { name: '' })
+  const { uploaded, failed } = await upload.send()
+  assert.equal(failed, 0)
+  assert.equal(uploaded.length, names.length)
+  assert.equal(requests.length, uploaded.length)
+  const suggestion = { name: '模型名', tag: ['建议'], series: '模型合集', answer: 'yes', version: 'v1' }
+  const labels = digest => labelsFor({ ...waiting, digest, name: digest, suggestion })
+  for (const name of ['清单.jpg', '手动.jpg']) {
+    assert.deepEqual(labels(name), { name: null, tag: [], series: null })
+  }
+  assert.deepEqual(labels('空标签.jpg').tag, [])
+  for (const name of ['普通.jpg', '空对象.jpg']) {
+    assert.equal(readStoredDraft(name), null)
+    assert.deepEqual(labels(name), { name: '模型名', tag: ['建议'], series: '模型合集' })
+  }
+  const undo = await takeBack({ pictures: uploaded })
+  assert.equal(undo.removed, 5)
+  assert.equal(undo.restored, 2)
+  assert.equal(readStoredDraft('手动.jpg').name, null)
+})
+
+test('网格输入期间模型返回，保留人工输入和明确清空，撤销后才显示建议', async t => {
+  const rows = [waiting, { ...waiting, digest: 'empty', name: '0001.png' }]
+  const { labelsFor, renamePlan, savePlan } = await review(t, rows)
+  const names = ['编辑中', '']
+  const plan = rows.map((row, i) => renamePlan(row, labelsFor(row), names[i]))
+  rows.forEach((row, i) => {
+    rows[i] = { ...row, suggestion: { name: '刚得到的建议', tag: ['笑'], series: '表情', answer: 'yes', version: '2' } }
+  })
+  const saved = await savePlan(plan)
+  assert.equal(saved.changed, 2)
+  assert.deepEqual(rows.map(row => labelsFor(row).name), ['编辑中', null])
+  assert.equal(await saved.undo(), 2)
+  assert.deepEqual(rows.map(row => labelsFor(row).name), ['刚得到的建议', '刚得到的建议'])
+})

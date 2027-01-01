@@ -94,6 +94,14 @@ export interface Analysis {
   readonly message?: string;
 }
 
+export interface ModelReview {
+  readonly operator: boolean;
+  readonly connected: boolean;
+  readonly inbox_revision?: string;
+  readonly jobs: Readonly<Record<string, 'queued' | 'running' | 'failed'>>;
+  readonly results: Readonly<Record<string, ModelSuggestion>>;
+}
+
 /** inbox/ 里的一张图片 */
 export interface Entry {
   readonly digest: string;
@@ -371,6 +379,10 @@ export const api = {
       `library/${picture.id}/image${restored ? `?restored=${restored}` : ''}`,
       raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
     ),
+
+  modelReview: (signal: AbortSignal) => request<ModelReview>('model-review', { signal, cache: 'no-store' }),
+  startModelReview: (digests: readonly string[]) =>
+    request<{ queued: number }>('model-review/start', json('POST', { digests })),
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),

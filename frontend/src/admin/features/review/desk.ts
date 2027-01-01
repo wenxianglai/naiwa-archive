@@ -2,7 +2,7 @@
 // 加一个文件夹要好一会儿，离开这个页面以后也会接着加完，所以这些事不放在组件里。
 import { flushSync } from 'react-dom';
 import { createStore } from '../../../data/store';
-import type { Analysis, DownloadItem, Entry, EntryState, RestoreIssue } from '../../data/api';
+import type { Analysis, DownloadItem, Entry, EntryState, ModelReview, RestoreIssue } from '../../data/api';
 import { api, imageOf, NoConnection, waitingImageOf } from '../../data/api';
 import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/drafts';
 import type { InboxScan } from '../../data/api';
@@ -17,7 +17,7 @@ import type { Batch, ChooseLarger, FileBatch } from './intake';
 import { addToInbox, describeBatch, downloadPictures, prepareBatch, takeBack } from './intake';
 import { filterEntries, reviewDefaults, type Filters } from './filters';
 import type { Group } from './opinion';
-import { doubtAbout, isIn, labelsFor, remarkOn, suggestionFor } from './opinion';
+import { doubtAbout, isIn, labelsFor, remarkOn, sameSuggestion, suggestionFor } from './opinion';
 import type { Round } from './together';
 import { acceptRound, describeRound } from './together';
 
@@ -293,7 +293,7 @@ export async function openEntry(entry?: Entry): Promise<void> {
   // 已经打开的不用再打开，不然队列会滚动
   const isSame = entry?.state === shown?.state && entry?.similar === shown?.similar && entry?.twin === shown?.twin;
   if (entry && entry.digest === wanted && shown?.digest === wanted && isSame) {
-    if (entry !== shown) update({ shown: entry });
+    if (entry !== shown) update({ shown: entry, ...suggestedForm(entry) });
     return;
   }
   wanted = entry?.digest;
@@ -301,6 +301,13 @@ export async function openEntry(entry?: Entry): Promise<void> {
   // 坏了的图片也要打开，这样才能退回它
   await Promise.all(loading.map((image) => image.decode().catch(() => {})));
   if (wanted !== entry?.digest) return; // 读的时候又打开了别的
+  // 读大图的过程中，待审队列可能收到了这一张的新建议。
+  if (entry?.state === 'waiting') {
+    const latest = entryWith(entry.digest);
+    if (latest?.state === 'waiting' && !sameSuggestion(entry.suggestion, latest.suggestion)) {
+      entry = { ...entry, suggestion: latest.suggestion };
+    }
+  }
 
   // 还是这一张，只是和它很像的那张变了：正在写的和选好的原因都留着
   const { shown: before, pinned, edited } = desk.get();
@@ -385,6 +392,28 @@ export async function applyAnalysis(digest: string, result: Analysis, signal: Ab
   if (regroup) update({ list: listShown() });
 }
 
+function suggestedForm(entry: Entry) {
+  const { edited, shown } = desk.get();
+  if (edited || entry.state !== 'waiting' || sameSuggestion(entry.suggestion, shown?.suggestion)) return {};
+  return { form: formOf(labelsFor(entry)) };
+}
+
+/** 新的名称、合集或标签可能让图片加入或离开当前列表。 */
+export async function applySuggestions({ results }: ModelReview, batch = false) {
+  const { entries, accepting } = desk.get();
+  let changed = false;
+  const next = entries.map((entry) => {
+    const suggestion = results[entry.digest];
+    if (!suggestion || entry.state !== 'waiting' || accepting.has(entry.digest) ||
+        sameSuggestion(suggestion, entry.suggestion)) return entry;
+    changed = true;
+    return { ...entry, suggestion };
+  });
+  if (!changed) return;
+  update({ entries: next });
+  if (!batch) await refreshSelection();
+}
+
 // 草稿变了，但不是在这个画面上写的：是别的窗口写的，或者 manifest.json 里的
 onDraftElsewhere((digest) => {
   const { shown } = desk.get();
@@ -421,6 +450,30 @@ export async function clearSearch(): Promise<void> {
 function readyEntry(): Entry | undefined {
   const { shown } = desk.get();
   return shown?.digest === wanted ? shown : undefined;
+}
+
+/** 同一个按钮可能已经换图。核对按下时看到的图片、实际要提交的标注和退回对象。 */
+export function reviewGuard(entry: Entry, { form, reason, twin }: {
+  form?: LabelForm; reason?: string | null; twin?: string;
+} = {}) {
+  const labels = form && labelsIn(form);
+  return () => {
+    const state = desk.get();
+    const shown = readyEntry();
+    const current = entryWith(entry.digest);
+    if (shown?.digest !== entry.digest || shown.state !== entry.state || state.tab !== entry.state ||
+        current?.state !== entry.state || state.accepting.has(entry.digest)) return false;
+    if (entry.state === 'rejected') return current.reason === entry.reason;
+    if (entry.state !== 'waiting') return false;
+    if (twin) return shown.twin === twin && current.twin === twin &&
+      !state.accepting.has(twin) && entryWith(twin)?.state === 'waiting';
+    if (reason !== undefined) return state.isAsking && state.reason === reason;
+    if (state.isAsking) return false;
+    if (!labels) return true;
+    const next = labelsIn(state.form);
+    return labels.name === next.name && labels.series === next.series &&
+      labels.tag.length === next.tag.length && labels.tag.every((tag, i) => tag === next.tag[i]);
+  };
 }
 
 /** 对画面上的图片做 action，再打开下一张。没有成功也要重新读，因为可能是别的窗口先决定了 */

@@ -28,9 +28,9 @@ SUFFIXES = {".jpg", ".jpeg", ".png"}
 MODELS = ("gallery.json", "naiwa.pt", "similar.pt", "tags.pt", "collections.pt")
 
 
-def version_of(models: Path) -> str:
+def version_of(models: Path, names: tuple[str, ...] = MODELS) -> str:
     """Differs after every change of a model. A new version looks at all pictures again."""
-    return sha256(b"".join(sha256((models / "model" / name).read_bytes()).digest() for name in MODELS)).hexdigest()[:12]
+    return sha256(b"".join(sha256((models / "model" / name).read_bytes()).digest() for name in names)).hexdigest()[:12]
 
 
 @lru_cache(maxsize=8)

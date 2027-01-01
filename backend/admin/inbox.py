@@ -3,6 +3,7 @@
 An entry is identified by the SHA-256 of its bytes, not by its path, so the PUT route
 never builds a path from client input: it looks the digest up among the files on disk.
 """
+import asyncio
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
@@ -26,8 +28,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, raiseload
+from starlette.concurrency import run_in_threadpool
 
-from admin import crawler, restore
+from admin import crawler, model_review, restore
 from admin.downloads import (
     Download, Downloads, Preview, dimensions, source_folder, source_records, source_titles, static_png,
 )
@@ -101,19 +104,32 @@ def _is_picture(entry: os.DirEntry) -> bool:
             and entry.is_file(follow_symlinks=False))
 
 
-def _listing(folder: Path, *, strict: bool = False) -> list[os.DirEntry]:
+@dataclass
+class _ScanReport:
+    incomplete: bool = False
+
+
+def _listing(folder: Path, *, report: _ScanReport | None = None) -> list[os.DirEntry]:
+    pictures = []
     try:
         with os.scandir(folder) as it:
-            pictures = [entry for entry in it if _is_picture(entry)]
+            for entry in it:
+                try:
+                    if _is_picture(entry):
+                        pictures.append(entry)
+                except OSError:
+                    if report is not None:
+                        report.incomplete = True
     except OSError:
-        if strict:
+        # 目录本身无法枚举时，不可根据部分目录结果领取或提交。
+        if report is not None:
             raise
         return []
     return sorted(pictures, key=lambda entry: natural_key(Path(entry.name)))
 
 
-def _candidates(folder: Path, *, pending_only: bool, strict: bool) -> list[tuple[os.DirEntry, str | None]]:
-    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder, strict=strict)]
+def _candidates(folder: Path, *, pending_only: bool, report: _ScanReport | None) -> list[tuple[os.DirEntry, str | None]]:
+    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder, report=report)]
     if pending_only:
         return found
     for reason in REASONS:
@@ -151,7 +167,8 @@ def _fingerprint(path: Path) -> Fingerprint:
 
 
 def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
-                  skip_unreadable: bool = True) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
+                  skip_unreadable: bool = True,
+                  report: _ScanReport | None = None) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
     # 状态栏和审核页会同时扫描。共享进行中的读取，按原顺序返回以保留审核优先级。
     pending = []
     for path, stat, label in files:
@@ -171,6 +188,8 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
                         del _CACHE[key]
                 if not skip_unreadable:
                     raise
+                if report is not None:
+                    report.incomplete = True
                 continue
             with _CACHE_LOCK:
                 if _CACHE.get(key) is result:
@@ -187,15 +206,15 @@ def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
         yield path, picture[0]
 
 
-def _files(folder: Path, *, pending_only: bool = False, strict: bool = False) -> Iterator[Entry]:
+def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | None = None) -> Iterator[Entry]:
     files = []
-    for dir_entry, reason in _candidates(folder, pending_only=pending_only, strict=strict):
+    for dir_entry, reason in _candidates(folder, pending_only=pending_only, report=report):
         try:
             files.append((Path(dir_entry.path), dir_entry.stat(), reason))
         except OSError:
-            if strict:
-                raise
-    for path, stat, reason, picture in _fingerprints(files, skip_unreadable=not strict):
+            if report is not None:
+                report.incomplete = True
+    for path, stat, reason, picture in _fingerprints(files, report=report):
         digest, dhash, width, height = picture
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
                     width, height, getattr(stat, "st_birthtime", stat.st_mtime))
@@ -269,6 +288,16 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
 
 def _media_type(path: Path) -> str:
     return "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+
+
+def _thumbnail(raw: bytes) -> Response:
+    with validated_image(), Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
+        image.thumbnail((192, 192))
+        with ImageOps.exif_transpose(image).convert("RGBA") as small:
+            small.info.clear()
+            buf = BytesIO()
+            small.save(buf, "PNG")
+            return Response(buf.getvalue(), media_type="image/png")
 
 
 def _file_name(name: str, extension: str) -> str:
@@ -470,6 +499,28 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     added = state.added
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
+    models = model_review.Queue(inbox, state.moving)
+    state.on_change = models.discard
+    image_slots = asyncio.Semaphore(3)
+
+    def model_waiting() -> model_review.Waiting:
+        # 后续用户投稿经校验、隔离并转交同一待审目录后，也从这里领取，禁止按外部 URL 取图。
+        # 单个文件暂不可读时，仍可核对其他摘要。缺失的摘要需要区分已入库和暂时未知。
+        report = _ScanReport()
+        entries: dict[str, Entry] = {}
+        try:
+            for entry in _files(inbox, pending_only=True, report=report):
+                entries.setdefault(entry.digest, entry)
+        except OSError as exc:
+            raise HTTPException(503, "暂时无法读取审核图片，请稍后重试") from exc
+        with Session(engine) as db:
+            begin_request(db, write=False)
+            library = _library(db, root)
+        pending = {key: entry for key, entry in entries.items() if key not in library}
+        return model_review.Waiting(pending, library.keys(), report.incomplete)
+
+    router.include_router(models.routes(cloud=cloud, changing=partial(changing, io_status=503),
+                                        waiting=model_waiting, verified=partial(_verified, strict=True)))
 
     @router.get("/inbox/scan")
     def scan_results():
@@ -489,6 +540,15 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
         return entries
 
     @router.get("/inbox")
+    def status():
+        # 扫描之前记住版本，保证其他管理员的并发操作会触发下一次刷新。
+        inbox_revision, revision = models.inbox_revision, models.revision
+        data = listing()
+        models.add_suggestions(data["pictures"], revision)
+        if cloud:
+            data["inbox_revision"] = inbox_revision
+        return data
+
     def listing():
         flags: dict[str, bool | str] = {}
         with Session(engine) as db:
@@ -604,12 +664,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     @router.get("/inbox/download/{token}/thumbnail")
     def thumbnail(token: str):
         _, raw, _ = downloads.download(token, cached_only=True)
-        with validated_image(), Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
-            image.thumbnail((192, 192))
-            with ImageOps.exif_transpose(image).convert("RGBA") as small:
-                buf = BytesIO()
-                small.save(buf, "PNG")
-                return Response(buf.getvalue(), media_type="image/png")
+        return _thumbnail(raw)
 
     @router.post("/inbox/undo")
     def undo(change: UndoAdd):
@@ -652,8 +707,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     router.get("/inbox/restore-jobs")(jobs.status)
     router.post("/inbox/restore-jobs/{job_id}/stop")(jobs.stop)
 
-    @router.get("/inbox/{digest}/image")
-    def image(digest: str):
+    def read_image(digest: str, thumbnail: bool):
         entry = previews.get(digest)
         raw = _verified(entry) if entry else None
         if raw is None:
@@ -661,7 +715,12 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             raw = _verified(entry) if entry else None
         if entry is None or raw is None:
             raise HTTPException(404, "找不到这张图片")
-        return Response(raw, media_type=_media_type(entry.path))
+        return _thumbnail(raw) if thumbnail else Response(raw, media_type=_media_type(entry.path))
+
+    @router.get("/inbox/{digest}/image")
+    async def image(digest: str, thumbnail: bool = False):
+        async with image_slots:
+            return await run_in_threadpool(read_image, digest, thumbnail)
 
     def waiting_image(digest: str, expected: tuple[int | None, str | None, bool] | None = None) -> bytes:
         conflict = "图片已经处理过或已改变，请刷新审核列表"

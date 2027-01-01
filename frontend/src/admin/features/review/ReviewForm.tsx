@@ -18,9 +18,10 @@ import {
   REASONS,
   reject,
   reopenShown,
+  reviewGuard,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { assessment, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
@@ -52,7 +53,7 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
           退回原因：<span id="rejected-reason">{entry.reason}</span>
         </p>
         {isModelsReason(entry) && <p className="muted">模型觉得不是奶蛙，不对就重新审核</p>}
-        <PressButton className="button button-quiet" id="reopen" onPress={reopenShown}>
+        <PressButton className="button button-quiet" id="reopen" canPress={reviewGuard(entry)} onPress={reopenShown}>
           重新审核
         </PressButton>
       </div>
@@ -63,10 +64,12 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const canApprove = reviewGuard(entry, { form });
   const restoreEnabled = canRestore.use();
   const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
-  const opinion = [
+  const { suggestion } = entry;
+  const opinion = suggestion ? [] : [
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
@@ -87,6 +90,16 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <p className="muted" id="opinion" role="status">
           {opinion.join('。')}
         </p>
+      )}
+      {suggestion && (
+        <details className="model-suggestion" key={entry.digest}>
+          <summary>模型建议 · {assessment[suggestion.answer]}（仅供参考）</summary>
+          <dl className="facts">
+            <dt>名称</dt><dd>{suggestion.name || '无建议'}</dd>
+            <dt>合集</dt><dd>{suggestion.series || '无建议'}</dd>
+            <dt>标签</dt><dd>{suggestion.tag.join('、') || '无建议'}</dd>
+          </dl>
+        </details>
       )}
 
       <div id="labels">
@@ -114,7 +127,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
           <>
             <dt>修复</dt>
             <dd>
-              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} />
+              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} canPress={canApprove} />
             </dd>
           </>
         )}
@@ -126,13 +139,13 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         </p>
       )}
       {isAsking ? (
-        <RejectPanel />
+        <RejectPanel entry={entry} />
       ) : (
         <div className="button-pair" id="decide">
-          <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+          <PressButton className="button button-danger" id="open-reject" canPress={reviewGuard(entry)} onPress={askReason}>
             退回
-          </button>
-          <PressButton className="button" id="accept" onPress={accept}>
+          </PressButton>
+          <PressButton className="button" id="accept" canPress={canApprove} onPress={accept}>
             通过
           </PressButton>
         </div>
@@ -141,7 +154,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
   );
 }
 
-function RejectPanel() {
+function RejectPanel({ entry }: { entry: Entry }) {
   const { reason, problem } = desk.use();
 
   return (
@@ -160,7 +173,8 @@ function RejectPanel() {
         <button className="button button-quiet" type="button" id="cancel-reject" onClick={stopAsking}>
           取消
         </button>
-        <PressButton className="button button-danger" id="confirm-reject" onPress={reject}>
+        <PressButton className="button button-danger" id="confirm-reject"
+          canPress={reviewGuard(entry, { reason })} onPress={reject}>
           退回
         </PressButton>
       </div>
