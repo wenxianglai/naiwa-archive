@@ -183,3 +183,18 @@ def test_truncated_account_continues_a_slanted_silhouette():
     restored = repair_inset(image, image)
     assert not inset(restored)
     assert np.abs(restored[227, 160:235, 0] - clean[-1]).max() < .10
+
+
+def test_white_star_on_colored_edge_does_not_leave_a_dark_outline():
+    original = np.full((600, 600, 3), (.75, .70, .66), np.float32)
+    original[:, :566] = (.64, .22, .19)
+    mask = np.zeros(original.shape[:2], np.float32)
+    y, x = np.abs(np.mgrid[-18:19, -18:19]) / 18
+    mask[548:585, 548:585] = (np.sqrt(x) + np.sqrt(y) < 1.30)
+    marked = original + .5 * mask[..., None] * (1 - original)
+    assert inset(marked, mask)
+    repaired = repair_inset(marked, marked, mask, marked)
+    assert not inset(repaired, mask)
+    np.testing.assert_allclose(repaired[:, :562], original[:, :562], atol=.02)
+    np.testing.assert_allclose(repaired[:, 570:], original[:, 570:], atol=.02)
+    np.testing.assert_array_equal(repaired[:548], original[:548])

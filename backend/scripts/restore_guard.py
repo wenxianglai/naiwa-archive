@@ -294,9 +294,24 @@ def edge_label(original, mask, prediction=None):
             # 只补白色笔画，保留脚边等从侧面进入的轮廓。
             ink = np.zeros(patch.shape[:2], np.uint8)
             ink[core] = delta > .12
-            ink = cv2.dilate(ink, np.ones((3, 3), np.uint8))
+            # 较大的白字在暗背景上会带一圈投影，需一并清除。
+            radius = max(1, h//10) if max(patch[0].mean(), patch[-1].mean()) < .15 else 1
+            kernel = np.ones((3, 3), np.uint8) if radius == 1 else cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
+            ink = cv2.dilate(ink, kernel)
             filled = cv2.inpaint(np.rint(patch * 255).astype(np.uint8), ink, 3, cv2.INPAINT_NS)
             restored = np.where(ink[..., None] > 0, filled / 255, patch)
+            # 大号字下的暗纹理用相邻区域的细节补回，均匀底色和轮廓附近不借纹理。
+            start = box[0].start
+            if radius >= 4 and start >= len(patch):
+                sample = original[start-len(patch):start, box[1]]
+                detail = sample - cv2.GaussianBlur(sample, (0, 0), 2)
+                if sample.mean() < .16 and .002 < detail.std() < .04:
+                    smooth = cv2.GaussianBlur(restored, (0, 0), radius*.75)
+                    coverage = cv2.GaussianBlur(ink.astype(np.float32), (0, 0), radius)
+                    weight = np.minimum(1., 2*coverage)[..., None]
+                    restored += weight * (smooth + np.clip(detail, -.045, .045) - restored)
+                    restored = np.clip(restored, 0, 1)
             # 暗草地、衣纹等背景的上下两端亮度接近，但不能把颗粒拉成竖线。
             if (patch[0].mean() < .32 or patch[-1].mean() < .32
                     or np.std(np.diff(patch[0], axis=0)) > .018):

@@ -109,6 +109,7 @@ def _margin(original):
     for angle, size, dx, dy, w, h in (
         (74, 664, .12, .12, 250, 250),
         (0, 880, .12, .12, 250, 250),
+        (-9, 710, .88, .40, 232, 140),
         (-10, 1640, .24, .10, 520, 180),
         (-49, 1220, .055, .36, 490, 490),
         (-44, 1170, .055, .36, 490, 490),
@@ -262,6 +263,20 @@ def repair_signature(model, original, clean):
             rows, cols = np.indices(delta.shape, dtype=np.float32)
             edge = np.minimum.reduce((rows - 31, 98 - rows, cols - 30, 356 - cols))
             mask = np.clip(edge / 9, 0, 1) * np.clip((.105 - delta) / .04, 0, 1)
+            if np.max(strip[18:27, 46:350]) < .38 and strip[100:114, 60:340].mean() > .22:
+                # 深色玻璃与平行亮边之间的署名。分别取亮边上方和字行上方的暗色，保留竖向反射。
+                upper = cv2.GaussianBlur(strip[19:29].mean(0)[None], (21, 1), 5)
+                lower = cv2.GaussianBlur(strip[91:95].mean(0)[None], (41, 1), 8)
+                t = np.clip((rows-25)/68, 0, 1)[..., None]
+                blurred = (1-t)*upper + t*lower
+                mask = np.clip(np.minimum.reduce([rows-25, 96-rows, cols-29, 365-cols])/10, 0, 1)
+            elif angle == 0 and np.ptp(strip[89:99, 50:342], axis=(0, 1)).max() < .12:
+                # 底部纯色留白，避免把署名的亮度带进整行，保护高反差的字幕。
+                paper = np.median(strip[89:99, 50:342], axis=(0, 1))
+                mask = np.clip(np.minimum.reduce([rows-28, 103-rows, cols-28, 368-cols])/10, 0, 1)
+                keep = np.clip((.15-abs(strip-paper).max(2))/.07, 0, 1)
+                mask *= cv2.GaussianBlur(keep, (0, 0), 2.8) * np.minimum(1., keep*2)
+                blurred = np.broadcast_to(paper, strip.shape)
             clean = _blend(clean, matrix, blurred, mask)
             continue
         _, logits = model.look(strip)

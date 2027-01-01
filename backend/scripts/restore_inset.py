@@ -273,6 +273,42 @@ def _detail(above, height):
     return np.clip(detail[j + height:j + 2 * height], -limit, limit)
 
 
+def _under_star(patch, support):
+    import cv2
+    import numpy as np
+
+    # 混入半透明白色时，各通道到白色的距离按同一比例缩短。
+    # 用这个比例找回彩色轮廓，避免把星形掩膜的边缘也反混成黑线。
+    gray = patch.mean(2)
+    bright = patch[(~support) & (gray > .55)]
+    dark = patch[(~support) & (gray < .43)]
+    if min(len(bright), len(dark)) < .12*gray.size:
+        return None
+    if max(np.std(bright, axis=0).max(), np.std(dark, axis=0).max()) > .09:
+        return None
+    light, shade = np.median(bright, axis=0), np.median(dark, axis=0)
+    if light.min() < .53 or light.max() > .88 or np.ptp(light) > .13 or np.ptp(shade) < .31:
+        return None
+    # 在两个邻域颜色张成的平面中分解不透明度，保留亚像素过渡。
+    basis = np.stack([1-light, 1-shade])
+    coeff = (1-patch) @ np.linalg.pinv(basis)
+    opacity = 1-coeff.sum(2)
+    if not .32 < np.percentile(opacity[support], 75) < .68:
+        return None
+    radius = max(2, len(patch)//9)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
+    # 水印压低了色差。参照邻域峰值重建轮廓，反推的逐像素亮度含有星形压缩残影。
+    chroma = shade.argmax(), shade.argmin()
+    contrast = shade[chroma[0]] - shade[chroma[1]]
+    tone = patch[..., chroma[0]] - patch[..., chroma[1]]
+    peak = cv2.dilate(tone, kernel)
+    visible = tone > np.clip(peak*.53, .25*contrast, .44*contrast)
+    solid = cv2.morphologyEx(visible.astype(np.float32), cv2.MORPH_CLOSE, kernel)
+    weight = cv2.GaussianBlur(solid, (0, 0), radius*.65)
+    weight = np.clip((weight-.33)/.39, 0, 1)[..., None]
+    return light + weight*(shade-light)
+
+
 def repair_inset(original, clean, mask=None, network=None):
     import cv2
     import numpy as np
@@ -294,6 +330,12 @@ def repair_inset(original, clean, mask=None, network=None):
                 return clean
             block[region] = network[t:b, box_left:r][region]
         elif kind == "star":
+            source = original[t:b, box_left:r]
+            colors = _under_star(source, region)
+            if colors is not None:
+                alpha = cv2.GaussianBlur(region.astype(np.float32), (5, 5), 1)
+                block += np.minimum(1., 2*alpha[..., None]) * (colors-block)
+                return result
             # 丝带、衣角等斜边从星形两侧穿过，沿掩膜边缘插值。
             patch = original[t-3:b+3, box_left-3:r+3]
             pixels = np.rint(patch * 255).astype(np.uint8)

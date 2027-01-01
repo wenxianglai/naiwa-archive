@@ -140,3 +140,29 @@ def test_overlapping_badge_reconnects_only_a_smooth_edge():
     expected = np.argmax(rgb[:, 400:520, 0] > .55, axis=0)
     assert np.max(abs(contour - expected)) <= 2
     assert np.abs(repaired - rgb).sum() < np.abs(damaged - rgb).sum()
+
+
+def test_slanted_serif_on_glass_preserves_reflection_and_bright_edge():
+    side = 710
+    center = (.12 * side, .60 * side)
+    matrix = cv2.getRotationMatrix2D(center, -9, 1)
+    matrix[:, 2] += (116 - center[0], 70 - center[1])
+    panel = np.full((140, 232, 3), .08, np.float32)
+    panel[:, 60:160] += np.linspace(0, .06, 100)[None, :, None]
+    panel[102:110] = .7
+
+    def rotate():
+        return cv2.warpAffine(panel, matrix, (side, side), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR,
+                              borderMode=cv2.BORDER_REPLICATE)
+
+    original = rotate()
+    assert not signature(original)
+    strokes, _, _ = _strokes(False, True, 0)
+    h, w = strokes.shape
+    panel[66:66 + h, 39:39 + w] += np.maximum(strokes, 0)[..., None] * .24
+    marked = rotate()
+    assert signature(marked)
+    repaired = repair_signature(None, marked, marked)
+    assert not signature(repaired)
+    assert np.array_equal(repaired[original > .5], original[original > .5])
+    assert np.abs(repaired - original).sum() < .4 * np.abs(marked - original).sum()
