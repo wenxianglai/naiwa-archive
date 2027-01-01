@@ -44,11 +44,16 @@ def wait_for_user_lock(conn, pid, read):
 
 async def in_order(first, second):
     ready, locked, beginning, read = Event(), Event(), Event(), Event()
+    first_done = Event()
     waiter = checkpoint = None
     start, lookup = accounts.begin_api_request, accounts.get_user
 
     def begin(db, *, write):
         nonlocal waiter
+        if not write:
+            # Leave the profile read's transaction and isolation level untouched.
+            start(db, write=False)
+            return
         conn = db.connection()
         if waiter is None:
             # Let the second writer finish its independent quota transaction before
@@ -75,6 +80,9 @@ async def in_order(first, second):
             read.set()
             # The first commit is visible here, before the second verifies credentials.
             checkpoint = sessions(db)
+            # A login-first probe must finish GET /me before the update can revoke it.
+            if not first_done.wait(TIMEOUT):
+                raise TimeoutError("first request did not finish its checks")
         else:
             locked.set()
             if conn.dialect.name == "postgresql":
@@ -91,6 +99,7 @@ async def in_order(first, second):
             assert locked.is_set()
         finally:
             locked.set()
+            first_done.set()
             trailing = await pending
     return leading, trailing, checkpoint
 
@@ -101,13 +110,17 @@ def rejected(response, code):
     assert not sets_cookie
 
 
+async def read_with_old_cookie(api, cookie):
+    token = api.cookies[cookie]
+    response = await api.get("me")
+    sent = f"{cookie}={token}" in response.request.headers.get("cookie", "").split("; ")
+    assert sent, "old session cookie was not sent"
+    return response
+
+
 async def replay(stale, cookie):
     for api in stale:
-        token = api.cookies[cookie]
-        response = await api.get("me")
-        sent = f"{cookie}={token}" in response.request.headers.get("cookie", "").split("; ")
-        assert sent, "old session cookie was not sent"
-        rejected(response, "AUTH_REQUIRED")
+        rejected(await read_with_old_cookie(api, cookie), "AUTH_REQUIRED")
 
 
 async def exercise(root, engine, method, first):
@@ -131,9 +144,15 @@ async def exercise(root, engine, method, first):
             else:
                 update = partial(actor.put, "me/password", json={"current_password": PASSWORD, "new_password": NEW})
             if first == "login":
-                signed_in, changed, between = await in_order(login, update)
-                assert signed_in.status_code == 200 and signed_in.json()["data"] == user
+                async def login_and_read():
+                    signed_in = await login()
+                    assert signed_in.status_code == 200 and signed_in.json()["data"] == user
+                    return await read_with_old_cookie(device, cookie)
+
+                before, changed, between = await in_order(login_and_read, update)
                 check_sessions(between, cookie, (owner, user), (device, user), (other, control))
+                authenticated = before.status_code == 200 and before.json()["data"] == user
+                assert authenticated, "new login could not read its own profile before the password update"
             else:
                 changed, signed_in, between = await in_order(update, login)
                 rejected(signed_in, "INVALID_CREDENTIALS")
