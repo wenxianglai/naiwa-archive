@@ -28,7 +28,7 @@ MIN_EDGE_VARIANCE = 35
 EDGE_CHANGE = 4 / 255
 CENTER_CHANGE = 32 / 255
 REPORT_VERSION = 4
-LIGHT_CACHE = "light-v8"
+LIGHT_CACHE = "light-v9"
 SCENE_ISSUES = dict(SCENES.values())
 LIGHT_FILES = (
     "scripts/student_restore.py", "scripts/student_core.py",
@@ -94,7 +94,7 @@ def has_watermark(original, clean, mask) -> bool:
     return visible_strokes(mask[0, 0].cpu().numpy(), change[0].cpu().numpy())
 
 
-def visible_strokes(mask, change) -> bool:
+def visible_strokes(mask, change, *, preview=None) -> bool:
     import cv2  # type: ignore[import-not-found]
     import numpy as np  # type: ignore[import-not-found]
 
@@ -106,6 +106,14 @@ def visible_strokes(mask, change) -> bool:
     if marked.sum().item() < minimum:
         return False
     margin = height // 5
+    # 复检时残字可能已断成短笔画。只提示人工复核，不据此改动任何像素。
+    # 边缘排除单级量化噪声，画面中间仍要求明显反差。
+    if preview is not None:
+        evidence = change > 1.5 / 255
+        evidence[margin:-margin] = change[margin:-margin] > CENTER_CHANGE
+        if ((marked & evidence).sum() >= marked.sum() * .05
+                and np.ptp(preview[marked], axis=0).max() > 2 / 255):
+            return True
     visible = change > EDGE_CHANGE
     visible[margin:-margin] = change[margin:-margin] > CENTER_CHANGE
     # 按相邻笔画分别判断，避免把散落的高光、纹理和衣扣拼成水印。
@@ -216,7 +224,7 @@ def load_light(models: Path):
 
     model = Restore(library=None)
 
-    def erase(rgb: Image.Image, *, reviewed=False):
+    def erase(rgb: Image.Image, *, reviewed=False, verify=False):
         alpha = to_array(rgb.getchannel("A")) if "A" in rgb.getbands() else None
         original = to_array(rgb.convert("RGB") if alpha is not None else rgb)
         clean, mask = model.erase(original)
@@ -225,7 +233,9 @@ def load_light(models: Path):
         if reviewed:
             return to_image(clean) if (mask > 0.5).any() else None
         network = clean
-        marked = visible_strokes(mask, abs(original - clean).mean(axis=2))
+        marked = visible_strokes(mask, abs(original - clean).mean(axis=2), preview=original if verify else None)
+        if verify and marked:
+            return rgb
         scale = diagonal.locate(original)
         transparent = diagonal.locate(alpha) if alpha is not None else None
         if ((scale and (scale != 1 or not diagonal.complete(original)))
@@ -366,7 +376,7 @@ def residual_watermark(png: Path, erase) -> bool:
         rgb = image.convert("RGB")
         if alpha is not None:
             rgb.paste("white", mask=alpha.point(lambda a: 0 if a else 255))
-        return erase(detection_input(rgb, alpha)) is not None
+        return erase(detection_input(rgb, alpha), verify=True) is not None
 
 
 def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dict | None = None,
@@ -476,7 +486,7 @@ def main() -> int:
     if args.light and out.name == ".restore":
         out = out / LIGHT_CACHE
     review_dir = out
-    if out.parent.name == ".restore" and out.name in ("light", "light-v7", LIGHT_CACHE):
+    if out.parent.name == ".restore" and out.name in ("light", "light-v7", "light-v8", LIGHT_CACHE):
         if not args.light:
             parser.error("轻量模型的结果目录不能用于完整版")
         # 兼容原来的批处理命令，旧报告和预览保留在原处。
