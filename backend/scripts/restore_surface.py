@@ -98,6 +98,17 @@ def finish(source, patch, stamp, account, s):
     mean = cv2.GaussianBlur(source, (0, 0), max(1.0, 1.4 * s))
     detail = abs(source - mean).max(2)
     smooth = np.median(detail[band])
+    # 字影外的第二圈才接近底图的实际颗粒强度，紧邻字形会量到压缩噪声。
+    distance = cv2.distanceTransform((~merged).astype(np.uint8), cv2.DIST_L2, 5)
+    ring = (distance > 6 * s) & (distance < 11 * s)
+    grain, contrast = np.percentile(detail[ring], [50, 90]) if ring.any() else (0., 0.)
+    # 渐变色上的压缩色斑会超出掩膜。只在内外两圈都没有明显轮廓时扩大插值。
+    if (ring.any() and contrast < .007 and smooth > max(.004, 2 * grain)
+            and np.ptp(source[ring], axis=0).max() < .15
+            and np.ptp(source[(distance > 0) & (distance <= 6 * s)], axis=0).max() < .21):
+        full = distance < 7 * s
+        patch[full] = _smooth(source, full, round(32 * s))[full]
+        return
     # 浅底压缩后字影会伸出二值模板，背景无结构时连同外侧灰边一起插值。
     spread = np.ptp(source[band], axis=0).max()
     pale = source[band].min() > 0.91 and spread < 0.032
@@ -130,5 +141,14 @@ def finish(source, patch, stamp, account, s):
     denoised = cv2.GaussianBlur(guide, (0, 0), max(1.0, 2.2 * s))
     guide[merged] = denoised[merged]
     matched = _quilt(source, guide, merged, s)
-    # 纹理块与原有预测混合，避免把邻处的高光和色偏完整移入修补区。
-    patch[merged] = .55 * matched[merged] + .45 * patch[merged]
+    # 草叶、碎雪等密集颗粒需要更多原图细节，单条高反差轮廓仍以模型预测为主。
+    mix = .55 + np.clip((grain - .006) * 21, 0, .32) if contrast > .02 else .55
+    patch[merged] = mix * matched[merged] + (1 - mix) * patch[merged]
+    if contrast > .02:
+        # 只在掩膜外缘保留与预测接近的像素，不把账号的字间阴影带回修补区。
+        depth = cv2.distanceTransform(merged.astype(np.uint8), cv2.DIST_L2, 5)
+        rim = np.clip(1.8 - depth / (3 * s), 0, 1)
+        rim[stamp] = np.clip(2 - depth[stamp] / (1.7 * s), 0, 1)
+        delta = source[merged] - patch[merged]
+        weight = rim[merged] * np.clip(1.55 - abs(delta).max(1) / .14, 0, 1)
+        patch[merged] += weight[:, None] * delta

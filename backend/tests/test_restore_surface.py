@@ -54,3 +54,35 @@ def test_remove_compression_halo_without_moving_nearby_text(halo):
     finish(source, patch, mask, None, 1)
     np.testing.assert_allclose(patch[66:91, 52:105], 0.98, atol=1 / 255)
     np.testing.assert_array_equal(patch[:65], source[:65])
+
+
+def test_account_retains_grass_at_margin_without_restoring_letters():
+    rng = np.random.default_rng(403)
+    grass = rng.uniform(.36, .46, (130, 240, 1)).astype(np.float32)
+    source = np.repeat(grass, 3, axis=2)
+    account = np.zeros(source.shape[:2], bool)
+    account[69:96, 35:192] = True
+    source[75:90, 41:186:3] = 1
+    patch = source.copy()
+    patch[account] = .41
+    finish(source, patch, np.zeros_like(account), account, 1)
+    np.testing.assert_array_equal(patch[~account], source[~account])
+    assert np.mean(abs(patch[69:71, 45:182] - source[69:71, 45:182])) < .002
+    assert .018 < patch[75:90, 41:186].std() < .05
+    assert patch[account].max() < .6
+
+
+def test_remove_colored_compression_noise_on_gradient():
+    y, x = np.mgrid[:130, :210]
+    base = np.repeat((.38 + x * .0007).astype(np.float32)[..., None], 3, axis=2)
+    source = base.copy()
+    mask = np.zeros(source.shape[:2], bool)
+    mask[57:84, 54:168] = True
+    # 模拟角标周围的压缩色斑，外圈仍是干净的渐变。
+    source[54:87, 51:171, 1] += (((x + y) % 2 - .5) * .04)[54:87, 51:171]
+    source[mask] = 1
+    patch = source.copy()
+    patch[mask] = base[mask]
+    finish(source, patch, mask, None, 1)
+    np.testing.assert_allclose(patch[54:87, 51:171], base[54:87, 51:171], atol=.012)
+    np.testing.assert_array_equal(patch[:50], source[:50])
