@@ -588,7 +588,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
 
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
              request: Download | None = None, operation_id: str | None = None):
-        with validated_image(raw):
+        with validated_image(raw if source is None else b""):
             # Crawlers and third-party downloads keep their static-only decoder.
             extension: Extension
             if source is not None:
