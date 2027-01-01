@@ -29,8 +29,8 @@ def read_version(directory: Path) -> bytes:
     return version if len(version) == 32 else b""
 
 
-def precompute(raw: bytes, digest: str, extension: str) -> None:
-    directory = feature_directory()
+def precompute(raw: bytes | Path, digest: str, extension: str, *, directory: Path | None = None) -> None:
+    directory = directory or feature_directory()
     if directory is None:
         return
     try:
@@ -39,11 +39,15 @@ def precompute(raw: bytes, digest: str, extension: str) -> None:
         raise PrecomputeError("探索页特征生成失败，请检查模型和目录权限") from error
 
 
-def _prepare(directory: Path, raw: bytes, digest: str, extension: str) -> None:
+def _prepare(directory: Path, raw: bytes | Path, digest: str, extension: str) -> None:
     version = read_version(directory)
     if version and read_features(directory, version, digest) is not None:
         return
-    # 原图尚未发布，独立进程只接收临时文件，不持有图库写锁。
+    # 恢复上架只在缺少特征时读取原图。模型只接收已核验的临时副本。
+    if isinstance(raw, Path):
+        raw = raw.read_bytes()
+        if sha256(raw).hexdigest() != digest:
+            raise OSError("原图与图库摘要不符")
     with TemporaryDirectory() as folder:
         path = Path(folder) / f"original.{extension}"
         path.write_bytes(raw)

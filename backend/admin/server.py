@@ -4,13 +4,12 @@ from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import NotRequired, TypedDict
-from urllib.parse import unquote
 
-from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, joinedload, raiseload
@@ -22,11 +21,12 @@ from admin import category_merge, checks, dashboard, duplicates, merges, restore
 from admin import inbox as inbox_routes
 from admin.analysis import Analyzer
 from admin.auto_review import AutoReview
+from admin.light_review import LightReview
 from admin.manage import describe, routes as manage_routes
+from app.light_models import light_models
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.explore_features import PrecomputeError
 from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
 from app.services.previews import PreviewBatch
 
@@ -57,19 +57,26 @@ def _admin_images(engine: Engine, ids: set[int]) -> dict[int, ArchiveItem]:
 
 
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
-               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False) -> FastAPI:
+               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False,
+               demo: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
     analyzer = Analyzer(root, inbox)
-    auto_review = AutoReview(root, inbox, engine, analyzer)
+    models = None if cloud else light_models()
+    auto_review: AutoReview | LightReview
+    if models:
+        auto_review = LightReview(root, inbox, models, engine)
+    else:
+        auto_review = AutoReview(root, inbox, engine, analyzer)
     duplicate_jobs = duplicates.Jobs(root, engine)
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             check_schema(engine)
-            auto_review.start()
+            if not cloud:
+                auto_review.start()
             yield
         finally:
             auto_review.close()
@@ -88,6 +95,9 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             own = f"{request.base_url.scheme}://{request.base_url.netloc}"
             if request.headers.get("x-naiwa-admin") != "1" or (origin and origin != own):
                 return JSONResponse({"detail": "仅限本机管理页面操作"}, 403)
+            # 旧版图片页直接发布。即使在挂载的管理端也应要求刷新后重新送审。
+            if cloud and request.url.path.removeprefix(request.scope.get("root_path", "")) == "/import":
+                return JSONResponse({"detail": "请刷新后台，把新图片加入待审队列后再通过"}, 409)
         result = await call_next(request)
         result.headers.update({
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
@@ -104,11 +114,13 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     if duplicate_review:
         app.include_router(merges.routes(root, engine))
         app.include_router(duplicates.routes(duplicate_jobs))
-    app.include_router(manage_routes(root, engine))
+    review = inbox_routes.ReviewState(inbox)
+    app.include_router(manage_routes(root, engine, replacing=review.replacing, demo=demo))
     app.include_router(category_merge.routes(engine))
-    app.include_router(dashboard.routes(root, engine, inbox))
+    app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))
     app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
-    app.include_router(inbox_routes.routes(root, engine, inbox, analyzer=analyzer))
+    app.include_router(inbox_routes.routes(root, engine, review, approve=ingest,
+                                           analyzer=None if cloud else analyzer, cloud=cloud))
 
     @app.get("/library")
     def library():
@@ -144,6 +156,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     @app.post("/library/{item_id}/restore")
     def restore_picture(item_id: int, digest: str):
+        if cloud:
+            raise HTTPException(403, "云端不运行修复模型")
         with Session(engine) as db:
             row = db.get(ArchiveItem, item_id)
             if row is None or row.merged_into_id is not None or row.deleted_at is not None:
@@ -194,25 +208,6 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as exc:
             raise HTTPException(422, "无法读取，请使用完整的静态 JPEG 或 PNG") from exc
-
-    @app.post("/import")
-    def import_image(x_digest: str = Header(), x_metadata: str = Header(),
-                     raw: bytes = Body(media_type="application/octet-stream")):
-        if sha256(raw).hexdigest() != x_digest:
-            raise HTTPException(409, "文件已改变，请重新选择")
-        try:
-            metadata = Metadata.model_validate_json(unquote(x_metadata))
-        except ValidationError as exc:
-            raise HTTPException(422, "图片名称、合集和标签要写 1 到 40 个字") from exc
-        try:
-            return ingest(raw, metadata, root, engine)
-        except PrecomputeError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        except FileExistsError as exc:
-            raise HTTPException(409, "目标文件已存在，请检查 storage") from exc
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
-                Image.DecompressionBombWarning) as exc:
-            raise HTTPException(422, "导入失败，请检查文件格式、磁盘空间和写入权限") from exc
 
     @app.get("/")
     def page():

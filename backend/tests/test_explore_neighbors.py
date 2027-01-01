@@ -26,6 +26,28 @@ def populate(cache, rows):
         db.commit()
 
 
+@pytest.mark.parametrize("wrong_id", ["other", None])
+def test_mismatched_digest_does_not_poison_recovery(tmp_path, wrong_id):
+    primary, backup = tmp_path / "primary.db", tmp_path / "recovery.db"
+    rows = [(str(i), str(i), "v1", pack("9f", *(i == j for j in range(1, 10)))) for i in range(1, 10)]
+    with store(tmp_path) as engine:
+        gallery(engine, 9)
+        with closing(sqlite3.connect(primary)) as db:
+            db.execute("CREATE TABLE pictures (id TEXT, name TEXT, version TEXT, theme BLOB)")
+            db.executemany("INSERT INTO pictures VALUES (?, ?, ?, ?)", rows)
+            db.commit()
+            index = ExploreIndex(primary, backup)
+            assert index.get(engine, tmp_path) == ({}, 9, 9)
+            saved = backup.read_bytes()
+            db.execute("UPDATE pictures SET id=?, theme=? WHERE name='2'", (wrong_id, rows[0][3]))
+            db.commit()
+        assert ExploreIndex(primary).get(engine, tmp_path) == ({}, 9, 8)
+        assert index.get(engine, tmp_path) == ({}, 9, 9)
+        assert backup.read_bytes() == saved
+        primary.unlink()
+        assert ExploreIndex(primary, backup).get(engine, tmp_path) == ({}, 9, 9)
+
+
 @pytest.mark.parametrize("state", ["absent", "broken", "partial", "mixed", "invalid"])
 def test_recover_complete_model_after_restart_without_changing_primary(tmp_path, state):
     primary, backup = tmp_path / "features.db", tmp_path / "snapshot" / "recovery.db"

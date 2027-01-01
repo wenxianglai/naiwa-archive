@@ -1,4 +1,6 @@
 from contextlib import ExitStack
+from io import BytesIO
+import json
 from unittest.mock import patch, Mock
 from pathlib import Path
 import sys
@@ -12,6 +14,22 @@ import unittest
 
 
 class ReleaseGuard(unittest.TestCase):
+    def test_release_revision_is_exact_and_not_replaced(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "deploy").mkdir()
+            with self.assertRaises(ValueError):
+                ship.stamp_admin(root, "a" * 12)
+            ship.stamp_admin(root, "a" * 40)
+            marker = root / "deploy/release-commit.txt"
+            try:
+                self.assertEqual(marker.read_bytes(), b"a" * 40 + b"\n")
+                self.assertFalse(marker.stat().st_mode & 0o222)
+                with self.assertRaises(FileExistsError):
+                    ship.stamp_admin(root, "b" * 40)
+            finally:
+                marker.chmod(0o600)
+
     def test_database_script_change_requires_review(self):
         sha = "b" * 40
 
@@ -28,18 +46,23 @@ class ReleaseGuard(unittest.TestCase):
                 patch.object(ship, "REMOTE", "unused", create=True), \
                 patch.object(ship, "ANCHOR", "a" * 40, create=True), \
                 patch.object(ship.os, "chown", create=True):
-            with self.assertRaisesRegex(RuntimeError, "needs review"):
+            with self.assertRaisesRegex(ship.ReviewRequired, "needs review"):
                 ship.build(Path(root), sha, "a" * 40)
 
 
 class Release(unittest.TestCase):
     stack_healthy = staticmethod(ship.healthy)
+    deploy_service = staticmethod(ship.service)
 
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.state = {"sha": "0" * 40}
         self.new = "a" * 40
+        stack.enter_context(patch.object(ship, "GH", "owner/repo", create=True))
+        self.lookup = stack.enter_context(patch.object(ship.urllib.request, "urlopen"))
+        self.lookup.side_effect = lambda *args, **kwargs: BytesIO(b"[]")
+        self.git = stack.enter_context(patch.object(ship, "run", return_value="Update gallery"))
         for name in ("head", "ci", "build", "remember", "service", "rows", "worker", "healthy"):
             stack.enter_context(patch.object(ship, name))
         ship.head.return_value = self.new
@@ -48,6 +71,42 @@ class Release(unittest.TestCase):
         ship.service.side_effect = lambda n, *_: n
         ship.worker.return_value = "version"
         ship.rows.side_effect = lambda n: [{"id": n, "status": "SUCCESS"}]
+
+    def test_railway_messages_use_merged_pr(self):
+        pr = dict(
+            number=126, title="更新图库\n\x00$(echo hello)", base={"ref": "main"},
+            merged_at="2026-12-30T17:54:40Z", merge_commit_sha=self.new,
+        )
+        self.lookup.side_effect = [BytesIO(json.dumps([
+            dict(pr, number=1, merged_at=None), dict(pr, number=2, base={"ref": "other"}),
+            dict(pr, number=3, merge_commit_sha=self.state["sha"]), pr,
+        ]).encode())]
+        deployment = "01234567-89ab-cdef-0123-456789abcdef"
+        ship.service.side_effect = self.deploy_service
+        ship.rows.side_effect = [[], [{"id": deployment, "status": "SUCCESS"}]] * 3
+        with patch.object(ship, "railway", return_value=deployment) as cli, patch.object(ship.time, "sleep"):
+            ship.update(self.state)
+        self.assertEqual([call.args[-1] for call in cli.call_args_list], [
+            f"PR #126 更新图库 $(echo hello) · {service} · aaaaaaaaaaaa"
+            for service in ("api", "publisher", "admin")
+        ])
+        self.lookup.assert_called_once()
+
+    def test_website_only_logs_pr(self):
+        ship.build.return_value = {}
+        self.lookup.side_effect = TimeoutError
+        self.git.return_value = "Merge pull request #23 from owner/site\n\n图库样式"
+        with patch.object(ship, "out") as log:
+            ship.update(self.state)
+        self.assertTrue(any("PR #23 图库样式" in call.args[0] for call in log.call_args_list))
+        ship.service.assert_not_called()
+        ship.worker.assert_called_once()
+
+    def test_squash_and_direct_push(self):
+        self.git.return_value = "修复分类 (#45)\n\n详情"
+        self.assertEqual(ship.release_label(Path("."), self.new), "PR #45 修复分类")
+        self.git.return_value = "Update gallery"
+        self.assertEqual(ship.release_label(Path("."), self.new), "main Update gallery")
 
     def test_initial(self):
         ship.head.return_value = self.state["sha"]
@@ -85,6 +144,40 @@ class Release(unittest.TestCase):
         self.assertEqual(ship.service.call_count, 4)
         self.assertEqual(self.state["sha"], self.new)
         ship.worker.assert_called_once()
+
+    def test_protected_diff_waits_for_review_without_spending_retries(self):
+        self.state.update(pending=self.new, tries=2)
+        with patch.object(ship, "ANCHOR", "b" * 40, create=True):
+            ship.build.side_effect = ship.ReviewRequired()
+            ship.update(self.state)
+            ship.update(self.state)
+            self.assertEqual(self.state["tries"], 2)
+            self.assertEqual(self.state["review_anchor"], ship.ANCHOR)
+            self.assertEqual(self.state["sha"], "0" * 40)
+            ship.build.assert_called_once()
+            ship.service.assert_not_called()
+            ship.worker.assert_not_called()
+            ship.ANCHOR = self.new
+            ship.ci.return_value = False
+            ship.update(self.state)
+            ship.build.assert_called_once()
+            ship.ci.return_value = True
+            ship.build.side_effect = None
+            ship.update(self.state)
+            self.assertEqual(ship.build.call_count, 2)
+            self.assertNotIn("review_anchor", self.state)
+            self.assertEqual(self.state["sha"], self.new)
+
+    def test_new_commit_still_checks_protected_paths(self):
+        with patch.object(ship, "ANCHOR", "b" * 40, create=True):
+            self.state.update(pending="c" * 40, tries=0, review_anchor=ship.ANCHOR)
+            ship.build.side_effect = ship.ReviewRequired()
+            ship.update(self.state)
+            ship.build.assert_called_once()
+            self.assertEqual(self.state["pending"], self.new)
+            self.assertEqual(self.state["tries"], 0)
+            ship.service.assert_not_called()
+            ship.worker.assert_not_called()
 
     def test_worker_error(self):
         ship.worker.side_effect = RuntimeError("worker unavailable")

@@ -2,10 +2,10 @@
 # requires-python = ">=3.12,<3.15"
 # dependencies = [
 #     "ultralytics==8.4.253", "torch==2.14.1", "torchvision==0.29.1", "onnxruntime==1.24.4",
-#     "sqlalchemy==2.0.59", "psycopg[binary]==3.3.11", "python-dotenv==1.2.4", "pydantic==2.14.4",
+#     "sqlalchemy==2.0.59", "psycopg[binary]==3.3.11", "python-dotenv==1.2.4", "pydantic==2.14.4", "fastapi==0.168.4",
 # ]
 # ///
-"""预计算待收录原图或补齐已上架图片的双模型探索特征。只读图库。"""
+"""预计算待收录原图或补齐在架和可恢复图片的双模型探索特征。只读图库。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -26,16 +26,25 @@ from app.services.explore_features import bind_version, feature_directory, read_
 from app.services.explore_rebuild import model_directory
 
 
-def gallery() -> list[tuple[str, Path]]:
+def gallery(*, visible_only: bool = False) -> list[tuple[str, Path]]:
     root = storage_root()
     engine = database()
     try:
         check_schema(engine)
         with Session(engine) as db:
             begin_api_request(db, write=False)
-            items = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))
-                               .order_by(ArchiveItem.id.desc()))
-            return [(item.sha256, root / item.media_key("original")) for item in items]
+            visible = ArchiveItem.visible()
+            items = db.scalars(select(ArchiveItem).options(raiseload("*"))
+                               .where(visible if visible_only else ArchiveItem.review_pending.is_(False))
+                               .order_by(visible.desc(), ArchiveItem.id.desc()))
+            pictures = {item.sha256: root / item.media_key("original") for item in items}
+            if not visible_only:
+                # 合并后又换图时，撤销所需的原图可能只留在合并记录中。
+                from admin.merge_state import reserved_files
+
+                for item in reserved_files(db):
+                    pictures.setdefault(item.sha256, root / item.media_key("original"))
+            return list(pictures.items())
     finally:
         engine.dispose()
 
@@ -84,12 +93,15 @@ def extract(directory: Path, pictures: list[tuple[str, Path]]) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", type=Path, help="只处理这一张待收录原图")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--image", type=Path, help="只处理这一张待收录原图")
+    scope.add_argument("--visible-only", action="store_true", help="API 自动补齐时只处理在架图片")
     args = parser.parse_args()
     directory = feature_directory()
     if directory is None:
         parser.error("请指定 NAIWA_EXPLORE_DUAL_DIR")
-    pictures = [(sha256(args.image.read_bytes()).hexdigest(), args.image)] if args.image else gallery()
+    pictures = ([(sha256(args.image.read_bytes()).hexdigest(), args.image)] if args.image
+                else gallery(visible_only=args.visible_only))
     count = extract(directory, pictures)
     print(f"共 {len(pictures)} 张，新提取 {count} 张")
 

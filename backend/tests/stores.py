@@ -18,7 +18,13 @@ def store(root: Path, *, revision="head"):
     if os.getenv("NAIWA_TEST_POSTGRES") != "1":
         engine = fixture_database(root)
         try:
-            Base.metadata.create_all(engine)
+            with engine.begin() as conn:
+                # sqlite3's legacy mode does not start a transaction for DDL.
+                driver = conn.connection.driver_connection
+                assert driver is not None
+                if not driver.in_transaction:
+                    conn.exec_driver_sql("BEGIN")
+                Base.metadata.create_all(conn)
             yield engine
         finally:
             engine.dispose()
@@ -45,3 +51,12 @@ def store(root: Path, *, revision="head"):
                 conn.execute(DropSchema(schema, cascade=True))
     finally:
         owner.dispose()
+
+
+def record_scan(root, digest, issues=()):
+    import json
+    from scripts.restore_images import REPORT_VERSION
+
+    folder = root / ".restore"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{digest}.json").write_text(json.dumps({"version": REPORT_VERSION, "issues": issues}))

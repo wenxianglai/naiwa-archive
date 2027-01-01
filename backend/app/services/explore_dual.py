@@ -43,7 +43,7 @@ class DualExploreIndex:
                 # 多个 API 进程共享这个锁。收录单张图片不需要等全库推理。
                 with closing(sqlite3.connect(self.directory / "repair.lock", timeout=0)) as lock:
                     lock.execute("BEGIN IMMEDIATE")
-                    run_model("precompute_explore.py", [], {
+                    run_model("precompute_explore.py", ["--visible-only"], {
                         "NAIWA_STORAGE": str(root), "NAIWA_EXPLORE_DUAL_DIR": str(self.directory),
                     })
             except (OSError, SubprocessError, sqlite3.Error) as error:

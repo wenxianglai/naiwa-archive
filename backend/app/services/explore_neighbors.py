@@ -43,7 +43,11 @@ def _features(cache: Path, visible: Gallery) -> tuple[FeatureGroups, bool]:
     try:
         with closing(sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
             db.text_factory = lambda value: value.decode("utf8", errors="surrogateescape")
-            for name, version, data in db.execute("SELECT name, version, theme FROM pictures"):
+            query = "SELECT name, version, theme FROM pictures"
+            # 原模型缓存用 id 记录文件内容的摘要。精简快照只保存已核验的 name。
+            if any(column[1].lower() == "id" for column in db.execute("PRAGMA table_info(pictures)")):
+                query += " WHERE id IS name"
+            for name, version, data in db.execute(query):
                 if name not in visible or not isinstance(version, str) or not version.strip() or not version.isprintable():
                     continue
                 if not isinstance(data, bytes) or not data or len(data) % 4:

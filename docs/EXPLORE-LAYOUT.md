@@ -32,19 +32,19 @@ NAIWA_EXPLORE_LIGHT_MODELS=.naiwa-light
 NAIWA_EXPLORE_DUAL_DIR=.cache/explore-dual
 ```
 
-1. 先在收录端设置这些变量。在项目根目录执行 `uv run --python 3.12 backend/scripts/precompute_explore.py`，从新到旧补齐在架图片。命令只读 PostgreSQL 和原图，可中断续跑。若指定 `NAIWA_EXPLORE_PYTHON`，该解释器还需要安装脚本头部列出的依赖。
+1. 先在收录端设置这些变量。在项目根目录执行 `uv run --python 3.12 backend/scripts/precompute_explore.py`。脚本从新到旧补齐在架图片，再处理可恢复的下架图片、被合并的图片和撤销合并所需的历史原图，跳过待审图片。脚本只读 PostgreSQL 和原图，不改变审核或上架状态，可中断续跑。若指定 `NAIWA_EXPLORE_PYTHON`，请安装脚本头部列出的依赖，包括读取合并记录所需的 FastAPI。
 2. 补齐后再给 API 配置指向同一目录的 `NAIWA_EXPLORE_DUAL_DIR` 并重启。目录须支持硬链接和原子替换，不能作为静态文件公开。启动时不需要加载模型。首次请求读取特征并计算相似对，之后只要在架图片编号和摘要不变，就复用进程内结果。
-3. 新收录、修复后收录以及换图都先校验原图，按最终内容的 SHA-256 预计算。首次处理需要等待推理进程完成，期间不持有图库写锁。两个向量一起写入，失败就取消本次收录或替换。预演和重复收录跳过推理。事务失败时未引用的特征不会出现在接口中，重试时可复用。
+3. 新收录、修复后收录以及换图都先校验原图，按最终内容的 SHA-256 预计算。恢复上架和撤销合并也检查最终要公开的每份原图，缺少特征时先补齐，再在写锁下复核摘要和档案状态。推理期间不持有图库写锁。两个向量一起写入，生成失败时管理端返回 503，整批图片保持原来的可见状态。预演和重复收录跳过推理。事务失败时未引用的特征不会出现在接口中，重试时可复用。
 
-丢失或损坏的特征会触发后台补齐，只展示连续核验通过的批次。自动补齐要求 API 也有模型、运行环境和目录写权限。仅能读取特征的节点需在收录端重新运行补齐命令，缺失位置及其后面的图片会等待。更换权重时用新目录回填，再同时切换收录端和 API，避免混用模型。移除双模型目录配置并重启可切回单模型模式。示例图库和 Mock 不启动双模型。
+丢失或损坏的特征会触发后台补齐，只展示连续核验通过的批次。API 自动补齐时传入 `--visible-only`，只处理在架图片，不读取合并记录。自动补齐要求 API 也有模型、运行环境和目录写权限。仅能读取特征的节点需在收录端重新运行补齐命令，缺失位置及其后面的图片会等待。更换权重时用新目录回填，再同时切换收录端和 API，避免混用模型。移除双模型目录配置并重启可切回单模型模式。示例图库和 Mock 不启动双模型。
 
 ## 单模型缓存缺失时如何恢复
 
 当主缓存有同一版本、同一维度的特征覆盖全部在架图片时，接口在本机保存一份独立副本。默认路径为 `.cache/explore-features.db`。用 `NAIWA_EXPLORE_RECOVERY_DIR` 指定持久目录，避免与主缓存一同清理。目录只供后端使用，不能对外提供静态文件。主缓存和 PostgreSQL 图库始终只读。
 
-主缓存丢失、损坏或特征不齐时，后端按内容摘要、模型版本和维度从副本中补齐，重启后仍可使用。更换图片不会沿用原编号对应的特征。主缓存不完整时不会覆盖副本。发布新副本前先写临时文件，写入失败不影响当前请求。
+主缓存丢失、损坏或特征不齐时，后端按内容摘要、模型版本和维度从副本中补齐，重启后仍可使用。缓存有 `id` 列时只使用 `id` 与 `name` 一致的行，仍兼容只保留 `name`、`version`、`theme` 的精简快照。更换图片不会沿用原编号对应的特征。主缓存不完整时不会覆盖副本。发布新副本前先写临时文件，写入失败不影响当前请求。
 
-真实图库 API 启动时和收到探索页相似图片请求时都会检查文件。如果两份文件都不存在，后端自动在独立进程里用原图重建恢复文件。多个进程共享同一恢复目录时，只有一个进程执行推理。重建期间若已有其他进程发布了恢复文件，自动任务不会覆盖它。失败后至少等 5 分钟，下一次请求再试。示例图库和 Mock 不启动任务。
+真实图库 API 启动时和收到探索页相似图片请求时都会检查文件。如果两份文件都不存在，后端先检查模型文件，再启动独立进程用原图重建恢复文件。模型缺失时仍返回缩略图比较结果。多个进程共享同一恢复目录时，只有一个进程执行推理。重建期间若已有其他进程发布了恢复文件，自动任务不会覆盖它。失败后至少等 5 分钟，下一次请求再试。示例图库和 Mock 不启动任务。
 
 模型目录依次取 `NAIWA_EXPLORE_MODELS`、`NAIWA_YOLO_MODELS`、项目中的 `.naiwa-explore/` 或旁边的 `naiwa-yolo-model/`。其中需要 `scripts/similar.py`、`scripts/gallery_check.py`、`model/gallery.json`、`model/similar.pt` 和配置指定的检测权重。后端会执行这里的 Python 代码，只使用可信目录。默认通过 uv 启动 Python 3.12，首次运行可能需要下载依赖。也可以将 `NAIWA_EXPLORE_PYTHON` 设为已安装脚本依赖的解释器。模型权重需提前准备，恢复目录需支持硬链接。
 
@@ -80,6 +80,6 @@ uv run backend/scripts/find_similar.py --explore-only --models ../naiwa-yolo-mod
 
 ## 如何验证
 
-在 `frontend/` 运行 `node --test tests/picture-wall*.test.mjs tests/explore-neighbors.test.mjs tests/thumbnail-proxy.test.mjs`。在后端测试环境中运行 `python -m pytest -q tests/test_explore_neighbors.py`，核对下架、合并、换图和模型版本变化后的相似对。
+在 `frontend/` 运行 `node --test tests/picture-wall*.test.mjs tests/explore-neighbors.test.mjs tests/thumbnail-proxy.test.mjs`。在后端测试环境中运行 `python -m pytest -q tests/test_explore_dual.py tests/test_explore_neighbors.py tests/test_explore_rebuild.py`，核对上下架、撤销合并、换图、缓存恢复和模型版本变化后的相似对。
 
 用浏览器打开无搜索词的 `/explore`。每次加载下一页时，核对已显示图片顺序和新一页的编号集合。到达末页后，按每张卡片的实际矩形复查相似对。检查缩略图时要回滚到浏览器跳过的图片，确认每张图都加载成功。开发和预览服务的 API 代理复用到后端的连接，避免快速滚动时耗尽本地端口。

@@ -20,6 +20,8 @@ BEGIN
         )
     ) THEN RAISE EXCEPTION '请检查公开表的 RLS、备份与访问权限'; END IF;
     IF has_table_privilege('naiwa_api', 'public.memes', 'DELETE')
+       OR has_table_privilege('naiwa_admin', 'public.memes', 'DELETE,TRUNCATE')
+       OR has_table_privilege('naiwa_admin', 'public.visitors', 'DELETE,TRUNCATE')
        OR has_any_column_privilege('naiwa_publisher', 'public.users', 'SELECT')
        OR has_column_privilege('naiwa_admin', 'public.users', 'password_hash', 'SELECT')
        OR has_table_privilege('naiwa_api', 'naiwa_ops.publish', 'SELECT')

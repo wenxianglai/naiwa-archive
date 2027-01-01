@@ -48,18 +48,24 @@ class ExploreRebuild:
                 return True
             if monotonic() < self._retry_at:
                 return self._waiting_for_peer
+            # 缺模型时继续返回缩略图结果。不要在每次重试时短暂发布空进度。
+            try:
+                models = model_directory()
+                for name in ("scripts/similar.py", "model/gallery.json", "model/similar.pt"):
+                    if not (models / name).is_file():
+                        raise FileNotFoundError(models / name)
+            except OSError as error:
+                log.warning("探索页无法读取模型文件 %s，请检查 NAIWA_EXPLORE_MODELS", error)
+                self._waiting_for_peer = False
+                self._retry_at = monotonic() + RETRY_SECONDS
+                return False
             self._running = True
-            Thread(target=self._run, args=(root,), daemon=True, name="explore-rebuild").start()
+            Thread(target=self._run, args=(root, models), daemon=True, name="explore-rebuild").start()
             return True
 
-    def _run(self, root: Path) -> None:
+    def _run(self, root: Path, models: Path) -> None:
         succeeded = False
         try:
-            models = model_directory()
-            for name in ("scripts/similar.py", "model/gallery.json", "model/similar.pt"):
-                if not (models / name).is_file():
-                    log.warning("探索页缺少模型文件 %s，请检查 NAIWA_EXPLORE_MODELS", models / name)
-                    return
             run_model("find_similar.py", ["--models", str(models), "--explore-only", "--if-missing"], {
                 "NAIWA_STORAGE": str(root), "NAIWA_EXPLORE_CACHE": str(self.cache),
                 "NAIWA_EXPLORE_RECOVERY_DIR": str(self.recovery.parent),

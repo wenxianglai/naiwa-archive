@@ -4,7 +4,7 @@ import { PressButton } from '../../components/PressButton';
 import { waitingImageOf, type Labels } from '../../data/api';
 import { count } from '../../format';
 import { REASONS } from './desk';
-import { remarkOn } from './opinion';
+import { assessment, remarkOn } from './opinion';
 import type { Plan } from './batch';
 
 export interface Preview {
@@ -34,13 +34,14 @@ export function BatchPreview({ preview, close, confirm }: {
               key={text} onClick={() => setReason(text)}>{text}</button>)}
           </div>
         ) : <p className="muted">{kind === 'edit' ? '仅更新待审草稿，图片不会通过。' :
-          '确认后将收录原图。请核对名称、标签与重复提示。待修复图片需单独审核。撤销通过会下架图片。'}</p>}
+          '确认后将收录原图。请核对名称、标签、重复和修复提示。模型建议仅供参考。撤销通过会下架图片。'}</p>}
         <div className="batch-preview">
           {plan.map(({ entry, before, after }) => (
             <div key={entry.digest}>
               <img loading="lazy" src={waitingImageOf(entry.digest)} alt={entry.name} />
               <b>{before.name || '未命名'}</b>
               <small>{summary(before)}</small>
+              {entry.suggestion && <small>模型建议 · {assessment[entry.suggestion.answer]}</small>}
               {kind === 'edit' && <small>→ {summary(after)}</small>}
               {remarkOn(entry) && <small className="problem">{remarkOn(entry)}</small>}
             </div>
