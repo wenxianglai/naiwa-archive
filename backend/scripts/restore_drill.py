@@ -111,22 +111,33 @@ def inspect_target(data: Path, sums: dict[str, str], info: dict, engine: Engine 
     errors: list[str] = []
     report: dict = {"kind": info["kind"], "revision": info.get("revision"), "files": info["files"],
                     "errors": errors, "warnings": warnings, "drafts": None}
+    expected = info.get("verification")
     if engine is not None:
+        gifs = info["revision"] in verification.GIF_REVISIONS
         with engine.connect().execution_options(isolation_level="REPEATABLE READ") as db:
             db.exec_driver_sql("SET TRANSACTION READ ONLY")
             errors.extend(verification.check_database(db, info["revision"]))
             actual = verification.capture(db, sums, info["revision"])
-            states = verification.queue(sums, db)
+            states = verification.queue(sums, db, gifs=gifs)
         media = storage_check.scan(data / "media", engine, restore_revision=info["revision"])
         report["media"] = {"originals": media.originals, "previews": media.previews,
                            "avatars": media.avatars, "history": media.history}
         errors.extend(sorted({issue.code for issue in media.errors}))
         warnings.extend(sorted({issue.code for issue in media.warnings}))
     else:
-        actual = verification.capture(None, sums)
-        states = verification.queue(sums, None)
+        gifs = isinstance(expected, dict) and expected.get("version") == 3
+        actual = verification.capture(None, sums, legacy_inbox=not gifs)
+        states = verification.queue(sums, None, gifs=gifs)
+    # Backups predating GIF support can contain unrelated, previously ignored files.
+    if gifs:
+        for key, digest in sums.items():
+            if key.startswith("inbox/") and key.lower().endswith(".gif") and digest in states:
+                try:
+                    storage_check.verify_gif(data / key)
+                except (OSError, ValueError):
+                    errors.append("corrupt_inbox_gif")
+                    break
     report["counts"] = actual["counts"]
-    expected = info.get("verification")
     if expected is None:
         warnings.append("缺少同批次统计，只能检查恢复后的内部一致性")
     else:

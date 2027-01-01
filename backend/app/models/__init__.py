@@ -6,7 +6,7 @@ from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, Forei
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.schemas.archive import MediaType, Meme, Size
-from app.services.media import Extension, MediaFile, resolve_media
+from app.services.media import Extension, MediaFile, media_name, resolve_media
 
 ID = BigInteger().with_variant(Integer, "sqlite")
 
@@ -116,8 +116,8 @@ class ArchiveItem(Created, Base):
 
     def media_key(self, size: Size) -> str:
         file = self.media_file(size)
-        suffix = f"-{self.media_version}" if self.media_version else ""
-        return f"{file.size}/{self.media_owner_id or self.id}{suffix}.{file.extension}"
+        name = media_name(self.media_owner_id or self.id, self.media_version, file.extension)
+        return f"{file.size}/{name}"
 
     def r2_key(self, size: Size) -> str:
         file = self.media_file(size)

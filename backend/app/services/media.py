@@ -30,6 +30,11 @@ class MediaFile:
         return MIME[self.extension]
 
 
+def media_name(owner: int, version: str | None, extension: Extension) -> str:
+    suffix = f"-{version}" if version else ""
+    return f"{owner}{suffix}.{extension}"
+
+
 def resolve_media(extension: Extension, width: int, height: int, size: Size) -> MediaFile:
     if size != "original":
         if extension == "gif":
