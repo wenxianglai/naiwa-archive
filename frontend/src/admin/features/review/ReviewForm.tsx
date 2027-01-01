@@ -18,6 +18,7 @@ import {
   REASONS,
   reject,
   reopenShown,
+  reviewGuard,
   stopAsking,
 } from './desk';
 import { assessment, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
@@ -52,7 +53,7 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
           退回原因：<span id="rejected-reason">{entry.reason}</span>
         </p>
         {isModelsReason(entry) && <p className="muted">模型觉得不是奶蛙，不对就重新审核</p>}
-        <PressButton className="button button-quiet" id="reopen" onPress={reopenShown}>
+        <PressButton className="button button-quiet" id="reopen" canPress={reviewGuard(entry)} onPress={reopenShown}>
           重新审核
         </PressButton>
       </div>
@@ -63,6 +64,7 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const canApprove = reviewGuard(entry, { form });
   const restoreEnabled = canRestore.use();
   const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
@@ -125,7 +127,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
           <>
             <dt>修复</dt>
             <dd>
-              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} />
+              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} canPress={canApprove} />
             </dd>
           </>
         )}
@@ -137,13 +139,13 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         </p>
       )}
       {isAsking ? (
-        <RejectPanel />
+        <RejectPanel entry={entry} />
       ) : (
         <div className="button-pair" id="decide">
-          <button className="button button-danger" type="button" id="open-reject" onClick={askReason}>
+          <PressButton className="button button-danger" id="open-reject" canPress={reviewGuard(entry)} onPress={askReason}>
             退回
-          </button>
-          <PressButton className="button" id="accept" onPress={accept}>
+          </PressButton>
+          <PressButton className="button" id="accept" canPress={canApprove} onPress={accept}>
             通过
           </PressButton>
         </div>
@@ -152,7 +154,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
   );
 }
 
-function RejectPanel() {
+function RejectPanel({ entry }: { entry: Entry }) {
   const { reason, problem } = desk.use();
 
   return (
@@ -171,7 +173,8 @@ function RejectPanel() {
         <button className="button button-quiet" type="button" id="cancel-reject" onClick={stopAsking}>
           取消
         </button>
-        <PressButton className="button button-danger" id="confirm-reject" onPress={reject}>
+        <PressButton className="button button-danger" id="confirm-reject"
+          canPress={reviewGuard(entry, { reason })} onPress={reject}>
           退回
         </PressButton>
       </div>

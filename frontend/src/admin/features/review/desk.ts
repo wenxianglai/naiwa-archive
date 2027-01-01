@@ -452,6 +452,30 @@ function readyEntry(): Entry | undefined {
   return shown?.digest === wanted ? shown : undefined;
 }
 
+/** 同一个按钮可能已经换图。核对按下时看到的图片、实际要提交的标注和退回对象。 */
+export function reviewGuard(entry: Entry, { form, reason, twin }: {
+  form?: LabelForm; reason?: string | null; twin?: string;
+} = {}) {
+  const labels = form && labelsIn(form);
+  return () => {
+    const state = desk.get();
+    const shown = readyEntry();
+    const current = entryWith(entry.digest);
+    if (shown?.digest !== entry.digest || shown.state !== entry.state || state.tab !== entry.state ||
+        current?.state !== entry.state || state.accepting.has(entry.digest)) return false;
+    if (entry.state === 'rejected') return current.reason === entry.reason;
+    if (entry.state !== 'waiting') return false;
+    if (twin) return shown.twin === twin && current.twin === twin &&
+      !state.accepting.has(twin) && entryWith(twin)?.state === 'waiting';
+    if (reason !== undefined) return state.isAsking && state.reason === reason;
+    if (state.isAsking) return false;
+    if (!labels) return true;
+    const next = labelsIn(state.form);
+    return labels.name === next.name && labels.series === next.series &&
+      labels.tag.length === next.tag.length && labels.tag.every((tag, i) => tag === next.tag[i]);
+  };
+}
+
 /** 对画面上的图片做 action，再打开下一张。没有成功也要重新读，因为可能是别的窗口先决定了 */
 async function decide<Result>(entry: Entry, action: () => Promise<Result>): Promise<Result> {
   const next = neighborOf(entry);

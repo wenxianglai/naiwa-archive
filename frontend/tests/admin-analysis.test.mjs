@@ -193,6 +193,95 @@ test('迟到的建议会让搜索和筛选从零命中变为一张，正在编�
   assert.equal(r.reads.length, 1);
 });
 
+test('按住通过期间切图、修改建议都要重新确认。重复键不覆盖最初的操作，取消后能正常激活', async (t) => {
+  const r = await review(t, () => ({ status: 'imported', id: 1 }), undefined, {});
+  const { desk, openDesk, reviewGuard, accept, applySuggestions } = await r.load('admin/features/review/desk.ts');
+  const { PressButton } = await r.load('admin/components/PressButton.tsx');
+  const { message, dismiss } = await r.load('admin/messages.ts');
+  await openDesk();
+  // 在同一个组件内保留按下时的 ref，切图后使用新一轮渲染的点击事件。
+  const button = await r.show(() => {
+    const { shown, form } = desk.use();
+    return PressButton({ onPress: accept, canPress: reviewGuard(shown, { form }) }).props;
+  });
+  const click = (pointerType = '') => act(() => button().onClick({
+    detail: pointerType ? 1 : 0, nativeEvent: { pointerType },
+  }));
+  const pointer = { isPrimary: true, button: 0, pointerType: 'touch' };
+  button().onPointerDown(pointer);
+  await r.move('b');
+  await click('touch');
+  assert.deepEqual(r.requests, []);
+  assert.match(message.get().text, /重新确认/);
+  dismiss();
+
+  button().onKeyDown({ key: ' ' });
+  const advice = { ...model, name: '新建议', version: 'v1' };
+  await act(() => applySuggestions({ results: { b: advice } }));
+  let blocked = false;
+  button().onKeyDown({ key: ' ', repeat: true, preventDefault: () => { blocked = true; } });
+  assert.ok(blocked);
+  button().onKeyUp({ key: ' ' });
+  await click();
+  assert.deepEqual(r.requests, []);
+  assert.match(message.get().text, /重新确认/);
+
+  button().onPointerDown(pointer);
+  button().onPointerCancel(pointer);
+  await click('touch');
+  assert.deepEqual(r.requests, []);
+  button().onKeyDown({ key: ' ' });
+  button().onBlur({});
+  blocked = false;
+  button().onKeyUp({ key: ' ', preventDefault: () => { blocked = true; } });
+  assert.ok(blocked);
+  button().onKeyDown({ key: ' ' });
+  button().onKeyUp({ key: ' ' }); // 模拟本次空格未触发 click
+  await r.tick(0);
+  button().onKeyDown({ key: 'Enter', preventDefault: () => assert.fail('不应锁住下一次按键') });
+  await click();
+  assert.deepEqual(r.requests.map(({ path }) => path), ['inbox/b/accept']);
+  assert.deepEqual(JSON.parse(r.requests[0].body), { name: advice.name, series: advice.series, tag: advice.tag });
+  await r.move('a');
+  await click(); // 无障碍工具直接激活
+  assert.deepEqual(r.requests.map(({ path }) => path), ['inbox/b/accept', 'inbox/a/accept']);
+});
+
+test('审核核对已显示的标注和最新待审状态。退回对照图和确认原因分别核对原目标', async (t) => {
+  const a = { ...picture('a'), twin: 'b' };
+  const inbox = { pictures: [a, picture('b')] };
+  const r = await review(t, () => assert.fail('只核对，不应写入'), a, inbox);
+  const { openDesk, readInbox, reviewGuard, askReason, pickReason, stopAsking } =
+    await r.load('admin/features/review/desk.ts');
+  await openDesk('a');
+  const { shown, form } = r.current();
+  const approve = reviewGuard(shown, { form });
+  const twin = reviewGuard(shown, { twin: 'b' });
+  assert.ok(approve() && twin());
+  inbox.pictures = [a];
+  await readInbox();
+  assert.equal(twin(), false);
+  assert.equal(approve(), true);
+  for (const change of [{ name: '新名称' }, { series: { text: '新合集' } }, { tags: { chosen: [], text: '新标签' } }]) {
+    await r.edit(change);
+    assert.equal(approve(), false);
+    await r.edit(form);
+  }
+  askReason();
+  pickReason('重复了');
+  const reject = reviewGuard(shown, { reason: '重复了' });
+  assert.ok(reject());
+  pickReason('不合适');
+  assert.equal(reject(), false);
+  document.getElementById = () => null;
+  stopAsking();
+  inbox.pictures = [{ ...a, state: 'accepted' }];
+  await readInbox();
+  assert.equal(r.current().shown.digest, 'a');
+  assert.equal(approve(), false);
+  assert.deepEqual(r.requests, []);
+});
+
 test('云端审核不启动推理，延迟回传只更新未改过的表单，保存清空和输入中的内容', async (t) => {
   const advice = { ...model, name: '挥手问好', version: 'v1' };
   const response = { results: { a: advice, b: advice }, jobs: {}, operator: true, connected: true };

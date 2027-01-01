@@ -21,6 +21,7 @@ import {
   PAGE_SIZE,
   queuePage,
   rejectTwin,
+  reviewGuard,
   scrollToRow,
   searchFor,
   switchTab,
@@ -235,7 +236,8 @@ function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: r
             {accepting.has(entry.twin) ? (
               <span>正在通过</span>
             ) : (
-              <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
+              <PressButton className="text-button" id="reject-twin"
+                canPress={reviewGuard(entry, { twin: entry.twin })} onPress={rejectTwin}>
                 退回这张
               </PressButton>
             )}
