@@ -244,7 +244,7 @@ function Library() {
           {all.length === 0 && (
             <section className="empty" id="library-empty">
               <h2 className="title-large">还没有图片</h2>
-              <p>上传的图片会马上在网站上展示。</p>
+              <p>上传的图片会进入待审核队列，通过后才会在网站上展示。</p>
               <button className="button" type="button" onClick={() => startUpload()}>
                 上传图片
               </button>

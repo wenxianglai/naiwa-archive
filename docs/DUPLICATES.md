@@ -81,7 +81,7 @@ bun run duplicates:scan -- --full
 
 仅挂载到本机 Local Admin `http://127.0.0.1:8765`。Public API 和 Demo Admin 均不提供这些操作。前端使用现有 Admin 请求封装，所有 POST 都需要 Header `X-Naiwa-Admin: 1` 和 JSON body。浏览器从同一 origin 发起请求。
 
-**首次使用**请先暂停服务并运行 `bun run db:backup`，确认成功后用 `bun run db:migrate` 升级到 `pg_0017`，用 `bun run db:status` 核对，再启动 `bun run dev:all`。新表 `duplicate_candidates` 保存候选和复核决定。已有记录时 migration 会阻止直接降级，避免丢失人工决定。
+**首次使用**请先暂停服务并运行 `bun run db:backup`，确认成功后用 `bun run db:migrate` 升级到 `pg_0019`，用 `bun run db:status` 核对，再启动 `bun run dev:all`。新表 `duplicate_candidates` 保存候选和复核决定。已有记录时 migration 会阻止直接降级，避免丢失人工决定。
 
 ### 扫描任务
 

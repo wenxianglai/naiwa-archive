@@ -45,3 +45,12 @@ def store(root: Path, *, revision="head"):
                 conn.execute(DropSchema(schema, cascade=True))
     finally:
         owner.dispose()
+
+
+def record_scan(root, digest, issues=()):
+    import json
+    from scripts.restore_images import REPORT_VERSION
+
+    folder = root / ".restore"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{digest}.json").write_text(json.dumps({"version": REPORT_VERSION, "issues": issues}))

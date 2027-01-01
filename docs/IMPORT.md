@@ -1,40 +1,28 @@
-# Phase 3.1 · PostgreSQL 与 Batch Import
+# 批量送审图片
 
-本工具与真实 API、Local Admin 共享 database 和媒体目录。不开放公开 upload endpoint。
+脚本只把新图复制到项目的 `inbox/`，不会分配图库编号、写入正式图片或发布。已有检测报告也不能代替管理员审核。
 
 ## 1. 先检查目标
 
-按 [PostgreSQL 指南](POSTGRES.md) 初始化本机 database。在项目根目录的 VS Code Terminal 执行以下命令。
+按 [PostgreSQL 指南](POSTGRES.md) 初始化本机数据库。在项目根目录运行 `bun run db:status`，确认连接的是目标图库。进入 `backend/` 并使用项目的 Python 环境。
 
-```sh
-source .venv/bin/activate
-cd backend
-python -m alembic upgrade head
-python -m scripts.db_status
-```
+## 2. 送审与发布
 
-## 2. 导入正式图片
-
-[![每张图先查重再解码。试运行到此结束，正式导入在加锁后再查一次，只有新图才写入图库。](diagrams/import.svg)](diagrams/import.svg)
-
-看到 `ready` 表示试运行通过，图片还没入库。正式导入时，工具会在写入前再次查重，防止其他任务刚刚导入了同一张图。已有图片返回 `duplicate`，成功写入的新图返回 `imported`，处理失败则记录 `error`。
-
-保持在 `backend/`。默认媒体目录是项目内的 `storage/postgres/`。以下示例将输入目录设为 `~/Pictures/naiwa-inbox`，请按实际位置调整。
+先试运行，再去掉 `--dry-run` 送审。示例路径换成自己的输入目录。
 
 ```sh
 python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" --dry-run
 python -m scripts.import_images "$HOME/Pictures/naiwa-inbox"
 ```
 
-- 仅处理输入目录的第一层普通文件，跳过隐藏项、子目录和 symlink。输入目录不能放在当前媒体目录（默认 storage/postgres/）内。不会修改源文件。
-- 按自然顺序处理文件名，例如 2.png 先于 10.png。ID 从 1 开始递增，删除后不复用。写入失败回滚时可能跳号。
-- 通过内容识别 JPEG 和静态 PNG，包括实际内容符合要求的 .img 和无扩展名文件。GIF、APNG 动画、损坏或无法识别的图片会报错。保留原图的全部字节和 metadata，正式公开前请检查敏感信息。
-- SHA-256 完全相同则跳过，保留已有 ID、名称、标签和系列。压缩、改图或更改 metadata 后可能得到不同文件。相同 ID 的已有文件不会被覆盖。
-- `--dry-run` 需要已经初始化的 database。验证格式、解码、预览生成和去重，不写入图片或记录，不预留 ID，也不保证正式写入时的空间及权限。
+1. 脚本按文件名自然顺序读取第一层普通文件，跳过隐藏项、子目录和符号链接。输入目录放在媒体目录外。按实际内容识别静态 JPEG 和 PNG，也支持无扩展名或 `.img`。源文件保持原样。
+2. 按 SHA-256 与图库、待审和已退回文件查重。相同内容只送审一次，不覆盖同名文件。已在 `inbox/` 的图片可直接到管理端审核。
+3. 如需本机修复预览，可在[管理端审核页](ADMIN.md#去水印高清)点 **去水印高清** 或 **检测并修复本组**。也可以[离线检测](ADMIN.md#只筛选不生成预览)。脚本不会自动通过或退回。
+4. 管理员核对图片、来源、隐私信息和标注后，选择单张或批量通过。即使未检测或收到水印提示，也能人工通过原图。选择修复图时须单独核对当前预览。通过后才会分配编号、生成缩略图并在网站展示。
 
 ## 3. 名称、标签与系列
 
-默认 `name=null`、`tag=[]`、`series=null`、`likes=0`。可重复传 `--tag` 设置整批默认标签。不同图片使用不同标签时可附加一个 UTF-8 JSON manifest，以完整文件名作为 key。
+送审时显式提供的标注保存在 `inbox/.drafts/<摘要>.json`。审核页优先采用当前浏览器的编辑草稿，未指定的字段可使用文件名或模型建议。可重复传 `--tag` 设置整批默认标签。不同图片使用不同标签时可附加一个 UTF-8 JSON manifest，以完整文件名作为 key。
 
 ```json
 {
@@ -49,27 +37,17 @@ python -m scripts.import_images "$HOME/Pictures/naiwa-inbox" \
   --manifest "$HOME/Pictures/naiwa-inbox/manifest.json" --dry-run
 ```
 
-确认无误后去掉 `--dry-run`。指定的 manifest 文件本身会跳过。每项只覆盖明确提供的字段，省略的字段继承整批默认值。图片名称可重复，去首尾空白后为 1–40 个字符，未命名用 null 或省略 name。文件名只用于匹配，不会自动公开为名称。标签去除首尾空白并去重，单项和系列名长度为 1–40 字符。未知文件名、非法字段或空标签会在开始写入前拒绝整个 manifest。
+确认无误后去掉 `--dry-run`。指定的 manifest 文件本身会跳过。每项只覆盖明确提供的字段，省略的字段继承整批默认值。图片名称可重复，去首尾空白后为 1–40 个字符，未命名用 null 或省略 name。请在通过前核对预填名称。标签去除首尾空白并去重，单项和系列名长度为 1–40 字符。未知文件名、非法字段或空标签会在开始写入前拒绝整个 manifest。
 
 ## 4. 检查结果与恢复
 
-每个文件输出一行 JSON，最后一行为 summary。建议将日志放在输入目录外。处理重复文件属于成功。
+每个文件输出一行 JSON，最后一行是汇总。试运行的 `ready` 表示格式和查重通过，未写入文件。正式送审的 `queued` 表示已加入队列。`duplicate` 表示已存在，`error` 表示处理失败。
 
 ```json
-{"file":"2.png","status":"imported","id":1}
-{"file":"10.img","status":"duplicate","id":1}
-{"summary":{"imported":1,"duplicate":1},"total":2}
+{"summary":{"queued":1,"duplicate":1},"total":2}
 ```
 
-| Exit code | 含义 |
-| --- | --- |
-| 0 | 处理完成，含 dry-run 和重复文件 |
-| 1 | 有文件失败，其他成功项已保留。按 error 行排查并重跑 |
-| 2 | 参数、配置或 database 错误，停止导入。检查路径、manifest 和 migration |
-
-PostgreSQL 的 memes、series、tags 和 meme_tags 保存业务字段和内部 metadata（SHA-256、扩展名、文件大小、显示宽高）。`original/{id}.jpg` 或 `.png` 保留原始字节。按 EXIF 方向计算显示尺寸，仅当最长边超过 320 或 640 px 时，才在对应子目录生成等比 thumbnail。使用 `ArchiveItem.media_key(size)` 定位应返回的文件。无需为小图复制文件。
-
-每张图使用独立 transaction。Ctrl+C 中断后直接重跑同一命令，已提交的图片按 hash 跳过。文件写入阶段出错只清理本次新建的文件。提交一旦开始，即使结果不确定也不会删除刚写好的图片。强制结束或断电可能留下孤立文件。已有同名文件时新图使用 `{id}-{media_version}.{ext}`，保留原文件，不阻塞后续导入。替换图片也使用这个格式。读取请使用图片 API。回收站里的图片仍参与去重，需从回收站恢复。备份时停止写入，保存 PostgreSQL dump 和完整媒体目录。正式图库和 database 不进入 Git。
+退出码 0 表示处理完成，1 表示部分文件失败，2 表示参数、配置或数据库错误。中断后重新运行同一命令即可，已入队的内容会跳过。保留源文件和待审草稿，定期备份数据库和媒体目录。
 
 <a id="similar"></a>
 

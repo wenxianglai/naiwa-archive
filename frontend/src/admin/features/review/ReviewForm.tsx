@@ -4,7 +4,9 @@ import { Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry, Names } from '../../data/api';
-import { codeOf, sizeOf, weightOf } from '../../format';
+import { canRestore } from '../../data/status';
+import { codeOf, restoreReason, sizeOf, weightOf } from '../../format';
+import { labelsIn } from '../../labels';
 import {
   accept,
   askReason,
@@ -15,10 +17,10 @@ import {
   REASONS,
   reject,
   reopenShown,
+  reviewGuard,
   stopAsking,
 } from './desk';
-import { doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
-import { labelsIn } from '../../labels';
+import { assessment, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
 import { QueueLabels } from './QueueControls';
 import { useAnalysis } from './useAnalysis';
 
@@ -36,7 +38,7 @@ export function ReviewForm({ entry, choices }: ReviewFormProps) {
           退回原因：<span id="rejected-reason">{entry.reason}</span>
         </p>
         {isModelsReason(entry) && <p className="muted">模型觉得不是奶蛙，不对就重新审核</p>}
-        <PressButton className="button button-quiet" id="reopen" onPress={reopenShown}>
+        <PressButton className="button button-quiet" id="reopen" canPress={reviewGuard(entry)} onPress={reopenShown}>
           重新审核
         </PressButton>
       </div>
@@ -62,12 +64,12 @@ function AcceptedForm({ entry }: { entry: Entry }) {
       {isAsking ? (
         <>
           <p className="muted">退回后会同时下架这张已通过的图片。</p>
-          <RejectPanel />
+          <RejectPanel entry={entry} />
         </>
       ) : (
-        <button className="button button-quiet" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
+        <PressButton className="button button-quiet" id="open-reject" aria-keyshortcuts="r" canPress={reviewGuard(entry)} onPress={askReason}>
           退回
-        </button>
+        </PressButton>
       )}
     </div>
   );
@@ -75,9 +77,12 @@ function AcceptedForm({ entry }: { entry: Entry }) {
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
   const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const canApprove = reviewGuard(entry, { form });
+  const restoreEnabled = canRestore.use();
   const progress = useAnalysis(entry.digest);
   const doubt = doubtAbout(entry);
-  const opinion = [
+  const { suggestion } = entry;
+  const opinion = suggestion ? [] : [
     entry.model?.answer === 'yes' && '模型觉得是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
     (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
@@ -98,6 +103,16 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <p className="muted" id="opinion" role="status">
           {opinion.join('。')}
         </p>
+      )}
+      {suggestion && (
+        <details className="model-suggestion" key={entry.digest}>
+          <summary>模型建议 · {assessment[suggestion.answer]}（仅供参考）</summary>
+          <dl className="facts">
+            <dt>名称</dt><dd>{suggestion.name || '无建议'}</dd>
+            <dt>合集</dt><dd>{suggestion.series || '无建议'}</dd>
+            <dt>标签</dt><dd>{suggestion.tag.join('、') || '无建议'}</dd>
+          </dl>
+        </details>
       )}
 
       <div id="labels">
@@ -121,38 +136,44 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <dd className="number" id="fact-bytes">
           {numberedSize(entry) ?? weightOf(entry.bytes)}
         </dd>
-        {!isAsking && (
+        {!isAsking && restoreEnabled && (
           <>
             <dt>修复</dt>
             <dd>
-              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} />
+              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} canPress={canApprove} />
             </dd>
           </>
         )}
       </dl>
 
+      {!isAsking && !!entry.restore_issues?.length && (
+        <p className="muted" role="status">
+          疑似{restoreReason(entry.restore_issues)}。{restoreEnabled && '可先查看修复效果。'}核对后可直接通过原图。
+        </p>
+      )}
       {isAsking ? (
-        <RejectPanel />
-      ) : entry.restored ? (
+        <RejectPanel entry={entry} />
+      ) : entry.restored && restoreEnabled ? (
         <div className="decide-stack">
-          <PressButton className="button" id="accept-restored" aria-keyshortcuts="a" onPress={() => accept(entry.restored)}>
+          <PressButton className="button" id="accept-restored" aria-keyshortcuts="a"
+            canPress={reviewGuard(entry, { form, restored: entry.restored })} onPress={() => accept(entry.restored)}>
             通过修复图
           </PressButton>
           <div className="button-pair" id="decide">
-            <button className="button button-quiet" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
+            <PressButton className="button button-quiet" id="open-reject" aria-keyshortcuts="r" canPress={reviewGuard(entry)} onPress={askReason}>
               退回
-            </button>
-            <PressButton className="button button-quiet" id="accept" onPress={() => accept()}>
+            </PressButton>
+            <PressButton className="button button-quiet" id="accept" canPress={canApprove} onPress={() => accept()}>
               通过原图
             </PressButton>
           </div>
         </div>
       ) : (
         <div className="button-pair" id="decide">
-          <button className="button button-quiet" type="button" id="open-reject" aria-keyshortcuts="r" onClick={askReason}>
+          <PressButton className="button button-quiet" id="open-reject" aria-keyshortcuts="r" canPress={reviewGuard(entry)} onPress={askReason}>
             退回
-          </button>
-          <PressButton className="button" id="accept" aria-keyshortcuts="a" onPress={() => accept()}>
+          </PressButton>
+          <PressButton className="button" id="accept" canPress={canApprove} aria-keyshortcuts="a" onPress={() => accept()}>
             通过
           </PressButton>
         </div>
@@ -161,7 +182,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
   );
 }
 
-function RejectPanel() {
+function RejectPanel({ entry }: { entry: Entry }) {
   const { reason, problem } = desk.use();
 
   return (
@@ -180,7 +201,8 @@ function RejectPanel() {
         <button className="button button-quiet" type="button" id="cancel-reject" onClick={stopAsking}>
           取消
         </button>
-        <PressButton className="button button-danger" id="confirm-reject" onPress={reject}>
+        <PressButton className="button button-danger" id="confirm-reject"
+          canPress={reviewGuard(entry, { reason })} onPress={reject}>
           退回
         </PressButton>
       </div>

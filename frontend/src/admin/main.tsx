@@ -15,6 +15,7 @@ import './styles/duplicates.css';
 import './styles/users.css';
 import './styles/activity.css';
 import './styles/server.css';
+import './styles/models.css';
 
 showPressFeedback();
 

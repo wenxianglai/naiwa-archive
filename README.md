@@ -41,20 +41,7 @@ cd ..
 
 如果 WSL 使用 NAT 网络，Windows 数据库只监听 `127.0.0.1`，可在项目根目录的 `.env.local` 中加一行 `NAIWA_WSL_WINDOWS_DB=1`。确认 WSL 能运行 `node.exe`。开启上述自动启动选项后，在 WSL 中直接运行 `bun run dev` 即可。未开启时先在 Windows 启动数据库。前端和 API 在 Linux 运行。启动脚本通过当前用户专用的临时套接字连接 Windows 的数据库，退出时关闭连接，无需开放数据库端口。如果 WSL 的默认 Node.js 版本过低，可用 `NAIWA_WSL_NODE` 指定 Linux 版 Node.js 24 的绝对路径。
 
-该选项只影响 WSL 中的 `dev`、`dev:real`、`dev:all`、`admin` 和 `db:status`。备份和迁移仍在 Windows 中运行。使用 Linux 本机的 PostgreSQL 时无需设置此项。
-
-注册时，登录用户名也是初始昵称。登录用户名唯一，设置后不能修改。昵称可以重名，改昵称不影响登录。新密码为 6 到 128 个字符，旧密码仍可登录。默认只提供官方头像。如需开放上传，在根目录 `.env` 中设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API。详见[账号配置与测试](docs/ACCOUNTS.md)。
-
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0017` 后重启服务。
-
-```sh
-uv pip install --python .venv -r backend/requirements-dev.txt
-bun run db:backup
-bun run db:migrate
-bun run db:status
-```
-
-专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
+该选项只影响 WSL 中的 `dev`、`dev:real`、`dev:all`、`admin`、`db:status`、`db:schema`、`db:schema:export` 和 `migration:package`。备份和迁移仍在 Windows 中运行。使用 Linux 本机的 PostgreSQL 时无需设置此项。
 
 ## 启动后看到 401 或 404
 
@@ -86,12 +73,12 @@ bun run db:status
 
 下图展示本机运行的**真实图库**。从左上角的 React 前端开始看，沿实线跟踪请求，沿紫色虚线查看返回结果。
 
-[![React 前端通过 Vite 请求 FastAPI。后端从 PostgreSQL 查询记录，从图片目录读取文件。本机后台和批量导入工具把新图写入同一套存储。](docs/diagrams/architecture.svg)](docs/diagrams/architecture.svg)
+[![React 前端通过 Vite 请求 FastAPI。后端从 PostgreSQL 查询记录，从图片目录读取文件。管理员审核通过后才会写入图库。](docs/diagrams/architecture.svg)](docs/diagrams/architecture.svg)
 
 - **搜索时**，React 前端请求 `/api/v1/memes`，Vite 将请求转给 FastAPI。后端从 PostgreSQL 查出匹配的图片编号和标签。
 - **显示图片时**，前端按编号请求图片。后端从 `storage/postgres/` 读取缩略图或原图，返回给浏览器。
 - **点赞时**，后端验证登录状态，把谁赞了哪张图记入 PostgreSQL，再把最新赞数返回给前端。
-- **收录新图时**，本机后台和批量导入工具共用入库逻辑。程序先查重，再把图片信息写入数据库，把原图和按需生成的缩略图保存到图片目录。
+- **收录新图时**，上传窗口和批量脚本只将图片送审。管理员确认通过后，后台才分配编号、保存原图和缩略图并公开展示。
 
 运行 `bun run dev:demo` 时，前端使用同一套接口，后端改用临时 SQLite 数据库和临时图片目录。重启示例图库不会改动真实图库。
 
@@ -99,9 +86,13 @@ bun run db:status
 
 新建的真实图库是空的，第一张图需要自己导入。已有图库可以运行 `bun run db:status` 核对数据库和图片数量。确认连接正常后，运行 `bun run dev` 启动网站和 API，原来的 `bun run dev:real` 仍然可用。需要同时启动本机后台时用 `bun run dev:all`，只启动后台用 `bun run admin`。
 
+管理员可直接审核和发布原图。需要本机识别或修复预览时再[安装轻量推理环境](docs/ADMIN.md#light)。[人工审核与云端协作](docs/REVIEW_112.md)说明了模型缺失、误报和重试时的处理。
+
+注册时，登录用户名也是初始昵称。登录用户名唯一，设置后不能修改。昵称可以重名，改昵称不影响登录。新密码为 6 到 128 个字符，旧密码仍可登录。默认只提供官方头像。如需开放上传，在根目录 `.env` 中设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API。详见[账号配置与测试](docs/ACCOUNTS.md)。
+
 ### 升级已有图库
 
-从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0017` 后重启服务。
+从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0019` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt
@@ -109,6 +100,10 @@ bun run db:backup
 bun run db:migrate
 bun run db:status
 ```
+
+使用 `bun run db:schema` 只读检查 PostgreSQL 结构和 Alembic Revision。`bun run db:schema:export` 保存快照，`bun run db:schema:compare` 离线比较两份快照，详见 [Schema Audit 指南](docs/SCHEMA_AUDIT.md)。
+
+专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
 
 ### 准备 VS Code 任务
 
@@ -124,25 +119,12 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 ### 导入第一张图
 
 1. 在本机安装并启动 PostgreSQL，默认端口为 `5432`。按 [PostgreSQL 配置指南](docs/POSTGRES.md) 运行 `Naiwa: Setup PostgreSQL`。
-2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图，或在 **审核** 页处理 `inbox/` 里的图片。后台只供本机使用，别把端口开放到公网。
+2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图并按 **加入待审核**，在 **审核** 页核对后按 **通过**。后台只供本机使用，别把端口开放到公网。
 3. 在项目根目录运行 `bun run dev`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)核对刚导入的图片编号，再到[探索页](http://127.0.0.1:5173/explore)查看图片。
 
 ## 启用去水印高清
 
-后台使用本地模型自动识别待审核图片、比对重复图、推荐标签和合集，也能按需去水印和放大。安装说明见[审核时自动识别](docs/ADMIN.md#审核时自动识别)。网站的[智能搜索和联想](docs/SEARCH.md)使用单独的图库索引。后台会执行模型仓库里的 Python 代码，请只使用可信的仓库。
-
-只需要奶蛙检测、修复和搜索时，可安装[轻量模型](docs/ADMIN.md#轻量模型)。这三项用 CPU 运行，无需 PyTorch。下面是完整版的安装步骤。
-
-1. 先[安装 uv](#安装依赖)。在项目根目录运行下面的命令，把模型下载到与本项目同级的目录。已有模型仓库时跳过这条命令。
-
-   ```sh
-   git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model.git ../naiwa-yolo-model
-   ```
-
-2. 确认模型仓库里有 `scripts/restore.py` 和 `model/restore.pt`。使用默认目录时无需配置。模型放在其他位置时，在项目根目录的 `.env` 中设置仓库根目录，例如 `NAIWA_YOLO_MODELS=D:/models/naiwa-yolo-model`。修改后重启后台。
-3. 在后台的 **审核** 或 **图片** 页打开一张图片，点 **去水印高清**。首次运行时 uv 会联网安装推理依赖。处理完成后，后台会显示原图和修复图，或提示已保留原图。关闭预览不会替换图片。
-
-已有独立的 Python 环境或想批量处理图片，见[后台操作指南](docs/ADMIN.md#去水印高清)。
+管理端支持[轻量识别与人工审核](docs/ADMIN.md#light)和[去水印高清预览](docs/ADMIN.md#去水印高清)。网站的[智能搜索和联想](docs/SEARCH.md)使用单独的图库索引。
 
 `bun run admin` 和 `bun run dev:all` 都不会自动启动[跨站采集](docs/DOWNLOAD.md#跨站采集高清图)。在 **审核 → 爬虫 → 跨站采集** 点击 **采集一轮** 才会开始。采集结果只存入候选缓存，不会自动加入待审或发布。
 
@@ -153,6 +135,8 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 | 从奶蛙 Hub 下载原图 | [批量下载原图](docs/DOWNLOAD.md) |
 | 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
+| 导出原图和标注 | [Migration Package Export](docs/MIGRATION_PACKAGE.md) · `bun run migration:package` |
+| 在隔离环境演练迁入、核验与回滚 | [Migration Package Import](docs/MIGRATION_IMPORT.md) · `bun run migration:sandbox` |
 | 检查真实图库和备份 | [Storage Integrity Check 和 Backup Verification](docs/ADMIN.md#integrity) · `bun run storage:check` · `bun run backup:verify` |
 | 整理图片、管理账号或备份图库 | [后台操作指南](docs/ADMIN.md) · [批量导入图片](docs/IMPORT.md) · [备份与恢复](docs/ADMIN.md#backup) |
 | 修改网站或后台页面 | [前端启动、页面路由与测试](frontend/README.md) · [界面设计规范](frontend/design_system.md) |

@@ -10,6 +10,113 @@ from PIL import Image, ImageDraw, ImageFilter
 from scripts import restore_images
 
 
+def test_watermark_needs_visible_change_inside_the_mask():
+    torch = pytest.importorskip("torch")
+    image = torch.zeros(1, 3, 100, 100)
+    mask = torch.zeros(1, 1, 100, 100)
+    mask[:, :, :5, :20] = 1
+    assert not restore_images.has_watermark(image, image + 1 / 255, mask)
+    assert restore_images.has_watermark(image, image + 12 / 255, mask)
+    center = mask.roll(50, dims=2)
+    assert not restore_images.has_watermark(image, image + 12 / 255, center)
+    assert not restore_images.has_watermark(image, image + mask, center)
+    assert restore_images.has_watermark(image, image + center, center)
+    specks = torch.zeros_like(mask)
+    specks[:, :, 2:8, 2:8] = 1
+    specks[:, :, 2:8, 80:86] = 1
+    assert not restore_images.has_watermark(image, image + specks, specks)
+
+
+@pytest.mark.parametrize(("row", "color", "marked"), [
+    (0, 254, False),
+    (0, 240, True),
+    (32, 240, False),
+    (32, 0, True),
+])
+def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch, run, row, color, marked):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    for file in restore_images.LIGHT_FILES:
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).touch()
+
+    class Restore:
+        def __init__(self, *, library):
+            assert library is None
+
+        def erase(self, rgb):
+            mask = np.zeros(rgb.shape[:2])
+            mask[row:row + 5, :20] = 1
+            clean = rgb.copy()
+            clean[mask > 0] = color / 255
+            return clean, mask
+
+        def grow(self, rgb, height, width):
+            return np.broadcast_to(rgb[row, 0], (height, width, 3))
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, "student_restore", SimpleNamespace(
+        Restore=Restore, to_array=lambda image: np.asarray(image, np.float32) / 255,
+        to_image=lambda rgb: Image.fromarray(np.rint(rgb * 255).astype(np.uint8)),
+    ))
+    source = tmp_path / "待审.png"
+    Image.new("RGBA", (96, 64), (255, 255, 255, 123)).save(source)
+    digest = sha256(source.read_bytes()).hexdigest()
+    args = ["--light", "--models", str(tmp_path)]
+    assert run(source, *args) == 0
+    out = tmp_path / "out"
+    report = json.loads((out / f"{digest}.json").read_bytes())
+    assert report["version"] == 4
+    assert report["issues"] == (["watermark", "unclear"] if marked else ["unclear"])
+    with Image.open(out / f"{digest}.png") as result:
+        assert result.size == (384, 256)
+        assert result.getpixel((0, 0)) == (color if marked else 255,) * 3 + (123,)
+    (out / "scenes.json").write_text(json.dumps({digest: {"scene": "erase"}}))
+    assert run(source, *args) == 0
+    with Image.open(out / f"{digest}.png") as result:
+        assert result.size == (96, 64)
+        assert result.getpixel((0, row)) == (color,) * 3 + (123,)
+    assert sha256(source.read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize("output", [".restore", ".restore/light"])
+@pytest.mark.parametrize(("scene", "issues"), [("keep", []), ("enhance", ["unclear"])])
+def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, scene, issues):
+    source = tmp_path / "待审.png"
+    digest = picture(source, 128)
+    folder = tmp_path / ".restore"
+    folder.mkdir()
+    review = {"scene": scene}
+    (folder / "scenes.json").write_text(json.dumps({digest: review}))
+    monkeypatch.setattr(sys, "argv", ["restore_images.py", "--source", str(source), "--light",
+                                      "--out", str(tmp_path / output), "--scan-only"])
+
+    def unexpected_erase(rgb):
+        pytest.fail("manual keep/enhance must not erase")
+
+    monkeypatch.setattr(restore_images, "load_light", lambda _: (unexpected_erase, None))
+    assert restore_images.main() == 0
+    report = json.loads((folder / "light" / f"{digest}.json").read_bytes())
+    assert report == {"version": 4, "review": review, "issues": issues}
+    assert not list(folder.rglob("*.png"))
+
+
+def test_legacy_scan_cannot_write_light_report(tmp_path, monkeypatch):
+    source = tmp_path / "待审.png"
+    picture(source)
+    out = tmp_path / ".restore/light"
+    monkeypatch.setattr(sys, "argv", ["restore_images.py", "--source", str(source), "--out", str(out)])
+    with pytest.raises(SystemExit):
+        restore_images.main()
+    assert not out.exists()
+
+
+def test_dithered_small_frame_needs_enhancement():
+    frame = Image.new("L", (320, 240))
+    frame.putdata([110 + 20 * ((x + y) % 2) for y in range(240) for x in range(320)])
+    assert restore_images.unclear(frame)
+
+
 def picture(path, side=512, *, blurred=False):
     image = Image.new("RGBA", (side, side), "white")
     draw = ImageDraw.Draw(image)
@@ -25,8 +132,12 @@ def picture(path, side=512, *, blurred=False):
 @pytest.fixture()
 def run(monkeypatch, tmp_path):
     def invoke(source, *options, mark=False):
-        def erase(image):
-            return Image.new("RGB", image.size, "red") if mark else None
+        def erase(image, *, reviewed=False):
+            if mark:
+                clean = image.copy()
+                clean.paste("red", (0, 0, 8, 8))
+                return clean
+            return None
 
         def enlarge(image):
             return image.resize((image.width * 2, image.height * 2))
@@ -63,6 +174,46 @@ def test_only_restore_detected_issues(tmp_path, run, side, blurred, issues):
             assert result.size == (side * (2 if "unclear" in issues else 1),) * 2
             assert result.getchannel("A").getextrema() == (123, 123)
             assert (result.getpixel((0, 0)) == (255, 0, 0, 123)) == marked
+
+
+@pytest.mark.parametrize("scan_only", [False, True])
+def test_sharp_watermark_does_not_hide_blur(tmp_path, scan_only):
+    path = tmp_path / "marked.png"
+    picture(path, blurred=True)
+    with Image.open(path) as source:
+        clean = source.convert("RGB")
+    marked = clean.copy()
+    draw = ImageDraw.Draw(marked)
+    for x in range(330, 480, 5):
+        draw.line((x, 470, x, 490), fill="black", width=2)
+    marked.save(path)
+    raw = path.read_bytes()
+    scene = restore_images.process(raw, tmp_path, lambda _: clean, lambda im: im.resize((1024, 1024)), scan_only)
+    assert scene == "both"
+    png = tmp_path / f"{sha256(raw).hexdigest()}.png"
+    if scan_only:
+        assert not png.exists()
+    else:
+        with Image.open(png) as preview:
+            assert preview.size == (1024, 1024)
+            assert preview.getpixel((660, 960)) == clean.getpixel((330, 480))
+
+
+def test_rescan_preserves_only_matching_verified_previews(tmp_path, run):
+    path = tmp_path / "a.png"
+    digest = picture(path, 200)
+    assert run(path) == 0
+    report = tmp_path / "out" / f"{digest}.json"
+    preview = report.with_suffix(".png")
+    expected = sha256(preview.read_bytes()).hexdigest()
+    assert run(path, "--scan-only") == 0
+    assert json.loads(report.read_text()).get("restored") == expected
+    assert run(path, "--scan-only", mark=True) == 0
+    assert "restored" not in json.loads(report.read_text())
+    assert run(path) == 0
+    preview.write_bytes(b"changed")
+    assert run(path, "--scan-only") == 0
+    assert "restored" not in json.loads(report.read_text())
 
 
 def test_scan_respects_limit_and_keeps_existing_preview(tmp_path, run):
@@ -135,6 +286,121 @@ def test_refuse_output_beside_originals(tmp_path, run):
     assert sha256(path.read_bytes()).hexdigest() == digest
 
 
+def test_reviews_follow_content_and_limit_erasing_to_inset(tmp_path, run):
+    path = tmp_path / "original.png"
+    digest = picture(path, 256)
+    out = tmp_path / "out"
+    out.mkdir()
+    reviews = out / "scenes.json"
+    reviews.write_text(json.dumps({digest: {"scene": "keep"}}))
+    assert run(path, mark=True) == 0
+    report = out / f"{digest}.json"
+    assert json.loads(report.read_bytes())["issues"] == []
+    assert not report.with_suffix(".png").exists()
+    reviews.write_text(json.dumps({digest: {"scene": "enhance"}}))
+    assert run(path, mark=True) == 0
+    assert json.loads(report.read_bytes())["issues"] == ["unclear"]
+    with Image.open(report.with_suffix(".png")) as preview:
+        assert preview.size == (512, 512)
+        assert preview.convert("RGB").getpixel((1, 1)) == (0, 0, 0)
+    box = [32, 32, 230, 230]
+    review = {"scene": "both", "box": box}
+    reviews.write_text(json.dumps({digest: review}))
+    path = path.rename(tmp_path / "renamed.png")
+    assert run(path, mark=True) == 0
+    assert json.loads(report.read_bytes())["review"] == review
+    with Image.open(report.with_suffix(".png")) as preview:
+        assert preview.size == (512, 512)
+        assert preview.convert("RGB").getpixel((1, 1)) == (0, 0, 0)
+        assert preview.convert("RGB").getpixel((68, 68)) == (255, 0, 0)
+    box[0] = 40
+    reviews.write_text(json.dumps({digest: review}))
+    assert run(path, "--scan-only", mark=True) == 0
+    assert "restored" not in json.loads(report.read_bytes())
+    assert run(path) == 1
+    changed = picture(path, 512)
+    assert run(path) == 0
+    assert json.loads((out / f"{changed}.json").read_bytes())["issues"] == []
+
+
+@pytest.mark.parametrize("review", [
+    {"scene": "erase", "box": [0, 0, 999, 999]},
+    {"scene": "both", "box": [0, 0, 20, 20]},
+    {"scene": "unknown"},
+    {"scene": "keep", "box": [0, 0, 128, 128]},
+    {"scene": "enhance", "fill": [[0, 0, 4, 4]]},
+    {"scene": "erase", "fill": [[True, 0, 4, 4]]},
+    {"scene": "erase", "fill": [[0, 0, 20, 0]]},
+    {"scene": "erase", "fill": [[0, 0, 256, 256]]},
+    {"scene": "erase", "box": [32, 32, 100, 100], "fill": [[30, 32, 40, 40]]},
+    {"scene": "both", "fill": [[0, 0, 4, 4]] * 9},
+])
+def test_invalid_review_does_not_fall_back_to_auto(tmp_path, run, review):
+    path = tmp_path / "original.png"
+    digest = picture(path)
+    (tmp_path / "scenes.json").write_text(json.dumps({digest: review}))
+    assert run(path, "--review-dir", str(tmp_path), mark=True) == 1
+    assert not (tmp_path / "out" / f"{digest}.json").exists()
+
+
+def test_fill_residual_inside_inset_before_enlarging(tmp_path):
+    pytest.importorskip("cv2")
+    image = Image.new("RGB", (128, 128), "white")
+    image.paste("blue", (40, 40, 49, 49))
+    image.paste("black", (10, 10, 15, 15))
+    path = tmp_path / "sample.png"
+    image.save(path)
+    raw = path.read_bytes()
+    digest = sha256(raw).hexdigest()
+    rule = {"scene": "both", "box": [32, 32, 96, 96], "fill": [[40, 40, 49, 49]]}
+    (tmp_path / "scenes.json").write_text(json.dumps({digest: rule}))
+
+    def erase(inset, *, reviewed):
+        assert reviewed and inset.size == (64, 64)
+        clean = inset.copy()
+        clean.putpixel((60, 60), (255, 0, 0))
+        return clean
+
+    reviews = restore_images.read_reviews(tmp_path)
+    restore_images.process(raw, tmp_path, erase, lambda im: im.resize((256, 256)), False, reviews)
+    image.paste("white", (40, 40, 49, 49))
+    image.putpixel((92, 92), (255, 0, 0))
+    with Image.open(tmp_path / f"{digest}.png") as result:
+        assert result.size == (256, 256)
+        assert result.tobytes() == image.resize((256, 256)).tobytes()
+    assert json.loads((tmp_path / f"{digest}.json").read_bytes())["review"] == rule
+
+
+def test_review_does_not_count_jpeg_metadata_as_a_change(tmp_path):
+    path = tmp_path / "sample.jpg"
+    Image.new("RGB", (128, 128), "green").save(path)
+    raw = path.read_bytes()
+    reviews = {sha256(raw).hexdigest(): {"scene": "erase"}}
+
+    def unchanged(image, *, reviewed):
+        return Image.frombytes("RGB", image.size, image.tobytes())
+
+    with pytest.raises(ValueError, match="未检出"):
+        restore_images.process(raw, tmp_path, unchanged, None, False, reviews)
+
+
+def test_retry_preserves_pixels_away_from_small_watermark(tmp_path):
+    path = tmp_path / "sample.png"
+    digest = picture(path, 128)
+
+    def retry(image, *, reviewed):
+        if image.width == 128:
+            return None
+        result = image.copy()
+        result.paste("red", (0, 0, 16, 16))
+        return result
+
+    restore_images.process(path.read_bytes(), tmp_path, retry, None, False, {digest: {"scene": "erase"}})
+    with Image.open(path) as source, Image.open(tmp_path / f"{digest}.png") as result:
+        assert result.convert("RGB").getpixel((2, 2)) == (255, 0, 0)
+        assert result.crop((16, 16, 128, 128)) == source.crop((16, 16, 128, 128))
+
+
 def test_light_requires_its_own_models_even_if_teacher_exists(tmp_path, capsys, run):
     (tmp_path / "model").mkdir()
     (tmp_path / "model/restore.pt").touch()
@@ -150,10 +416,11 @@ def test_light_requires_its_own_models_even_if_teacher_exists(tmp_path, capsys, 
     (32, 16, 0, True),
     (32, 15, 0, False),
     (32, 16, 240, False),
-    (0, 16, 240, True),
+    (4, 16, 240, True),
 ])
 def test_light_cli_checks_mask_then_enlarges_and_keeps_alpha(tmp_path, monkeypatch, run, row, pixels, color, marked):
     np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
     for file in restore_images.LIGHT_FILES:
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).touch()
@@ -164,7 +431,8 @@ def test_light_cli_checks_mask_then_enlarges_and_keeps_alpha(tmp_path, monkeypat
 
         def erase(self, rgb):
             mask = np.zeros(rgb.shape[:2])
-            mask[row, :pixels] = 1
+            # 以连续三行模拟笔画，避免单行噪点被过滤后无法验证像素阈值。
+            mask[row:row + 3, 20:26] = (np.arange(18) < pixels).reshape(3, 6)
             return np.full_like(rgb, color / 255), mask
 
         def grow(self, rgb, height, width):

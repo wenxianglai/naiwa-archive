@@ -179,16 +179,18 @@ async function readManifest(manifest: File, files: readonly File[]): Promise<Rea
     throw new Error(`${MANIFEST} 读不了，看看是不是少了引号或逗号`);
   }
   if (!isTable(table)) throw new Error(`${MANIFEST} 要写成文件名和标签的对应表`);
-  return new Map(
-    Object.entries(table).map(([name, value]) => {
-      if (!names.has(name)) throw new Error(`${MANIFEST} 里的 ${name} 不在选来的文件里`);
-      try {
-        return [name, checkLabels(value)];
-      } catch (error) {
-        throw new Error(`${MANIFEST} 里的 ${name}：${(error as Error).message}`);
-      }
-    }),
-  );
+  const labels = new Map<string, Draft>();
+  for (const [name, value] of Object.entries(table)) {
+    if (!names.has(name)) throw new Error(`${MANIFEST} 里的 ${name} 不在选来的文件里`);
+    try {
+      const draft = checkLabels(value);
+      // 空对象没有标注。明确给出的 tag: []、series: null 也要存成草稿。
+      if (isTable(value) && Object.keys(value).length) labels.set(name, draft);
+    } catch (error) {
+      throw new Error(`${MANIFEST} 里的 ${name}：${(error as Error).message}`);
+    }
+  }
+  return labels;
 }
 
 export interface SortedFiles {

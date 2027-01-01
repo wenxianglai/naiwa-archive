@@ -86,6 +86,22 @@ export interface Opinion extends Omit<Labels, 'name'> {
   readonly answer: 'yes' | 'no' | 'unsure';
 }
 
+/** 从模型电脑回传的建议，独立于本地审核模型的判断。 */
+export interface ModelSuggestion extends Opinion {
+  readonly name: string | null;
+  readonly version: string;
+}
+
+export interface Inbox {
+  readonly folder: string;
+  readonly pictures: Entry[];
+  readonly accepted_total?: number;
+  readonly focus_accepted?: boolean;
+  readonly allow_local_analysis?: boolean;
+  readonly light?: boolean;
+  readonly inbox_revision?: string;
+}
+
 export interface Analysis {
   readonly status: 'ready' | 'pending' | 'unavailable';
   readonly model?: Opinion | null;
@@ -93,6 +109,14 @@ export interface Analysis {
   readonly twin?: string | null;
   readonly indexing?: boolean;
   readonly message?: string;
+}
+
+export interface ModelReview {
+  readonly operator: boolean;
+  readonly connected: boolean;
+  readonly inbox_revision?: string;
+  readonly jobs: Readonly<Record<string, 'queued' | 'running' | 'failed'>>;
+  readonly results: Readonly<Record<string, ModelSuggestion>>;
 }
 
 /** inbox/ 里的一张图片 */
@@ -116,7 +140,9 @@ export interface Entry {
   /** 也在等审核、和它很像的那张图片的 digest。馆里有很像的一张时，就没有 */
   readonly twin: string | null;
   /** 模型还没有看过，或者已经通过了，就没有 */
-  readonly model: Opinion | null;
+  readonly model?: Opinion | null;
+  readonly suggestion?: ModelSuggestion | null;
+  readonly draft?: Partial<Labels>;
   /** 模型已有建议，仍在比对其余图片。 */
   readonly indexing?: boolean;
   readonly restore_issues?: readonly RestoreIssue[];
@@ -133,6 +159,12 @@ export interface AddedEntry {
   /** 馆里已经有的，才有编号和有没有下架 */
   readonly meme?: number;
   readonly deleted?: boolean;
+}
+
+export interface InboxScan {
+  readonly version: string | null;
+  readonly unavailable?: boolean;
+  readonly answers: Readonly<Record<string, Opinion['answer']>>;
 }
 
 export interface CrawlStatus {
@@ -388,7 +420,7 @@ export interface LabelChange {
 
 export const api = {
   /** 有几张图片等审核，用的是不是示例图库 */
-  status: () => request<{ waiting: number; submissions: number; comments: number; temporary: boolean }>('status'),
+  status: () => request<{ waiting: number; submissions: number; comments: number; temporary: boolean; cloud?: boolean }>('status'),
   overview: () => overviewRequest<Overview>('overview'),
   async inboxPreview(controller: AbortController): Promise<InboxPreview> {
     const data = await overviewRequest<InboxPreview | { folder: string; pictures: Entry[] }>(
@@ -432,25 +464,24 @@ export const api = {
     ),
   restored: async (picture: Picture, restored: string) => (await send(restoredImageOf(picture.digest, restored))).blob(),
   /** 换掉原图，别的都不变。返回换好的图片 */
-  replaceOriginal: (picture: Picture, file: Blob) =>
-    request<Picture>(`library/${picture.id}/image`, raw('PUT', file, { 'X-Previous-Digest': picture.digest })),
+  replaceOriginal: (picture: Picture, file: Blob, restored?: string) =>
+    request<Picture>(
+      `library/${picture.id}/image${restored ? `?restored=${restored}` : ''}`,
+      raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
+    ),
+
+  modelReview: (signal: AbortSignal) => request<ModelReview>('model-review', { signal, cache: 'no-store' }),
+  startModelReview: (digests: readonly string[]) =>
+    request<{ queued: number }>('model-review/start', json('POST', { digests })),
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
   inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
-  /** 收录一个文件，马上在网站上展示。馆里已经有时 status 是 'duplicate' */
-  add: (file: Blob, digest: string, labels: Labels) =>
-    request<{ status: string; id: number }>(
-      'import',
-      raw('POST', file, { 'X-Digest': digest, 'X-Metadata': encodeURIComponent(JSON.stringify(labels)) }),
-    ),
 
   /** 新后台按页提供已通过的图片。旧后台没有 accepted_total，仍在浏览器里分页。 */
-  inbox(focus = '') {
+  inbox(signal?: AbortSignal, focus = '') {
     const params = new URLSearchParams({ review: 'true' });
     if (focus) params.set('focus', focus);
-    return request<{ folder: string; pictures: Entry[]; accepted_total?: number; focus_accepted?: boolean }>(
-      'inbox?' + params,
-    );
+    return request<Inbox>('inbox?' + params, { signal });
   },
   acceptedPage(page: number, query: string, focus: string, signal: AbortSignal) {
     const params = new URLSearchParams({ accepted_page: String(page) });
@@ -477,12 +508,21 @@ export const api = {
     ),
   analyze: (digest: string, signal: AbortSignal) =>
     request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
+  inboxScan: (signal: AbortSignal) => request<InboxScan>('inbox/scan', { signal, cache: 'no-store' }),
   restoreJob: () => request<RestoreJob>('inbox/restore-jobs'),
   startRestore: (digests: readonly string[]) =>
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),
   stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
-  addToInbox: (file: File) => request<AddedEntry>(`inbox?name=${encodeURIComponent(file.name)}`, raw('POST', file)),
+  async addToInbox(file: File, operationId: string, expectedDigest?: string): Promise<AddedEntry> {
+    const params = new URLSearchParams({ name: file.name, operation_id: operationId });
+    if (expectedDigest) params.set('expected_digest', expectedDigest);
+    const response = await send(`inbox?${params}`, raw('POST', file));
+    // 收到成功状态后连接仍可能中断。保留操作标识和清单，重试可取回撤销凭据。
+    return response.json().catch(() => {
+      throw new NoConnection('未收到完整的送审结果，请检查网络或重新登录后重试');
+    });
+  },
   crawlStatus: () => request<CrawlStatus>('inbox/crawl'),
   setCrawling: (start: boolean, newSites: boolean) => request<CrawlStatus>(
     start ? 'inbox/crawl' + (newSites ? '?new_sites=true' : '') : 'inbox/crawl/stop', json('POST', {}),

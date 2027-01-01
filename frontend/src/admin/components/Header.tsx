@@ -33,6 +33,7 @@ const links: Section[] = [
   { to: '/users', icon: 'users', text: '用户', group: '社区' },
   { to: '/activity', icon: 'activity' },
   { to: '/server', icon: 'server', text: '服务器', group: '系统' },
+  { to: '/models', icon: 'models', text: '跑模型' },
 ];
 
 export function linkIndex(pathname: string) {

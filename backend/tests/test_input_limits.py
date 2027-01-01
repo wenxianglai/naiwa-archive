@@ -114,6 +114,29 @@ class TestInputLimits(IsolatedAsyncioTestCase):
             assert page.status_code == 200 and page.json()["total"] == 1
         assert queries and all(phrase not in sql and marker not in sql for sql in queries)
 
+    async def test_public_metadata_skips_session_but_likes_stay_personal(self):
+        ingest((DOCS / "mock/images/1.jpg").read_bytes(),
+               Metadata(tag=["春天"], series="合影"), self.root, self.engine)
+        await signup(self.api)
+        assert (await self.api.put("memes/1/like")).status_code == 200
+        account_reads = []
+
+        def record(conn, cursor, statement, parameters, context, many):
+            if "sessions" in statement or "users" in statement:
+                account_reads.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record)
+        self.addCleanup(event.remove, self.engine, "before_cursor_execute", record)
+        async with client(self.app) as guest:
+            for path in ("tags", "series", "categories", "suggestions?q=春"):
+                response = await self.api.get(path)
+                assert response.status_code == 200
+                assert response.json() == (await guest.get(path)).json()
+                assert not account_reads, path
+            assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
+            assert account_reads
+            assert (await guest.get("me/likes")).status_code == 401
+
     async def test_failed_vote_rolls_back_and_hides_database_details(self):
         ingest((DOCS / "mock/images/1.jpg").read_bytes(), Metadata(), self.root, self.engine)
         await signup(self.api)
@@ -152,9 +175,15 @@ class TestInputLimits(IsolatedAsyncioTestCase):
 
             before = settings()
             conn.rollback()
+            commands = []
+            event.listen(conn, "before_cursor_execute", lambda _, __, sql, *args: commands.append(sql))
             for write in (False, True):
+                commands.clear()
                 with Session(conn) as db, db.begin():
                     begin_api_request(db, write=write)
+                    assert len(commands) == 1
                     assert tuple(settings()) == ("5s", "2s", "off" if write else "on")
+                    if not write:
+                        assert conn.exec_driver_sql("SHOW transaction_isolation").scalar_one() == "repeatable read"
                 assert settings() == before
                 conn.rollback()

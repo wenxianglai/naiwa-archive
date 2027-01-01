@@ -22,7 +22,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from admin.health import Check, database_checks, local_checks
+from admin.health import Check, admin_commit, database_checks, local_checks
 from app.production import SITE
 from app.api.accounts import router as account_routes
 from app.api.comments import router as comment_routes
@@ -277,7 +277,6 @@ def try_import() -> dict[str, bool]:
 
 
 def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
-    """The milliseconds of each of the STEPS. `ingest` takes the same steps, and a test compares what both store."""
     ticks = [perf_counter()]
 
     def done():
@@ -343,10 +342,13 @@ def probe(name: str, answer: Answer) -> Check:
                  ms=answer.ms)
 
 
-def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool = False) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, model_root: Path, *, cloud: bool = False) -> APIRouter:
+    from admin.health import review_model_files
+
     router = APIRouter(prefix="/checks")
 
     cloud = cloud or os.environ.get("NAIWA_PRODUCTION") == "1"
+    models = () if cloud else review_model_files(model_root)
     staging = os.environ.get("NAIWA_CHECKS_ENV") == "staging"
 
     def website(request: Request) -> tuple[str, bool]:
@@ -387,7 +389,6 @@ def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool
             checks.append(Check(name="图片分发", state="skip", detail="没有可用的样本图片"))
         checks.extend(database_checks(engine, remote))
         checks.extend(local_checks(root, inbox, models))
-        commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
         deployed = None
         with suppress(ValueError):
             parsed = datetime.fromisoformat(os.environ.get("NAIWA_DEPLOYED_AT", ""))
@@ -396,7 +397,7 @@ def routes(root: Path, engine: Engine, inbox: Path, models: Path, *, cloud: bool
         return {"website": address, "running": page.code == 200, "writes": writes,
                 "environment": environment, "checks": checks, "checked_at": datetime.now(timezone.utc),
                 "deployed_at": deployed,
-                "commit": commit[:8] if re.fullmatch("[a-fA-F0-9]{40}", commit) else None}
+                "commit": admin_commit()}
 
     @router.get("/call")
     def call(path: str, request: Request) -> Answer:

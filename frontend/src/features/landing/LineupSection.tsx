@@ -29,7 +29,7 @@ export function LineupSection() {
         <div className="lineup-row" aria-hidden="true">
           {LINEUP.map(({ id, width, height }) => (
             <div key={id} className={`lineup-${id}`}>
-              <Artwork src={`/images/lineup-${id}.webp`} alt="" width={width} height={height} />
+              <Artwork loading="lazy" src={`/images/lineup-${id}.webp`} alt="" width={width} height={height} />
             </div>
           ))}
         </div>

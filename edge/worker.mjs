@@ -32,7 +32,7 @@ function policy(url) {
     ttl = 30
   } else if (/^memes\/[1-9]\d*\/related$/.test(path)) {
     ttl = 120
-  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series'].includes(path))) {
+  } else if (!url.search && (/^memes\/[1-9]\d*$/.test(path) || ['tags', 'series', 'categories'].includes(path))) {
     ttl = path.startsWith('memes/') ? 120 : 300
   } else return null
   const seen = new Set()
@@ -111,6 +111,12 @@ async function handle(request, env, ctx) {
     limited.headers.set('Retry-After', '60')
     return limited
   }
+  // 没有凭据时，当前账号接口一定返回未登录。带 Origin 的请求仍交给源站处理跨域。
+  if (url.href === SITE + PREFIX + 'me' && anonymous(request) && !request.headers.has('origin')) {
+    const guest = fail(401, 'AUTH_REQUIRED', '请先登录')
+    guest.headers.set('Vary', 'Origin')
+    return guest
+  }
   const action = actions.get(url.pathname)
   if (action && request.method === 'POST') {
     if (!await challenge(request, env, action, ip)) return fail(403, 'CHALLENGE_FAILED', '验证失败，请重试')
@@ -137,10 +143,15 @@ async function handle(request, env, ctx) {
     return new Response(null, {status: response.status, headers: {...privateHeaders, Location: location.pathname + location.search}})
   }
   if (picture && response.status === 200) return image(request, env, ctx, response, picture[1])
+  // Starlette 在回源请求不带 Origin 时也会返回 Vary: Origin。
+  const vary = response.headers.get('vary')
   if (rule && response.status === 200 && /^[0-9a-f]{32}$/.test(response.headers.get(revision))
       && response.headers.get('content-type')?.startsWith('application/json')
       && !/private|no-store/i.test(response.headers.get('cache-control') || '')
-      && !response.headers.has('set-cookie') && !response.headers.has('vary')) {
+      && !response.headers.has('set-cookie') && !headers.has('origin')
+      && !response.headers.has('access-control-allow-origin')
+      && !response.headers.has('access-control-allow-credentials')
+      && (vary === null || vary.toLowerCase() === 'origin')) {
     save(ctx, rule.key, response, rule.ttl)
   }
   return deliver(response)

@@ -1,7 +1,12 @@
 .dialog-upload {
-/* 上传弹窗。上架到一半时可以离开图片页，所以它不在那个页面里 */
+/* 上传弹窗。上传到一半时可以离开图片页，所以它不在那个页面里 */
 
 max-width: 720px;
+
+.upload-help {
+  margin-bottom: 12px;
+  text-align: center;
+}
 
 .select {
   height: 44px;

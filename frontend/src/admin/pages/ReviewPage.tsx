@@ -14,6 +14,7 @@ import { imageOf, restoredImageOf, waitingImageOf } from '../data/api';
 import { chooseFiles } from '../data/files';
 import {
   cancelHistory,
+  batchEntries,
   clearSearch,
   desk,
   entryWith,
@@ -24,20 +25,24 @@ import {
   PAGE_SIZE,
   queuePage,
   rejectTwin,
+  reviewGuard,
   scrollToRow,
   searchFor,
   type StageImages,
   switchTab,
   tabCount,
   takeFiles,
+  useReviewRefresh,
   walk,
 } from '../features/review/desk';
+import { useSuggestions } from '../features/review/useSuggestions';
 import { DraftButton } from '../features/backup/DraftDialog';
 import { DownloadDialog } from '../features/review/DownloadDialog';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
-import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
+import { doubtAbout, numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { ReviewForm } from '../features/review/ReviewForm';
+import { useInboxScan } from '../features/review/useInboxScan';
 import { codeOf, count, restoreAction, sizeOf, weightOf } from '../format';
 import { useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
@@ -60,11 +65,17 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, group, query, filters, list, shown, images, entries, accepting, loadingPage, pageProblem, history } = desk.use();
+  const queue = useReviewRefresh();
+  const state = queue.state;
+  const { tab, query, list, shown, images, filters, entries, accepting, loadingPage, pageProblem, history } = state;
+  const visible = batchEntries(state).length;
   const { rows, start, total } = queuePage();
+  const { group } = state;
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
+  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
+  useSuggestions(queue);
   const queueRef = useCollectionMotion('.queue > .q', `${tab}/${group}/${start}`);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
@@ -152,11 +163,12 @@ function ReviewDesk() {
           </label>
           {tab === 'waiting' && pending.length > 0 && (
             <details>
-              <summary>筛选与排序 · {count(list.length)} 张</summary>
-              <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
+              <summary>筛选与排序 · {count(visible)} 张</summary>
+              <ReviewFilters options={options} visible={visible} value={filters} change={filterBy} />
             </details>
           )}
           {tab === 'waiting' && <Groups />}
+          {state.pinned && <p className="muted">当前图片已不符合筛选，切图后移出本组。</p>}
           {!pageProblem && list.length > 0 && (
             <>
               <div className="queue" id="queue" key={start} role="group" aria-label="审核队列" inert={loadingPage}>
@@ -221,6 +233,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       type="button"
       data-id={entry.digest}
       data-checked={entry.state === 'waiting' && !!entry.restore_issues}
+      data-warning={entry.state === 'waiting' && !!doubtAbout(entry)}
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >
@@ -307,7 +320,8 @@ function Stage({ entry, images }: { entry: Entry; images: StageImages }) {
                 正在通过
               </span>
             ) : (
-              <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
+              <PressButton className="text-button" id="reject-twin"
+                canPress={reviewGuard(entry, { twin: entry.twin })} onPress={rejectTwin}>
                 退回这张
               </PressButton>
             )}

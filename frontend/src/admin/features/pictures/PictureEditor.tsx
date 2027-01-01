@@ -4,6 +4,7 @@ import { LoadingStatus } from '../../../components/Skeleton';
 import { SeriesPicker, TagPicker } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import { ReadyImage } from '../../components/ReadyImage';
+import { canRestore } from '../../data/status';
 import { RestoreButton } from '../../components/RestoreButton';
 import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
@@ -68,6 +69,7 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
   const image = useMemo(() => largeImage(picture), [picture.id, picture.digest, picture.name]);
   const [editingCredit, setEditingCredit] = useState(false);
   const allNames = names.use();
+  const restoreEnabled = canRestore.use();
   // 修改期间保留编辑前的标签，服务器能发现别处的修改。更换原图时沿用新的摘要。
   const [draft, setDraft] = useState<{ before: Picture; form: LabelForm } | null>(null);
   const form = draft?.form ?? formOf(picture);
@@ -166,11 +168,13 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
     const {
       files: [file],
     } = await chooseFiles({ many: false });
-    if (file) await replaceWith(file);
+    if (file && window.confirm(`已核对「${file.name}」的内容和水印？确认后将替换当前图片并立即公开。`)) {
+      await replaceWith(file);
+    }
   }
-  async function replaceWith(file: Blob) {
+  async function replaceWith(file: Blob, restored?: string) {
     const oldFile = await api.original(picture).catch(() => null); // 原图可能已经丢了，换一张正好补上，只是没有“撤销”
-    const replaced = await api.replaceOriginal(picture, file);
+    const replaced = await api.replaceOriginal(picture, file, restored);
     await readLibrary();
     say(
       `${mention(picture)}换了图片`,
@@ -187,11 +191,13 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
             <PressButton className="text-button" onPress={replace}>
               替换图片
             </PressButton>
-            <RestoreButton
-              key={picture.digest}
-              source={picture}
-              onApply={async (restored) => replaceWith(await api.restored(picture, restored))}
-            />
+            {restoreEnabled && (
+              <RestoreButton
+                key={picture.digest}
+                source={picture}
+                onApply={async (restored) => replaceWith(await api.restored(picture, restored), restored)}
+              />
+            )}
           </div>
         )}
       </div>

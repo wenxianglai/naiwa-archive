@@ -586,8 +586,15 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
       scheduleNext();
     }
 
-    scheduleNext();
+    function start() {
+      if (window.scrollY <= 0) return;
+      window.removeEventListener('scroll', start);
+      scheduleNext();
+    }
+    window.addEventListener('scroll', start);
+    start();
     return () => {
+      window.removeEventListener('scroll', start);
       cancelled = true;
       if (idleId !== undefined && typeof window.cancelIdleCallback === 'function') {
         window.cancelIdleCallback(idleId);

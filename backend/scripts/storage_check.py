@@ -20,6 +20,7 @@ from app.database import begin_request, check_schema, database, storage_root
 from app.models import ArchiveItem, Avatar, RestoreSource
 from app.services.ingest import PREVIEW_SIZES, decode
 from scripts.backup import is_plain_directory
+from scripts.verification import AVATAR_REVISIONS
 
 
 @dataclass
@@ -93,7 +94,7 @@ def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> 
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
     check_schema(engine, restore_revision=restore_revision)
-    custom_avatars = restore_revision in ("pg_0011", "pg_0017")
+    custom_avatars = restore_revision in AVATAR_REVISIONS
     with Session(engine) as db:
         begin_request(db, write=False)
         if engine.dialect.name == "postgresql":

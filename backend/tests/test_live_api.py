@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
-from urllib.parse import quote
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, func, insert, select
@@ -15,9 +14,12 @@ from admin.server import create_app as create_admin
 from tests.stores import store
 from tests.auth_helpers import signup
 from app.main import create_app
-from app.models import ArchiveItem, SimilarMeme, UserLike, UserSession
+from app.models import ArchiveItem, MemeTag, SimilarMeme, Tag, UserLike, UserSession
+from app.schemas.archive import PageQuery, SearchQuery
+from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
+from scripts.import_images import run
 
 
 def client(app, cookies=None):
@@ -67,9 +69,107 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
                 page = (await self.api.get("memes", params=params)).json()
                 assert [m["id"] for m in page["data"]] == expected[offset:offset + 20]
                 assert page["total"] == 100 and page["next_cursor"]
+                assert len(counts) == (2 if offset else 1)
                 params["cursor"] = page["next_cursor"]
                 if self.engine.dialect.name == "postgresql":
                     assert 0 < max(counts) <= 21
+
+    async def test_pages_load_ordered_tags_and_series_without_extra_reads(self):
+        self.add_image(tags=["大笑", "经典"], series="画廊")
+        self.add_image("2.png")
+        self.add_image("3.jpg", tags=["经典", "大笑"], series="画廊")
+        counts = self.trace_reads()
+        first = (await self.api.get("memes?limit=2")).json()
+        assert [(m["id"], m["tag"], m["series"]) for m in first["data"]] == [
+            (3, ["经典", "大笑"], "画廊"), (2, [], None),
+        ]
+        assert first["total"] == 3 and first["next_cursor"]
+        assert len(counts) == 1
+
+        counts.clear()
+        last = (await self.api.get("memes", params={"limit": 2, "cursor": first["next_cursor"]})).json()
+        assert [(m["id"], m["tag"], m["series"]) for m in last["data"]] == [(1, ["大笑", "经典"], "画廊")]
+        assert last["total"] == 3 and last["next_cursor"] is None
+        assert len(counts) == 2
+
+    async def test_page_and_detail_load_only_current_members_likes_without_extra_reads(self):
+        self.add_image(tags=["经典", "大笑"])
+        self.add_image("2.png")
+        self.add_image("3.jpg", tags=["大笑", "经典"])
+        await signup(self.api)
+        for item_id in (1, 3):
+            assert (await self.api.put(f"memes/{item_id}/like")).status_code == 200
+        async with client(self.app) as other:
+            await signup(other)
+            assert (await other.put("memes/2/like")).status_code == 200
+
+        counts = self.trace_reads()
+        with Session(self.engine) as db:
+            member = Archive(db, self.root, user_id=1)
+            query = SearchQuery.model_validate({"limit": 2})
+            first = member.search(query)
+            assert [item.id for item in first.data] == [3, 2]
+            assert first.liked_ids == [3] and first.next_cursor
+            assert len(counts) == 1
+            counts.clear()
+            last = member.search(SearchQuery.model_validate({"limit": 2, "cursor": first.next_cursor}))
+            assert last.liked_ids == [1] and last.total == 3
+            assert len(counts) == 2
+            counts.clear()
+            favorites = member.favorites(PageQuery.model_validate({}))
+            assert favorites.liked_ids == [item.id for item in favorites.data] == [3, 1]
+            assert len(counts) == 1
+            assert Archive(db, self.root, user_id=2).search(query).liked_ids == [2]
+            assert Archive(db, self.root, user_id=None).search(query).liked_ids == []
+            for viewer, expected in ((1, [1]), (2, []), (None, [])):
+                counts.clear()
+                detail = Archive(db, self.root, user_id=viewer).detail(1)
+                assert detail.liked_ids == expected and detail.data.likes == 1
+                assert len(counts) == 1
+
+    async def test_filtered_total_when_all_items_after_the_cursor_are_removed(self):
+        self.add_image(tags=["经典", "大笑"])
+        self.add_image("2.png", tags=["其他"])
+        self.add_image("3.jpg", tags=["大笑", "经典"])
+        counts = self.trace_reads()
+        params = {"tag": "经典", "limit": "1"}
+        first = (await self.api.get("memes", params=params)).json()
+        assert first["total"] == 2 and first["data"][0]["id"] == 3
+        assert len(counts) == 1
+        with Session(self.engine) as db, db.begin():
+            hidden = db.get(ArchiveItem, 1)
+            assert hidden is not None
+            hidden.deleted_at = hidden.created_at
+        counts.clear()
+        last = (await self.api.get("memes", params={**params, "cursor": first["next_cursor"]})).json()
+        assert last == {"data": [], "total": 1, "next_cursor": None, "liked_ids": []}
+        assert len(counts) == 2
+
+    async def test_picture_lookup_loads_metadata_only_for_reads(self):
+        self.add_image(tags=["经典", "大笑"], series="画廊")
+        self.add_image("2.png", tags=["大笑", "经典"], series="画廊")
+        counts = self.trace_reads()
+        detail = (await self.api.get("memes/2")).json()
+        assert detail["data"]["tag"] == ["大笑", "经典"]
+        assert detail["data"]["series"] == "画廊"
+        assert len(counts) == 1
+
+        counts.clear()
+        page = (await self.api.get("memes/2/related")).json()
+        assert [m["id"] for m in page["data"]] == [1]
+        assert len(counts) <= 3
+
+        counts.clear()
+        with Session(self.engine) as db, db.begin():
+            item = Archive(db, self.root, user_id=None).get(2, lock=True)
+            assert item.likes == 0
+            assert len(counts) == 1
+            item.merged_into_id = 1
+
+        redirect = await self.api.get("memes/2/related?limit=3")
+        assert redirect.status_code == 307
+        assert redirect.headers["location"] == "/api/v1/memes/1/related?limit=3"
+        assert (await self.api.get("memes/3")).status_code == 404
 
     async def test_cursor_must_still_match(self):
         self.add_image()
@@ -90,6 +190,55 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
             response = await self.api.get(path, params={"cursor": first["next_cursor"]})
             assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_CURSOR"
         assert (await self.api.get("memes/2/image")).status_code == 404
+
+    async def test_categories_choose_visible_covers_in_one_query(self):
+        self.add_image("1.jpg", tags=["A", "B", "独照"], series="合照")
+        self.add_image("2.png", tags=["A"], series="合照")
+        self.add_image("3.jpg", tags=["A", "B"], series="合照")
+        self.add_image("4.png", series="合照")
+        self.add_image("5.jpg", series="独照")
+        self.add_image("6.png", tags=["A", "下架"], series="合照")
+        self.add_image("7.jpg", tags=["B", "合并"], series="合照")
+        with Session(self.engine) as db, db.begin():
+            popular = db.get(ArchiveItem, 1)
+            hidden = db.get(ArchiveItem, 6)
+            merged = db.get(ArchiveItem, 7)
+            assert popular is not None and hidden is not None and merged is not None
+            popular.likes = 1
+            hidden.deleted_at = hidden.created_at
+            merged.merged_into_id = 2
+
+        counts = self.trace_reads()
+        categories = (await self.api.get("categories")).json()
+        assert len(counts) == 1
+        assert categories["tags"] == [
+            {"name": "A", "count": 3, "covers": [1]},
+            {"name": "B", "count": 2, "covers": [3]},
+            {"name": "独照", "count": 1, "covers": [1]},
+        ]
+        assert categories["series"] == [
+            {"name": "合照", "count": 4, "covers": [1, 4, 3]},
+            {"name": "独照", "count": 1, "covers": [5]},
+        ]
+        for path in ("tags", "series"):
+            assert (await self.api.get(path)).json() == {
+                "data": [{"name": row["name"], "count": row["count"]} for row in categories[path]]
+            }
+
+    async def test_all_forty_topics_can_choose_different_covers(self):
+        with self.engine.begin() as conn:
+            conn.execute(insert(ArchiveItem), [
+                dict(sha256=f"{i:064x}", extension="jpg", width=10, height=10, file_size=100)
+                for i in range(41)
+            ])
+            conn.execute(insert(Tag), [dict(name=f"话题{i:02}") for i in range(40)])
+            conn.execute(insert(MemeTag), [
+                dict(meme_id=item, tag_id=tag, position=tag - 1)
+                for item in range(1, 42) for tag in range(1, 41)
+            ])
+        assert (await self.api.get("categories")).json()["tags"] == [
+            {"name": f"话题{i:02}", "count": 41, "covers": [41 - i]} for i in range(40)
+        ]
 
     async def test_public_image_uses_one_query_with_or_without_session(self):
         self.add_image(tags=["经典"], series="画廊")
@@ -126,15 +275,24 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         before = {"name": "抱肚子", "tag": ["A_%", "模式"], "series": "系列A"}
         tags = ["经典", "大笑"]
         after = {"name": "开心蛙", "tag": tags, "series": None}
-        admin = create_admin(self.root, engine=self.engine)
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        admin = create_admin(self.root, engine=self.engine, inbox=folder / "inbox")
         async with admin.router.lifespan_context(admin), AsyncClient(
             transport=ASGITransport(app=admin), base_url="http://localhost",
             headers={"X-Naiwa-Admin": "1"},
         ) as manager:
-            response = await manager.post("/import", content=raw, headers={
-                "Content-Type": "application/octet-stream", "X-Digest": sha256(raw).hexdigest(),
-                "X-Metadata": quote(json.dumps(before)),
-            })
+            digest = sha256(raw).hexdigest()
+
+            source = folder / "input"
+            source.mkdir()
+            (source / "2.png").write_bytes(raw)
+            assert run(source, self.root, Metadata.model_validate(before), None, False,
+                       engine=self.engine, inbox=folder / "inbox") == 0
+            entry, = (await manager.get("/inbox")).json()["pictures"]
+            assert entry["state"] == "waiting" and entry["draft"] == before
+            path = f"/inbox/{digest}/accept"
+            assert (await self.api.get("memes")).json()["total"] == 0
+            response = await manager.post(path, json=before)
             assert response.json()["id"] == 1
             detail = await self.api.get("memes/1")
             stamp = detail.json()["data"]["created_at"]

@@ -68,6 +68,7 @@ const hotTags = tags.data.slice(0, 5)
 | 边打字边猜搜索词 | `GET /suggestions` | `api.suggestions(q)` | `Suggestions` |
 | 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
 | 系列 | `GET /series` | `api.series()` | `Facets` |
+| 分类页的标签、系列及封面 | `GET /categories` | `api.categories()` | `Categories` |
 | 已点赞列表 | `GET /me/likes` | `api.liked(page)` | `Page` |
 | 提交图片 | `POST /me/submissions` | `api.submitPicture(file)` | `Submission` |
 | 我的投稿 | `GET /me/submissions` | `api.submissions(before, focus)` | `SubmissionHistory` |
@@ -97,6 +98,8 @@ type Page = {
 }
 type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
+type Category = { name: string; count: number; covers: number[] }
+type Categories = { tags: Category[]; series: Category[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```
 
@@ -274,6 +277,14 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
   ]
 }
 ```
+
+### GET /categories
+
+分类页一次取得 `tags` 和 `series` 两个数组。顺序、名称和数量与上面两个接口相同，每项多一个 `covers` 数组。无查询参数，不分页。完整响应见 [categories.json](./mock/categories.json)。
+
+`covers` 是在架主图的编号，按点赞数降序，同赞数按编号降序。每个系列最多取前三张。每个标签取一张，按标签顺序优先选择前面没用过的图，最多在每个标签的前 40 张中选。没有其他选择时复用第一张。
+
+先更新后端，再发布 Worker 和前端。匿名请求按图库版本重新验证，缓存键与 `/tags` 和 `/series` 独立。
 
 ## 5. 图片展示、下载与复制
 

@@ -4,6 +4,15 @@ import { arrangeWall, TAIL_CARDS } from '../src/components/pictureWallLayout.ts'
 
 const EMPTY_PLACED = { count: 0, ids: [], columns: [] }
 
+test('多列同高时优先选最左侧的最短列，翻页后顺序不变', () => {
+  const items = [220, 100, 100, 100, 100, 100].map((height, id) => ({ id, height, width: 100 }))
+  const columns = { count: 3, width: 100, gap: 10 }
+  const first = arrangeWall(items.slice(0, 3), columns, EMPTY_PLACED, false)
+  const next = arrangeWall(items, columns, first.placed, false)
+  assert.deepEqual(next.placed.columns, [0, 1, 2, 1, 2, 1])
+  assert.deepEqual(next, arrangeWall(items, columns, EMPTY_PLACED, false))
+})
+
 function makeItems(count, seed = 1) {
   const ratios = [
     [600, 600],

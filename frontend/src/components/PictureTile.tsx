@@ -1,5 +1,5 @@
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { PictureItem } from '../data/pictures';
 import { revealInPage } from '../scrollMotion';
@@ -84,38 +84,42 @@ export function usePictureOverlay(resetKey?: string): PictureOverlay {
     return revealInPage(actions);
   }, [picked]);
 
-  function openOverlay(id: number, tile: Element | null, clientX: number, clientY: number, fromHover: boolean, center = false) {
-    const rect = tile?.getBoundingClientRect();
-    const x = center || !rect ? 50 : ((clientX - rect.left) / rect.width) * 100;
-    const y = center || !rect ? 50 : ((clientY - rect.top) / rect.height) * 100;
-    setPicked({ id, x, y, tint: tintOf(tile?.querySelector('img')), fromHover });
-  }
-
-  function handleHoverEnter(id: number, event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.pointerType !== 'mouse' || pickedRef.current?.id === id) return;
-    openOverlay(id, event.currentTarget, event.clientX, event.clientY, true);
-  }
-
-  function handleHoverLeave(id: number, event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.pointerType !== 'mouse') return;
-    setPicked((prev) => (prev?.id === id && prev.fromHover ? null : prev));
-  }
-
-  // 点一张图片，在它上面盖一层按钮。颜色从点中的地方散开，用键盘时从正中散开
-  function handlePick(id: number, event: ReactMouseEvent<HTMLButtonElement>) {
-    // 再次点同一张图片只收起按钮，只有点“详细”才去图片的页面
-    if (id === pickedRef.current?.id && !pickedRef.current.fromHover) {
-      putAway();
-      return;
+  const handlers = useMemo(() => {
+    function openOverlay(id: number, tile: Element | null, clientX: number, clientY: number, fromHover: boolean, center = false) {
+      const rect = tile?.getBoundingClientRect();
+      const x = center || !rect ? 50 : ((clientX - rect.left) / rect.width) * 100;
+      const y = center || !rect ? 50 : ((clientY - rect.top) / rect.height) * 100;
+      setPicked({ id, x, y, tint: tintOf(tile?.querySelector('img')), fromHover });
     }
 
-    lastCardRef.current = event.currentTarget;
-    const byKeyboard = event.detail === 0;
-    // 按下时图片会缩小一点，所以量它外面的格子
-    openOverlay(id, event.currentTarget.parentElement, event.clientX, event.clientY, false, byKeyboard);
-  }
+    function handleHoverEnter(id: number, event: ReactPointerEvent<HTMLDivElement>) {
+      if (event.pointerType !== 'mouse' || pickedRef.current?.id === id) return;
+      openOverlay(id, event.currentTarget, event.clientX, event.clientY, true);
+    }
 
-  return { picked, actionsRef, handleHoverEnter, handleHoverLeave, handlePick };
+    function handleHoverLeave(id: number, event: ReactPointerEvent<HTMLDivElement>) {
+      if (event.pointerType !== 'mouse') return;
+      setPicked((prev) => (prev?.id === id && prev.fromHover ? null : prev));
+    }
+
+    // 点一张图片，在它上面盖一层按钮。颜色从点中的地方散开，用键盘时从正中散开
+    function handlePick(id: number, event: ReactMouseEvent<HTMLButtonElement>) {
+      // 再次点同一张图片只收起按钮，只有点“详细”才去图片的页面
+      if (id === pickedRef.current?.id && !pickedRef.current.fromHover) {
+        putAway();
+        return;
+      }
+
+      lastCardRef.current = event.currentTarget;
+      const byKeyboard = event.detail === 0;
+      // 按下时图片会缩小一点，所以量它外面的格子
+      openOverlay(id, event.currentTarget.parentElement, event.clientX, event.clientY, false, byKeyboard);
+    }
+
+    return { actionsRef, handleHoverEnter, handleHoverLeave, handlePick };
+  }, [putAway]);
+
+  return useMemo(() => ({ picked, ...handlers }), [picked, handlers]);
 }
 
 interface PictureTileProps {

@@ -12,8 +12,7 @@ from time import monotonic
 from admin.opinions import Opinion, current_review_version
 from admin.review_head import ReviewHead
 from app.database import PROJECT, setting
-from app.light_models import light_python
-from scripts.ask_model import LIGHT_MODELS, MODELS, light_version
+from scripts.ask_model import MODELS
 from scripts.naiwa_vision import Classifier, load_filter
 
 SCRIPT = PROJECT / "backend/scripts/ask_model.py"
@@ -25,15 +24,13 @@ class Analyzer:
     def __init__(self, root: Path, inbox: Path):
         self.root = root.resolve()
         self.inbox = inbox.resolve()
-        light = setting("NAIWA_LIGHT_MODELS")
-        models = light or setting("NAIWA_YOLO_MODELS", str(PROJECT.parent / "naiwa-yolo-model"))
+        models = setting("NAIWA_YOLO_MODELS", str(PROJECT.parent / "naiwa-yolo-model"))
         self.models = (PROJECT / Path(models).expanduser()).resolve()
-        self.light_models = self.models if light else None
         self.vision: Classifier | None = None
         self.vision_failed = False
         self.review_head: ReviewHead | None = None
         self.review_version = ""
-        self.python = setting("NAIWA_REVIEW_PYTHON") or (light_python(self.models) if light else "")
+        self.python = setting("NAIWA_REVIEW_PYTHON")
         self.condition = Condition()
         self.worker: Thread | None = None
         self.process: subprocess.Popen[str] | None = None
@@ -43,8 +40,7 @@ class Analyzer:
         self.closed = False
 
     def request(self, digest: str, path: Path, *, background: bool = False) -> dict:
-        required = LIGHT_MODELS if self.light_models else MODELS
-        if not all((self.models / "model" / name).is_file() for name in required):
+        if not all((self.models / "model" / name).is_file() for name in MODELS):
             return UNAVAILABLE
         with self.condition:
             if self.closed:
@@ -55,7 +51,7 @@ class Analyzer:
                 if result["status"] != "ready":
                     return result
                 try:
-                    if result["row"].get("review_version") == current_review_version(self.root, self.light_models):
+                    if result["row"].get("review_version") == current_review_version(self.root):
                         return result
                 except OSError:
                     self.results.pop(digest)
@@ -77,8 +73,6 @@ class Analyzer:
     def _start(self):
         command = ([self.python, "-X", "utf8", str(SCRIPT)] if self.python
                    else ["uv", "run", "backend/scripts/ask_model.py"])
-        if self.light_models:
-            command.append("--light")
         env = {**os.environ, "PYTHONUTF8": "1", "YOLO_OFFLINE": "true", "HF_HUB_OFFLINE": "1"}
         env.setdefault("OMP_NUM_THREADS", "3")
         env.setdefault("MKL_NUM_THREADS", "3")
@@ -158,11 +152,6 @@ class Analyzer:
             answer["answer"] = "unsure"
 
     def _ask(self, digest: str, path: Path) -> dict:
-        if self.light_models:
-            version = light_version(self.light_models)
-            if self.review_version != version:
-                self._stop()
-                self.review_version = version
         if not self.process or self.process.poll() is not None:
             self._stop()
             self.process = self._start()
@@ -179,12 +168,7 @@ class Analyzer:
         if not isinstance(answer, dict) or answer.get("digest") != digest or not answer.get("model"):
             raise ValueError("审核模型未返回当前图片的意见")
         opinion = Opinion.model_validate(answer)
-        if self.light_models:
-            # 联合分类头只在完整模型的分数上训练过。
-            if answer["model"] != self.review_version or self.review_version != light_version(self.light_models):
-                raise ValueError("推理期间轻量模型已改变")
-            answer["review_version"] = self.review_version
-        elif not self._cross_check(answer, path):
+        if not self._cross_check(answer, path):
             return UNAVAILABLE
         opinion.answer = answer["answer"]
         return dict(status="ready", model=opinion.model_dump(include={"answer", "tag", "series"}),

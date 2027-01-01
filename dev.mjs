@@ -104,9 +104,11 @@ async function serve() {
   }
   if (withAdmin) urls.set(8765, '/')
   await Promise.all([...urls.keys()].map(checkPort))
-  if (demo && !process.env.NAIWA_SEARCH_URL && (lightModels || existsSync('.naiwa-search/review/demo.json'))) {
+  const models = resolve(lightModels || process.env.NAIWA_SEARCH_MODELS || '.naiwa-search')
+  if (demo && !process.env.NAIWA_SEARCH_URL && (lightModels || existsSync(resolve(models, 'review/demo.json')))) {
     try {
-      const build = start([...demoSearchCommand(), '-X', 'utf8', 'backend/scripts/search_index.py', '--compile', '--if-changed'], '.')
+      const build = start([...demoSearchCommand(), '-X', 'utf8', 'backend/scripts/search_index.py', '--models', models,
+        '--compile', '--if-changed'], '.')
       if (await build.exited !== 0) console.warn('搜索索引更新失败，继续启动示例图库。')
     } catch (error) {
       console.warn('无法更新搜索索引', error.message)
@@ -165,7 +167,7 @@ function checkFrontend() {
 async function main() {
   if (wsl && process.env.NAIWA_WSL_WINDOWS_DB === '1' &&
       (process.env.NAIWA_DB_HOST || host) === host &&
-      ['dev', 'dev:real', 'dev:all', 'admin', 'db:status'].includes(mode)) {
+      ['dev', 'dev:real', 'dev:all', 'admin', 'db:status', 'db:schema', 'db:schema:export', 'migration:package'].includes(mode)) {
     const { windowsPostgres } = await import('./scripts/wsl-postgres.mjs')
     windowsDb = await windowsPostgres()
     console.log('通过 WSL 连接 Windows 本机 PostgreSQL')
@@ -177,6 +179,12 @@ async function main() {
     case 'storage:check': return python('scripts.storage_check', ...args).exited
     case 'migration:restore': case 'migration:verify':
       return python('scripts.restore_drill', mode.split(':')[1], ...args).exited
+    case 'migration:package': return python('scripts.migration_package', ...args).exited
+    case 'migration:preflight': return python('scripts.migration_preflight', ...args).exited
+    case 'migration:verify-import': case 'migration:rollback':
+      return python('scripts.migration_batch', mode.split(':')[1], ...args).exited
+    case 'migration:validate': case 'migration:dry-run': case 'migration:apply':
+      return python('scripts.migration_import', mode.split(':')[1], ...args).exited
     case 'migration:export': case 'migration:preview':
       return python('scripts.migration', mode.split(':')[1], ...args).exited
     case 'backup:preview': case 'backup:inbox': case 'backup:full': case 'backup:list':
@@ -185,6 +193,12 @@ async function main() {
       // Python runs in backend/. Resolve paths typed in the repo root before changing cwd.
       const paths = args.map(arg => arg.startsWith('-') ? arg : resolve(arg))
       return python('scripts.backup', 'verify', ...paths).exited
+    }
+    case 'db:schema': case 'db:schema:export': case 'db:schema:compare': {
+      const action = mode.split(':')[2] ?? 'show'
+      const paths = args.map(arg => arg.startsWith('--output=') ? '--output=' + resolve(arg.slice(9))
+        : arg.startsWith('-') ? arg : resolve(arg))
+      return python('scripts.schema_audit', action, ...paths).exited
     }
     case 'db:status': return python('scripts.db_status').exited
     case 'db:backup': return python('scripts.backup', 'create').exited

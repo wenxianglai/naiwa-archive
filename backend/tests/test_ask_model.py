@@ -1,7 +1,6 @@
 """scripts/ask_model.py without the models: what it does with the files and with the answers."""
 import json
 import sys
-from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from threading import Event
@@ -51,49 +50,28 @@ def waiting(inbox):
     return sorted(path.stem for path in inbox.glob("*.jpg"))
 
 
-def test_a_clear_no_moves_to_the_returned_pictures_only_once(inbox, ask):
+def test_model_never_decides_even_after_a_version_change(inbox, ask):
     returned = inbox / "退回" / "不是奶蛙"
     returned.mkdir(parents=True)
     (returned / "cat.jpg").write_bytes(b"another cat")
-
     assert ask("1", cat="no", fog="unsure", frog="yes") == ["cat", "fog", "frog"]
-    assert waiting(inbox) == ["fog", "frog"]
-    assert (returned / "cat.jpg").read_bytes() == b"another cat"
-    [moved] = [path for path in returned.iterdir() if path.name != "cat.jpg"]
-    assert moved.read_bytes() == b"cat"
-
-    moved.rename(inbox / "cat.jpg")  # 重新审核
     assert ask("1", cat="no") == []
     assert ask("2", cat="no", fog="no", frog="yes") == ["cat", "fog", "frog"]
-    assert waiting(inbox) == ["cat", "frog"]
-    assert (returned / "fog.jpg").read_bytes() == b"fog"
+    assert waiting(inbox) == ["cat", "fog", "frog"]
+    assert list(returned.iterdir()) == [returned / "cat.jpg"]
+    assert (returned / "cat.jpg").read_bytes() == b"another cat"
 
 
-def test_return_keeps_both_preexisting_files(inbox):
-    target = inbox / ask_model.RETURNED
-    target.mkdir(parents=True)
-    digest = sha256(b"cat").hexdigest()
-    prefix = f"cat-{digest[:8]}"
-    (target / "cat.jpg").write_bytes(b"first")
-    (target / f"{prefix}.jpg").write_bytes(b"second")
-    assert ask_model.send_back([inbox / "cat.jpg"], digest)
-    assert {p.name: p.read_bytes() for p in target.iterdir()} == {
-        "cat.jpg": b"first", f"{prefix}.jpg": b"second", f"{prefix}-2.jpg": b"cat"}
-    assert not (inbox / "cat.jpg").exists()
-
-
-def test_model_reviews_identical_files_once_and_returns_every_copy(inbox, ask, capsys):
+def test_model_reviews_identical_files_once_and_leaves_every_copy(inbox, ask, capsys):
     (inbox / "cat-copy.jpg").write_bytes(b"cat")
     older = inbox / "退回" / "太模糊" / "earlier.jpg"
     older.parent.mkdir(parents=True)
     older.write_bytes(b"cat")
     seen = ask("1", cat="no", fog="unsure", frog="yes", **{"cat-copy": "no"})
     assert len(seen) == 3
-    assert waiting(inbox) == ["fog", "frog"]
+    assert waiting(inbox) == ["cat", "cat-copy", "fog", "frog"]
     assert older.read_bytes() == b"cat"
-    returned = inbox / ask_model.RETURNED
-    assert {p.name: p.read_bytes() for p in returned.iterdir()} == {"cat.jpg": b"cat", "cat-copy.jpg": b"cat"}
-    assert "1 张已经退回" in capsys.readouterr().out
+    assert "已经退回" not in capsys.readouterr().out
 
 
 def test_model_does_not_return_a_replaced_copy(inbox, ask, capsys):
@@ -110,14 +88,14 @@ def test_model_does_not_return_a_replaced_copy(inbox, ask, capsys):
     assert "已经退回" not in capsys.readouterr().out
 
 
-def test_model_does_not_count_a_picture_that_still_waits(inbox, ask, capsys):
+def test_model_keeps_new_copies_in_review(inbox, ask, capsys):
     def new_copy(path):
         (inbox / "later.jpg").write_bytes(path.read_bytes())
         return "no"
 
     ask("1", cat=new_copy, fog="no", frog="yes")
-    assert waiting(inbox) == ["frog", "later"]
-    assert "1 张已经退回" in capsys.readouterr().out
+    assert waiting(inbox) == ["cat", "fog", "frog", "later"]
+    assert "已经退回" not in capsys.readouterr().out
 
 
 def test_an_acceptance_during_inference_takes_priority(tmp_path, inbox, ask, capsys):
@@ -128,15 +106,15 @@ def test_an_acceptance_during_inference_takes_priority(tmp_path, inbox, ask, cap
         return "no"
 
     ask("1", cat=accept_elsewhere, fog="no", frog="yes")
-    assert waiting(inbox) == ["cat", "frog"]
-    assert "1 张已经退回" in capsys.readouterr().out
-    assert (inbox / ask_model.RETURNED / "fog.jpg").read_bytes() == b"fog"
+    assert waiting(inbox) == ["cat", "fog", "frog"]
+    assert "已经退回" not in capsys.readouterr().out
+    assert not (inbox / "退回").exists()
 
 
 def test_a_run_that_was_stopped_goes_on(inbox, ask, capsys):
     results = inbox / ask_model.RESULTS
     assert ask("1", cat="no") == ["cat"]
-    assert "1 张已经退回" in capsys.readouterr().out  # The next run counts only its own.
+    assert "已经退回" not in capsys.readouterr().out
     with results.open("ab") as file:
         file.write('{"tag": ["奶'.encode()[:-1])  # Cut off within a character.
     assert ask("1", fog="unsure", frog="yes") == ["fog", "frog"]
@@ -322,15 +300,25 @@ def test_prepare_never_scans_inbox(monkeypatch, inbox):
     assert not (inbox / ask_model.RESULTS).exists()
 
 
-def test_light_mode_cannot_run_batch(monkeypatch, inbox):
+def test_light_batch_and_prepare_are_separate(monkeypatch, inbox):
+    from admin.light_review import LightReview
+
     args = ["ask_model.py", "--light", "--models", str(inbox.parent), "--inbox", str(inbox)]
     monkeypatch.setattr(sys, "argv", args)
-    with pytest.raises(SystemExit) as error:
-        ask_model.main()
-    assert error.value.code == 2
+    scans: list[LightReview] = []
+
+    def scan_once(review: LightReview) -> int:
+        scans.append(review)
+        return 0
+
+    monkeypatch.setattr(LightReview, "scan_once", scan_once)
+    assert ask_model.main() == 0
+    assert len(scans) == 1
+
     loaded: list[Path] = []
     monkeypatch.setattr(ask_model, "load_light", loaded.append)
     args.append("--prepare")
     assert ask_model.main() == 0
     assert loaded == [inbox.parent.resolve()]
+    assert len(scans) == 1
     assert sorted(p.name for p in inbox.iterdir()) == ["cat.jpg", "fog.jpg", "frog.jpg"]

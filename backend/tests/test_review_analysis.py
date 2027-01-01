@@ -11,6 +11,7 @@ from PIL import Image
 import pytest
 
 from admin.analysis import Analyzer
+from admin.light_review import LightReview
 from admin.opinions import ANSWERS, LIGHT_ANSWERS, add_opinions
 from admin.server import create_app
 from scripts.ask_model import MODELS
@@ -156,10 +157,9 @@ def test_stale_result_cannot_modify_replacement(review, monkeypatch):
 
 
 def test_light_review_only_detects_and_reloads_changes(tmp_path, monkeypatch):
-    monkeypatch.setattr("admin.analysis.PROJECT", tmp_path)
-    monkeypatch.setenv("NAIWA_LIGHT_MODELS", "light")
-    monkeypatch.setenv("NAIWA_REVIEW_PYTHON", "")
     folder = tmp_path / "light"
+    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(folder))
+    monkeypatch.setattr(LightReview, "start", lambda self: None)
     scripts = folder / "scripts"
     scripts.mkdir(parents=True)
     (scripts / "student_detect.py").write_text("""
@@ -186,28 +186,30 @@ class Checker:
     with store(root) as engine:
         (root / "crawl").mkdir(parents=True)
         (root / "crawl/review.json").write_bytes(b"invalid")
+        scan = LightReview(root, inbox, folder, engine)
         app = create_app(root, engine=engine, inbox=inbox)
         with TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Naiwa-Admin": "1"}) as client:
             def picture():
                 return client.get("/inbox").json()["pictures"][0]
 
             assert picture()["model"] is None
-            result = wait(client, digest)
-            assert result == dict(status="ready", model=dict(answer="no", tag=[], series=None),
-                                  indexing=False, similar=None, twin=None)
-            assert picture()["model"] == result["model"] and picture()["state"] == "waiting"
+            assert scan._poll()
+            assert client.get("/inbox/scan").json()["answers"] == {digest: "no"}
+            assert picture()["model"] == dict(answer="no", tag=[], series=None)
+            assert picture()["state"] == "waiting"
             cache = inbox / LIGHT_ANSWERS
             assert json.loads(cache.read_bytes())["score"] == 0.01
             (student / "detect.onnx").write_text("yes")
             assert picture()["model"] is None
-            assert wait(client, digest)["model"]["answer"] == "yes"
+            assert scan._poll()
+            assert picture()["model"]["answer"] == "yes"
             (student / "detect.json").write_text("0.85")
             assert picture()["model"] is None
-            assert wait(client, digest)["status"] == "ready"
+            assert scan._poll()
             assert json.loads(cache.read_bytes().splitlines()[-1])["score"] == 0.85
             (student / "detect.onnx").unlink()
             assert picture()["model"] is None
-            assert wait(client, digest)["status"] == "unavailable"
+            assert client.get("/inbox/scan").json()["unavailable"]
     assert (inbox / ANSWERS).read_bytes() == old
     assert not (inbox / ".similar.db").exists()
     views = [dict(state="waiting", digest=digest, similar=None)]
@@ -230,12 +232,13 @@ def test_failing_worker_preserves_manual_review(review, monkeypatch):
 
 
 def test_out_of_order_model_matches_and_cycle(tmp_path):
-    rows = [dict(digest=a, copy_of=b, answer="yes") for a, b in [("b", "a"), ("c", "b"), ("a", "b")]]
+    a, b, c = (key * 64 for key in "abc")
+    rows = [dict(digest=key, copy_of=other, answer="yes") for key, other in [(b, a), (c, b), (a, b)]]
     (tmp_path / ".model.jsonl").write_text("\n".join(map(json.dumps, rows)), "utf8")
-    views = [dict(state="waiting", digest=k, similar=None) for k in "abc"]
+    views = [dict(state="waiting", digest=k, similar=None) for k in (a, b, c)]
     add_opinions(views, tmp_path, {})
-    assert [v["twin"] for v in views] == [None, "a", "a"]
-    add_opinions(views, tmp_path, {"c": 29})
+    assert [v["twin"] for v in views] == [None, a, a]
+    add_opinions(views, tmp_path, {c: 29})
     assert [v["similar"] for v in views] == [29, 29, 29]
 
 

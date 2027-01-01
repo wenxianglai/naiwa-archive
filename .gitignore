@@ -28,10 +28,14 @@ inbox-????????-??????-??????/
 naiwa-drafts-*.json
 naiwa-catalog-*.json
 naiwa-preview-*.json
+naiwa-schema-*.json
+naiwa-migration-*.zip
+.incomplete-naiwa-migration-*
 
 /图片/
 /.naiwa-search/
 /.naiwa-duplicates/
+/.naiwa-light/
 /.wrangler/
 /.dev.vars*
 /frontend/src/data/explore-neighbors.generated.json

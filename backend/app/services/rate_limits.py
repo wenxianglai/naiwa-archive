@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from math import ceil
 
 from fastapi import HTTPException, Request
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import Delete, SQLColumnExpression, case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -32,7 +32,15 @@ SUGGESTIONS = Limits(120)
 ORIGINAL = Limits(120)
 
 
-def _consume(db: Session, key: str, limit: int, now: datetime) -> int:
+def _cleanup(now: datetime, allowed: SQLColumnExpression[bool] | None = None) -> Delete:
+    expired = select(AuthThrottle.bucket_hash).where(AuthThrottle.expires_at <= now)
+    if allowed is not None:
+        expired = expired.where(allowed)
+    expired = expired.order_by(AuthThrottle.expires_at).limit(100).with_for_update(skip_locked=True)
+    return delete(AuthThrottle).where(AuthThrottle.bucket_hash.in_(expired)).execution_options(synchronize_session=False)
+
+
+def _consume(db: Session, key: str, limit: int, now: datetime, *, cleanup: bool = False) -> int:
     """Return zero when admitted, otherwise the seconds until the existing window ends."""
     insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
     expired = AuthThrottle.expires_at <= now
@@ -45,7 +53,15 @@ def _consume(db: Session, key: str, limit: int, now: datetime) -> int:
         },
         where=expired | (AuthThrottle.attempts < limit),
     )
-    if db.scalar(stmt.returning(AuthThrottle.bucket_hash)) is not None:
+    charge = stmt.returning(AuthThrottle.bucket_hash)
+    if cleanup:
+        # 同一条语句看见的是续期前的窗口，清理时要跳过本次计数的行。拒绝请求时不清理。
+        admitted = charge.cte("admitted")
+        prune = _cleanup(now, select(admitted).exists() & (AuthThrottle.bucket_hash != key)).cte()
+        charged = db.scalar(select(admitted.c.bucket_hash).add_cte(prune))
+    else:
+        charged = db.scalar(charge)
+    if charged is not None:
         return 0
     # A rejected UPSERT still locks this row until commit. Never renew it on denial.
     until = db.scalars(select(AuthThrottle.expires_at).where(AuthThrottle.bucket_hash == key)).one()
@@ -73,15 +89,13 @@ def check_throttle(request: Request, limits: Limits, *, target_id: int | str | N
     with Session(request.app.state.engine) as db, db.begin():
         begin_api_request(db, write=True)
         now = datetime.now(timezone.utc)
-        wait = _consume(db, digest(f"{group}:peer:{peer}"), limits.peer, now)
+        cleanup = limits.account is None and db.get_bind().dialect.name == "postgresql"
+        wait = _consume(db, digest(f"{group}:peer:{peer}"), limits.peer, now, cleanup=cleanup)
         if not wait and limits.account is not None:
             target = target_id if target_id is not None else _member_id(db, request)
             if target is not None:
                 wait = _consume(db, digest(f"{group}:target:{target}"), limits.account, now)
-        if not wait:
-            expired = (select(AuthThrottle.bucket_hash).where(AuthThrottle.expires_at <= now)
-                       .order_by(AuthThrottle.expires_at).limit(100).with_for_update(skip_locked=True))
-            db.execute(delete(AuthThrottle).where(AuthThrottle.bucket_hash.in_(expired))
-                       .execution_options(synchronize_session=False))
+        if not wait and not cleanup:
+            db.execute(_cleanup(now))
     if wait:
         raise HTTPException(429, headers={"Retry-After": str(wait)})

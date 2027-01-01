@@ -78,7 +78,7 @@ def profile_page(store: Archive, user_id: int, query: ProfileQuery) -> ProfilePa
     source = events.subquery()
     at, picture, kind, identity = source.c.at, source.c.picture, source.c.kind, source.c.event_id
     ordering = (at, picture, kind, identity)
-    statement = select(Item, at, kind, identity).join_from(source, Item, Item.id == picture)
+    statement = select(Item, at, kind, identity, store.liked_expression()).join_from(source, Item, Item.id == picture)
     key = cursor_key(query, f"profile/{user.id}/{user.likes_public}")
     if query.cursor:
         prefix = query.cursor[0]
@@ -95,10 +95,10 @@ def profile_page(store: Archive, user_id: int, query: ProfileQuery) -> ProfilePa
     batch = rows[:query.limit]
     after = None
     if len(rows) > query.limit:
-        _, _, prefix, last_id = batch[-1]
+        _, _, prefix, last_id, _ = batch[-1]
         after = prefix + token(key + prefix, last_id)
 
-    ids = [event_id for _, _, code, event_id in batch if code == "c"]
+    ids = [event_id for _, _, code, event_id, _ in batch if code == "c"]
     comments = {}
     if ids:
         target = aliased(Comment)
@@ -109,15 +109,18 @@ def profile_page(store: Archive, user_id: int, query: ProfileQuery) -> ProfilePa
             .where(Comment.id.in_(ids), Comment.status == "approved")
         )}
     data: list[ProfileEvent | ProfileComment] = []
-    for item, when, code, event_id in batch:
+    liked_ids: dict[int, None] = {}
+    for item, when, code, event_id, liked in batch:
         time = when.astimezone(timezone.utc) if when.tzinfo else when.replace(tzinfo=timezone.utc)
         if code == "c":
-            if event_id in comments:
-                row, name = comments[event_id]
-                data.append(ProfileComment(kind="comment", picture=item.as_meme(), at=time,
-                                           comment_id=row.id, text=row.text, is_reply=row.root_id is not None,
-                                           reply_to=name))
+            if event_id not in comments:
+                continue
+            row, name = comments[event_id]
+            data.append(ProfileComment(kind="comment", picture=item.as_meme(), at=time,
+                                       comment_id=row.id, text=row.text, is_reply=row.root_id is not None,
+                                       reply_to=name))
         else:
             data.append(ProfileEvent(kind="post" if code == "p" else "like", picture=item.as_meme(), at=time))
-    return ProfilePage(profile=profile, data=data, next_cursor=after,
-                       liked_ids=store.liked_ids(list(dict.fromkeys(entry.picture.id for entry in data))))
+        if liked:
+            liked_ids[item.id] = None
+    return ProfilePage(profile=profile, data=data, next_cursor=after, liked_ids=list(liked_ids))

@@ -115,3 +115,40 @@ test('刷新审核页保留搜索、筛选、选中图和页码', async t => {
   assert.equal(r.desk.get().shown.digest, shown.digest);
   assert.equal(r.queuePage().start, 10);
 });
+
+test('已通过的图片按页读取，翻页期间和切图后不能退回旧图', async t => {
+  const r = await review(t, { pictures: [], accepted_total: 43, focus_accepted: true });
+  const next = Promise.withResolvers();
+  t.mock.method(r.api, 'acceptedPage', async (page, query, focus) => {
+    if (page === 1) return next.promise;
+    assert.equal(focus, 'accepted5');
+    return { pictures: approved.slice(0, 10), offset: 0, total: 43, accepted_total: 43 };
+  });
+  await r.openDesk('accepted5');
+  const { shown } = r.desk.get();
+  assert.equal(shown.digest, 'accepted5');
+  const ask = r.reviewGuard(shown);
+  assert.equal(ask(), true);
+  r.askReason();
+  r.pickReason('重复了');
+  const reject = r.reviewGuard(shown, { reason: '重复了' });
+  assert.equal(reject(), true);
+  const moving = r.movePage(1);
+  assert.equal(reject(), false);
+  next.resolve({ pictures: approved.slice(10, 20), offset: 10, total: 43, accepted_total: 43 });
+  await moving;
+  assert.equal(r.desk.get().shown.digest, 'accepted11');
+  assert.equal(ask(), false);
+  assert.equal(reject(), false);
+});
+
+test('修复预览更新后不能按原来的按钮通过另一版修复图', async t => {
+  const entry = { ...pictures('waiting', 1)[0], restored: 'first' };
+  const r = await review(t, { pictures: [entry] });
+  await r.openDesk();
+  const { form, shown } = r.desk.get();
+  const accept = r.reviewGuard(shown, { form, restored: shown.restored });
+  assert.equal(accept(), true);
+  r.markRestore(shown.digest, ['watermark'], 'second');
+  assert.equal(accept(), false);
+});

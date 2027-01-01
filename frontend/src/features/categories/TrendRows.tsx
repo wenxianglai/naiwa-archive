@@ -9,7 +9,7 @@ function retryDelay(attempt: number): number {
   return attempt === 0 ? 350 + Math.random() * 250 : 1000 + Math.random() * 400;
 }
 
-function TopicCover({ src, lazy }: { src?: string; lazy?: boolean }) {
+function TopicCover({ src }: { src?: string }) {
   const [attempt, setAttempt] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -36,7 +36,7 @@ function TopicCover({ src, lazy }: { src?: string; lazy?: boolean }) {
       key={attempt}
       src={src}
       alt=""
-      loading={lazy ? 'lazy' : undefined}
+      loading="lazy"
       decoding="async"
       onError={() => {
         if (attempt < MAX_RETRIES) {
@@ -162,7 +162,7 @@ export function TrendRows({ topics, chosen, isStill, onChoose, onShowAll }: Tren
                         <img src="/images/logo.svg" alt="" />
                       ) : (
                         // 封面还没有取到或加载失败时，放一个空的圆圈，避免显示裂图图标
-                        <TopicCover src={covers.length > 0 ? api.image(covers[0], 320) : undefined} lazy={isCopy} />
+                        <TopicCover src={covers.length > 0 ? api.image(covers[0], 320) : undefined} />
                       )}
                       {name}
                     </button>

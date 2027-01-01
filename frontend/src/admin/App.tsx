@@ -8,6 +8,7 @@ import { UploadDialogs } from './features/pictures/UploadDialog';
 import { ActivityPage } from './pages/ActivityPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
+import { ModelsPage } from './pages/ModelsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PicturesPage } from './pages/PicturesPage';
 import { BatchReviewPage } from './pages/BatchReviewPage';
@@ -55,6 +56,7 @@ function Pages() {
         <Route path="/users/:tab?" element={<UsersPage />} />
         <Route path="/activity" element={<ActivityPage />} />
         <Route path="/server" element={<ServerPage />} />
+        <Route path="/models" element={<ModelsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </PageDirection>

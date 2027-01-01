@@ -15,6 +15,8 @@ export type MemeResponse = Meme & {
 export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
 export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
+export type Category = { name: string; count: number; covers: number[] }
+export type Categories = { tags: Category[]; series: Category[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = {
   readonly id: number
@@ -248,6 +250,7 @@ export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Pr
     suggestions: (q: string) => request<Suggestions>('/suggestions', 'GET', { q }),
     tags: () => request<Facets>('/tags'),
     series: () => request<Facets>('/series'),
+    categories: () => request<Categories>('/categories'),
     liked: (query: Pagination = {}) => request<Page>('/me/likes', 'GET', query),
     setLiked: (id: number, liked: boolean) =>
       write<LikeResult>('/memes/' + id + '/like', liked ? 'PUT' : 'DELETE'),

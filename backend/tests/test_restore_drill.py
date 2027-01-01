@@ -253,23 +253,8 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
     source.dispose()
 
 
-@pytest.mark.parametrize("local_postgres", ["pg_0011"], indirect=True)
-def test_full_restore_pg_0011(project, local_postgres):
-    with local_postgres.begin() as db:
-        db.exec_driver_sql("INSERT INTO users (username, login_name, password_hash, custom_avatar) "
-                           "VALUES ('private', 'private', 'private', repeat('a', 32))")
-    avatar = project / "media/user_avatars" / ("1-" + "a" * 32 + ".png")
-    avatar.parent.mkdir()
-    avatar.write_bytes(sample((256, 256)))
-    folder = save(project, full=True)
-    result = drill.run(folder, TARGET, restore=True, trusted=True)
-    assert not result["errors"] and result["revision"] == "pg_0011"
-    assert result["media"]["avatars"] == 1
-    assert drill.run(folder, TARGET, restore=False) == result
-
-
-@pytest.mark.parametrize("local_postgres", ["pg_0017"], indirect=True)
-def test_full_restore_pg_0017(project, local_postgres):
+@pytest.mark.parametrize("local_postgres", ["pg_0011", "pg_0017", "pg_0018", "pg_0019"], indirect=True)
+def test_full_restore_accounts(project, local_postgres):
     raw = sample((90, 40))
     original = project / "media/original/1.png"
     original.parent.mkdir()
@@ -279,16 +264,19 @@ def test_full_restore_pg_0017(project, local_postgres):
         db.execute(text("INSERT INTO memes (width, height, file_size, extension, sha256) "
                         "VALUES (90, 40, :size, 'png', :digest)"),
                    {"size": len(raw), "digest": sha256(raw).hexdigest()})
+        if revision in ("pg_0018", "pg_0019"):
+            db.exec_driver_sql("UPDATE memes SET deleted_at=now(), review_pending=true")
         db.exec_driver_sql("INSERT INTO users (username, password_hash, custom_avatar) "
                            "VALUES ('private', 'private', repeat('a', 32))")
         db.exec_driver_sql("INSERT INTO auth_throttles (bucket_hash, attempts, expires_at) "
                            "VALUES ('private', 2, now())")
-        db.exec_driver_sql("INSERT INTO submissions (user_id, status, source_digest, digest, width, height, "
-                           "reviewed_at, meme_id) SELECT 1, 'accepted', sha256, sha256, width, height, now(), id "
-                           "FROM memes")
-        db.exec_driver_sql("INSERT INTO comments (meme_id, user_id, text, status) VALUES (1, 1, 'private', 'approved')")
-        db.exec_driver_sql("INSERT INTO comment_votes (comment_id, user_id, choice) VALUES (1, 1, 'up')")
-        db.exec_driver_sql("INSERT INTO notifications (user_id, review_comment_id) VALUES (1, 1)")
+        if revision != "pg_0011":
+            db.exec_driver_sql("INSERT INTO submissions (user_id, status, source_digest, digest, width, height, "
+                               "reviewed_at, meme_id) SELECT 1, 'accepted', sha256, sha256, width, height, now(), id "
+                               "FROM memes")
+            db.exec_driver_sql("INSERT INTO comments (meme_id, user_id, text, status) VALUES (1, 1, 'private', 'approved')")
+            db.exec_driver_sql("INSERT INTO comment_votes (comment_id, user_id, choice) VALUES (1, 1, 'up')")
+            db.exec_driver_sql("INSERT INTO notifications (user_id, review_comment_id) VALUES (1, 1)")
     avatar = project / "media/user_avatars" / ("1-" + "a" * 32 + ".png")
     avatar.parent.mkdir()
     avatar.write_bytes(sample((256, 256)))
@@ -297,18 +285,28 @@ def test_full_restore_pg_0017(project, local_postgres):
     assert manifest["verification"]["version"] == 2
     assert "private" not in json.dumps(manifest)
     result = drill.run(folder, TARGET, restore=True, trusted=True)
-    assert not result["errors"] and result["revision"] == revision == "pg_0017"
+    assert not result["errors"] and result["revision"] == revision
     assert result["media"]["avatars"] == 1
-    for table in ("auth_throttles", "comment_votes", "comments", "submissions", "notifications"):
-        assert result["counts"][table] == 1
+    assert result["counts"]["auth_throttles"] == 1
+    if revision != "pg_0011":
+        for table in ("comment_votes", "comments", "submissions", "notifications"):
+            assert result["counts"][table] == 1
     assert drill.run(folder, TARGET, restore=False) == result
     target = create_engine(database_url().set(database=TARGET))
     try:
         with target.begin() as db:
-            db.exec_driver_sql("UPDATE comment_votes SET choice='down'")
-            db.exec_driver_sql("SELECT setval('notifications_id_seq', 1, false)")
+            db.exec_driver_sql("UPDATE users SET login_name='changed'")
+            if revision != "pg_0011":
+                db.exec_driver_sql("UPDATE comment_votes SET choice='down'")
+                db.exec_driver_sql("SELECT setval('notifications_id_seq', 1, false)")
+            if revision in ("pg_0018", "pg_0019"):
+                db.exec_driver_sql("UPDATE memes SET review_pending=false")
         errors = drill.run(folder, TARGET, restore=False)["errors"]
-        assert {"sequence.notifications", "fingerprints.comment_votes"} <= set(errors)
+        assert "fingerprints.users" in errors
+        if revision != "pg_0011":
+            assert {"sequence.notifications", "fingerprints.comment_votes"} <= set(errors)
+        if revision in ("pg_0018", "pg_0019"):
+            assert "fingerprints.memes" in errors
     finally:
         target.dispose()
     avatar.unlink()
@@ -317,7 +315,7 @@ def test_full_restore_pg_0017(project, local_postgres):
         db.exec_driver_sql("CREATE DATABASE naiwa_restore_missing_avatar")
     report = drill.run(missing, "naiwa_restore_missing_avatar", restore=True, trusted=True)
     assert report["status"] == "blocked" and "missing_avatar" in report["errors"]
-    edit_manifest(folder, lambda info: info.update(revision="pg_0018"))
+    edit_manifest(folder, lambda info: info.update(revision="pg_0020"))
     with pytest.raises(ValueError, match="Full Restore"):
         drill.run(folder, TARGET + "_future", restore=True, trusted=True)
 
