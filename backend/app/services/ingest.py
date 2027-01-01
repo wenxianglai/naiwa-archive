@@ -1,4 +1,4 @@
-"""管理端审核通过后的存储、去重和缩略图生成。"""
+"""Shared ingestion path for maintainers and, later, approved submissions."""
 import hashlib
 import os
 import warnings
@@ -34,8 +34,9 @@ class Metadata(BaseModel):
 
 
 class Result(BaseModel):
-    status: Literal["imported", "duplicate"]
-    id: int
+    status: Literal["imported", "duplicate", "ready", "error"]
+    id: int | None = None
+    message: str | None = None
 
 
 def decode(raw: bytes) -> tuple[str, Image.Image]:
@@ -126,9 +127,8 @@ def matches_image(*digests: str):
     return ArchiveItem.sha256.in_(digests) | ArchiveItem.id.in_(sources) | ArchiveItem.id.in_(owners)
 
 
-def _store_approved(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *,
-                    previous: bytes | None = None) -> Result:
-    """保存管理端已核准的图片，处理并发查重与异常回滚。"""
+def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_run: bool = False,
+           previous: bytes | None = None) -> Result:
     digest = hashlib.sha256(raw).hexdigest()
     source_digest = None
     history = None
@@ -144,6 +144,8 @@ def _store_approved(raw: bytes, metadata: Metadata, root: Path, engine: Engine, 
     if existing is not None:
         return Result(status="duplicate", id=existing)
     item, files = prepare(raw, digest)
+    if dry_run:
+        return Result(status="ready")
     with Session(engine, expire_on_commit=False) as db, db.begin():
         lock_writes(db)
         existing = db.scalar(duplicate)

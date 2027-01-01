@@ -3,7 +3,7 @@ import type { Entry } from '../../data/api';
 import { useDraftVersion } from '../../data/drafts';
 import { names } from '../../data/library';
 import { count } from '../../format';
-import { defaults, orders, progress, reviewNames, states, type Filters } from './filters';
+import { orders, progress, reviewDefaults, reviewNames, states, type Filters } from './filters';
 
 export function useReviewOptions(entries: readonly Entry[]) {
   const version = useDraftVersion();
@@ -23,7 +23,7 @@ interface Props {
   disabled?: boolean;
 }
 
-export function ReviewFilters({ options, visible, value, initial = defaults, change, disabled }: Props) {
+export function ReviewFilters({ options, visible, value, initial = reviewDefaults, change, disabled }: Props) {
   const { stats, choices, total } = options;
   const percent = total ? Math.floor(stats.tagged * 100 / total) : 0;
   const active = value.tag || value.series || value.order !== initial.order || value.state !== 'all';

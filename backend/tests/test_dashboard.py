@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -14,14 +15,15 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from admin.server import create_app
 from app.main import create_app as public
 from app.models import ArchiveItem as Item, User, UserLike
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.inbox_files import review_lock
-from tests.stores import store, clean_scan, record_scan
+from tests.stores import store
 from tests.auth_helpers import PASSWORD, signup
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -153,6 +155,29 @@ class TestOverview(_AdminCase):
         data = (await self.admin.get("/overview")).json()
         assert data["totals"]["likes"] == 50
 
+    async def test_users_this_month_excludes_older_and_deleted_accounts(self):
+        older = (await signup(self.api, username="older"))["data"]["id"]
+        await signup(self.api, username="recent")
+        deleted = (await signup(self.api, username="deleted"))["data"]["id"]
+        with Session(self.engine) as db, db.begin():
+            db.get_one(User, older).created_at = _local_noon(35)
+            db.get_one(User, deleted).deleted_at = datetime.now(timezone.utc)
+        data = (await self.admin.get("/overview")).json()
+        assert data["totals"]["users"] == 2
+        assert data["users_this_month"] == 1
+        assert sum(day["users"] for day in data["days"]) == 1
+
+    async def test_popular_and_library_keep_one_row_per_picture_and_tag_order(self):
+        ids = [self.ingest_picture(i) for i in range(5)]
+        metadata = Metadata(tag=["大笑", "经典"], series="黑板前")
+        newest = ingest(_picture(5), metadata, self.root, self.engine).id
+        items = (await self.admin.get("/library")).json()["items"]
+        popular = (await self.admin.get("/overview")).json()["popular"]
+        assert [item["id"] for item in items] == [newest, *reversed(ids)]
+        assert popular == items[:5]
+        assert popular[0]["tag"] == ["大笑", "经典"]
+        assert popular[0]["series"] == "黑板前"
+
     async def test_name_reaches_popular_and_changes(self):
         named = ingest(_picture(1), Metadata(name="超能奶蛙"), self.root, self.engine).id
         unnamed = self.ingest_picture(2)
@@ -166,6 +191,36 @@ class TestOverview(_AdminCase):
 
 
 class TestUsers(_AdminCase):
+    async def test_user_views_with_admin_column_grants(self):
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with Session(self.engine) as db, db.begin():
+            user = User(username="小蛙", password_hash="!", created_at=created)
+            db.add(user)
+            db.flush()
+            user_id = user.id
+
+        if self.engine.dialect.name == "sqlite":
+            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at"}
+
+            def authorize(action, table, column, database, source):
+                if action == sqlite3.SQLITE_READ and table == "users" and column not in allowed:
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            @event.listens_for(self.engine, "checkout")
+            def restrict(connection, record, proxy):
+                connection.set_authorizer(authorize)
+
+        with self.subTest("用户列表"):
+            (listed,) = (await self.admin.get("/users")).json()
+            assert datetime.fromisoformat(listed.pop("created_at")) == created
+            assert listed == {
+                "id": user_id, "username": "小蛙", "avatar_id": None, "likes": 0,
+                "last_login_at": None,
+            }
+        with self.subTest("用户点赞"):
+            assert (await self.admin.get(f"/users/{user_id}/likes")).json() == []
+
     async def test_order_counts_deletion_and_likes(self):
         p1 = self.ingest_picture(1)
         p2 = self.ingest_picture(2)
@@ -239,7 +294,6 @@ class TestActivity(_AdminCase):
 
 class TestInbox(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         tmp = Path(self.enterContext(TemporaryDirectory()))
         self.root = tmp / "storage"
         self.inbox = tmp / "inbox"
@@ -267,7 +321,6 @@ class TestInbox(IsolatedAsyncioTestCase):
         row = (await self.admin.get("/inbox")).json()["pictures"][0]
         assert row["similar"] is None
         other = await self.inspect_and_import(_picture(2))
-        record_scan(self.root, row["digest"])
         path = f"/inbox/{row['digest']}/accept?bulk=true"
         assert (await self.admin.post(path, json={})).status_code == 409
         assert (await self.admin.post(path + f"&expected_similar={other['id']}", json={})).status_code == 200
@@ -277,7 +330,6 @@ class TestInbox(IsolatedAsyncioTestCase):
         self.drop("b.png", _picture(2))
         a, b = (row["digest"] for row in (await self.queue()).values())
         self.answer({"digest": a, "answer": "yes"}, {"digest": b, "answer": "yes", "copy_of": a})
-        record_scan(self.root, b)
         path = f"/inbox/{b}/accept?bulk=true"
         assert (await self.admin.post(path, json={})).status_code == 409
         assert (await self.admin.post(path + f"&expected_twin={a}", json={})).status_code == 200
@@ -341,7 +393,6 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert (await self.admin.post(path + "/accept", json={})).status_code == 409
         assert not (await self.admin.get("/library")).json()["items"]
         assert (await self.admin.put(path, json={"reason": None})).status_code == 200
-        record_scan(self.root, path.split("/")[-1])
         assert (await self.admin.post(path + "/accept", json={"name": "通过"})).status_code == 200
         assert (await self.admin.post(path + "/accept", json={})).status_code == 409
         assert (await self.admin.put(path, json={"reason": "不合适"})).status_code == 409
@@ -352,8 +403,6 @@ class TestInbox(IsolatedAsyncioTestCase):
             self.drop(f"{n}.png", _picture(n))
         pictures = (await self.admin.get("/inbox")).json()["pictures"]
         paths = [f"/inbox/{entry['digest']}" for entry in pictures]
-        for entry in pictures:
-            record_scan(self.root, entry["digest"])
         assert (await self.admin.post(paths[0] + "/accept", json={})).status_code == 200
         assert (await self.admin.put(paths[1], json={"reason": "带广告"})).status_code == 200
         assert (await self.admin.post(paths[1] + "/accept", json={})).status_code == 409
@@ -370,18 +419,19 @@ class TestInbox(IsolatedAsyncioTestCase):
             transport=ASGITransport(app=app), base_url=ORIGIN, headers=WRITE_HEADERS))
         started, competing, release = Event(), Event(), Event()
 
+        from app.services.ingest import prepare
+
         def pause_before_commit(*args):
             started.set()
             assert release.wait(10)
-            return ingest(*args)
+            return prepare(*args)
 
         def observe_lock(folder):
             if started.is_set():
                 competing.set()
             return review_lock(folder)
 
-        record_scan(self.root, sha256(raw).hexdigest())
-        with patch("admin.inbox._store_approved", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
+        with patch("app.services.ingest.prepare", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
             accepted = asyncio.create_task(self.admin.post(path + "/accept", json={}))
             assert await asyncio.to_thread(started.wait, 5)
             rejected = asyncio.create_task(other.put(path, json={"reason": "不合适"}))
@@ -652,6 +702,19 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert (self.inbox / "新的 1.png").read_bytes() == raw
         [entry] = (await self.admin.get("/inbox")).json()["pictures"]
         assert (entry["digest"], entry["state"]) == (digest, "waiting")
+
+    async def test_changed_upload_cannot_consume_the_preflight_receipt(self):
+        raw = _picture(1)
+        params = {"name": "test.png", "expected_digest": sha256(raw).hexdigest(), "operation_id": "retry"}
+        headers = {"Content-Type": "application/octet-stream"}
+        changed = await self.admin.post("/inbox", params=params, content=_picture(2), headers=headers)
+        assert changed.status_code == 409
+        assert not list(self.inbox.glob("*.png"))
+        saved = await self.admin.post("/inbox", params=params, content=raw, headers=headers)
+        assert saved.status_code == 200 and saved.json()["added"]
+        assert saved.json()["digest"] == params["expected_digest"]
+        again = await self.admin.post("/inbox", params=params, content=raw, headers=headers)
+        assert again.json() == saved.json()
 
     async def test_upload_retry_recognizes_only_the_same_waiting_copy(self):
         raw = _picture(1)

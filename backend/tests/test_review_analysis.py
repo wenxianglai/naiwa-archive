@@ -14,7 +14,7 @@ from admin.analysis import Analyzer
 from admin.opinions import add_opinions
 from admin.server import create_app
 from scripts.ask_model import MODELS
-from tests.stores import record_scan, store
+from tests.stores import store
 
 
 def photo(path, color):
@@ -119,7 +119,6 @@ def test_incomplete_index_blocks_bulk_accept_until_complete(review, monkeypatch)
     result["model"]["answer"] = result["row"]["answer"] = "yes"
     monkeypatch.setattr(Analyzer, "request", lambda *_: result)
 
-    record_scan(inbox.parent / "library", digest)
     for indexing in (True, False):
         result["indexing"] = result["row"]["indexing"] = indexing
         assert client.post(url + "/analyze").json()["indexing"] is indexing
@@ -138,7 +137,6 @@ def test_pending_index_allows_explicit_manual_review(review, query):
     digest = photo(inbox / "a.png", "red")
     row = dict(digest=digest, answer="yes", indexing=True)
     (inbox / ".model.jsonl").write_text(json.dumps(row), "utf8")
-    record_scan(inbox.parent / "library", digest)
     assert client.post(f"/inbox/{digest}/accept{query}", json={}).status_code == 200
 
 

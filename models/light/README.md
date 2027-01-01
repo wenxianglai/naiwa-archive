@@ -11,7 +11,7 @@ uv venv --python 3.12 models/light/.venv
 uv pip install --python models/light/.venv -r models/light/requirements.txt
 ```
 
-重启管理端后自动扫描待审图片。角色建议只影响审核次序，水印检测和人工通过仍是发布的必要条件。配置和操作见[管理端说明](../../docs/ADMIN.md#light)。
+重启管理端后自动扫描待审图片。角色建议只影响审核次序，水印检测与修复预览可选。管理员可直接通过原图。配置和操作见[管理端说明](../../docs/ADMIN.md#light)。
 
 从 `backend/` 运行真实权重测试。测试使用临时图库。
 

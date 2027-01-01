@@ -22,7 +22,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from admin.health import Check, database_checks, local_checks
+from admin.health import Check, admin_commit, database_checks, local_checks
 from app.production import SITE
 from app.api.accounts import router as account_routes
 from app.api.routes import router as archive_routes
@@ -32,7 +32,7 @@ from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
 from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
-from app.services.ingest import Metadata, decode, _store_approved, lock_writes, prepare, publish
+from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
 from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
@@ -237,7 +237,7 @@ def try_import() -> dict[str, bool]:
     """Imports made-up pictures and says whether each promise was kept."""
     picture, other = placeholder(1, "original")[0], placeholder(2, "original")[0]
     with empty_library() as (root, engine):
-        first, second = (_store_approved(picture, Metadata(), root, engine) for _ in range(2))
+        first, second = (ingest(picture, Metadata(), root, engine) for _ in range(2))
         with Session(engine) as db:
             item = db.get_one(Item, first.id)
             previews = [root / item.media_key(size) for size in ("320", "640")]
@@ -246,7 +246,7 @@ def try_import() -> dict[str, bool]:
         broken.mkdir()
         (broken / "640").touch()  # a file in the place of a folder, so the last preview can't be written
         try:
-            _store_approved(other, Metadata(), broken, engine)
+            ingest(other, Metadata(), broken, engine)
         except OSError:
             with Session(engine) as db:
                 is_undone = db.scalar(select(func.count()).select_from(Item)) == 1
@@ -326,10 +326,13 @@ def probe(name: str, answer: Answer) -> Check:
                  ms=answer.ms)
 
 
-def routes(root: Path, engine: Engine, inbox: Path, model_files: tuple[Path, ...], *, cloud: bool = False) -> APIRouter:
+def routes(root: Path, engine: Engine, inbox: Path, model_root: Path, *, cloud: bool = False) -> APIRouter:
+    from admin.health import review_model_files
+
     router = APIRouter(prefix="/checks")
 
     cloud = cloud or os.environ.get("NAIWA_PRODUCTION") == "1"
+    models = () if cloud else review_model_files(model_root)
     staging = os.environ.get("NAIWA_CHECKS_ENV") == "staging"
 
     def website(request: Request) -> tuple[str, bool]:
@@ -369,8 +372,7 @@ def routes(root: Path, engine: Engine, inbox: Path, model_files: tuple[Path, ...
         else:
             checks.append(Check(name="图片分发", state="skip", detail="没有可用的样本图片"))
         checks.extend(database_checks(engine, remote))
-        checks.extend(local_checks(root, inbox, model_files))
-        commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
+        checks.extend(local_checks(root, inbox, models))
         deployed = None
         with suppress(ValueError):
             parsed = datetime.fromisoformat(os.environ.get("NAIWA_DEPLOYED_AT", ""))
@@ -379,7 +381,7 @@ def routes(root: Path, engine: Engine, inbox: Path, model_files: tuple[Path, ...
         return {"website": address, "running": page.code == 200, "writes": writes,
                 "environment": environment, "checks": checks, "checked_at": datetime.now(timezone.utc),
                 "deployed_at": deployed,
-                "commit": commit[:8] if re.fullmatch("[a-fA-F0-9]{40}", commit) else None}
+                "commit": admin_commit()}
 
     @router.get("/call")
     def call(path: str, request: Request) -> Answer:

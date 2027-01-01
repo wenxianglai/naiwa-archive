@@ -229,6 +229,15 @@ def get_user(db: Session, user_id: int | None, *, lock: bool = True):
     return db.scalar(stmt.with_for_update() if lock else stmt)
 
 
+def session_token(request: Request) -> str | None:
+    token = request.cookies.get(request.app.state.session_cookie)
+    return token if token and len(token) == 43 else None
+
+
+def auth_required() -> AccountError:
+    return AccountError(401, "AUTH_REQUIRED", "请先登录")
+
+
 @overload
 def current(db: Session, request: Request, *, write: bool = False, required: Literal[True] = True) -> User: ...
 
@@ -238,18 +247,20 @@ def current(db: Session, request: Request, *, write: bool = False, required: boo
 
 
 def current(db: Session, request: Request, *, write: bool = False, required: bool = True) -> User | None:
-    token = request.cookies.get(request.app.state.session_cookie)
-    if token and len(token) == 43:
+    if token := session_token(request):
         stmt = select(UserSession.user_id).where(
             UserSession.token_hash == digest(token), UserSession.expires_at > func.now())
-        owner = db.scalar(stmt)
-        if owner is not None:
-            user = get_user(db, owner, lock=write)
-            # A password reset or logout may have committed while we waited.
-            if user is not None and (not write or db.scalar(stmt) == owner):
+        if not write:
+            user = db.scalar(select(User).where(User.id == stmt.scalar_subquery(), User.deleted_at.is_(None)))
+            if user is not None:
+                return user
+        elif (owner := db.scalar(stmt)) is not None:
+            user = get_user(db, owner)
+            # 等待用户行锁期间，密码可能已重置，或会话已退出。
+            if user is not None and db.scalar(stmt) == owner:
                 return user
     if required:
-        raise AccountError(401, "AUTH_REQUIRED", "请先登录")
+        raise auth_required()
     return None
 
 

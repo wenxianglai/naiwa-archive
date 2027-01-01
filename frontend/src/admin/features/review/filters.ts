@@ -51,7 +51,7 @@ export function reviewNames(known: Names, pending: ReturnType<typeof progress>):
 function position(entry: Entry, { order, seed }: Filters) {
   const pixels = (entry.width ?? 0) * (entry.height ?? 0);
   switch (order) {
-    case 'priority': return priority[entry.model?.answer ?? 'unscanned'];
+    case 'priority': return priority[entry.suggestion?.answer ?? entry.model?.answer ?? 'unscanned'];
     case 'edited': return -editedAt(entry.digest);
     case 'newest': return -(entry.imported_at ?? 0);
     case 'oldest': return entry.imported_at ?? 0;

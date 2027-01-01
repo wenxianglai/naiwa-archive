@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, SimilarMeme
 from app.services.duplicates import Adapter, Picture, Result, fingerprint, pictures_in, scan
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts import duplicates
 from tests.stores import store
 from tests.test_ingest import sample

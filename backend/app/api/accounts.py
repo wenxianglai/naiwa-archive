@@ -89,6 +89,8 @@ def reset(body: ResetPassword, request: Request, response: Response) -> WithReco
 
 @router.get("/me", summary="当前账号")
 def me(request: Request) -> Me:
+    if not auth.session_token(request):
+        raise auth.auth_required()
     with auth.transaction(request, write=False) as db:
         return auth.profile(auth.current(db, request))
 

@@ -9,7 +9,7 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, Avatar
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.storage_check import main, scan
 from tests.stores import store
 from tests.test_ingest import sample

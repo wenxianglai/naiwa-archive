@@ -21,14 +21,16 @@ import {
   PAGE_SIZE,
   queuePage,
   rejectTwin,
+  reviewGuard,
   scrollToRow,
   searchFor,
   switchTab,
   takeFiles,
+  useReviewRefresh,
   walk,
 } from '../features/review/desk';
+import { useSuggestions } from '../features/review/useSuggestions';
 import { DraftButton } from '../features/backup/DraftDialog';
-import { reviewDefaults } from '../features/review/filters';
 import { DownloadDialog } from '../features/review/DownloadDialog';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
@@ -56,17 +58,21 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const state = desk.use();
-  const { tab, group, query, list, shown, images, filters, entries, accepting } = state;
+  const queue = useReviewRefresh();
+  const state = queue.state;
+  const { tab, query, list, shown, images, filters, entries, accepting } = state;
+  const visible = batchEntries(state).length;
   const { rows, start, total } = queuePage();
+  const { group } = state;
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
-  useInboxScan(!!state.light && tab === 'waiting' && pending.length > 0);
+  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
+  useSuggestions(queue);
 
   useEffect(() => {
     navigate(shown ? `/review/${shown.digest}` : '/review', {
@@ -128,10 +134,10 @@ function ReviewDesk() {
 
       {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
       {tab === 'waiting' && pending.length > 0 && (
-        <ReviewFilters options={options} visible={batchEntries(state).length} value={filters}
-          initial={reviewDefaults} change={filterBy} />
+        <ReviewFilters options={options} visible={visible} value={filters} change={filterBy} />
       )}
       {tab === 'waiting' && <Groups />}
+      {state.pinned && <p className="muted">当前图片已不符合筛选，切图后移出本组。</p>}
 
       {list.length === 0 ? (
         <Empty />
@@ -230,7 +236,8 @@ function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: r
             {accepting.has(entry.twin) ? (
               <span>正在通过</span>
             ) : (
-              <PressButton className="text-button" id="reject-twin" onPress={rejectTwin}>
+              <PressButton className="text-button" id="reject-twin"
+                canPress={reviewGuard(entry, { twin: entry.twin })} onPress={rejectTwin}>
                 退回这张
               </PressButton>
             )}

@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts import crawl_store, crawl_web
 from scripts.export_contract import DOCS
 from scripts.naiwahub import Candidate

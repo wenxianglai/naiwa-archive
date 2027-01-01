@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../data/api';
-import { applyAnalysis } from './desk';
+import { applyAnalysis, desk } from './desk';
 
 /** 只问正在审核的这一张，上一次请求结束后才安排下一次。 */
-export function useAnalysis(digest: string, enabled = true) {
+export function useAnalysis(digest: string) {
+  const enabled = desk.use().analysis === 'local';
   const [notice, setNotice] = useState<{ digest: string; text: string }>();
 
   useEffect(() => {

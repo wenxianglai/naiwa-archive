@@ -14,8 +14,8 @@ from admin import duplicates
 from admin.server import create_app
 from app.models import ArchiveItem, DuplicateCandidate, SimilarMeme
 from app.services.duplicates import Adapter, scan_report
-from app.services.ingest import Metadata, _store_approved as ingest
-from tests.stores import store, clean_scan
+from app.services.ingest import Metadata, ingest
+from tests.stores import store
 from tests.test_admin import ORIGIN
 from tests.test_duplicates import WORKER
 from tests.test_ingest import sample
@@ -23,7 +23,6 @@ from tests.test_ingest import sample
 
 class TestDuplicateReview(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         self.tmp = Path(self.enterContext(TemporaryDirectory()))
         self.root = self.tmp / "media"
         self.cache = self.tmp / "cache"
@@ -38,7 +37,7 @@ class TestDuplicateReview(IsolatedAsyncioTestCase):
         self.adapter = Adapter(Path(sys.executable), self.script, "test-1", 15)
         self.enterContext(patch.object(duplicates, "configured_adapter", return_value=self.adapter))
         self.enterContext(patch.object(duplicates, "report_directory", return_value=self.cache))
-        app = create_app(self.root, engine=self.engine)
+        app = create_app(self.root, engine=self.engine, inbox=self.tmp / "inbox")
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.client = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=app), base_url=ORIGIN, headers={"X-Naiwa-Admin": "1", "Origin": ORIGIN}))

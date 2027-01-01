@@ -35,7 +35,7 @@ npm run dev
 
 配置好 PostgreSQL 后，`bun run dev:real` 启动真实图库和网站，`bun run dev:all` 还会构建并启动本机后台。单独启动后台用 `bun run admin`。
 
-首次审核前请[安装轻量推理环境](docs/ADMIN.md#light)。管理端在后台识别待审图片并将存疑项排在前面。水印检测与管理员确认仍是发布的必要步骤。
+管理员可直接审核和发布原图。需要本机识别或修复预览时再[安装轻量推理环境](docs/ADMIN.md#light)。[人工审核与云端协作](docs/REVIEW_112.md)说明了模型缺失、误报和重试时的处理。
 
 **Windows 本机数据库自动启动（可选）**　如果已在项目的 `storage/pg-local/data` 初始化独立实例，PostgreSQL 安装在 Windows 默认目录中，可在根目录的 `.env.local` 加入 `NAIWA_PG_AUTOSTART=1`。确认 `.env` 中的 `NAIWA_DB_HOST=127.0.0.1` 和 `NAIWA_DB_PORT` 与数据库配置一致，实例只监听该回环地址。系统服务和远程数据库无需开启此项。
 
@@ -45,7 +45,7 @@ npm run dev
 
 注册时，登录用户名也是初始昵称。登录用户名唯一，设置后不能修改。昵称可以重名，改昵称不影响登录。新密码为 6 到 128 个字符，旧密码仍可登录。默认只提供官方头像。如需开放上传，在根目录 `.env` 中设置 `NAIWA_ALLOW_CUSTOM_AVATAR=1` 并重启 API。详见[账号配置与测试](docs/ACCOUNTS.md)。
 
-已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0011` 后重启服务。
+已有图库从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0019` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt
@@ -53,6 +53,8 @@ bun run db:backup
 bun run db:migrate
 bun run db:status
 ```
+
+使用 `bun run db:schema` 只读检查 PostgreSQL 结构和 Alembic Revision。`bun run db:schema:export` 保存快照，`bun run db:schema:compare` 离线比较两份快照，详见 [Schema Audit 指南](docs/SCHEMA_AUDIT.md)。
 
 专用查重模型可以先用 `bun run duplicates:check -- --example` 离线联调。模型配置和复核报告见[查重调用协议](docs/DUPLICATES.md)。人工合并、点赞去重和撤销见 [Meme Merge API](docs/MERGES.md)。
 
@@ -89,7 +91,7 @@ bun run db:status
 - **搜索时**，React 前端请求 `/api/v1/memes`，Vite 将请求转给 FastAPI。后端从 PostgreSQL 查出匹配的图片编号和标签。
 - **显示图片时**，前端按编号请求图片。后端从 `storage/postgres/` 读取缩略图或原图，返回给浏览器。
 - **点赞时**，后端验证登录状态，把谁赞了哪张图记入 PostgreSQL，再把最新赞数返回给前端。
-- **收录新图时**，上传窗口和批量脚本只将图片送审。完成水印检测并由管理员确认通过后，后台才分配编号、保存原图和缩略图并公开展示。
+- **收录新图时**，上传窗口和批量脚本只将图片送审。管理员确认通过后，后台才分配编号、保存原图和缩略图并公开展示。
 
 示例图库使用同一套接口，后端改用临时 SQLite 数据库和临时图片目录。重启示例图库不会改动真实图库。
 
@@ -113,7 +115,7 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 ### 导入第一张图
 
 1. 在本机安装并启动 PostgreSQL，默认端口为 `5432`。按 [PostgreSQL 配置指南](docs/POSTGRES.md) 运行 `Naiwa: Setup PostgreSQL`。
-2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图并按 **送审**，在 **审核** 页点 **去水印高清**，核对后按 **通过**。后台只供本机使用，别把端口开放到公网。
+2. 运行 `Naiwa: Local Admin`。任务会更新数据库、打包并打开[本机后台](http://127.0.0.1:8765/)。在 **图片** 页上传一张图并按 **加入待审核**，在 **审核** 页核对后按 **通过**。后台只供本机使用，别把端口开放到公网。
 3. 运行 `Naiwa: API (PostgreSQL)`。打开[图片列表](http://127.0.0.1:8000/api/v1/memes?limit=2)，核对刚导入的图片编号。
 4. 如果前端仍在运行，刷新[网站](http://127.0.0.1:5173/)即可。否则在另一个终端进入 `frontend/`，运行 `npm run dev` 后再打开网站。
 
@@ -126,6 +128,8 @@ uv pip install --python .venv -r backend/requirements-dev.txt
 | 从奶蛙 Hub 下载原图 | [批量下载原图](docs/DOWNLOAD.md) |
 | 了解前端、后端和数据库如何配合 | [系统架构](#系统架构) |
 | 找到启动脚本、源码和图片目录 | [项目目录结构](#项目目录结构) |
+| 导出原图和标注 | [Migration Package Export](docs/MIGRATION_PACKAGE.md) · `bun run migration:package` |
+| 在隔离环境演练迁入、核验与回滚 | [Migration Package Import](docs/MIGRATION_IMPORT.md) · `bun run migration:sandbox` |
 | 检查真实图库和备份 | [Storage Integrity Check 和 Backup Verification](docs/ADMIN.md#integrity) · `bun run storage:check` · `bun run backup:verify` |
 | 整理图片、管理账号或备份图库 | [后台操作指南](docs/ADMIN.md) · [批量导入图片](docs/IMPORT.md) · [备份与恢复](docs/ADMIN.md#backup) |
 | 修改网站或后台页面 | [前端启动、页面路由与构建](frontend/README.md) · [界面设计规范](frontend/design_system.md) |

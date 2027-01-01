@@ -6,7 +6,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
 
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import insert
+from sqlalchemy import event, insert
 from sqlalchemy.orm import Session
 
 from admin.server import create_app as create_admin
@@ -81,6 +81,29 @@ class SearchCore(IsolatedAsyncioTestCase):
         assert await self.ids("捧腹 艺术 世界") == [3]
         assert await self.ids("经典 大笑", mode="legacy") == []
         self.model.assert_not_called()
+
+    async def test_number_resolves_merge_in_the_filtered_query(self):
+        with Session(self.engine) as db, db.begin():
+            source = db.get(Item, 2)
+            assert source is not None
+            source.merged_into_id = 1
+
+        reads = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT"):
+                reads.append(statement)
+
+        event.listen(self.engine, "after_cursor_execute", record)
+        self.addCleanup(event.remove, self.engine, "after_cursor_execute", record)
+        for mode in ("legacy", "text"):
+            reads.clear()
+            assert await self.ids("2", mode=mode) == [1]
+            assert len(reads) == 1
+            assert await self.ids("2", mode=mode, series="课堂") == []
+            assert await self.ids("8", mode=mode) == []
+            assert await self.ids("9" * 80, mode=mode) == []
+        assert await self.ids("编号 2，黑板", mode="hybrid") == [1]
 
     async def test_number_with_separators_and_other_terms(self):
         for q in ("奶蛙 2！", "奶蛙 ２。", "编号 2，经典", "经典 编号 2", "经典，奶蛙 NW-2 号"):

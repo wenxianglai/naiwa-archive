@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 from admin.server import create_app
 from app.main import create_app as public
 from app.models import ArchiveItem, Series, SimilarMeme
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
-from tests.stores import store, clean_scan, record_scan
+from tests.stores import record_scan, store
 from tests.auth_helpers import signup
 
 
@@ -29,13 +29,12 @@ def snapshot(row):
 
 class TestManage(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         tmp = self.enterContext(TemporaryDirectory())
         self.root = Path(tmp)
         self.engine = self.enterContext(store(self.root))
         for name, labels in [("1.jpg", ["笑", "经典"]), ("2.png", ["笑"]), ("3.jpg", [])]:
             ingest(raw(name), Metadata(name="同名", tag=labels, series="旧"), self.root, self.engine)
-        app = create_app(self.root, engine=self.engine)
+        app = create_app(self.root, engine=self.engine, inbox=self.root / "inbox")
         self.admin = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=app), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}))
         api = public(self.root, engine=self.engine)
@@ -180,37 +179,53 @@ class TestManage(IsolatedAsyncioTestCase):
         assert (await self.admin.post("/batch", json=dict(action="label", rows=back))).status_code == 200
         assert [snapshot(row) for row in await self.items()] == self.rows
 
-    async def test_flagged_files_cannot_replace_or_relist(self):
+    async def test_flagged_files_can_replace_and_relist_without_inference(self):
         from hashlib import sha256
 
         replacement = raw("4.png")
         headers = {"X-Previous-Digest": self.rows[0]["digest"], "Content-Type": "application/octet-stream"}
-        with patch("admin.restore.preview", return_value=None):
+        with patch("admin.restore.preview", side_effect=AssertionError("unexpected inference")):
             record_scan(self.root, sha256(replacement).hexdigest(), ["watermark"])
             result = await self.admin.put("/library/1/image", content=replacement, headers=headers)
-            assert result.status_code == 409
-            assert (await self.api.get("memes/1/image")).content == raw("1.jpg")
-            body = {"rows": self.rows[:2]}
+            assert result.status_code == 200
+            assert (await self.api.get("memes/1/image")).content == replacement
+            body = {"rows": [snapshot(result.json()), *self.rows[1:]]}
             assert (await self.admin.post("/batch", json={**body, "action": "trash"})).is_success
-            record_scan(self.root, self.rows[0]["digest"])
-            record_scan(self.root, self.rows[1]["digest"], ["watermark"])
-            assert (await self.admin.post("/batch", json={**body, "action": "restore"})).status_code == 409
+            (self.root / ".restore" / f"{self.rows[1]['digest']}.json").write_text("{")
+            assert (await self.admin.post("/batch", json={**body, "action": "restore"})).is_success
+            assert not await self.items("trash")
+
+    async def test_relist_rejects_missing_changed_and_linked_originals_atomically(self):
+        rows = self.rows[:2]
+        assert (await self.admin.post("/batch", json={"rows": rows, "action": "trash"})).is_success
+        path = self.root / "original/2.png"
+        original = path.rename(self.root / "saved.png")
+        for damage in ("missing", "changed", "symlink"):
+            if damage == "changed":
+                path.write_bytes(raw("4.png"))
+            if damage == "symlink":
+                path.unlink()
+                try:
+                    path.symlink_to(original)
+                except OSError:
+                    self.skipTest("symlinks unavailable")
+            assert (await self.admin.post("/batch", json={"rows": rows, "action": "restore"})).status_code == 409
             assert len(await self.items("trash")) == 2
 
-    async def test_relist_rechecks_first_report_after_scanning_last_image(self):
-        from admin.restore import check_original
+    async def test_relist_rechecks_first_file_after_hashing_last_image(self):
+        from app.services.duplicates import fingerprint
 
         rows = self.rows[:2]
         assert (await self.admin.post("/batch", json={"rows": rows, "action": "trash"})).is_success
-        checked = []
+        checked: list[Path] = []
 
-        def changed_review(root, path, digest):
-            check_original(root, path, digest)
-            checked.append(digest)
+        def changed_file(path):
+            checked.append(path)
             if len(checked) == 2:
-                record_scan(root, checked[0], ["watermark"])
+                checked[0].write_bytes(b"changed")
+            return fingerprint(path)
 
-        with patch("admin.restore.check_original", side_effect=changed_review):
+        with patch("admin.manage.fingerprint", side_effect=changed_file):
             result = await self.admin.post("/batch", json={"rows": rows, "action": "restore"})
         assert result.status_code == 409
         assert len(await self.items("trash")) == 2

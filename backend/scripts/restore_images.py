@@ -12,6 +12,7 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import islice
 from pathlib import Path
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
@@ -48,9 +49,9 @@ def valid_box(box, minimum: int) -> bool:
 
 def read_reviews(folder: Path) -> dict[str, dict]:
     path = folder / "scenes.json"
-    if path.is_symlink():
-        raise ValueError("复核清单不能是符号链接")
     try:
+        if not S_ISREG(path.lstat().st_mode):
+            raise ValueError("复核清单必须是普通文件")
         reviews = json.loads(path.read_bytes())
     except FileNotFoundError:
         return {}
@@ -242,12 +243,6 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
         record["review"] = review
         if "watermark" in issues:
             erase_reviewed(rgb, review, erase)
-        else:
-            # 人工选择保留或高清仍须检测，不能覆盖模型发现的水印。
-            clean = erase(rgb)
-            if clean is not None:
-                rgb = clean
-                scene, issues = SCENES[True, "unclear" in issues]
     else:
         clean = erase(rgb)
         if clean is not None:
@@ -330,7 +325,7 @@ def main() -> int:
         review_dir = out.parent
     try:
         reviews = read_reviews(args.review_dir or review_dir)
-    except (OSError, ValueError) as error:
+    except (OSError, RecursionError, ValueError) as error:
         print(f"无法读取复核清单：{error}", file=sys.stderr)
         return 1
     if args.worker:

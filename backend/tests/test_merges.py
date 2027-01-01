@@ -13,24 +13,22 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from admin import merge_state
-from admin.restore import preview as preview_image
 from admin.server import create_app as create_admin
 from app.main import create_app
 from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike, User, UserLike
 from app.services.duplicates import active_images
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from app.services.labels import set_labels
 from scripts import migration, storage_check
 from scripts.migration_preview import compare
 from tests.auth_helpers import PASSWORD, signup
-from tests.stores import store, clean_scan, record_scan
+from tests.stores import record_scan, store
 from tests.test_ingest import sample
 from tests.test_live_api import client
 
 
 class TestMerges(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.enterContext(patch("admin.restore.preview", side_effect=clean_scan))
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.engine = self.enterContext(store(self.root))
         self.images = [sample((size, 180)) for size in (250, 800, 970)]
@@ -110,17 +108,16 @@ class TestMerges(IsolatedAsyncioTestCase):
         await self.run_action(target_id=1, media_id=2)
         path = "/merges/1/undo"
         hidden = sha256(self.images[0]).hexdigest()
-        with patch("admin.restore.preview", preview_image), patch.dict(
-            "os.environ", NAIWA_YOLO_MODELS=str(self.root / "missing-models")
-        ):
+        with patch("admin.restore.preview", side_effect=AssertionError("unexpected inference")):
             body = await self.request(path)
-            assert (await self.local.post(path, json=body)).status_code == 503
-            record_scan(self.root, hidden, ["watermark"])
+            original = self.root / "original/1.png"
+            original.write_bytes(self.images[1])
             blocked = await self.local.post(path, json=body)
             assert blocked.status_code == 409, blocked.text
             assert (await self.api.get("memes/2/image")).status_code == 307
             assert (await self.api.get("memes/1/image")).content == self.images[1]
-            record_scan(self.root, hidden)
+            original.write_bytes(self.images[0])
+            record_scan(self.root, hidden, ["watermark"])
             assert (await self.local.post(path, json=body)).status_code == 200
             assert (await self.api.get("memes/1/image")).content == self.images[0]
 
@@ -291,12 +288,12 @@ class TestMerges(IsolatedAsyncioTestCase):
         assert (await self.local.put("/library/2/image", content=original, headers=headers)).status_code == 200
 
     async def test_inbox_tracks_restored_and_replaced_originals_across_merge(self):
+        self.inbox.mkdir()
         original, restored = sample((420, 260)), sample((900, 300))
         item = ingest(restored, Metadata(), self.root, self.engine, previous=original)
         headers = {"Content-Type": "application/octet-stream", "X-Previous-Digest": sha256(restored).hexdigest()}
         result = await self.local.put(f"/library/{item.id}/image", content=sample((990, 320)), headers=headers)
         assert result.status_code == 200
-        self.inbox.mkdir()
         (self.inbox / "original.png").write_bytes(original)
         (self.inbox / "restored.png").write_bytes(restored)
 

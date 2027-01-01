@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import sys
 from time import monotonic, sleep
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -11,7 +12,7 @@ import pytest
 from admin.light_review import LightReview
 from admin.opinions import ANSWERS, LIGHT_ANSWERS
 from admin.server import create_app
-from app.services.ingest import Metadata, _store_approved
+from app.services.ingest import Metadata, ingest
 from scripts import ask_model
 from tests.stores import store
 
@@ -42,13 +43,21 @@ class Checker:
         yield LightReview(root, inbox, models, engine)
 
 
+def test_cloud_never_starts_configured_light_model(job):
+    with patch("admin.server.LightReview.start", side_effect=AssertionError("unexpected cloud inference")):
+        app = create_app(job.root, engine=job.engine, inbox=job.inbox, cloud=True)
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            assert not client.get("/inbox").json().get("light")
+            assert not client.get("/inbox/scan").json()["answers"]
+
+
 def test_background_scan_only_advises_on_pending_files(job):
     inbox = job.inbox
     rejected = inbox / "退回/不是奶蛙"
     rejected.mkdir(parents=True)
     photo(rejected / "earlier.png", "purple")
     Image.linear_gradient("L").transpose(Image.Transpose.ROTATE_270).save(inbox / "accepted.png")
-    _store_approved((inbox / "accepted.png").read_bytes(), Metadata(), job.root, job.engine)
+    ingest((inbox / "accepted.png").read_bytes(), Metadata(), job.root, job.engine)
     red = photo(inbox / "red.png", "red")
     green = photo(inbox / "green.png", "green")
     blue = photo(inbox / "蓝色.png", "blue")
@@ -73,8 +82,10 @@ def test_background_scan_only_advises_on_pending_files(job):
         assert pictures[blue]["model"] == {"answer": "no", "tag": [], "series": None}
         assert pictures[blue]["twin"] == red
         assert pictures[blue]["draft"] == {"name": "original"}
-        assert client.post(f"/inbox/{red}/accept", json={}).status_code == 409
         assert len(client.get("/library").json()["items"]) == 1
+        assert client.post(f"/inbox/{blue}/accept", json={"name": "人工通过"}).status_code == 200
+        published = client.get("/library").json()["items"]
+        assert len(published) == 2 and published[0]["name"] == "人工通过"
     assert all(p.read_bytes() == raw for p, raw in before.items())
     assert len([line for line in (inbox / LIGHT_ANSWERS).read_bytes().splitlines() if line]) == 3
 
@@ -118,7 +129,7 @@ def test_changes_during_inference_discard_result(job, monkeypatch, change):
         if change == "replace":
             photo(entry.path, "green")
         elif change == "accept":
-            _store_approved(entry.path.read_bytes(), Metadata(), job.root, job.engine)
+            ingest(entry.path.read_bytes(), Metadata(), job.root, job.engine)
         elif change == "revise":
             (job.models / "model/student/detect.onnx").write_bytes(b"new weights")
         else:

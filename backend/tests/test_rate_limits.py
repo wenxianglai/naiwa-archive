@@ -8,12 +8,12 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
 
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.main import create_app
 from app.models import AuthThrottle
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 from app.services.rate_limits import Limits
 from scripts.export_contract import DOCS
 from tests.auth_helpers import PASSWORD, NEW, signup
@@ -132,6 +132,42 @@ class RateLimits(IsolatedAsyncioTestCase):
             assert (await self.same.get("memes/1/image?download=true&size=320")).status_code == 429
             for size in (320, 640):
                 assert (await self.first.get(f"memes/1/image?size={size}")).status_code == 200
+
+    async def test_peer_cleanup_is_bounded_and_skips_denied_or_renewed_windows(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with Session(self.engine) as db, db.begin():
+            db.add_all(AuthThrottle(bucket_hash=f"{i:064x}", attempts=1, expires_at=start) for i in range(101))
+
+        statements = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if "auth_throttles" in statement:
+                statements.append(statement)
+
+        event.listen(self.engine, "after_cursor_execute", record)
+        self.addCleanup(event.remove, self.engine, "after_cursor_execute", record)
+        with patch("app.api.routes.SEARCH", Limits(1)), patch("app.services.rate_limits.datetime", wraps=datetime) as clock:
+            clock.now.return_value = start
+            assert (await self.first.get("memes?q=hello")).status_code == 200
+            assert len(statements) == (1 if self.engine.dialect.name == "postgresql" else 2)
+            with Session(self.engine) as db:
+                assert len(db.scalars(select(AuthThrottle)).all()) == 2
+            clock.now.return_value = start + timedelta(seconds=59)
+            denied = await self.same.get("memes?q=hello")
+            assert denied.status_code == 429 and denied.headers["Retry-After"] == "1"
+            with Session(self.engine) as db:
+                assert len(db.scalars(select(AuthThrottle)).all()) == 2
+            clock.now.return_value = start + timedelta(seconds=60)
+            assert (await self.same.get("memes?q=hello")).status_code == 200
+            with Session(self.engine) as db:
+                assert db.scalars(select(AuthThrottle.attempts)).one() == 1
+            assert (await self.first.get("memes?q=hello")).status_code == 429
+
+    async def test_concurrent_searches_share_one_peer_window(self):
+        with patch("app.api.routes.SEARCH", Limits(3)):
+            responses = await asyncio.gather(*(client.get("memes?ask=hello") for client in [self.first, self.same] * 4))
+        assert sorted(result.status_code for result in responses) == [200] * 3 + [429] * 5
+        assert self.model.call_count == 3
 
     async def test_registration_and_profile_are_separate_and_check_origin_first(self):
         with patch("app.api.accounts.REGISTER", Limits(1)), patch("app.api.accounts.PROFILE", Limits(1, 1)):

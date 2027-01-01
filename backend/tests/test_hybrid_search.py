@@ -14,7 +14,7 @@ from app.services.images import placeholder
 from app.services import hybrid_search
 from app.services.finder import Finder
 from app.services.hybrid_search import HybridFinder, local_finder
-from app.services.ingest import Metadata, _store_approved as ingest
+from app.services.ingest import Metadata, ingest
 
 
 @pytest.fixture
