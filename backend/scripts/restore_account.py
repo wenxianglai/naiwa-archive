@@ -165,10 +165,58 @@ def _bird_line(image, support):
     r, g, b = cv2.split(crop)
     red = ((r - g > 0.055) & (r - g > 1.25 * (g - b))).astype(np.uint8)
     red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    protected = False
     for u, v, w, h, n in cv2.connectedComponentsWithStats(red)[2][1:]:
         if n >= 24:
+            protected = True
             target[v : v + h, u : u + w] = 0
     out = _fill_lines(crop, target.astype(np.uint8))
+    # 只有留白两端都能追踪到同一直线时，沿它连接被白字截断的深色细边。
+    rows, cols = np.indices(gray.shape, dtype=np.float32)
+    edge = np.diff(gray, axis=1)
+    ix = np.argmax(edge[:, 64:184], axis=1) + 64
+    anchors = ((rows[:, 0] < y-1) | (rows[:, 0] > y+54)) & (edge[np.arange(len(ix)), ix] > .10)
+    if anchors[:y].sum() >= 12 and anchors[y+54:].sum() >= 12:
+        slope, intercept = np.polyfit(rows[anchors, 0], ix[anchors], 1)
+        axis = cols - np.float32(slope) * rows
+        if .2 < abs(slope) < 1.6 and np.std(ix[anchors] - slope*rows[anchors, 0]) < .9:
+            first, last = float(y-3), float(y+55)
+
+            def sample(row):
+                return cv2.remap(crop, (axis + slope*row).astype(np.float32), np.full_like(rows, row),
+                                 cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+            top, bottom = sample(first), sample(last)
+            t = np.clip((rows-first)/(last-first), 0, 1)[..., None]
+            weight = np.clip((10 - abs(axis-intercept))/4, 0, 1)[..., None]
+            out += weight * (top + (bottom-top)*t - out)
+            # 若浅色边带的另一侧也连续，沿其曲线重建细线，避免只填字形造成断续。
+            far = (gray < .7) & (axis > intercept + 17)
+            valid = far.any(1)
+            if valid.mean() > .95 and not protected:
+                left = np.argmax(far, 1)
+                path = np.polyval(np.polyfit(rows[valid, 0], left[valid], 2), rows[:, 0])
+                gap = path - slope*rows[:, 0] - intercept
+                if (np.percentile(abs(path[valid] - left[valid]), 90) < 3 and gap.min() > 26
+                        and gap.max() < 102 and np.max(abs(np.diff(path))) < 2):
+                    offset = cols - path[:, None].astype(np.float32)
+
+                    def follow(row):
+                        return cv2.remap(crop, offset + np.float32(path[int(row)]), np.full_like(rows, row),
+                                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+                    line = (1-t) * follow(first) + t * follow(last)
+                    mix = np.clip(np.minimum(16 + offset, 29 - offset)/6, 0, 1)
+                    mix *= np.clip(np.minimum(rows-first, last-rows)/10, 0, 1)
+                    mix *= np.clip((x+177-cols)/5, 0, 1)
+                    out += mix[..., None]*(line-out)
+                    target[mix > 0] = 1
+                    # 借用留白上方的细纹，避免抹平小图标所在的纸面。
+                    sample_y = np.mod(rows + .3*cols, first-2)
+                    grain = crop - cv2.GaussianBlur(crop, (0, 0), 2)
+                    detail = cv2.remap(grain, cols, sample_y, cv2.INTER_LINEAR)
+                    weight = np.clip((intercept - 9 - axis) / 14, 0, 1)
+                    out += weight[..., None] * np.clip(detail, -.026, .026)
     dims = image.shape[:2][::-1]
     out = cv2.resize(out, dims)
     covered = cv2.resize(target, dims, interpolation=cv2.INTER_NEAREST) > 0

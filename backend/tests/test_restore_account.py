@@ -50,3 +50,29 @@ def test_missed_icon_requires_matching_strokes_and_preserves_seal():
     np.testing.assert_array_equal(restored[:-90], image[:-90])
     assert np.abs(restored[area][:, :78] - 0.9).mean() < 0.002
     assert account(restored, mask, prediction) is None
+
+
+@pytest.mark.parametrize("stripe", [False, True])
+def test_bird_over_gold_rule_keeps_a_straight_border(stripe):
+    image = np.full((1280, 1280, 3), .96, np.float32)
+    patch = image[-115:, -250:]
+    y, x = np.indices(patch.shape[:2])
+    dist = x + .60*y - 154
+    patch[dist < 0] = (.96, .73, .34)
+    patch[(dist >= -3) & (dist < 0)] = (.53, .39, .12)
+    if stripe:
+        patch[dist >= 57] = (.98, .93, .48)
+    mask = np.zeros(image.shape[:2], np.float32)
+    mask[-68:-40, -135:-20] = 1
+    patch[25:78, 38:120] += .40 * _bird()[..., None]
+    patch[36:41, 124:142] = .98
+    if stripe:
+        patch[49:55, 176:188] = .99
+    box, result = account(image, mask, np.zeros_like(image))
+    assert box[0].start == -115
+    edge = np.argmax(result[:, 65:, 2] > .75, axis=1) + 65
+    assert np.max(abs(edge + y[:, 0]*.60 - 154)) < 2
+    np.testing.assert_array_equal(result[:18], patch[:18])
+    if stripe:
+        second = np.argmax((dist > 25) & (result[..., 2] < .7), axis=1)
+        assert np.max(abs(second + y[:, 0]*.60 - 211)) <= 1.05
