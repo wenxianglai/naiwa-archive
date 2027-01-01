@@ -313,12 +313,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         return next(p for p in pictures if p["name"] == name)
 
     async def inspect_and_import(self, raw: bytes) -> dict:
-        digest = (await self.admin.post("/inspect", content=raw,
-                  headers={"Content-Type": "application/octet-stream"})).json()["digest"]
-        response = await self.admin.post("/import", content=raw, headers={
-            "Content-Type": "application/octet-stream", "X-Digest": digest, "X-Metadata": "%7B%7D"})
-        assert response.status_code == 200
-        return response.json()
+        return ingest(raw, Metadata(), self.root, self.engine).model_dump()
 
     async def test_bulk_accept_checks_for_new_duplicates_at_submission(self):
         raw = _picture(1)
@@ -424,17 +419,19 @@ class TestInbox(IsolatedAsyncioTestCase):
             transport=ASGITransport(app=app), base_url=ORIGIN, headers=WRITE_HEADERS))
         started, competing, release = Event(), Event(), Event()
 
+        from app.services.ingest import prepare
+
         def pause_before_commit(*args):
             started.set()
             assert release.wait(10)
-            return ingest(*args)
+            return prepare(*args)
 
         def observe_lock(folder):
             if started.is_set():
                 competing.set()
             return review_lock(folder)
 
-        with patch("admin.inbox.ingest", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
+        with patch("app.services.ingest.prepare", pause_before_commit), patch("admin.inbox.review_lock", observe_lock):
             accepted = asyncio.create_task(self.admin.post(path + "/accept", json={}))
             assert await asyncio.to_thread(started.wait, 5)
             rejected = asyncio.create_task(other.put(path, json={"reason": "不合适"}))
@@ -667,8 +664,7 @@ class TestInbox(IsolatedAsyncioTestCase):
         self.drop("a.jpg", raw)
         digest = (await self.admin.post("/inspect", content=raw,
                   headers={"Content-Type": "application/octet-stream"})).json()["digest"]
-        await self.admin.post("/import", content=raw, headers={
-            "Content-Type": "application/octet-stream", "X-Digest": digest, "X-Metadata": "%7B%7D"})
+        await self.inspect_and_import(raw)
         response = await self.admin.put(f"/inbox/{digest}", json={"reason": "重复了"})
         assert response.status_code == 409
         assert response.json()["detail"] == "这张图片已经通过了，要下架请到图片页"
@@ -706,6 +702,40 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert (self.inbox / "新的 1.png").read_bytes() == raw
         [entry] = (await self.admin.get("/inbox")).json()["pictures"]
         assert (entry["digest"], entry["state"]) == (digest, "waiting")
+
+    async def test_changed_upload_cannot_consume_the_preflight_receipt(self):
+        raw = _picture(1)
+        params = {"name": "test.png", "expected_digest": sha256(raw).hexdigest(), "operation_id": "retry"}
+        headers = {"Content-Type": "application/octet-stream"}
+        changed = await self.admin.post("/inbox", params=params, content=_picture(2), headers=headers)
+        assert changed.status_code == 409
+        assert not list(self.inbox.glob("*.png"))
+        saved = await self.admin.post("/inbox", params=params, content=raw, headers=headers)
+        assert saved.status_code == 200 and saved.json()["added"]
+        assert saved.json()["digest"] == params["expected_digest"]
+        again = await self.admin.post("/inbox", params=params, content=raw, headers=headers)
+        assert again.json() == saved.json()
+
+    async def test_upload_retry_recognizes_only_the_same_waiting_copy(self):
+        raw = _picture(1)
+
+        async def send(operation):
+            response = await self.admin.post("/inbox", params={"name": "私人备注.png", "operation_id": operation},
+                                             content=raw, headers={"Content-Type": "application/octet-stream"})
+            assert response.status_code == 200
+            return response.json()
+
+        first = await send("a")
+        assert first["added"] and first["undo_token"]
+        assert await send("a") == first
+        duplicate = await send("b")
+        assert not duplicate["added"] and "undo_token" not in duplicate
+        [path] = self.inbox.glob("*.png")
+        other = self.inbox / "other.tmp"
+        other.write_bytes(raw)
+        other.replace(path)
+        replaced = await send("a")
+        assert not replaced["added"] and "undo_token" not in replaced
 
     async def test_adding_a_decided_picture_writes_nothing(self):
         accepted, rejected = _picture(1), _picture(2)

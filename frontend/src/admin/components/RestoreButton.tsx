@@ -8,12 +8,14 @@ import { ReadyImage } from './ReadyImage';
 
 interface RestoreProps {
   readonly source: Entry | Picture;
+  readonly canPress?: () => boolean;
   readonly onChecked?: (digest: string, issues: readonly RestoreIssue[]) => void;
   readonly onApply: (restored: string) => Promise<void>;
 }
 
 interface Preview {
   readonly restored: string;
+  readonly canPress?: () => boolean;
   readonly issues: readonly RestoreIssue[];
   readonly images: readonly HTMLImageElement[];
 }
@@ -28,7 +30,7 @@ async function load(src: string, alt: string) {
   return image;
 }
 
-export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
+export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<'checking' | 'clear' | Preview | null>(null);
   const { digest } = source;
@@ -48,7 +50,7 @@ export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
         load(original, '原图'),
         load(restoredImageOf(digest, restored), '修复后'),
       ]);
-      if (ref.current?.open) setPreview({ restored, issues, images });
+      if (ref.current?.open) setPreview({ restored, issues, images, canPress });
     } catch (error) {
       if (!ref.current?.open) return;
       ref.current.close();
@@ -58,7 +60,7 @@ export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
 
   return (
     <>
-      <PressButton className="text-button" onPress={check} aria-haspopup="dialog">
+      <PressButton className="text-button" canPress={canPress} onPress={check} aria-haspopup="dialog">
         去水印高清
       </PressButton>
       {preview && (
@@ -94,7 +96,7 @@ export function RestoreButton({ source, onChecked, onApply }: RestoreProps) {
                 </div>
                 <div className="button-pair">
                   <button type="button" className="button button-quiet" data-close>保留原图</button>
-                  <PressButton className="button" onPress={() => onApply(preview.restored)}>
+                  <PressButton className="button" canPress={preview.canPress} onPress={() => onApply(preview.restored)}>
                     {'id' in source ? '替换为修复图' : '通过修复图'}
                   </PressButton>
                 </div>

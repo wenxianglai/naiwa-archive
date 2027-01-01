@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
-from urllib.parse import quote
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, func, insert, select
@@ -20,6 +19,7 @@ from app.schemas.archive import PageQuery, SearchQuery
 from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
+from scripts.import_images import run
 
 
 def client(app, cookies=None):
@@ -275,15 +275,24 @@ class TestLiveAPI(IsolatedAsyncioTestCase):
         before = {"name": "抱肚子", "tag": ["A_%", "模式"], "series": "系列A"}
         tags = ["经典", "大笑"]
         after = {"name": "开心蛙", "tag": tags, "series": None}
-        admin = create_admin(self.root, engine=self.engine)
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        admin = create_admin(self.root, engine=self.engine, inbox=folder / "inbox")
         async with admin.router.lifespan_context(admin), AsyncClient(
             transport=ASGITransport(app=admin), base_url="http://localhost",
             headers={"X-Naiwa-Admin": "1"},
         ) as manager:
-            response = await manager.post("/import", content=raw, headers={
-                "Content-Type": "application/octet-stream", "X-Digest": sha256(raw).hexdigest(),
-                "X-Metadata": quote(json.dumps(before)),
-            })
+            digest = sha256(raw).hexdigest()
+
+            source = folder / "input"
+            source.mkdir()
+            (source / "2.png").write_bytes(raw)
+            assert run(source, self.root, Metadata.model_validate(before), None, False,
+                       engine=self.engine, inbox=folder / "inbox") == 0
+            entry, = (await manager.get("/inbox")).json()["pictures"]
+            assert entry["state"] == "waiting" and entry["draft"] == before
+            path = f"/inbox/{digest}/accept"
+            assert (await self.api.get("memes")).json()["total"] == 0
+            response = await manager.post(path, json=before)
             assert response.json()["id"] == 1
             detail = await self.api.get("memes/1")
             stamp = detail.json()["data"]["created_at"]

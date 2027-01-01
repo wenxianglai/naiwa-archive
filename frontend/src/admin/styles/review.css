@@ -222,6 +222,12 @@
   background: var(--panel);
 }
 
+.q[data-warning='true'] small:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
 .q img {
   width: 56px;
   height: 56px;
@@ -341,6 +347,15 @@
   margin-block: -12px;
 }
 
+.model-suggestion {
+  padding: 12px 16px;
+  background: var(--panel);
+  border-radius: 16px;
+}
+
+.model-suggestion summary { cursor: pointer; }
+.model-suggestion .facts { margin-top: 12px; }
+
 /* ---------- 一起通过的弹窗：一面小图 ---------- */
 
 .dialog-wall {
@@ -454,11 +469,11 @@
     width: auto;
   }
 
-  .q:not([data-checked='true']) small:not(.file-info) {
+  .q:not([data-checked='true'], [data-warning='true']) small:not(.file-info) {
     display: none;
   }
 
-  .q[data-checked='true'] {
+  .q:is([data-checked='true'], [data-warning='true']) {
     max-width: 232px;
   }
 

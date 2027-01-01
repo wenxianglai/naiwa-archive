@@ -139,7 +139,71 @@ def test_legacy_gallery():
             page.get_by_role("link", name="排行榜", exact=True).tap()
             expect(page.get_by_role("status")).to_contain_text("排行榜")
             expect(images).to_have_count(8)
-            assert not any(".webp" in url or ".mp4" in url or "/assets/main-" in url for url in requests)
+            assert not any(".webp" in url or ".mp4" in url or "/assets/full-" in url for url in requests)
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_legacy_picture_links():
+    base = "http://127.0.0.1:5173"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.add_init_script("delete window.ResizeObserver")
+        requests = []
+        page.on("request", lambda request: requests.append(request.url))
+        try:
+            page.goto(base + "/explore")
+            # 第 24 张没有名字，卡片上的编号也要能原样搜到。
+            card = page.locator('a[href="/picture/NW-000024"]')
+            expect(card).to_have_text("NW-000024")
+            page.get_by_role("searchbox").fill(card.inner_text())
+            page.get_by_role("button", name="搜索").click()
+            expect(page.locator("section img")).to_have_count(1)
+            card.click()
+            expect(page.get_by_text("查看原图")).to_have_attribute("href", "/api/v1/memes/24/image?size=original")
+
+            # 经典共九张，搜索翻页时仍沿用文本查询。
+            page.goto(base + "/explore?q=经典")
+            expect(page.locator("section img")).to_have_count(8)
+            page.get_by_text("下一页", exact=True).click()
+            expect(page.locator("section img")).to_have_count(1)
+            assert any("mode=text" in url and "cursor=" in url for url in requests)
+
+            page.goto(base + "/explore")
+            expect(page.locator("section img")).to_have_count(8)
+            page.evaluate("location.hash = 'NW-000009'")
+            expect(page).to_have_url(base + "/picture/NW-000009")
+            expect(page.get_by_text("查看原图")).to_have_attribute("href", "/api/v1/memes/9/image?size=original")
+            page.go_back()
+            expect(page).to_have_url(base + "/explore")
+            expect(page.locator("section img")).to_have_count(8)
+
+            page.goto(base + "/#NW-000009")
+            expect(page).to_have_url(base + "/picture/NW-000009")
+            expect(page.get_by_text("查看原图")).to_be_visible()
+
+            requests.clear()
+            for code in ("NW-0000009", "NW-000000", "NW-123"):
+                page.goto(base + "/picture/" + code)
+                expect(page.get_by_role("status")).to_have_text("找不到图片")
+            assert not any("/api/v1/memes" in url for url in requests)
+        finally:
+            browser.close()
+
+
+def test_ranking_without_array_at():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.add_init_script("delete Array.prototype.at")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto("http://127.0.0.1:5173/ranking")
+            page.get_by_role("button", name="查看剩下 1 名").click()
+            expect(page.get_by_role("img", name="第 24 名")).to_be_visible()
             assert not errors, errors
         finally:
             browser.close()

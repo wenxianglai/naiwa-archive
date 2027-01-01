@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ArchiveItem, Comment, User
+from app.models import ArchiveItem, Comment, User, Visitor, VisitorLike
 from app.services.ingest import Metadata, ingest
 from scripts import migration_batch as batch
 from scripts.backup_bundle import checksum
@@ -59,6 +59,19 @@ def test_batch_preview_confirm_and_replay(mixed):
     assert batch.run(*mixed)["counts"] == {"rolled_back": 3, "skipped": 1}
     assert batch.run(*mixed, rollback=True, confirm=token)["withdrawIds"] == []
     assert snapshot(target, right) == before
+
+
+def test_visitor_like_blocks_rollback_even_if_counters_are_zero(mixed):
+    _, report, target, right = mixed
+    token = batch.run(*mixed, rollback=True)["reportSha256"]
+    with Session(right) as db, db.begin():
+        db.add(Visitor(visitor_hash="a" * 64))
+        db.flush()
+        db.add(VisitorLike(visitor_hash="a" * 64, meme_id=2))
+    before = snapshot(target, right)
+    result = batch.run(*mixed, rollback=True, confirm=token)
+    assert not result["ok"] and any("likes" in e["issues"] for e in result["items"])
+    assert snapshot(target, right) == before and not (report.parent / "rollback").exists()
 
 
 @pytest.mark.parametrize("change", ["likes", "name", "comments", "original", "preview_320",

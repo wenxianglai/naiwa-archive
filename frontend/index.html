@@ -5,11 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>奶蛙档案馆</title>
   <link rel="icon" type="image/svg+xml" href="/images/logo.svg">
-  <!-- 仅在刷新和历史导航时为浏览器还原位置留出高度，首次打开不能滚入空白。 -->
-  <script>
-    const visit = performance.getEntriesByType('navigation')[0];
-    if (!visit || visit.type !== 'navigate') document.documentElement.classList.add('restore-scroll');
-  </script>
+  <script src="/preload.js"></script>
   <style>
     .restore-scroll #root:empty {
       height: 99999px;
@@ -18,28 +14,6 @@
 </head>
 <body>
   <div id="root"></div>
-  <script type="module">
-    // iOS 12 有模块和动态导入，但没有图墙和首页必需的布局和动画 API。
-    if (!window.ResizeObserver || !window.IntersectionObserver || !window.visualViewport ||
-        !Element.prototype.getAnimations || !window.matchMedia('all').addEventListener) {
-      import('./src/lite.ts');
-    } else {
-      import('./src/main.tsx');
-      if (window.matchMedia('(min-width: 768px)').matches) {
-        // 宽屏继续提前解码首圈；手机等页面挂载后由图片元素加载。
-        if (location.pathname === '/' || location.pathname === '/index.html') {
-          for (let i = 1; i <= 10; i++) {
-            const photo = new Image();
-            photo.src = '/images/ring-classic-' + i + '.webp';
-            if (photo.decode) photo.decode().catch(() => {});
-          }
-        }
-        const fonts = document.createElement('link');
-        fonts.rel = 'stylesheet';
-        fonts.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700;900&family=Anton&display=swap';
-        document.head.appendChild(fonts);
-      }
-    }
-  </script>
+  <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

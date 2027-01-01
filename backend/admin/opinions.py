@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from pydantic import ConfigDict, ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 
 from app.services.ingest import Metadata
+from scripts.ask_model import light_version
 
 ANSWERS = ".model.jsonl"
+LIGHT_ANSWERS = ".model.light.jsonl"
+Answer = Literal["yes", "no", "unsure"]
 
 
 def current_review_version(root: Path) -> str | None:
@@ -22,26 +25,47 @@ def current_review_version(root: Path) -> str | None:
 class Opinion(Metadata):
     """One line of the file, with the labels that the models would give the picture."""
     model_config = ConfigDict(extra="ignore")
-    digest: str
-    answer: Literal["yes", "no", "unsure"]  # Does it show 奶蛙?
+    digest: str = Field(pattern="^[0-9a-f]{64}$")
+    answer: Answer
     copy_of: str | None = None  # The digest of a picture from an earlier line, or from the library.
     review_version: str | None = None
     indexing: bool = False
+    model: str | None = None
+    score: float | None = None
 
 
-def _read(inbox: Path) -> list[Opinion]:
+def _read(path: Path, digest: str | None = None) -> list[Opinion]:
     """Without the file there are no opinions, and a line that can't be read is one opinion less."""
     try:
-        lines = (inbox / ANSWERS).read_bytes().splitlines()
+        lines = path.read_bytes().splitlines() if not path.is_symlink() and path.is_file() else []
     except OSError:
         return []
     opinions = []
+    key = digest.encode() if digest else None
     for line in lines:
+        if not line or (key and key not in line):
+            continue
         try:
             opinions.append(Opinion.model_validate_json(line))
         except ValidationError:
             continue
     return opinions
+
+
+def completed_answers(inbox: Path, version: str, digest: str | None = None) -> dict[str, Answer]:
+    """先取每张图最后一条建议，再核对版本。"""
+    latest = {row.digest: row for row in _read(inbox / LIGHT_ANSWERS, digest)}
+    return {key: row.answer for key, row in latest.items() if row.review_version == version and not row.indexing}
+
+
+def light_answers(inbox: Path, models: Path | None) -> tuple[str | None, dict[str, Answer]]:
+    if models is not None:
+        try:
+            version = light_version(models)
+            return version, completed_answers(inbox, version)
+        except OSError:
+            pass
+    return None, {}
 
 
 def save_opinion(inbox: Path, row: dict) -> None:
@@ -65,11 +89,13 @@ def save_opinion(inbox: Path, row: dict) -> None:
         output.write(b"\n" + json.dumps(row, ensure_ascii=False, allow_nan=False).encode() + b"\n")
 
 
-def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *, root: Path | None = None) -> None:
+def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *,
+                 root: Path | None = None, models: Path | None = None) -> None:
     """Gives each picture that isn't in the library its `model`, and finds copies among the waiting ones. Only one
     picture of several copies stays unmarked: the others have it as `twin`, or as `similar` when it is in the library.
     `library` is digest -> id of the pictures that it shows, also for originals that were replaced."""
-    opinions = {opinion.digest: opinion for opinion in _read(inbox)}
+    opinions = {opinion.digest: opinion for opinion in _read(inbox / ANSWERS)}
+    _, answers = light_answers(inbox, models)
     try:
         version = current_review_version(root) if root else None
     except OSError:
@@ -96,7 +122,10 @@ def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *, 
         match = opinions.get(view["digest"])
         if view["state"] == "accepted":
             continue
-        if match:
+        if models is not None:
+            if answer := answers.get(view["digest"]):
+                view["model"] = {"answer": answer, "tag": [], "series": None}
+        elif match:
             view["indexing"] = match.indexing
             view["model"] = match.model_dump(include={"answer", "tag", "series"})
             if version is not None and (not version or match.review_version != version):

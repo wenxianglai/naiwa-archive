@@ -5,7 +5,10 @@ import { useNavigationType } from 'react-router-dom';
 import type { MemeResponse, Page, Pagination, Search } from '../../naiwa';
 import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
 import { api, isError } from './api';
+import { codeOf } from './pictureCode';
 import { createStore, keepOverReload } from './store';
+
+export { codeOf, pictureIdFrom } from './pictureCode';
 
 // 整个模块只建一个，每张图片都新建一个会很慢
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -95,14 +98,6 @@ export const likedPictures: Source = {
   first: Infinity,
   getPage: (page) => asMember(api.liked(page)),
 };
-
-export const codeOf = (id: number): string => 'NW-' + String(id).padStart(6, '0');
-
-/** 网址里打开的是哪一张图片，例如 NW-000029 是 29。不是图片就返回 null */
-export function pictureIdFrom(code: string): number | null {
-  const id = Number(/^NW-(\d{6,15})$/.exec(code)?.[1]);
-  return id > 0 && codeOf(id) === code ? id : null;
-}
 
 function describePicture(record: MemeResponse, liked: boolean, likeNote: string | null = null): PictureItem {
   const { id, tag, series, likes, name, width, height, created_at } = record;

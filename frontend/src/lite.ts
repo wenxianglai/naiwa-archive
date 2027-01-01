@@ -1,5 +1,6 @@
 // Safari 12 没有 WebP、ResizeObserver 和 Web Animations。只用原生链接和图库的 JPG/PNG。
 import { api, explain } from './data/api';
+import { codeOf, pictureIdFrom } from './data/pictureCode';
 import type { MemeResponse } from '../naiwa';
 import './styles/lite.css';
 
@@ -32,7 +33,7 @@ function link(href: string, text: string) {
 }
 
 function picture(item: MemeResponse, detail: boolean) {
-  const code = 'NW-' + String(item.id).padStart(6, '0');
+  const code = codeOf(item.id);
   const name = item.name || code;
   const image = new Image();
   image.alt = '';
@@ -50,9 +51,13 @@ function picture(item: MemeResponse, detail: boolean) {
 
 async function show() {
   const path = location.pathname.replace(/\.html$/, '');
-  const match = /^\/picture\/NW-(\d{6,15})$/.exec(path) || /^#NW-(\d{6,15})$/.exec(location.hash);
-  if (match) {
-    const { data } = await api.detail(Number(match[1]));
+  if (path.startsWith('/picture/')) {
+    const id = pictureIdFrom(path.slice('/picture/'.length));
+    if (id === null) {
+      message.textContent = '找不到图片';
+      return;
+    }
+    const { data } = await api.detail(id);
     message.textContent = data.likes + ' 人点赞';
     picture(data, true);
     return;
@@ -74,7 +79,8 @@ async function show() {
   // 一页只保留八个缩略图。浏览器的后退键回到上一页，避免滚动时一直积累图片。
   const ranking = path === '/ranking';
   const page = await api.list({
-    q, tag: tag ? [tag] : undefined, series, sort: ranking ? 'likes' : undefined,
+    q, mode: q.trim() ? 'text' : undefined, sort: ranking ? 'likes' : undefined,
+    tag: tag ? [tag] : undefined, series,
     limit: 8, cursor: params.get('cursor'),
   });
   message.textContent = page.data.length
@@ -88,7 +94,16 @@ async function show() {
   }
 }
 
-show().catch(error => {
+// 老分享链接可能只改变当前页的锚点。替换这条历史，后退时直接回到原列表。
+function followShare() {
+  const id = pictureIdFrom(location.hash.slice(1));
+  if (id === null) return false;
+  location.replace('/picture/' + codeOf(id));
+  return true;
+}
+
+window.addEventListener('hashchange', followShare);
+if (!followShare()) show().catch(error => {
   message.textContent = explain(error);
   link(location.href, '重试');
 });

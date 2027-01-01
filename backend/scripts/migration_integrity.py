@@ -21,7 +21,8 @@ def inspect_imported(db: Session, media: Path, row: ArchiveItem, item: Picture,
     key = row.id
     # A zero counter alone cannot rule out interaction or ownership by another workflow.
     likes, comments, submission, history = db.execute(select(
-        or_(exists().where(UserLike.meme_id == key), exists().where(VisitorLike.meme_id == key),
+        or_(exists().where(UserLike.meme_id == key),
+            select(VisitorLike.meme_id).where(VisitorLike.meme_id == key).exists(),
             exists().where(Notification.liked_meme_id == key)),
         exists().where(Comment.meme_id == key),
         exists().where(Submission.meme_id == key),
