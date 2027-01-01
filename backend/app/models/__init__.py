@@ -97,8 +97,11 @@ class ArchiveItem(Created, Base):
         return Meme.model_validate(self, from_attributes=True)
 
     @classmethod
-    def visible(cls):
-        return cls.deleted_at.is_(None) & cls.merged_into_id.is_(None)
+    def visible(cls, media_type: MediaType | None = None):
+        visible = cls.deleted_at.is_(None) & cls.merged_into_id.is_(None)
+        if media_type is None:
+            return visible
+        return visible & (cls.extension == "gif" if media_type == "gif" else cls.extension != "gif")
 
     @property
     def media_type(self) -> MediaType:

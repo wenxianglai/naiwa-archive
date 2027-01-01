@@ -44,7 +44,10 @@ class GifAPI(IsolatedAsyncioTestCase):
         assert Meme.model_validate(static).media_type == "static"
         assert {k: animated[k] for k in facts} == dict(media_type="gif", animated=True, frame_count=2, duration_ms=160)
         assert {k: single[k] for k in facts} == dict(media_type="gif", animated=False, frame_count=1, duration_ms=80)
-        for invalid in [dict(animated=False), dict(duration_ms=None), dict(media_type="static"), dict(frame_count=301)]:
+        errors: list[dict[str, object]] = [
+            dict(animated=False), dict(duration_ms=None), dict(media_type="static"), dict(frame_count=301),
+        ]
+        for invalid in errors:
             with pytest.raises(ValidationError):
                 Meme.model_validate({**animated, **invalid})
         assert (await self.api.get("memes/2")).json()["data"] == animated
@@ -97,7 +100,7 @@ class GifAPI(IsolatedAsyncioTestCase):
             assert response.headers["content-type"] == "image/png"
             with Image.open(BytesIO(response.content)) as cover:
                 assert cover.size == (200, 200) and cover.format == "PNG"
-                assert getattr(cover, "n_frames", 1) == 1 and cover.getpixel((0, 0))[3] == 0
+                assert getattr(cover, "n_frames", 1) == 1 and cover.getchannel("A").getpixel((0, 0)) == 0
         for path in (url, url + "?size=original", url + "?download=true"):
             response = await self.api.get(path)
             assert response.content == self.media[1]
@@ -145,3 +148,16 @@ class GifAPI(IsolatedAsyncioTestCase):
             response = await self.api.put("me/avatar", content=self.media[i], headers=headers)
             assert response.status_code == 422
             assert (await self.api.post("submissions", content=self.media[i], headers=headers)).status_code == 404
+
+    async def test_vocabulary_fallback_uses_selected_media_and_suggestions_ignore_stale_model_hits(self):
+        gif = gif_bytes(marker=55)
+        item_id = ingest(gif, Metadata(tag=["开心", "抱抱亲亲"]), self.root, self.engine).id
+        path = "memes?mode=text&media_type=gif&q=开心抱抱亲亲"
+        before = (await self.api.get(path)).json()
+        assert [row["id"] for row in before["data"]] == [item_id]
+        # A statics-only longer first word must not change the GIF segmentation.
+        ingest(sample((51, 52)), Metadata(tag=["开心抱抱", "亲亲"]), self.root, self.engine)
+        assert (await self.api.get(path)).json() == before
+        self.app.state.finder = Mock()
+        self.app.state.finder.suggest.return_value = [("开心模型", [sha256(gif).hexdigest()])]
+        assert (await self.api.get("suggestions?q=开心")).json()["data"] == ["开心抱抱"]

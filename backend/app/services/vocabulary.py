@@ -5,14 +5,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem as Item, MemeTag, Series, Tag
+from app.schemas.archive import MediaType
 
 HAN = re.compile(r"[\u3400-\u9fff\U00020000-\U000323af]")
 
 
-def visible_names(db: Session):
+def visible_names(db: Session, media_type: MediaType | None = None):
     tags = (select(Tag.name).select_from(Item).join(MemeTag, MemeTag.meme_id == Item.id)
-            .join(Tag, Tag.id == MemeTag.tag_id).where(Item.visible()))
-    series = select(Series.name).select_from(Item).join(Series, Series.id == Item.series_id).where(Item.visible())
+            .join(Tag, Tag.id == MemeTag.tag_id).where(Item.visible(media_type)))
+    series = select(Series.name).select_from(Item).join(Series, Series.id == Item.series_id).where(Item.visible(media_type))
     return db.scalars(tags.union(series))
 
 

@@ -163,7 +163,7 @@ class Archive:
         if not hashes:
             return []
         rows = self.db.execute(select(Item.sha256, Item.id).where(
-            Item.sha256.in_(hashes), Item.visible(), Item.extension != "gif"
+            Item.sha256.in_(hashes), Item.visible("static")
         ))
         ids = {sha256: item_id for sha256, item_id in rows}
         return [ids[value] for value in hashes if value in ids]
@@ -223,7 +223,7 @@ class Archive:
             stmt = stmt.where(false())  # 标点不能变成无条件浏览
         model_ids = self.with_hashes(found) if words.number is None and query.mode != "text" else []
         scope = "search/v1/" + json.dumps(model_ids)
-        ranking = search_engine.ranked(self.db, stmt, words, model_ids) if words.terms else None
+        ranking = search_engine.ranked(self.db, stmt, words, model_ids, query.media_type) if words.terms else None
         if ranking:
             stmt = ranking.stmt
             if ranking.match.strategy != "direct":
@@ -240,7 +240,7 @@ class Archive:
         item = self.get(item_id)
         ranked = self.db.scalars(
             select(SimilarMeme.similar_id).join(Item, Item.id == SimilarMeme.similar_id)
-            .where(SimilarMeme.meme_id == item_id, Item.visible(), Item.id != item_id, Item.extension != "gif")
+            .where(SimilarMeme.meme_id == item_id, Item.visible("static"), Item.id != item_id)
             .order_by(SimilarMeme.position)
         ).all() if item.extension != "gif" else []
         if ranked:
@@ -307,7 +307,7 @@ class Archive:
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
         """Model completions must point to a visible item in this archive."""
         here = set(self.db.scalars(select(Item.sha256).where(
-            Item.sha256.in_({value for _, values in likely for value in values}), Item.visible()
+            Item.sha256.in_({value for _, values in likely for value in values}), Item.visible("static")
         ))) if likely else set()
         words = [text.strip() for text, values in likely if not here.isdisjoint(values)]
         return Suggestions(data=search_engine.suggestions(self.db, typed, words, SUGGESTED))

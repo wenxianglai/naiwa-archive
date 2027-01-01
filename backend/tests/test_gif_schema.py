@@ -68,13 +68,14 @@ def test_archive_constraints(tmp_path):
                 INSERT INTO memes (sha256, extension, width, height, file_size, frame_count, duration_ms)
                 VALUES ('a', 'gif', 1000, 1000, 10485760, 100, 30000)
             """)
-        for changes in [
+        invalid: list[dict[str, object]] = [
             dict(extension="jpg"), dict(extension="bmp", frame_count=1, duration_ms=None),
             dict(extension="png", duration_ms=None), dict(extension="jpg", frame_count=1),
             dict(frame_count=0), dict(frame_count=101), dict(width=1, frame_count=301),
             dict(width=1921, frame_count=1), dict(height=1921, frame_count=1),
             dict(file_size=10485761), dict(duration_ms=None), dict(duration_ms=-1), dict(duration_ms=30001),
-        ]:
+        ]
+        for changes in invalid:
             with pytest.raises(IntegrityError), conn.begin():
                 conn.execute(update(Item).values(**changes))
         with conn.begin():
