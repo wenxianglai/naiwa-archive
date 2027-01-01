@@ -37,7 +37,7 @@ class TestDuplicateReview(IsolatedAsyncioTestCase):
         self.adapter = Adapter(Path(sys.executable), self.script, "test-1", 15)
         self.enterContext(patch.object(duplicates, "configured_adapter", return_value=self.adapter))
         self.enterContext(patch.object(duplicates, "report_directory", return_value=self.cache))
-        app = create_app(self.root, engine=self.engine)
+        app = create_app(self.root, engine=self.engine, inbox=self.tmp / "inbox")
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.client = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=app), base_url=ORIGIN, headers={"X-Naiwa-Admin": "1", "Origin": ORIGIN}))

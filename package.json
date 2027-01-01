@@ -25,6 +25,7 @@
     "migration:dry-run": "bun --no-orphans dev.mjs migration:dry-run",
     "migration:apply": "bun --no-orphans dev.mjs migration:apply",
     "migration:verify-import": "bun --no-orphans dev.mjs migration:verify-import",
+    "migration:preflight": "bun --no-orphans dev.mjs migration:preflight",
     "migration:rollback": "bun --no-orphans dev.mjs migration:rollback",
     "migration:export": "bun --no-orphans dev.mjs migration:export",
     "migration:preview": "bun --no-orphans dev.mjs migration:preview",
@@ -33,6 +34,9 @@
     "backup:full": "bun --no-orphans dev.mjs backup:full",
     "backup:list": "bun --no-orphans dev.mjs backup:list",
     "backup:verify": "bun --no-orphans dev.mjs backup:verify",
+    "db:schema": "bun --no-orphans dev.mjs db:schema",
+    "db:schema:export": "bun --no-orphans dev.mjs db:schema:export",
+    "db:schema:compare": "bun --no-orphans dev.mjs db:schema:compare",
     "db:status": "bun --no-orphans dev.mjs db:status",
     "db:backup": "bun --no-orphans dev.mjs db:backup",
     "db:migrate": "bun --no-orphans dev.mjs db:migrate"

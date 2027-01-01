@@ -12,6 +12,24 @@ import pytest
 from deploy.cloud.admin import avatar_transfer
 
 
+def test_failed_collection_supersedes_last_complete_backup(tmp_path, monkeypatch):
+    for name in ("NAIWA_BACKUP_HOME", "NAIWA_STORAGE", "NAIWA_PG_BIN"):
+        monkeypatch.setenv(name, str(tmp_path))
+    from deploy.cloud.admin import cloud_backup as b
+
+    monkeypatch.setattr(b, "WORK", tmp_path)
+    monkeypatch.setattr(b, "LOG", tmp_path / "events.jsonl")
+    b.record("backup_complete")
+    with (
+        patch.object(b, "collect", side_effect=RuntimeError("unavailable")),
+        pytest.raises(RuntimeError, match="unavailable"),
+    ):
+        b.backup(["test"])
+    assert [json.loads(line)["event"] for line in b.LOG.read_text().splitlines()] == [
+        "backup_complete", "collection_start",
+    ]
+
+
 @pytest.mark.parametrize("missing", [False, True])
 def test_collect_checks_original_and_selects_snapshot_tag(tmp_path, monkeypatch, missing):
     for name in ("NAIWA_BACKUP_HOME", "NAIWA_STORAGE", "NAIWA_PG_BIN"):

@@ -11,6 +11,8 @@ DEPLOYMENT_METADATA = {
     "NAIWA_CHECKS_ENV": "staging",
     "RAILWAY_GIT_COMMIT_SHA": "a" * 40,
     "NAIWA_DEPLOYED_AT": "2026-12-30T12:00:00Z",
+    "NAIWA_MODEL_OPERATOR_EMAIL": "runner@example.org",
+    "NAIWA_MODEL_WORKER_KEY": "b" * 64,
 }
 
 

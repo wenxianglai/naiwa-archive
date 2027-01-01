@@ -170,12 +170,13 @@ def test_failing_worker_preserves_manual_review(review, monkeypatch):
 
 
 def test_out_of_order_model_matches_and_cycle(tmp_path):
-    rows = [dict(digest=a, copy_of=b, answer="yes") for a, b in [("b", "a"), ("c", "b"), ("a", "b")]]
+    a, b, c = (key * 64 for key in "abc")
+    rows = [dict(digest=key, copy_of=other, answer="yes") for key, other in [(b, a), (c, b), (a, b)]]
     (tmp_path / ".model.jsonl").write_text("\n".join(map(json.dumps, rows)), "utf8")
-    views = [dict(state="waiting", digest=k, similar=None) for k in "abc"]
+    views = [dict(state="waiting", digest=k, similar=None) for k in (a, b, c)]
     add_opinions(views, tmp_path, {})
-    assert [v["twin"] for v in views] == [None, "a", "a"]
-    add_opinions(views, tmp_path, {"c": 29})
+    assert [v["twin"] for v in views] == [None, a, a]
+    add_opinions(views, tmp_path, {c: 29})
     assert [v["similar"] for v in views] == [29, 29, 29]
 
 
