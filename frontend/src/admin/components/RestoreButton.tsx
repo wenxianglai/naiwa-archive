@@ -14,6 +14,7 @@ interface RestoreProps {
 }
 
 interface Preview {
+  readonly residual: boolean;
   readonly restored: string;
   readonly canPress?: () => boolean;
   readonly issues: readonly RestoreIssue[];
@@ -38,7 +39,7 @@ export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreP
   async function check() {
     setPreview('checking');
     try {
-      const { issues, restored } = await api.restore(source);
+      const { issues, restored, residual_watermark } = await api.restore(source);
       onChecked?.(digest, issues);
       if (!ref.current?.open) return;
       if (!restored) {
@@ -50,7 +51,7 @@ export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreP
         load(original, '原图'),
         load(restoredImageOf(digest, restored), '修复后'),
       ]);
-      if (ref.current?.open) setPreview({ restored, issues, images, canPress });
+      if (ref.current?.open) setPreview({ restored, issues, images, canPress, residual: residual_watermark === true });
     } catch (error) {
       if (!ref.current?.open) return;
       ref.current.close();
@@ -84,7 +85,8 @@ export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreP
             ) : (
               <>
                 <p role="status">
-                  <b>{restoreAction(preview.issues)}</b> · 原图疑似{restoreReason(preview.issues)}。请核对修复图的配字和细节。
+                  <b>{restoreAction(preview.issues)}</b> · 原图疑似{restoreReason(preview.issues)}。
+                  {preview.residual ? '修复图仍疑似有水印，请放大核对。' : '请核对修复图的水印、配字和细节。'}
                 </p>
                 <div className="restore-images">
                   {preview.images.map((image) => (

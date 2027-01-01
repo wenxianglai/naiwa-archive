@@ -69,10 +69,13 @@ def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch,
     assert report["version"] == 4
     assert report["issues"] == (["watermark", "unclear"] if marked else ["unclear"])
     with Image.open(out / f"{digest}.png") as result:
-        assert result.size == (384, 256)
-        # 掩膜内的改动随原图放大。模型预测的纯色不能覆盖远处的背景。
-        assert result.getpixel((0, (row + 2) * 4 + 1)) == (color if marked else 255,) * 3 + (123,)
-        assert result.getpixel((380, 250)) == (255, 255, 255, 123)
+        # 这条掩膜没有足够的字形证据。保留原图，复检必须再次提示。
+        assert result.size == ((96, 64) if marked else (384, 256))
+        assert result.getpixel((0, row)) == (255, 255, 255, 123)
+        assert result.getpixel((result.width - 1, result.height - 1)) == (255, 255, 255, 123)
+    assert report["residual_watermark"] is marked
+    assert run(source, *args, "--scan-only") == 0
+    assert json.loads((out / f"{digest}.json").read_bytes()) == report
     (out / "scenes.json").write_text(json.dumps({digest: {"scene": "erase"}}))
     assert run(source, *args) == 0
     with Image.open(out / f"{digest}.png") as result:
@@ -81,7 +84,7 @@ def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch,
     assert sha256(source.read_bytes()).hexdigest() == digest
 
 
-@pytest.mark.parametrize("output", [".restore", ".restore/light", ".restore/light-v7"])
+@pytest.mark.parametrize("output", [".restore", ".restore/light", ".restore/light-v7", ".restore/light-v8"])
 @pytest.mark.parametrize(("scene", "issues"), [("keep", []), ("enhance", ["unclear"])])
 def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, scene, issues):
     source = tmp_path / "待审.png"
@@ -98,12 +101,12 @@ def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, s
 
     monkeypatch.setattr(restore_images, "load_light", lambda _: (unexpected_erase, None))
     assert restore_images.main() == 0
-    report = json.loads((folder / "light-v7" / f"{digest}.json").read_bytes())
+    report = json.loads((folder / "light-v8" / f"{digest}.json").read_bytes())
     assert report == {"version": 4, "review": review, "issues": issues}
     assert not list(folder.rglob("*.png"))
 
 
-@pytest.mark.parametrize("output", [".restore/light", ".restore/light-v7"])
+@pytest.mark.parametrize("output", [".restore/light", ".restore/light-v7", ".restore/light-v8"])
 def test_legacy_scan_cannot_write_light_report(tmp_path, monkeypatch, output):
     source = tmp_path / "待审.png"
     picture(source)

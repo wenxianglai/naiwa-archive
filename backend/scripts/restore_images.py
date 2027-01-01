@@ -28,7 +28,7 @@ MIN_EDGE_VARIANCE = 35
 EDGE_CHANGE = 4 / 255
 CENTER_CHANGE = 32 / 255
 REPORT_VERSION = 4
-LIGHT_CACHE = "light-v7"
+LIGHT_CACHE = "light-v8"
 SCENE_ISSUES = dict(SCENES.values())
 LIGHT_FILES = (
     "scripts/student_restore.py", "scripts/student_core.py",
@@ -129,11 +129,87 @@ def target_size(rgb: Image.Image) -> tuple[int, int]:
     return round(rgb.width * scale), round(rgb.height * scale)
 
 
+def diagonal_strip(original, side: int):
+    import cv2
+
+    h, w = original.shape[:2]
+    center = ((w - 1) / 2, (h - 1) / 2)
+    matrix = cv2.getRotationMatrix2D(center, 45, side / max(h, w))
+    matrix[0, 2] += (side + 128 - w) / 2
+    matrix[1, 2] += (128 - h) / 2
+    strip = cv2.warpAffine(original, matrix, (side + 128, 128), borderMode=cv2.BORDER_REPLICATE)
+    return strip, matrix
+
+
+def diagonal_fragments(original) -> tuple[bool, bool]:
+    if original.min() == original.max():
+        return False, False
+
+    import cv2
+    import numpy as np
+
+    strip, _ = diagonal_strip(original, 496)
+    gray = strip.min(axis=2)
+    strokes = np.clip(gray - cv2.GaussianBlur(gray, (0, 0), 3), -0.07, 0.07)
+
+    def matches(glyph, center):
+        region = strokes[32:112, center - 52:center + 52]
+        template = glyph - glyph.mean()
+        dot = cv2.matchTemplate(region, template, cv2.TM_CCORR)
+        energy = cv2.matchTemplate(region ** 2, np.ones_like(template), cv2.TM_CCORR)
+        min_contrast = 3 / 255
+        scale = np.sqrt(np.maximum(energy, glyph.size * min_contrast ** 2) * (template ** 2).sum())
+        return bool((dot / scale).max() > 0.50)
+
+    oq = np.zeros((40, 56), np.float32)
+    for x in (14, 39):
+        cv2.circle(oq, (x, 15), 9, 1, 3)
+    cv2.line(oq, (48, 5), (48, 34), 1, 3)
+    letter_m = np.zeros((32, 44), np.float32)
+    for x in (7, 20, 33):
+        cv2.line(letter_m, (x, 7), (x, 25), 1, 3)
+    for x in (14, 27):
+        cv2.ellipse(letter_m, (x, 13), (6, 7), 0, 180, 360, 1, 3)
+    return matches(oq, 294), matches(letter_m, 456)
+
+
+def erase_diagonal(model, original, clean, middle: bool, tail: bool):
+    import cv2
+    import numpy as np
+
+    h, w = original.shape[:2]
+    result = clean.copy()
+    domain = (middle, 544, .12, .65)
+    suffix = (tail, 384, .65, .88)
+    for present, side, left, right in (domain, suffix):
+        if not present:
+            continue
+        strip, matrix = diagonal_strip(original, side)
+        repaired, logits = model.look(strip)
+        mask = cv2.dilate((logits > 0).astype(np.float32), np.ones((5, 5), np.uint8))
+        mask[:32] = mask[112:] = 0
+        mask[:, :64 + round(side * left)] = mask[:, 64 + round(side * right):] = 0
+        flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+        weight = cv2.warpAffine(mask, matrix, (w, h), flags=flags)[..., None]
+        patch = cv2.warpAffine(repaired, matrix, (w, h), flags=flags)
+        result += (patch - result) * weight
+    return result
+
+
 def load_light(models: Path):
     check_models(models, light=True)
     # 管理端用 -I 启动脚本，显式加载同目录的轻量修复模块。
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import numpy as np
+    import restore_diagonal as diagonal
+    from restore_badge import badge, repair_badge
+    from restore_date import dated, repair_date
     from restore_detail import enhance
+    from restore_footer import footer, repair_footer
+    from restore_guard import protect
+    from restore_inset import inset, repair_inset
+    from restore_signature import repair_signature, signature
+    from restore_small import repair_small, small
 
     sys.path.insert(0, str(models / "scripts"))
     from student_restore import Restore, to_array, to_image  # type: ignore[import-not-found]
@@ -141,16 +217,72 @@ def load_light(models: Path):
     model = Restore(library=None)
 
     def erase(rgb: Image.Image, *, reviewed=False):
-        original = to_array(rgb)
+        alpha = to_array(rgb.getchannel("A")) if "A" in rgb.getbands() else None
+        original = to_array(rgb.convert("RGB") if alpha is not None else rgb)
         clean, mask = model.erase(original)
         if clean.shape != original.shape or mask.shape != original.shape[:2]:
             raise ValueError("水印检测结果与原图尺寸不匹配")
         if reviewed:
             return to_image(clean) if (mask > 0.5).any() else None
-        return to_image(clean) if visible_strokes(mask, abs(original - clean).mean(axis=2)) else None
+        network = clean
+        marked = visible_strokes(mask, abs(original - clean).mean(axis=2))
+        scale = diagonal.locate(original)
+        transparent = diagonal.locate(alpha) if alpha is not None else None
+        if ((scale and (scale != 1 or not diagonal.complete(original)))
+                or (transparent and (transparent != 1 or not diagonal.complete(alpha)))):
+            # 残字能检出但无法可靠反推原色。保留原尺寸，避免放大改变字形后绕过复检。
+            return rgb
+        stamp = badge(original, mask)
+        tiny = small(original, mask) if not stamp else None
+        framed = inset(original, mask)
+        handwritten = dated(original)
+        signed = signature(original)
+        cropped = footer(original)
+        middle, tail = diagonal_fragments(original) if not scale else (False, False)
+        if not (marked or stamp or tiny or framed or handwritten or scale or transparent or signed or cropped or middle or tail):
+            return None
+        if stamp:
+            clean = repair_badge(original, clean, mask, stamp)
+        elif tiny:
+            clean = repair_small(original, clean, mask, tiny)
+        else:
+            clean = protect(original, clean, mask) if marked else original
+        if framed:
+            clean = repair_inset(original, clean, mask, network)
+        if handwritten:
+            clean = repair_date(original, clean)
+            if dated(clean):
+                return rgb
+        if signed:
+            clean = repair_signature(model, original, clean)
+            if signature(clean):
+                return rgb
+        if cropped:
+            clean = repair_footer(original, clean)
+            if footer(clean):
+                return rgb
+        if scale == 1:
+            clean = diagonal.remove(original, clean)
+        elif middle or tail:
+            clean = erase_diagonal(model, original, clean, middle, tail)
+        if clean is original and not transparent:
+            return rgb
+        result = to_image(clean)
+        # 不能靠放大改变残字形状绕过复检。量化后未改动的角标保持原尺寸。
+        if (stamp or tiny) and not transparent and np.array_equal(np.asarray(result), np.asarray(rgb.convert("RGB"))):
+            return rgb
+        if scale or transparent:
+            result.info["preserve_detail"] = True
+        if transparent == 1:
+            repaired = diagonal.remove_alpha(alpha)
+            result.putalpha(Image.fromarray(np.rint(np.clip(repaired, 0, 1) * 255).astype(np.uint8)))
+        return result
 
     def enlarge(rgb: Image.Image):
         width, height = target_size(rgb)
+        # 已还原的斜字底图直接插值，避免高清网络抹掉原来的发丝、水纹。
+        if rgb.info.get("preserve_detail"):
+            return rgb.resize((width, height), Image.Resampling.LANCZOS)
         return enhance(rgb, model, width, height)
 
     return erase, enlarge
@@ -219,7 +351,26 @@ def erase_reviewed(rgb: Image.Image, review: dict, erase) -> None:
     rgb.paste(clean, box)
 
 
-def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dict | None = None) -> str:
+def detection_input(rgb, alpha):
+    if alpha is None:
+        return rgb
+    source = rgb.copy()
+    source.putalpha(alpha)
+    return source
+
+
+def residual_watermark(png: Path, erase) -> bool:
+    # 从落盘文件复检，包括放大及透明通道写回产生的变化，不套用原图复核清单。
+    with Image.open(png) as image:
+        alpha = image.getchannel("A") if "A" in image.getbands() else None
+        rgb = image.convert("RGB")
+        if alpha is not None:
+            rgb.paste("white", mask=alpha.point(lambda a: 0 if a else 255))
+        return erase(detection_input(rgb, alpha)) is not None
+
+
+def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dict | None = None,
+            *, light: bool = False) -> str:
     digest = sha256(raw).hexdigest()
     with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as source:
         if (getattr(source, "is_animated", False) or min(source.size) < 32 or max(source.size) > 4096
@@ -237,6 +388,7 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
         rgb.paste("white", mask=alpha.point(lambda a: 0 if a else 255))
     review = reviews.get(digest) if reviews else None
     record: dict[str, object] = {"version": REPORT_VERSION}
+    keep_size = False
     if review:
         scene = review["scene"]
         issues = SCENE_ISSUES[scene]
@@ -244,8 +396,13 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
         if "watermark" in issues:
             erase_reviewed(rgb, review, erase)
     else:
-        clean = erase(rgb)
+        source_rgb = detection_input(rgb, alpha) if light else rgb
+        clean = erase(source_rgb)
+        keep_size = light and clean is source_rgb
         if clean is not None:
+            if "A" in clean.getbands():
+                alpha = clean.getchannel("A")
+                clean = clean.convert("RGB")
             rgb = clean
         scene, issues = SCENES[clean is not None, unclear(rgb)]
     record["issues"] = issues
@@ -255,18 +412,22 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
         with suppress(OSError, ValueError):
             if report.is_file() and report.stat().st_size <= 4096 and target.is_file():
                 previous = json.loads(report.read_bytes())
+                if light and isinstance(previous, dict) and isinstance(previous.get("residual_watermark"), bool):
+                    previous.pop("residual_watermark")
                 if previous == {**record, "restored": sha256(target.read_bytes()).hexdigest()}:
                     return scene
 
     with TemporaryDirectory(dir=out) as stage:
         if scene != "keep" and not scan_only:
-            if scene in ("enhance", "both"):
+            if scene in ("enhance", "both") and not keep_size:
                 rgb = enlarge(rgb)
             if alpha is not None:
                 rgb.putalpha(alpha.resize(rgb.size, Image.Resampling.LANCZOS))
             png = Path(stage) / "result.png"
             rgb.save(png)
             record["restored"] = sha256(png.read_bytes()).hexdigest()
+            if light:
+                record["residual_watermark"] = residual_watermark(png, erase)
             png.replace(target)
         staged = Path(stage) / "result.json"
         staged.write_text(json.dumps(record), encoding="utf-8")
@@ -274,7 +435,7 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
     return scene
 
 
-def worker(out: Path, erase, enlarge, reviews) -> None:
+def worker(out: Path, erase, enlarge, reviews, *, light: bool = False) -> None:
     for line in sys.stdin:
         path, expected = json.loads(line)
         source = Path(path)
@@ -284,7 +445,7 @@ def worker(out: Path, erase, enlarge, reviews) -> None:
             raw = source.read_bytes()
             if sha256(raw).hexdigest() != expected:
                 raise ValueError("原图已改变")
-            scene = process(raw, out, erase, enlarge, False, reviews)
+            scene = process(raw, out, erase, enlarge, False, reviews, light=light)
         except IMAGE_ERRORS as error:
             print(f"{source.name} 无法修复：{error}", file=sys.stderr)
             scene = "failed"
@@ -315,7 +476,7 @@ def main() -> int:
     if args.light and out.name == ".restore":
         out = out / LIGHT_CACHE
     review_dir = out
-    if out.parent.name == ".restore" and out.name in ("light", LIGHT_CACHE):
+    if out.parent.name == ".restore" and out.name in ("light", "light-v7", LIGHT_CACHE):
         if not args.light:
             parser.error("轻量模型的结果目录不能用于完整版")
         # 兼容原来的批处理命令，旧报告和预览保留在原处。
@@ -331,7 +492,7 @@ def main() -> int:
     if args.worker:
         out.mkdir(parents=True, exist_ok=True)
         erase, enlarge = load_model(models.resolve())
-        worker(out, erase, enlarge, reviews)
+        worker(out, erase, enlarge, reviews, light=args.light)
         return 0
     source = args.source.resolve()
     if args.limit is not None and args.limit < 1:
@@ -352,7 +513,7 @@ def main() -> int:
     status = 0
     for path in islice(files, args.limit):
         try:
-            scene = process(path.read_bytes(), out, erase, enlarge, args.scan_only, reviews)
+            scene = process(path.read_bytes(), out, erase, enlarge, args.scan_only, reviews, light=args.light)
             print(path.name, scene, flush=True)
         except IMAGE_ERRORS as error:
             print(f"{path.name} 无法修复：{error}", file=sys.stderr)

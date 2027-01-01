@@ -30,6 +30,7 @@ class Preview(BaseModel):
     version: int = Field(exclude=True)
     review: dict | None = Field(default=None, exclude=True)
     issues: list[Literal["watermark", "unclear"]]
+    residual_watermark: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     restored: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
 
 

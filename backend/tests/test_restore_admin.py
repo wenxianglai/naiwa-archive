@@ -61,6 +61,8 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         out = Path(args[args.index("--out") + 1])
         report = {"version": restore.REPORT_VERSION, "issues": self.issues,
                   "restored": self.restored if self.issues else None}
+        if "--light" in args and self.issues:
+            report["residual_watermark"] = True
         if self.scenes.exists():
             assert Path(args[args.index("--review-dir") + 1]).samefile(self.scenes.parent)
             report["review"] = json.loads(self.scenes.read_bytes())[self.digest]
@@ -146,8 +148,18 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         folder.mkdir()
         (folder / f"{self.digest}.json").write_bytes(b'{"issues":[]}')
         assert "restore_issues" not in await self.entry()
+        previous = self.scenes.parent / "light-v7"
+        previous.mkdir()
+        (previous / f"{self.digest}.json").write_text(json.dumps({
+            "version": restore.REPORT_VERSION, "issues": self.issues, "restored": self.restored,
+        }))
+        (previous / f"{self.digest}.png").write_bytes(self.output)
+        assert (await self.admin.get(self.preview)).status_code == 409
         with patch("admin.restore._run_preview", side_effect=self.run_model) as launch:
-            assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
+            result = (await self.admin.post(self.path + "/restore")).json()
+            assert result["restored"] == self.restored
+            assert result["residual_watermark"] is True
+            assert (await self.admin.post(self.path + "/restore")).json() == result
             command = launch.call_args.args[0]
             assert command[:2] == [sys.executable, "-I"] and "--light" in command
             assert command[command.index("--models") + 1] == str(models.resolve())
@@ -173,7 +185,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             assert (await self.wait_finished())["counts"]["keep"] == 1
             command = launch.call_args.args[0]
             assert command[:2] == ["custom-python", "-I"] and "--light" in command and "--worker" in command
-            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light-v7")
+            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light-v8")
             assert command[command.index("--review-dir") + 1] == str(self.root.resolve() / ".restore")
         (models / "model/student/restore_grow2.onnx").unlink()
         assert (await self.admin.post(path, json=selection)).status_code == 503
