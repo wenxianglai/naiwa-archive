@@ -1,5 +1,6 @@
 """Local-only collection operations. No routes are mounted on the public application."""
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -76,7 +77,7 @@ def validated_image():
         raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
 
 
-def routes(root: Path, engine: Engine):
+def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractContextManager]):
     router = APIRouter()
 
     @router.post("/batch")
@@ -167,7 +168,7 @@ def routes(root: Path, engine: Engine):
             read_preview(root, x_previous_digest, restored)
         with validated_image():
             new, files = prepare(raw, digest)
-        with Session(engine) as db, db.begin():
+        with replacing(digest), Session(engine) as db, db.begin():
             lock_writes(db)
             item = db.get(Item, item_id, with_for_update=True)
             if item is None or item.merged_into_id is not None or item.deleted_at is not None:

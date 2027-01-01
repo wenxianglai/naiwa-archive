@@ -4,14 +4,16 @@ from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 import os
-from threading import Event
+from pathlib import Path
+from threading import Event, Lock
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from admin import model_review
+from admin import inbox, manage, model_review
 from admin.server import create_app
 from app.services.ingest import Metadata, ingest
 from tests.stores import store
@@ -131,6 +133,187 @@ def test_other_admins_only_refresh_the_list_when_membership_changes(client):
     assert revision() != restored
 
 
+def test_upload_publishes_revision_only_after_write(client, monkeypatch):
+    before = client.get(API).json()["inbox_revision"]
+    writing, scanned = Event(), Event()
+    write, scan = inbox._write, inbox._scan
+
+    def pause_write(*args):
+        writing.set()
+        assert scanned.wait(10)
+        return write(*args)
+
+    def observe_scan(*args):
+        entries = scan(*args)
+        if writing.is_set():
+            scanned.set()
+        return entries
+
+    monkeypatch.setattr(inbox, "_write", pause_write)
+    monkeypatch.setattr(inbox, "_scan", observe_scan)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sending = pool.submit(upload, client, photo())
+        assert writing.wait(10)
+        snapshot = client.get("/inbox").json()
+        key = sending.result(timeout=10)
+    assert snapshot["pictures"] == []
+    assert snapshot["inbox_revision"] == before
+    current = client.get("/inbox").json()
+    assert current["pictures"][0]["digest"] == key
+    assert current["inbox_revision"] != before
+    assert client.get(API).json()["inbox_revision"] == current["inbox_revision"]
+
+
+def test_failed_and_mismatched_upload_do_not_publish_revision(client):
+    before = client.get(API).json()["inbox_revision"]
+    raw = photo()
+    with patch("admin.inbox._write", side_effect=HTTPException(409, "write failed")):
+        assert client.post("/inbox?name=test.png", content=raw, headers=RAW).status_code == 409
+    assert client.get(API).json()["inbox_revision"] == before
+    expected = sha256(raw).hexdigest()
+    params = {"name": "test.png", "expected_digest": expected, "operation_id": "fixed"}
+    assert client.post("/inbox", params=params, content=photo("blue"), headers=RAW).status_code == 409
+    assert client.get("/inbox").json()["pictures"] == []
+    assert client.get(API).json()["inbox_revision"] == before
+    added = client.post("/inbox", params=params, content=raw, headers=RAW).json()
+    assert added["added"] and added["digest"] == expected
+    after = client.get(API).json()["inbox_revision"]
+    assert after != before
+    assert client.post("/inbox", params=params, content=raw, headers=RAW).json() == added
+    assert client.get(API).json()["inbox_revision"] == after
+
+
+@pytest.mark.parametrize("fault", ["lock", "save", "read", "cold-read", "directory"])
+def test_temporary_result_failure_preserves_lease(client, tmp_path, monkeypatch, fault):
+    key = upload(client, photo())
+    poll(client)
+    start(client, key)
+    lease = claim(client, key)
+    path = tmp_path / "inbox/test.png"
+    read = Path.read_bytes
+
+    def unavailable(file):
+        if file == path:
+            raise PermissionError
+        return read(file)
+
+    def busy(*args, **kwargs):
+        raise PermissionError
+
+    with monkeypatch.context() as failure:
+        if fault == "lock":
+            failure.setattr(inbox, "review_lock", busy)
+        elif fault == "directory":
+            failure.setattr(os, "scandir", busy)
+        elif fault == "save":
+            failure.setattr(model_review.Queue, "_save", busy)
+        else:
+            if fault == "cold-read":
+                inbox._forget(path)
+            failure.setattr(Path, "read_bytes", unavailable)
+        assert finish(client, key, lease).status_code == 503
+    status = client.get(API).json()
+    assert status["jobs"] == {key: "running"} and not status["results"]
+    assert finish(client, key, lease).status_code == 204
+    assert finish(client, key, lease).status_code == 409
+    assert client.get(API).json()["results"] == {key: SUGGESTION}
+
+
+def test_storage_retry_does_not_extend_lease(client, monkeypatch):
+    now = 0
+    monkeypatch.setattr(model_review, "monotonic", lambda: now)
+    key = upload(client, photo())
+    poll(client)
+    start(client, key)
+    lease = claim(client, key)
+    now = 299
+    with patch.object(model_review.Queue, "_save", side_effect=OSError):
+        assert finish(client, key, lease).status_code == 503
+    assert not client.get(API).json()["connected"]
+    now = 300
+    assert finish(client, key, lease).status_code == 409
+    assert client.get(API).json()["jobs"] == {key: "failed"}
+
+
+def replacement(client):
+    source, target = photo("yellow"), photo("blue")
+    accepted = client.post(f"/inbox/{upload(client, source)}/accept", json={}).json()
+    key = upload(client, target)
+    poll(client)
+    start(client, key)
+    lease = claim(client, key)
+
+    def replace(digest=sha256(source).hexdigest()):
+        return client.put(f"/library/{accepted['id']}/image", content=target,
+                          headers={**RAW, "X-Previous-Digest": digest})
+
+    return key, lease, replace
+
+
+def test_replace_clears_advice_only_after_commit(client):
+    key, lease, replace = replacement(client)
+    assert finish(client, key, lease).status_code == 204
+    start(client, key)
+    lease = claim(client, key)
+    before = client.get(API).json()
+    assert before["results"] == {key: SUGGESTION}
+    assert replace("0" * 64).status_code == 409
+    assert client.get(API).json() == before
+    assert replace().status_code == 200
+    after = client.get(API).json()
+    assert after["jobs"] == after["results"] == {}
+    assert before["inbox_revision"] != after["inbox_revision"] == client.get("/inbox").json()["inbox_revision"]
+    assert finish(client, key, lease).status_code == 409
+
+
+@pytest.mark.parametrize("replace_first", [False, True])
+def test_replacement_and_result_serialize(tmp_path, monkeypatch, replace_first):
+    held, contended, release = Event(), Event(), Event()
+    lock = Lock()
+
+    class ObservedLock:
+        def __enter__(self):
+            if lock.locked():
+                contended.set()
+            lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+
+    monkeypatch.setattr(inbox, "Lock", ObservedLock)
+    with site(tmp_path) as client:
+        key, lease, replace = replacement(client)
+        original = manage.publish if replace_first else model_review.Queue._save
+
+        def paused(*args, **kwargs):
+            held.set()
+            assert release.wait(10)
+            return original(*args, **kwargs)
+
+        if replace_first:
+            monkeypatch.setattr(manage, "publish", paused)
+        else:
+            monkeypatch.setattr(model_review.Queue, "_save", paused)
+
+        def result():
+            return finish(client, key, lease)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(replace if replace_first else result)
+            try:
+                assert held.wait(10)
+                second = pool.submit(result if replace_first else replace)
+                second.add_done_callback(lambda _: contended.set())
+                assert contended.wait(10) and not second.done()
+            finally:
+                release.set()
+            assert first.result(timeout=10).status_code == (200 if replace_first else 204)
+            assert second.result(timeout=10).status_code == (409 if replace_first else 200)
+        after = client.get(API).json()
+        assert after["jobs"] == after["results"] == {}
+        assert (tmp_path / f"inbox/.model-review/{key}.json").exists() is not replace_first
+
+
 def test_results_survive_restart_but_leases_do_not(tmp_path):
     with site(tmp_path) as client:
         first = upload(client, photo())
@@ -222,6 +405,7 @@ def test_expiration_manual_retry_and_retention_on_failure(client, monkeypatch):
     start(client, first, second)
     expired = claim(client, first)
     now = 30
+    assert not client.get(API).json()["connected"]
     assert start(client, first).status_code == 409
     now = 300
     assert finish(client, first, expired).status_code == 409

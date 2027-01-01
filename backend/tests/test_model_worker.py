@@ -186,7 +186,7 @@ def test_slow_job_sends_authenticated_heartbeats_without_claiming_again(https, m
         return json.loads(worker.receive(pipe, 240, heartbeat))
 
     with pytest.raises(KeyboardInterrupt):
-        worker.run(KEY, infer)
+        worker.run(KEY, infer, lambda: True)
     assert [path for path, _, _ in requests] == [
         "/model-review/claim", "/model-review/heartbeat", "/model-review/heartbeat",
         "/model-review/result", "/model-review/claim",
@@ -217,15 +217,81 @@ def test_heartbeat_time_counts_towards_model_timeout(monkeypatch):
     assert now == 35 and beats == [12, 24]
 
 
-def test_dead_model_reports_failure_and_stops_claiming(https, monkeypatch):
+def exit_after_ready(models, folder, pipe):
+    with pipe:
+        pipe.send_bytes(b"ready")
+
+
+def test_child_exited_after_ready_never_claims(tmp_path, https, monkeypatch, capsys):
+    requests, _ = https
+    monkeypatch.setattr(worker, "serve", exit_after_ready)
+    monkeypatch.setattr(worker, "access_token", lambda: pytest.fail("unexpected login"))
+    with worker.local_model(tmp_path) as (infer, process):
+        process.join(timeout=5)
+        assert process.exitcode == 0
+        with pytest.raises(worker.ModelUnavailable, match="重启"):
+            worker.run(KEY, infer, process.is_alive)
+    assert not requests and "模型已就绪" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status", [204, 503])
+def test_child_exit_while_idle_stops_polling(status, https, monkeypatch):
+    requests, replies = https
+    replies.append(Response(status))
+    monkeypatch.setattr(worker, "access_token", lambda: TOKEN)
+    alive = True
+
+    def sleep(delay):
+        nonlocal alive
+        assert delay == 5
+        alive = False
+
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=sleep))
+    with pytest.raises(worker.ModelUnavailable, match="重启"):
+        worker.run(KEY, Mock(), lambda: alive)
+    assert [path for path, _, _ in requests] == ["/model-review/claim"]
+
+
+def test_dead_model_reports_failure_without_heartbeat_or_another_claim(https, monkeypatch):
     requests, replies = https
     raw = picture()
     replies.extend([Response(200, raw), Response(204)])
     monkeypatch.setattr(worker, "access_token", lambda: TOKEN)
-    with pytest.raises(worker.ModelUnavailable):
-        worker.run(KEY, Mock(side_effect=worker.ModelUnavailable()))
+    alive = True
+
+    def infer(job, heartbeat):
+        nonlocal alive
+        alive = False
+        heartbeat()
+
+    with pytest.raises(worker.ModelUnavailable, match="重启"):
+        worker.run(KEY, infer, lambda: alive)
     assert [path for path, _, _ in requests] == ["/model-review/claim", "/model-review/result"]
     assert json.loads(requests[1][1]) == dict(digest=sha256(raw).hexdigest(), lease=LEASE, suggestion=None)
+
+
+@pytest.mark.parametrize("status", [204, 409])
+def test_child_exit_preserves_ready_result_for_retry_until_accepted_or_stale(status, https, monkeypatch):
+    requests, replies = https
+    raw = picture()
+    replies.extend([Response(200, raw), Response(503), Response(status)])
+    monkeypatch.setattr(worker, "access_token", lambda: TOKEN)
+    sleeps: list[int] = []
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=sleeps.append))
+    alive = True
+    suggestion = dict(answer="yes", tag=["表情"], series=None, name="表情", version="a" * 12)
+
+    def infer(job, heartbeat):
+        nonlocal alive
+        alive = False
+        return suggestion
+
+    with pytest.raises(worker.ModelUnavailable, match="重启"):
+        worker.run(KEY, infer, lambda: alive)
+    assert sleeps == [5]
+    assert [path for path, _, _ in requests] == ["/model-review/claim", "/model-review/result", "/model-review/result"]
+    assert requests[1] == requests[2]
+    assert json.loads(requests[1][1]) == dict(digest=sha256(raw).hexdigest(), lease=LEASE, suggestion=suggestion)
 
 
 @pytest.mark.parametrize("response", [

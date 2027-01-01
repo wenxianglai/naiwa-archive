@@ -201,7 +201,7 @@ def local_model(models: Path):
         try:
             if receive(parent, 300) != b"ready":
                 raise WorkerError("模型启动失败。")
-            yield infer
+            yield infer, process
         finally:
             parent.close()
             process.join(timeout=3)
@@ -210,15 +210,24 @@ def local_model(models: Path):
                 process.join()
 
 
-def run(key: str, infer) -> None:
+def run(key: str, infer, is_alive: Callable[[], bool]) -> None:
+    def check_model() -> None:
+        if not is_alive():
+            raise ModelUnavailable("模型进程已退出，已停止领取任务和发送心跳，请重启工作程序。")
+
+    check_model()
     headers = {"Origin": ORIGIN, "X-Naiwa-Admin": "1", "CF-Access-Token": access_token(), "X-Naiwa-Model-Key": key}
 
     def heartbeat() -> None:
+        check_model()
         post(headers, heartbeat=True)
 
     result = None
     print("模型已就绪，正在等待管理端任务。按 Ctrl+C 停止。", flush=True)
     while True:
+        # 子进程退出后仍可用原租约回传已算好的结果，但不能再领图。
+        if result is None:
+            check_model()
         try:
             job = post(headers, result)
         except (OSError, HTTPException):
@@ -238,6 +247,7 @@ def run(key: str, infer) -> None:
                 # 设备故障时尽量立即释放本次任务。离线时由管理端按原期限回收。
                 with suppress(OSError, HTTPException):
                     post(headers, result)
+                check_model()
                 raise
             del job
 
@@ -259,8 +269,8 @@ def main() -> int:
             return 0
         if not re.fullmatch("[0-9a-f]{64}", key):
             raise WorkerError(f"请在本机设置 {KEY}。")
-        with local_model(models) as infer:
-            run(key, infer)
+        with local_model(models) as (infer, process):
+            run(key, infer, process.is_alive)
     except KeyboardInterrupt:
         return 130
     except WorkerError as error:

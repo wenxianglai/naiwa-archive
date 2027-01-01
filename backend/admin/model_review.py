@@ -220,20 +220,24 @@ class Queue:
                 job = self.jobs.get(digest)
                 if not job or job.state != "running" or job.lease != answer.lease:
                     raise HTTPException(409, "任务已失效，请重新领取")
+                entries = waiting()
                 try:
-                    image(waiting(), digest)
+                    image(entries, digest)
                 except HTTPException:
                     self.discard(digest)
                     raise
-                # 重新运行失败时保留上一次成功的建议。失败和超时只允许人工重试。
-                self.jobs[digest] = Job("failed")
                 if monotonic() >= job.deadline:
+                    self.jobs[digest] = Job("failed")
                     raise HTTPException(409, "任务已超时，请重新领取")
-                self.last_seen = monotonic()
-                if answer.suggestion is not None:
+                # 设备可在推理进程退出后重发已算好的结果。只有领取和心跳能证明仍可接单。
+                if answer.suggestion is None:
+                    # 推理失败可由人工重跑。重新运行失败不覆盖旧建议。
+                    self.jobs[digest] = Job("failed")
+                else:
                     try:
                         self._save(digest, answer.suggestion)
                     except OSError as exc:
+                        # 暂时写入失败，设备可用原凭证重发，不能延长任务期限。
                         raise HTTPException(503, "暂时无法保存模型建议") from exc
                     del self.jobs[digest]
                 return Response(status_code=204)
