@@ -101,17 +101,19 @@ def _is_picture(entry: os.DirEntry) -> bool:
             and entry.is_file(follow_symlinks=False))
 
 
-def _listing(folder: Path) -> list[os.DirEntry]:
+def _listing(folder: Path, *, strict: bool = False) -> list[os.DirEntry]:
     try:
         with os.scandir(folder) as it:
             pictures = [entry for entry in it if _is_picture(entry)]
     except OSError:
+        if strict:
+            raise
         return []
     return sorted(pictures, key=lambda entry: natural_key(Path(entry.name)))
 
 
-def _candidates(folder: Path, *, pending_only: bool) -> list[tuple[os.DirEntry, str | None]]:
-    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder)]
+def _candidates(folder: Path, *, pending_only: bool, strict: bool) -> list[tuple[os.DirEntry, str | None]]:
+    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder, strict=strict)]
     if pending_only:
         return found
     for reason in REASONS:
@@ -185,12 +187,15 @@ def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
         yield path, picture[0]
 
 
-def _files(folder: Path, *, pending_only: bool = False) -> Iterator[Entry]:
+def _files(folder: Path, *, pending_only: bool = False, strict: bool = False) -> Iterator[Entry]:
     files = []
-    for dir_entry, reason in _candidates(folder, pending_only=pending_only):
-        with suppress(OSError):
+    for dir_entry, reason in _candidates(folder, pending_only=pending_only, strict=strict):
+        try:
             files.append((Path(dir_entry.path), dir_entry.stat(), reason))
-    for path, stat, reason, picture in _fingerprints(files):
+        except OSError:
+            if strict:
+                raise
+    for path, stat, reason, picture in _fingerprints(files, skip_unreadable=not strict):
         digest, dhash, width, height = picture
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
                     width, height, getattr(stat, "st_birthtime", stat.st_mtime))
@@ -381,13 +386,16 @@ def _forget(path: Path):
         _CACHE.pop((str(path), stat.st_size, stat.st_mtime_ns), None)
 
 
-def _verified(entry: Entry) -> bytes | None:
-    with suppress(OSError):
+def _verified(entry: Entry, *, strict: bool = False) -> bytes | None:
+    try:
         if S_ISREG(entry.path.lstat().st_mode):
             raw = entry.path.read_bytes()
             if hashlib.sha256(raw).hexdigest() == entry.digest:
                 return raw
             _forget(entry.path)
+    except OSError as exc:
+        if strict and not isinstance(exc, FileNotFoundError):
+            raise
     return None
 
 
@@ -410,8 +418,45 @@ def count_waiting(inbox: Path, engine: Engine, root: Path) -> int:
         return len(waiting - _library(db, root).keys())
 
 
-def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Result],
+class ReviewState:
+    """图库换图、待审操作和设备共用一把锁。先锁审核目录，再进入数据库事务。"""
+
+    def __init__(self, inbox: Path):
+        self.inbox = inbox
+        self.moving = Lock()
+        self.on_change: Callable[[str], None] | None = None
+        self.added: dict[str, Added] = {}
+
+    @contextmanager
+    def changing(self, *, io_status: int = 409):
+        try:
+            with self.moving:
+                self.inbox.mkdir(parents=True, exist_ok=True)
+                with review_lock(self.inbox):
+                    yield
+        except OSError as exc:
+            raise HTTPException(io_status, "暂时无法读取或锁定审核图片，请稍后重试") from exc
+
+    @contextmanager
+    def replacing(self, digest: str):
+        with self.changing(io_status=503):
+            yield
+            # 仅在换图事务正常提交后、释放审核锁之前，作废旧凭证。
+            self.changed(digest)
+
+    def changed(self, digest: str, upload: Added | None = None) -> None:
+        """在审核锁内先更新撤销凭证，再通知订阅待审变化的队列。"""
+        if upload is None:
+            self.added.pop(digest, None)
+        else:
+            self.added[digest] = upload
+        if self.on_change is not None:
+            self.on_change(digest)
+
+
+def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[..., Result],
            analyzer: Analyzer | None = None, cloud: bool = False) -> APIRouter:
+    inbox, changing = state.inbox, state.changing
     router = APIRouter()
     jobs = restore.Jobs(root)
     light = None if cloud else light_models()
@@ -422,8 +467,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Re
     router.get("/inbox/crawl")(collection.status)
     router.post("/inbox/crawl")(collection.start)
     router.post("/inbox/crawl/stop")(collection.stop)
-    moving = Lock()
-    added: dict[str, Added] = {}
+    added = state.added
     rejections: dict[str, Rejection] = {}
     previews: dict[str, Entry] = {}
 
@@ -443,17 +487,6 @@ def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Re
                 entries[digest] = replace(entries[digest], source_title=title)
         previews = entries
         return entries
-
-    @contextmanager
-    def changing():
-        # 同一实例内先排队，跨实例和模型脚本共用文件锁。取得锁后再读取审核状态。
-        try:
-            with moving:
-                inbox.mkdir(parents=True, exist_ok=True)
-                with review_lock(inbox):
-                    yield
-        except OSError as exc:
-            raise HTTPException(409, "暂时无法读取或锁定审核图片，请刷新后重试") from exc
 
     @router.get("/inbox")
     def listing():
@@ -531,15 +564,18 @@ def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Re
                         if os.path.samestat(previous.image, entry.path.stat()):
                             return {"digest": digest, "state": "waiting", "added": True, "undo_token": previous.token}
                 return {"digest": digest, "state": "rejected" if entry.reason else "waiting", "added": False}
-            added[digest] = _write(raw, inbox / _file_name(name, extension), digest, source)
-            if operation_id:
-                added[digest] = replace(added[digest], operation_id=operation_id)
-            return {"digest": digest, "state": "waiting", "added": True, "undo_token": added[digest].token}
+            uploaded = _write(raw, inbox / _file_name(name, extension), digest, source)
+            state.changed(digest, replace(uploaded, operation_id=operation_id))
+            return {"digest": digest, "state": "waiting", "added": True, "undo_token": uploaded.token}
 
     @router.post("/inbox")
     def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream"),
-            operation_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,80}$")):
-        return save(name, raw, hashlib.sha256(raw).hexdigest(), operation_id=operation_id)
+            operation_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,80}$"),
+            expected_digest: str | None = Query(None, pattern=r"^[0-9a-f]{64}$")):
+        digest = hashlib.sha256(raw).hexdigest()
+        if expected_digest is not None and digest != expected_digest:
+            raise HTTPException(409, "图片在预检后已改变，请重新选择")
+        return save(name, raw, digest, operation_id=operation_id)
 
     @router.post("/inbox/download/preview")
     def preview_download(request: Preview):
@@ -595,7 +631,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Re
                             continue
                         staged.unlink()
                     uploaded.remove_source(digest)
-                    del added[digest]
+                    state.changed(digest)
                     removed.append(digest)
                 except PermissionError:
                     retry.append(digest)
@@ -717,7 +753,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Re
                     result = approve(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")
-            added.pop(digest, None)
+            state.changed(digest)
             return result
 
     @router.put("/inbox/{digest}")
@@ -752,7 +788,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, approve: Callable[..., Re
                 paths = [copy.path for copy in copies if copy.reason == entry.reason]
             if paths:
                 destinations = _relocate(paths, digest, change.reason, inbox)
-                added.pop(digest, None)
+                state.changed(digest)
                 rejections.pop(digest, None)
                 if change.waiting_only and change.reason:
                     rejections[digest] = Rejection(uuid4().hex, change.reason, {p: p.stat() for p in destinations})

@@ -103,11 +103,12 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
     if duplicate_review:
         app.include_router(merges.routes(root, engine))
         app.include_router(duplicates.routes(duplicate_jobs))
-    app.include_router(manage_routes(root, engine))
+    review = inbox_routes.ReviewState(inbox)
+    app.include_router(manage_routes(root, engine, replacing=review.replacing))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))
     app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
-    app.include_router(inbox_routes.routes(root, engine, inbox, approve=ingest,
+    app.include_router(inbox_routes.routes(root, engine, review, approve=ingest,
                                            analyzer=None if cloud else analyzer, cloud=cloud))
 
     @app.get("/library")

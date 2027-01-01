@@ -1,5 +1,6 @@
 """Local-only collection operations. No routes are mounted on the public application."""
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -68,15 +69,6 @@ def describe(row: Item) -> dict:
             "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
 
 
-@contextmanager
-def validated_image():
-    try:
-        yield
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
-            Image.DecompressionBombError) as exc:
-        raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
-
-
 def _original(root: Path, item: Item, *, verify: bool) -> tuple[Path, int, int, int, int]:
     path = root / item.media_key("original")
     try:
@@ -91,7 +83,16 @@ def _original(root: Path, item: Item, *, verify: bool) -> tuple[Path, int, int, 
     return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def routes(root: Path, engine: Engine):
+@contextmanager
+def validated_image():
+    try:
+        yield
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
+            Image.DecompressionBombError) as exc:
+        raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
+
+
+def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractContextManager]):
     router = APIRouter()
 
     @router.post("/batch")
@@ -187,7 +188,7 @@ def routes(root: Path, engine: Engine):
             raise HTTPException(409, "修复图已改变，请重新预览")
         with validated_image():
             new, files = prepare(raw, digest)
-        with Session(engine) as db, db.begin():
+        with replacing(digest), Session(engine) as db, db.begin():
             lock_writes(db)
             item = db.get(Item, item_id, with_for_update=True)
             if item is None or item.merged_into_id is not None or item.deleted_at is not None:
