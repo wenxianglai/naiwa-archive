@@ -9,6 +9,7 @@ import type { Entry, EntryState } from '../data/api';
 import { imageOf, waitingImageOf } from '../data/api';
 import { chooseFiles } from '../data/files';
 import {
+  batchEntries,
   clearSearch,
   desk,
   entriesIn,
@@ -24,6 +25,7 @@ import {
   searchFor,
   switchTab,
   takeFiles,
+  useReviewRefresh,
   walk,
 } from '../features/review/desk';
 import { useSuggestions } from '../features/review/useSuggestions';
@@ -53,7 +55,10 @@ export function ReviewPage() {
 }
 
 function ReviewDesk() {
-  const { tab, query, list, shown, images, filters, entries, accepting } = desk.use();
+  const queue = useReviewRefresh();
+  const state = queue.state;
+  const { tab, query, list, shown, images, filters, entries, accepting } = state;
+  const visible = batchEntries(state).length;
   const { rows, start, total } = queuePage();
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
@@ -62,7 +67,7 @@ function ReviewDesk() {
   const navigate = useNavigate();
   useArrowKeys(walk);
   useDrop(takeFiles);
-  useSuggestions(tab === 'waiting' && pending.length > 0);
+  useSuggestions(queue);
 
   useEffect(() => {
     navigate(shown ? `/review/${shown.digest}` : '/review', { replace: true });
@@ -122,9 +127,10 @@ function ReviewDesk() {
 
       {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
       {tab === 'waiting' && pending.length > 0 && (
-        <ReviewFilters options={options} visible={list.length} value={filters} change={filterBy} />
+        <ReviewFilters options={options} visible={visible} value={filters} change={filterBy} />
       )}
       {tab === 'waiting' && <Groups />}
+      {state.pinned && <p className="muted">当前图片已不符合筛选，切图后移出本组。</p>}
 
       {list.length === 0 ? (
         <Empty />

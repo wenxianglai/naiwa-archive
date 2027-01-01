@@ -7,14 +7,12 @@ import { Icon } from '../../../components/Icon';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { chooseFiles } from '../../data/files';
-import { readStatus } from '../../data/status';
 import { codeOf, count } from '../../format';
 import { useDrop } from '../../hooks';
 import { isEnter, LONGEST_NAME } from '../../labels';
-import { afterMessage, say, tell } from '../../messages';
-import { takeBack } from '../review/intake';
+import { say } from '../../messages';
 import type { Upload, UploadRow } from './uploads';
-import { hideUpload, openUploads, showUpload } from './uploads';
+import { hideUpload, openUploads, reportUpload, showUpload } from './uploads';
 
 const NEW_SERIES = ' '; // 选了“新合集…”。合集的名字不会是一个空格
 
@@ -33,28 +31,11 @@ function UploadDialog({ upload }: { upload: Upload }) {
   useDrop(upload.addFiles, dialogRef);
 
   async function send() {
-    const { uploaded, failed, lost } = await upload.send();
+    const result = await upload.send();
     if (upload.state.get().rows.length === 0) dialogRef.current?.close();
     // 上传时把弹窗关掉了，就看不到哪些没有收下，所以再打开它
-    if (failed > 0) showUpload(upload);
-    const added = uploaded.filter((row) => row.added).length;
-    const existing = uploaded.length - added;
-    const result = `已加入待审核 ${count(added)} 张` + (existing ? `，另有 ${count(existing)} 张已在队列` : '');
-    if (added) void readStatus().catch(() => {});
-    if (lost) {
-      const text = `${result}，还有 ${count(failed)} 张未上传。${lost.message}`;
-      afterMessage(() => tell(text, { isProblem: true }));
-    } else if (uploaded.length === 0) {
-      afterMessage(() => tell(`${count(failed)} 张图片未加入队列，原因写在图片下面`, { isProblem: true }));
-    } else {
-      const rest = failed > 0 ? `，${count(failed)} 张没有成功` : '';
-      const undo = async () => {
-        const { removed, restored } = await takeBack({ pictures: uploaded });
-        void readStatus().catch(() => {});
-        say(`已从待审核移除 ${count(removed)} 张，撤销 ${count(restored)} 条清单标注`);
-      };
-      afterMessage(() => say(result + rest, uploaded.some((row) => row.added || row.draft) ? undo : undefined));
-    }
+    if (result.failed > 0) showUpload(upload);
+    reportUpload(result);
   }
 
   function handleClosed() {

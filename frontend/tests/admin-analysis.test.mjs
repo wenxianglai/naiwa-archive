@@ -27,13 +27,18 @@ async function review(t, answer, first = picture('a'), inbox = { allow_local_ana
     },
   });
   const requests = [];
+  const reads = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') return Response.json({ pictures: [first, picture('b')], ...inbox });
+    if (path === 'inbox') {
+      reads.push(options.signal);
+      return Response.json({ pictures: [first, picture('b')], ...inbox });
+    }
     if (path === 'vocabulary') return Response.json({ series: [], tag: [] });
     requests.push({ path, ...options });
-    return Response.json(await answer(requests.length));
+    return Response.json(await answer(requests.length, path));
   });
-  const { desk, openDesk, openEntry, entryWith, changeForm, acceptTogether } = await page.load('admin/features/review/desk.ts');
+  const { desk, openDesk, readInbox, openEntry, entryWith, changeForm, acceptTogether, useReviewRefresh }
+    = await page.load('admin/features/review/desk.ts');
   const { useAnalysis } = await page.load('admin/features/review/useAnalysis.ts');
   const { useSuggestions } = await page.load('admin/features/review/useSuggestions.ts');
   const { labelsIn } = await page.load('admin/labels.ts');
@@ -41,16 +46,21 @@ async function review(t, answer, first = picture('a'), inbox = { allow_local_ana
   t.mock.timers.enable({ apis: ['setTimeout'] });
   Object.assign(window, { setTimeout, clearTimeout });
   return {
-    requests, saved, isIn, doubtAbout, remarkOn,
+    requests, reads, saved, isIn, doubtAbout, remarkOn,
     load: page.load, show: page.show,
     current: desk.get,
     together: (entries) => act(() => acceptTogether(entries)),
     labels: () => labelsIn(desk.get().form),
-    start: async () => {
+    start: async (batch = false) => {
+      if (batch) {
+        await readInbox();
+        return page.show(() => useSuggestions(useReviewRefresh(true, 'batch')));
+      }
       await openDesk();
       return page.show(() => {
-        useSuggestions(true);
-        return useAnalysis(desk.use().shown.digest);
+        const queue = useReviewRefresh();
+        useSuggestions(queue);
+        return useAnalysis(queue.state.shown?.digest);
       });
     },
     move: (digest) => act(() => openEntry(entryWith(digest))),
@@ -59,6 +69,129 @@ async function review(t, answer, first = picture('a'), inbox = { allow_local_ana
     leave: () => page.show(() => null),
   };
 }
+
+for (const batch of [false, true]) {
+  const title = batch ? '批量页' : '逐张页';
+  test(title + '空队列在图片页上传完成和撤销时立即更新，徽标与列表一致', async (t) => {
+    const inbox = { pictures: [] };
+    const r = await review(t, (_, path) => {
+      if (path === 'inbox/undo') {
+        inbox.pictures = [];
+        return { removed: ['a'] };
+      }
+      return { waiting: inbox.pictures.length };
+    }, undefined, inbox);
+    const { reportUpload } = await r.load('admin/features/pictures/uploads.ts');
+    const { message } = await r.load('admin/messages.ts');
+    const { waiting } = await r.load('admin/data/status.ts');
+    const ids = () => (batch ? r.current().entries : r.current().list).map((entry) => entry.digest);
+    await r.start(batch);
+    assert.deepEqual(ids(), []);
+    inbox.pictures = [picture('a')];
+    await act(() => reportUpload({ uploaded: [{ digest: 'a', added: true, undo_token: 'one' }], failed: 0 }));
+    assert.deepEqual(ids(), ['a']);
+    assert.equal(waiting.get(), 1);
+    if (!batch) assert.equal(r.current().shown.digest, 'a');
+    await act(message.get().buttons.find(({ label }) => label === '撤销').action);
+    assert.deepEqual(ids(), []);
+    assert.equal(r.current().shown, undefined);
+    assert.equal(waiting.get(), 0);
+    await r.tick(24_000);
+    assert.deepEqual(r.requests.map(({ path }) => path), ['status', 'inbox/undo', 'status']);
+    assert.equal(r.reads.length, 3);
+  });
+
+  test(title + '云端空队列仍轮询，其他管理员变更队列时才重读', async (t) => {
+    const inbox = { pictures: [], inbox_revision: 'one' };
+    const r = await review(t, () => ({ inbox_revision: inbox.inbox_revision, results: {} }), undefined, inbox);
+    const { waiting } = await r.load('admin/data/status.ts');
+    await r.start(batch);
+    await r.tick(8000);
+    assert.equal(r.reads.length, 1);
+    inbox.inbox_revision = 'two';
+    inbox.pictures = [picture('a')];
+    await r.tick(8000);
+    assert.equal(r.current().entries[0].digest, 'a');
+    if (!batch) assert.equal(r.current().shown.digest, 'a');
+    assert.equal(waiting.get(), 1);
+    await r.tick(8000);
+    assert.equal(r.reads.length, 2);
+    inbox.inbox_revision = 'three';
+    inbox.pictures = [{ ...picture('a'), state: 'accepted' }];
+    await r.tick(8000);
+    assert.equal(r.current().entries[0].state, 'accepted');
+    assert.equal(r.current().shown, undefined);
+    assert.equal(waiting.get(), 0);
+    assert.equal(r.reads.length, 3);
+    assert.ok(r.requests.every(({ path, method }) => path === 'model-review' && !method));
+  });
+}
+
+test('首屏读取期间完成的上传也会刷新，撤销后丢弃迟到的队列和徽标', async (t) => {
+  const inbox = { pictures: [] };
+  const slowBadge = Promise.withResolvers();
+  const r = await review(t, (n) => n === 2 ? slowBadge.promise : { waiting: inbox.pictures.length }, undefined, inbox);
+  const { openDesk, useReviewRefresh } = await r.load('admin/features/review/desk.ts');
+  const { useSuggestions } = await r.load('admin/features/review/useSuggestions.ts');
+  const { notifyInboxChange, waiting } = await r.load('admin/data/status.ts');
+  const { api } = await r.load('admin/data/api.ts');
+  const loading = openDesk();
+  inbox.pictures = [picture('a')];
+  notifyInboxChange();
+  await loading;
+  await r.show(() => useSuggestions(useReviewRefresh()));
+  assert.equal(r.current().shown.digest, 'a');
+  assert.equal(waiting.get(), 1);
+
+  const slowInbox = Promise.withResolvers();
+  const read = t.mock.method(api, 'inbox', () => slowInbox.promise, { times: 1 });
+  await act(notifyInboxChange);
+  await act(notifyInboxChange);
+  assert.equal(read.mock.calls[0].arguments[0].aborted, true);
+  await act(async () => {
+    slowInbox.resolve({ pictures: [picture('a'), picture('b')] });
+    slowBadge.resolve({ waiting: 2 });
+  });
+  assert.deepEqual(r.current().list.map(({ digest }) => digest), ['a']);
+  assert.equal(waiting.get(), 1);
+});
+
+test('迟到的建议会让搜索和筛选从零命中变为一张，正在编辑的图片、草稿和焦点保留到切图', async (t) => {
+  const advice = { ...model, name: '挥手问好', version: 'v1' };
+  const status = { inbox_revision: 'one', results: { a: advice } };
+  const r = await review(t, () => status, undefined, { inbox_revision: 'one' });
+  const { searchFor, filterBy, batchEntries } = await r.load('admin/features/review/desk.ts');
+  await r.start();
+  await act(() => filterBy({ ...r.current().filters, tag: '开心' }));
+  const search = { id: 'search', closest: () => null };
+  document.activeElement = search;
+  await act(() => searchFor('问好'));
+  assert.deepEqual(r.current().list, []);
+  await r.tick(8000);
+  assert.equal(document.activeElement, search);
+  assert.deepEqual(r.current().list.map(({ digest }) => digest), ['a']);
+  assert.equal(r.current().shown.digest, 'a');
+  assert.equal(r.labels().name, '挥手问好');
+
+  const editor = { id: 'picture-name', closest: (selector) => selector === '.label-editor' ? editor : null };
+  document.activeElement = editor;
+  await r.edit({ name: '正在写' });
+  const { formNumber } = r.current();
+  const draft = r.saved.get('naiwa:v1:a');
+  status.results = { a: { ...advice, name: '新建议' }, b: advice };
+  await r.tick(8000);
+  assert.equal(document.activeElement, editor);
+  assert.equal(r.current().formNumber, formNumber);
+  assert.equal(r.current().shown.digest, 'a');
+  assert.equal(r.labels().name, '正在写');
+  assert.equal(r.saved.get('naiwa:v1:a'), draft);
+  assert.deepEqual(batchEntries().map(({ digest }) => digest), ['b']);
+  await r.move('b');
+  assert.deepEqual(r.current().list.map(({ digest }) => digest), ['b']);
+  assert.equal(r.current().query, '问好');
+  assert.equal(r.current().filters.tag, '开心');
+  assert.equal(r.reads.length, 1);
+});
 
 test('云端审核不启动推理，延迟回传只更新未改过的表单，保存清空和输入中的内容', async (t) => {
   const advice = { ...model, name: '挥手问好', version: 'v1' };

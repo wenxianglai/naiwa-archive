@@ -2,15 +2,17 @@ import { useState } from 'react';
 import { Pick } from '../../components/LabelEditor';
 import { count } from '../../format';
 import { AcceptDialog } from './AcceptDialog';
-import { desk, entriesIn, switchGroup } from './desk';
+import { batchEntries, desk, entriesIn, switchGroup } from './desk';
 import { GROUPS, isIn } from './opinion';
 import { RestoreBatch, useRestoreJob } from './RestoreBatch';
 
 export function Groups() {
-  const { group, list, accepting } = desk.use();
+  const state = desk.use();
+  const { group, accepting } = state;
   const batch = useRestoreJob();
   const [isOpen, setIsOpen] = useState(false);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // 不小心关掉弹窗，再打开时还是留下的
+  const list = batchEntries(state);
   const entries = entriesIn('waiting');
   const unseen = entries.filter(({ model, suggestion }) => !model && !suggestion).length;
   const clear = list.filter((entry) => isIn('clear', entry)); // 正在搜索时，只有找到的

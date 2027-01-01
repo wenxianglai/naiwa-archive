@@ -5,6 +5,7 @@ import { Icon } from '../../components/Icon';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { api, waitingImageOf, type Entry, type Inbox, type ModelReview } from '../data/api';
+import { loadInbox } from '../data/status';
 import { filterRows, PAGE_SIZE, queueFor, states, type Filter, type Row } from '../features/models/queue';
 import { useModelInbox, useModelStatus } from '../features/models/useModelStatus';
 import { assessment } from '../features/review/opinion';
@@ -14,7 +15,7 @@ import { say } from '../messages';
 
 export function ModelsPage() {
   useTitle('跑模型');
-  return <PageData read={api.inbox}>{(inbox) => <Models inbox={inbox} />}</PageData>;
+  return <PageData read={loadInbox}>{(inbox) => <Models inbox={inbox} />}</PageData>;
 }
 
 function Models({ inbox }: { inbox: Inbox }) {

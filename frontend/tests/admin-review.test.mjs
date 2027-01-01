@@ -174,6 +174,152 @@ test('撤销时保留已重新加入和缺少凭据的草稿，只回退本次�
   assert.equal(readDraft('本次'), null)
 })
 
+const jpg = name => new File([Uint8Array.of(255, 216, 255)], name)
+const manifestFile = labels => new File([JSON.stringify(labels)], 'manifest.json')
+
+async function openUpload(t, load, files) {
+  const { startUpload, openUploads } = await load('admin/features/pictures/uploads.ts')
+  startUpload({ files, folders: 0 })
+  const [upload] = openUploads.get()
+  const count = files.filter(file => file.name !== 'manifest.json').length
+  await t.waitFor(() => assert.equal(upload.state.get().rows.filter(row => row.state === 'ready').length, count))
+  return upload
+}
+
+test('上传只改标签或合集时保留缺省名称，显式清空和已有草稿优先', async t => {
+  const { load, labelsFor, replaceDraft, storage } = await review(t)
+  const names = ['标签', '合集', '清空', '清单留空', '清单名称', '早期草稿', '旧名称', '旧留空']
+  const manifest = { '清单留空.jpg': { name: null }, '清单名称.jpg': { name: '清单名' },
+    '旧名称.jpg': { name: null }, '旧留空.jpg': { name: '清单名' } }
+  const old = { tag: [], series: null }
+  replaceDraft('早期草稿.jpg', old)
+  replaceDraft('清单名称.jpg', old)
+  replaceDraft('旧名称.jpg', { ...old, name: '手写名' })
+  replaceDraft('旧留空.jpg', { ...old, name: null })
+  const upload = await openUpload(t, load, [...names.map(name => jpg(name + '.jpg')), manifestFile(manifest)])
+  const key = name => upload.state.get().rows.find(row => row.file.name === name + '.jpg').key
+  upload.edit(key('清空'), { name: '写过' })
+  upload.edit(key('清空'), { name: '' })
+  for (const name of names) upload.edit(key(name), name === '合集' ? { series: '新合集' } : { tags: '手写标签' })
+  const entry = name => ({ ...waiting, name: name + '.jpg', digest: name + '.jpg' })
+  for (const name of ['标签', '合集', '早期草稿']) {
+    const saved = JSON.parse(storage.getItem('naiwa:v1:' + entry(name).digest))
+    assert.equal(Object.hasOwn(saved, 'name'), false)
+    assert.equal(labelsFor(entry(name)).name, name)
+    assert.equal(labelsFor({ ...entry(name), suggestion: { name: '模型名' } }).name, '模型名')
+  }
+  assert.deepEqual(labelsFor(entry('标签')).tag, ['手写标签'])
+  assert.equal(labelsFor(entry('合集')).series, '新合集')
+  assert.deepEqual(names.map(name => labelsFor(entry(name)).name),
+    ['标签', '合集', null, null, '清单名', '早期草稿', '手写名', null])
+})
+
+test('上传检查断线后先编辑标签，重试检查时保留旧草稿名称和合集', async t => {
+  const { load, api, replaceDraft, readDraft } = await review(t)
+  const { NoConnection } = await load('admin/data/api.ts')
+  api.inspect.mock.mockImplementationOnce(async () => { throw new NoConnection() })
+  t.mock.method(api, 'addToInbox', async file => ({ digest: file.name, added: true, state: 'waiting' }))
+  replaceDraft('a.jpg', { name: '旧名称', tag: [], series: '旧合集' })
+  const upload = await openUpload(t, load, [jpg('a.jpg')])
+  upload.edit(upload.state.get().rows[0].key, { tags: '新标签' })
+  assert.equal((await upload.send()).failed, 0)
+  assert.deepEqual(readDraft('a.jpg'), { name: '旧名称', tag: ['新标签'], series: '旧合集' })
+})
+
+test('上传两张清单图，第二张断线重试后可撤销整批，文件占用时仅重试未移除项', async t => {
+  const { load, api, readStoredDraft } = await review(t)
+  const { NoConnection } = await load('admin/data/api.ts')
+  const { inboxChanges } = await load('admin/data/status.ts')
+  const { reportUpload } = await load('admin/features/pictures/uploads.ts')
+  const { message } = await load('admin/messages.ts')
+  window.setTimeout = () => 0
+  t.mock.method(api, 'status', async () => ({ waiting: 0 }))
+  const operations = []
+  t.mock.method(api, 'addToInbox', async ({ name }, operation) => {
+    operations.push(operation)
+    if (operations.length === 2) throw new NoConnection('网络中断')
+    return { digest: name, added: true, state: 'waiting', undo_token: '凭据' + name }
+  })
+  const manifest = { 'a.jpg': { name: null }, 'b.jpg': { tag: ['微笑'] } }
+  const upload = await openUpload(t, load, [jpg('a.jpg'), jpg('b.jpg'), manifestFile(manifest)])
+  const first = await upload.send()
+  assert.ok(first.lost)
+  assert.deepEqual(first.uploaded.map(row => row.digest), ['a.jpg'])
+  reportUpload(first)
+  await t.waitFor(() => assert.match(message.get()?.text, /网络中断/))
+  assert.equal(inboxChanges.get(), 1)
+  const retry = await upload.send()
+  assert.deepEqual(retry.uploaded.map(row => row.digest), ['a.jpg', 'b.jpg'])
+  assert.equal(operations.length, 3)
+  assert.equal(operations[1], operations[2])
+  const undo = t.mock.method(api, 'undoAdd', async () => ({ removed: ['b.jpg'] }))
+  undo.mock.mockImplementationOnce(async () => ({ removed: ['a.jpg'], retry: ['b.jpg'] }))
+  reportUpload(retry)
+  await t.waitFor(() => assert.equal(message.get()?.buttons[0]?.label, '撤销'))
+  assert.equal(inboxChanges.get(), 2)
+  await message.get().buttons[0].action()
+  assert.equal(inboxChanges.get(), 3)
+  assert.deepEqual([...undo.mock.calls[0].arguments[0]], [['a.jpg', '凭据a.jpg'], ['b.jpg', '凭据b.jpg']])
+  assert.equal(readStoredDraft('a.jpg'), null)
+  assert.deepEqual(readStoredDraft('b.jpg').tag, ['微笑'])
+  assert.equal(message.get().buttons[0].label, '再试一次')
+  await message.get().buttons[0].action()
+  assert.equal(inboxChanges.get(), 4)
+  assert.deepEqual([...undo.mock.calls[1].arguments[0]], [['b.jpg', '凭据b.jpg']])
+  assert.equal(readStoredDraft('b.jpg'), null)
+})
+
+test('送审带上预检摘要，拒收时回退清单，旧后台误收时提示并保留实际图片的撤销凭据', async t => {
+  const { api, load, readStoredDraft } = await review(t)
+  const { reportUpload } = await load('admin/features/pictures/uploads.ts')
+  const { message } = await load('admin/messages.ts')
+  window.setTimeout = () => 0
+  t.mock.method(api, 'status', async () => ({ waiting: 1 }))
+  const changed = 'c'.repeat(64)
+  api.inspect.mock.mockImplementation(async file => ({ digest: file.name[0].repeat(64) }))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, { body }) => {
+    requests.push(new URLSearchParams(path.split('?')[1]).get('expected_digest'))
+    if (body.name === 'a.jpg') return Response.json({ detail: '文件已改变' }, { status: 409 })
+    return Response.json({ digest: changed, added: true, state: 'waiting', undo_token: '凭据' })
+  })
+  const manifest = { 'a.jpg': { name: null }, 'b.jpg': { name: '原名称' } }
+  const upload = await openUpload(t, load, [jpg('a.jpg'), jpg('b.jpg'), manifestFile(manifest)])
+  const result = await upload.send()
+  assert.deepEqual(requests, ['a'.repeat(64), 'b'.repeat(64)])
+  assert.equal(result.failed, 1)
+  assert.match(upload.state.get().rows[0].problem, /文件已改变/)
+  for (const digest of [...requests, changed]) assert.equal(readStoredDraft(digest), null)
+  assert.equal(result.uploaded[0].digest, changed)
+  assert.equal(result.uploaded[0].draft, undefined)
+  reportUpload(result)
+  await t.waitFor(() => assert.match(message.get()?.text, /b.jpg.*改变/))
+  assert.equal(message.get().buttons[0].label, '撤销')
+  const undo = t.mock.method(api, 'undoAdd', async () => ({ removed: [changed] }))
+  await message.get().buttons[0].action()
+  assert.deepEqual([...undo.mock.calls[0].arguments[0]], [[changed, '凭据']])
+})
+
+test('审核页已有手写草稿时，清单重试仍核对预检摘要并保留旧后台误收的凭据', async t => {
+  const { load, api, prepareBatch, addToInbox, describeBatch, replaceDraft, readDraft } = await review(t)
+  const { NoConnection } = await load('admin/data/api.ts')
+  const expected = 'a'.repeat(64)
+  api.inspect.mock.mockImplementation(async () => ({ digest: expected }))
+  const draft = { name: '手写', tag: [], series: null }
+  replaceDraft(expected, draft)
+  const send = t.mock.method(api, 'addToInbox', async () =>
+    ({ digest: 'b'.repeat(64), added: true, state: 'waiting', undo_token: '凭据' }))
+  send.mock.mockImplementationOnce(async () => { throw new NoConnection() })
+  const files = [jpg('a.jpg'), manifestFile({ 'a.jpg': { name: null } })]
+  const batch = await prepareBatch({ files, folders: 0 })
+  await assert.rejects(addToInbox(batch), NoConnection)
+  await addToInbox(batch)
+  assert.deepEqual(send.mock.calls.map(call => call.arguments[2]), [expected, expected])
+  assert.deepEqual(readDraft(expected), draft)
+  assert.equal(batch.pictures[0].undo_token, '凭据')
+  assert.match(describeBatch(batch), /a.jpg.*改变/)
+})
+
 test('批量保存会跳过另一窗口已通过、已退回或移走的图片', async t => {
   const selected = [waiting, suggested, { ...waiting, digest: 'gone' }, { ...waiting, digest: 'left' }]
   const { applyLabels, readDraft } = await review(t, [

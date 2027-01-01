@@ -7,12 +7,11 @@ import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Entry } from '../data/api';
 import { waitingImageOf } from '../data/api';
-import { waiting as badge } from '../data/status';
 import { decidePlan, preview, renamePlan, savePlan, type Plan, type TagMode, type Undo } from '../features/review/batch';
 import { BatchPreview, type Preview } from '../features/review/BatchPreview';
 import { defaults, filterEntries } from '../features/review/filters';
 import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
-import { desk, readInbox } from '../features/review/desk';
+import { readInbox, useReviewRefresh } from '../features/review/desk';
 import { numberedSize, useEntryLabels } from '../features/review/opinion';
 import { useSuggestions } from '../features/review/useSuggestions';
 import { count, weightOf } from '../format';
@@ -31,7 +30,11 @@ export function BatchReviewPage() {
 
 function BatchReview() {
   const { state } = useLocation();
-  const { entries, accepting } = desk.use();
+  const [dialog, setDialog] = useState<Preview | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const queue = useReviewRefresh(!saving && !dialog && !renaming, 'batch');
+  const { entries, accepting } = queue.state;
   const pending = useMemo(
     () => entries.filter(({ digest, state }) => state === 'waiting' && !accepting.has(digest)),
     [entries, accepting],
@@ -41,16 +44,14 @@ function BatchReview() {
   const [filters, setFilters] = useState(defaults);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<TagMode>('add');
-  const [dialog, setDialog] = useState<Preview | null>(null);
   const [undo, setUndo] = useState<{ run: Undo; count: number; text: string } | null>(null);
   const waiting = useMemo(() => filterEntries(pending, filters, query), [pending, filters, query, version]);
   const [expanded, setExpanded] = useState(false);
   const [tags, setTags] = useState(NO_TAGS);
   const [series, setSeries] = useState(KEEP_SERIES);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [saving, setSaving] = useState(false);
-  useSuggestions(pending.length > 0 && !saving && !dialog);
   const anchor = useRef<string | null>(null);
+  useSuggestions(queue);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
   const additions = tagsIn(tags);
   const collection = seriesIn(series);
@@ -83,11 +84,6 @@ function BatchReview() {
     setSelected(new Set(all ? waiting.map((entry) => entry.digest) : []));
   }
 
-  async function refresh() {
-    await readInbox();
-    badge.set(desk.get().entries.filter((entry) => entry.state === 'waiting').length);
-  }
-
   async function perform({ kind, plan }: Preview, reason: string | null) {
     setDialog(null);
     setSaving(true);
@@ -97,7 +93,7 @@ function BatchReview() {
         const result = await decidePlan(plan, reason);
         setSelected(result.left);
         if (result.changed) setUndo({ run: result.undo, count: result.changed, text: reason ? '重新送审' : '下架' });
-        await refresh();
+        await readInbox();
         const text = `已${reason ? '退回' : '通过'} ${count(result.changed)} 张`;
         if (result.left.size) tell(`${text}，${count(result.left.size)} 张未处理。${result.problem}`, { isProblem: true });
         else say(text);
@@ -154,7 +150,7 @@ function BatchReview() {
     try {
       const done = await undo.run();
       setUndo(null);
-      await refresh();
+      await readInbox();
       say(`已${undo.text} ${count(done)} 张，跳过 ${count(undo.count - done)} 张`);
     } finally {
       setSaving(false);
@@ -245,7 +241,8 @@ function BatchReview() {
           {waiting.length === 0 && <p className="muted">没有符合条件的待审图片，请调整筛选或搜索。</p>}
           <div className="batch-grid" role="group" aria-label="待审核图片" inert={saving}>
             {waiting.map((entry) => (
-              <Tile key={entry.digest} entry={entry} checked={selected.has(entry.digest)} onToggle={toggle} onRename={rename} />
+              <Tile key={entry.digest} entry={entry} checked={selected.has(entry.digest)} onToggle={toggle}
+                onRename={rename} onEditing={setRenaming} />
             ))}
           </div>
         </>
@@ -259,10 +256,11 @@ interface TileProps {
   readonly entry: Entry;
   readonly checked: boolean;
   readonly onRename: (row: Plan) => Promise<void>;
+  readonly onEditing: (editing: boolean) => void;
   readonly onToggle: (digest: string, checked: boolean, shift: boolean) => void;
 }
 
-const Tile = memo(function Tile({ entry, checked, onToggle, onRename }: TileProps) {
+const Tile = memo(function Tile({ entry, checked, onToggle, onRename, onEditing }: TileProps) {
   const labels = useEntryLabels(entry);
   const { name, tag, series } = labels;
   const [editing, setEditing] = useState<Pick<Plan, 'entry' | 'before'> | null>(null);
@@ -297,6 +295,7 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename }: TileProp
               event.currentTarget.blur();
             }}
             onBlur={(event) => {
+              onEditing(false);
               setEditing(null);
               if (changed.current) void onRename(renamePlan(editing.entry, editing.before, event.currentTarget.value));
             }}
@@ -305,7 +304,7 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename }: TileProp
           <>
             <label htmlFor={id} title={name ?? '未命名'}><b>{name ?? '未命名'}</b></label>
             <button type="button" title="修改名称" aria-label={`修改名称，${name ?? entry.name}`}
-              onClick={() => { changed.current = false; setEditing({ entry, before: labels }); }}>
+              onClick={() => { changed.current = false; onEditing(true); setEditing({ entry, before: labels }); }}>
               <Icon name="pencil" />
             </button>
           </>

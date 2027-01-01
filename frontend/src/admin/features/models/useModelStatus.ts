@@ -1,42 +1,24 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { api, type Inbox, type ModelReview } from '../../data/api';
-import { waiting } from '../../data/status';
+import { inboxChanges, loadInbox, showWaiting, useInboxRefresh } from '../../data/status';
 
-/** 待审图片增减时才重读队列。手动刷新和轮询共用同一个请求。 */
-export function useModelInbox(initial: Inbox) {
-  const [entries, setEntries] = useState(initial.pictures);
+/** 待审图片增减时才重读队列。 */
+export function useModelInbox(initial: Inbox & { localVersion?: number }) {
+  const [inbox, setInbox] = useState(() => ({ localVersion: inboxChanges.get(), ...initial }));
   const [error, setError] = useState('');
-  const latest = useRef(initial.inbox_revision);
-  const pending = useRef<AbortController | null>(null);
-
-  useEffect(() => () => {
-    pending.current?.abort();
-    pending.current = null;
-  }, []);
-
-  async function refresh() {
-    if (pending.current) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    try {
-      const next = await api.inbox(controller.signal);
-      if (controller.signal.aborted) return;
-      latest.current = next.inbox_revision;
-      setEntries(next.pictures);
-      setError('');
-      waiting.set(next.pictures.filter((entry) => entry.state === 'waiting').length);
-    } catch (error) {
-      if (!controller.signal.aborted) setError((error as Error).message);
-    } finally {
-      if (pending.current === controller) pending.current = null;
-    }
-  }
+  const refresh = useInboxRefresh(true, inbox.localVersion, async (signal) => {
+    const next = await loadInbox(signal);
+    if (signal.aborted) return;
+    setInbox(next);
+    setError('');
+    showWaiting(next.pictures.filter((entry) => entry.state === 'waiting').length);
+  }, (error) => setError(error.message));
 
   function sync({ inbox_revision }: ModelReview) {
-    if (inbox_revision !== undefined && inbox_revision !== latest.current) void refresh();
+    if (inbox_revision !== undefined && inbox_revision !== inbox.inbox_revision) void refresh();
   }
 
-  return { entries, error, refresh, sync };
+  return { entries: inbox.pictures, error, refresh, sync };
 }
 
 /** 只读进度和已回传的建议。审核台已有首屏结果，等下一轮再读。 */

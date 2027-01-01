@@ -9,6 +9,8 @@ import { doEach } from '../../messages';
 
 export interface AddedPicture extends AddedEntry {
   readonly draft?: { before: Draft | null; after: Draft };
+  /** 旧后台可能收下了检查后又改变的文件。保留实际收到的图片和凭据，提示人工核对。 */
+  readonly warning?: string;
 }
 
 export interface Batch {
@@ -24,6 +26,7 @@ export interface FileBatch extends Batch {
   readonly labels: ReadonlyMap<string, Draft>;
   /** 收到结果才换下一张的标识，断线重试能取回同一份撤销凭据。 */
   operationId?: string;
+  expectedDigest?: string;
   staged?: { digest: string; draft: NonNullable<AddedPicture['draft']> };
 }
 
@@ -57,16 +60,18 @@ export async function addToInbox(batch: FileBatch): Promise<void> {
         const labels = batch.labels.get(file.name);
         if (labels) {
           const { digest, existing } = await api.inspect(file);
+          batch.expectedDigest = digest;
           if (!existing) batch.staged = stageManifest(digest, labels);
         }
         batch.operationId = crypto.randomUUID();
       }
-      batch.pictures.push(await submitFile(file, batch.operationId, batch.staged));
+      batch.pictures.push(await submitFile(file, batch.operationId, batch.staged, batch.expectedDigest));
     } catch (error) {
       if (error instanceof NoConnection) throw error;
       batch.refused.push({ name: file.name, reason: (error as Error).message });
     }
     batch.staged = undefined;
+    batch.expectedDigest = undefined;
     batch.operationId = undefined;
     batch.left.shift();
   });
@@ -77,8 +82,13 @@ export async function submitFile(
   file: File, operationId: string, staged?: FileBatch['staged'], expectedDigest = staged?.digest,
 ): Promise<AddedPicture> {
   try {
-    const picture = await api.addToInbox(file, operationId);
-    if (expectedDigest && expectedDigest !== picture.digest) throw new Error('文件已改变，请到审核页核对图片');
+    const picture = await api.addToInbox(file, operationId, expectedDigest);
+    if (expectedDigest && expectedDigest !== picture.digest) {
+      const warning = `「${file.name}」在检查后已改变，请到审核页核对图片`;
+      if (!picture.added) throw new Error(warning);
+      if (staged) restoreDraft(staged.digest, staged.draft);
+      return { ...picture, warning };
+    }
     if (staged && picture.state !== 'waiting') {
       restoreDraft(staged.digest, staged.draft);
       return picture;
@@ -142,6 +152,7 @@ export function describeBatch({ left, folders = 0, pictures, refused }: Batch): 
   const rejected = known('rejected');
   const codes = accepted.map(({ meme, deleted }) => codeOf(meme!) + (deleted ? ' 已下架' : ''));
   const reasons = refused.map(({ name, reason }) => `${name}（${reason}）`);
+  const warnings = pictures.flatMap(({ warning }) => warning ? [warning] : []);
   return [
     added.length > 0 && `加进来 ${count(added.length)} 张`,
     annotated.length > 0 && `已为 ${count(annotated.length)} 张旧图补充标注`,
@@ -151,6 +162,7 @@ export function describeBatch({ left, folders = 0, pictures, refused }: Batch): 
     refused.length > 0 && `${count(refused.length)} 个文件收不了：${someOf(reasons)}`,
     folders > 0 && `里面的 ${count(folders)} 个文件夹没有读`,
     left.length > 0 && `还有 ${count(left.length)} 张没有加`,
+    someOf(warnings),
   ]
     .filter(Boolean)
     .join('，');
