@@ -51,6 +51,7 @@ export type RestoreIssue = 'watermark' | 'unclear';
 
 export interface RestoreResult {
   readonly residual_watermark?: boolean;
+  readonly unchanged?: boolean;
   readonly issues: readonly RestoreIssue[];
   readonly restored: string | null;
 }

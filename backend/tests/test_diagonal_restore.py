@@ -109,6 +109,7 @@ def test_native_size_watermark_and_partial_output(tmp_path, missed_watermark, si
     raw = data.getvalue()
     report = preview(tmp_path, raw)
     assert report.restored is not None
+    assert report.unchanged is (part == "tail")
     output = read_preview(tmp_path, sha256(raw).hexdigest(), report.restored)
     with Image.open(BytesIO(output)) as restored:
         assert restored.size == (size if part == "tail" else (w * 4, h * 4))
