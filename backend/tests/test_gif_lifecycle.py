@@ -2,6 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
+from unittest.mock import patch
 from uuid import uuid4
 
 from PIL import Image
@@ -9,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from admin.merge_state import reserved_files
 from app.models import ArchiveItem, MemeMerge, User, UserLike
-from app.services.ingest import Metadata, ingest
+from app.services.ingest import Metadata, ingest, lock_writes
 from tests.gif_samples import gif_bytes
+from tests.test_gif_covers import single_frame_apng
 from tests.test_ingest import sample
 from tests.test_model_review import RAW, site
 
@@ -151,3 +153,47 @@ def test_undo_keeps_legacy_static_snapshots_readable(tmp_path):
         commit(client, f"/merges/{merged['id']}/undo")
         for item_id, image in enumerate(images, 1):
             assert client.get(f"/library/{item_id}/image").content == image
+
+
+def test_relist_merge_and_undo_require_both_real_gif_covers(tmp_path):
+    raw = gif_bytes()
+    with site(tmp_path) as client:
+        rows: list[dict] = []
+        for image in (raw, sample()):
+            result = ingest(image, Metadata(), tmp_path, client.app.state.engine)
+            rows.append({"id": result.id, "digest": sha256(image).hexdigest(), "previous": {}})
+        assert client.post("/batch", json={"action": "trash", "rows": rows}).status_code == 200
+        body = {"action": "restore", "rows": rows}
+        small = tmp_path / "320/1.png"
+        big = tmp_path / "640/1.png"
+        saved = small.read_bytes()
+        small.unlink()
+        assert client.post("/batch", json=body).status_code == 409
+        small.write_bytes(saved)
+        for invalid in (raw, single_frame_apng(), sample((201, 200)), saved[:-3]):
+            big.write_bytes(invalid)
+            assert client.post("/batch", json=body).status_code == 409
+            assert len(client.get("/library").json()["trash"]) == 2
+        big.write_bytes(saved)
+
+        def changed(db):
+            lock_writes(db)
+            # Even a second valid PNG cannot consume the first file's validation.
+            later = tmp_path / "replacement"
+            later.write_bytes(saved)
+            later.replace(small)
+
+        with patch("admin.manage.lock_writes", changed):
+            assert client.post("/batch", json=body).status_code == 409
+        assert len(client.get("/library").json()["trash"]) == 2
+        assert client.post("/batch", json=body).status_code == 200
+        options = {"ids": [1, 2], "target_id": 2, "media_id": 1}
+        small.write_bytes(raw)
+        assert client.post("/merges/preview", json=options).status_code == 409
+        small.write_bytes(saved)
+        merged = commit(client, "/merges", **options)
+        undo = f"/merges/{merged['id']}/undo"
+        big.write_bytes(single_frame_apng())
+        assert client.post(undo + "/preview", json={}).status_code == 409
+        big.write_bytes(saved)
+        commit(client, undo)

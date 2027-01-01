@@ -38,7 +38,7 @@ def test_cover_must_be_complete_static_png_even_for_single_frame_apng():
 
 
 @pytest.mark.parametrize("size", [(200, 200), (1920, 1), (499, 1000), (1001, 500)])
-def test_cover_dimensions_match_real_preview(size):
+def test_cover_dimensions_match_real_preview(size: tuple[int, int]):
     with Image.new("RGBA", size) as image:
         for limit in (320, 640):
             validate_cover(preview(image, "png", limit), *size, limit)

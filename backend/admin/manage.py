@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from stat import S_ISREG
 from typing import Literal
 from uuid import uuid4
 
@@ -18,11 +19,12 @@ from sqlalchemy.orm import Session
 
 from admin.uploads import archive_upload
 from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
-from app.schemas.archive import Label
+from app.schemas.archive import Label, Size
 from app.services.duplicates import fingerprint
-from app.services.gif import is_gif
-from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
+from app.services.gif import is_gif, validate_cover
+from app.services.ingest import PREVIEW_SIZES, Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
+from app.services.media import GIF_MAX_BYTES
 
 
 class Command(BaseModel):
@@ -71,18 +73,33 @@ def describe(row: Item) -> dict:
             "filename": Path(row.media_key("original")).name, "bytes": row.file_size}
 
 
-def _original(root: Path, item: Item, *, verify: bool) -> tuple[Path, int, int, int, int]:
-    path = root / item.media_key("original")
-    try:
-        if (path.parent != root / "original" or path.parent.is_symlink() or path.is_symlink()
-                or not path.is_file()):
-            raise ValueError
-        stat = path.stat()
-        if verify and fingerprint(path) != item.sha256:
-            raise ValueError
-    except (OSError, ValueError) as exc:
-        raise HTTPException(409, "原图缺失或已改变，请刷新后重试") from exc
-    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+def media_stamps(root: Path, item: Item, *, verify: bool, include_static_previews: bool = False):
+    """Verify before relisting or swapping media, then recheck file identities under the write lock."""
+    sizes: tuple[Size, ...] = ("original",)
+    if item.extension == "gif" or include_static_previews:
+        sizes += PREVIEW_SIZES
+    stamps = {}
+    for size in sizes:
+        key = item.media_key(size)
+        path = root / key
+        if path in stamps:
+            continue
+        try:
+            if path.parent != root / item.media_file(size).size or path.parent.is_symlink():
+                raise ValueError
+            stat = path.lstat()
+            if not S_ISREG(stat.st_mode) or not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError
+            if verify and size == "original":
+                if fingerprint(path) != item.sha256:
+                    raise ValueError
+            elif verify and item.extension == "gif":
+                with path.open("rb") as stream:
+                    validate_cover(stream.read(GIF_MAX_BYTES + 1), item.width, item.height, int(size))
+            stamps[path] = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, f"图片文件缺失或校验失败，请检查 {key}") from exc
+    return stamps
 
 
 @contextmanager
@@ -91,7 +108,9 @@ def validated_image(raw: bytes = b""):
         yield
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
             Image.DecompressionBombError) as exc:
-        if is_gif(raw) and isinstance(exc, ValueError):
+        if is_gif(raw):
+            if isinstance(exc, OSError):
+                raise HTTPException(409, "GIF 或封面写入失败，请检查可用空间和写入权限后重试") from exc
             raise HTTPException(422, str(exc)) from exc
         raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
 
@@ -114,7 +133,7 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
                                                         Item.merged_into_id.is_(None))).all()
             if len(trashed) != len(previous) or any(row.sha256 != previous[row.id].digest for row in trashed):
                 raise HTTPException(409, "档案已改变，请刷新后重试")
-            originals = {row.id: _original(root, row, verify=True) for row in trashed}
+            checked = {row.id: media_stamps(root, row, verify=True) for row in trashed}
         with Session(engine) as db, db.begin():
             lock_writes(db)
             items = db.scalars(select(Item).where(Item.id.in_(previous)).order_by(Item.id)
@@ -128,8 +147,8 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
                         or row.sha256 != old.digest or row.tag != old.previous.tag
                         or row.series != old.previous.series):
                     raise HTTPException(409, f"NW-{row.id:06d} 已经在别的窗口改过，所以这次一张也没有改。请刷新页面再试")
-                if change.action == "restore" and _original(root, row, verify=False) != originals[row.id]:
-                    raise HTTPException(409, "原图已改变，请刷新后重试")
+                if change.action == "restore" and media_stamps(root, row, verify=False) != checked[row.id]:
+                    raise HTTPException(409, "原图或封面已改变，请刷新后重试")
             now = datetime.now(timezone.utc)
             if change.action == "edit":
                 labels = resolve(db, Tag, list(set(change.add)))
@@ -205,7 +224,7 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
 
                 if item.extension == "gif" or new.extension == "gif":
                     raise HTTPException(422, "GIF 不支持自动修复，可手动替换原图")
-                _original(root, item, verify=True)
+                media_stamps(root, item, verify=True)
                 read_preview(root, x_previous_digest, restored)
             reserved = reserved_media().subquery()
             if (digest == item.sha256

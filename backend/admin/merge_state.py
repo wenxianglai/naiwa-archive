@@ -7,9 +7,8 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
+from admin.manage import media_stamps
 from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike, SimilarMeme, UserLike
-from app.services.duplicates import fingerprint
-from app.services.ingest import PREVIEW_SIZES
 from app.services.labels import set_labels
 
 Votes = dict[int, datetime]
@@ -42,22 +41,11 @@ def reserved_files(db: Session) -> list[Item]:
 
 def verify_media(db: Session, root: Path, ids: list[int], *pictures: dict) -> None:
     """Check both files even if the operator will use only one. Never mutate storage."""
-    checked: set[str] = set()
-    for picture in pictures:
-        file = media_item(picture["media"])
-        key = file.media_key("original")
-        if key in checked:
-            continue
-        checked.add(key)
-        for size in ("original", *PREVIEW_SIZES):
-            path = root / file.media_key(size)
-            try:
-                if not path.is_file() or path.is_symlink() or path.parent.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
-                    raise ValueError
-                if size == "original" and fingerprint(path) != file.sha256:
-                    raise ValueError
-            except (OSError, ValueError) as exc:
-                raise HTTPException(409, f"图片文件缺失或校验失败，请检查 {file.media_key(size)}") from exc
+    files = [media_item(picture["media"]) for picture in pictures]
+    checked = [media_stamps(root, item, verify=True, include_static_previews=True) for item in files]
+    for item, stamps in zip(files, checked, strict=True):
+        if media_stamps(root, item, verify=False, include_static_previews=True) != stamps:
+            raise HTTPException(409, "原图或封面已改变，请刷新后重试")
     occupied = db.scalar(select(Item.id).where(Item.id.not_in(ids),
                          Item.sha256.in_([p["media"]["sha256"] for p in pictures])))
     if occupied is not None:
