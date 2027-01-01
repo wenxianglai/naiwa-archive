@@ -27,11 +27,15 @@ async function review(t, answer, first = picture('a'), inbox = { allow_local_ana
     },
   });
   const requests = [];
+  const reads = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') return Response.json({ pictures: [first, picture('b')], ...inbox });
+    if (path === 'inbox') {
+      reads.push(options.signal);
+      return Response.json({ pictures: [first, picture('b')], ...inbox });
+    }
     if (path === 'vocabulary') return Response.json({ series: [], tag: [] });
     requests.push({ path, ...options });
-    return Response.json(await answer(requests.length));
+    return Response.json(await answer(requests.length, path));
   });
   const { desk, openDesk, openEntry, entryWith, changeForm, acceptTogether } = await page.load('admin/features/review/desk.ts');
   const { useAnalysis } = await page.load('admin/features/review/useAnalysis.ts');
@@ -40,7 +44,7 @@ async function review(t, answer, first = picture('a'), inbox = { allow_local_ana
   t.mock.timers.enable({ apis: ['setTimeout'] });
   Object.assign(window, { setTimeout, clearTimeout });
   return {
-    requests, saved, isIn, doubtAbout, remarkOn,
+    requests, reads, saved, isIn, doubtAbout, remarkOn,
     load: page.load, show: page.show,
     current: desk.get,
     together: (entries) => act(() => acceptTogether(entries)),
@@ -88,6 +92,41 @@ test('只识别当前图，等待后填入合集和标签，索引完成后从�
     assert.equal(request.body, undefined);
   }
 });
+
+for (const view of ['single', 'batch']) {
+  const title = view === 'batch' ? '批量页' : '逐张页';
+  test(title + '轻量扫描开启时，上传和撤销仍可更新空队列，并保留筛选和优先顺序', async (t) => {
+    const inbox = { pictures: [], light: true };
+    const r = await review(t, (_, path) => {
+      assert.equal(path, 'status');
+      return { waiting: inbox.pictures.length };
+    }, undefined, inbox);
+    const { openDesk, readInbox, useReviewRefresh, searchFor } = await r.load('admin/features/review/desk.ts');
+    const { notifyInboxChange, waiting } = await r.load('admin/data/status.ts');
+    const ids = () => (view === 'batch' ? r.current().entries : r.current().list).map(row => row.digest);
+    if (view === 'batch') await readInbox();
+    else {
+      await openDesk();
+      await searchFor('.png');
+    }
+    await r.show(() => useReviewRefresh(true, view));
+    assert.deepEqual(ids(), []);
+    inbox.pictures = [picture('a'), { ...picture('b'), model: { ...model, answer: 'no' } }];
+    await act(notifyInboxChange);
+    assert.equal(waiting.get(), 2);
+    assert.deepEqual(ids(), view === 'batch' ? ['a', 'b'] : ['b', 'a']);
+    if (view === 'single') {
+      assert.equal(r.current().query, '.png');
+      assert.equal(r.current().shown.digest, 'b');
+    }
+    inbox.pictures = [];
+    await act(notifyInboxChange);
+    assert.deepEqual(ids(), []);
+    assert.equal(r.current().shown, undefined);
+    assert.equal(waiting.get(), 0);
+    assert.equal(r.reads.length, 3);
+  });
+}
 
 test('查重中即使没有重复提示也要留在队列，查完后才能一起通过', async (t) => {
   const r = await review(t, (n) => ({ status: 'ready', model, indexing: n === 1 }));

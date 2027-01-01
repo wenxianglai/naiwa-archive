@@ -1,7 +1,6 @@
 import type { Entry, Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import { dropDraft, readStoredDraft, replaceDraft, type Draft } from '../../data/drafts';
-import { waiting } from '../../data/status';
 import { doEach } from '../../messages';
 import { entriesIn, readInbox } from './desk';
 import { labelsFor } from './opinion';
@@ -44,7 +43,6 @@ function matchesPreview(entry: Entry, row: Plan) {
 async function pending() {
   await readInbox();
   const entries = entriesIn('waiting');
-  waiting.set(entries.length);
   return new Map(entries.map((entry) => [entry.digest, entry]));
 }
 

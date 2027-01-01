@@ -8,7 +8,7 @@ import { dropDraft, keepDraft, onDraftElsewhere, readDraft } from '../../data/dr
 import type { InboxScan } from '../../data/api';
 import type { FileSelection } from '../../data/files';
 import { names } from '../../data/library';
-import { waiting } from '../../data/status';
+import { loadInbox, showWaiting, useInboxRefresh } from '../../data/status';
 import { codeOf, count, mention } from '../../format';
 import type { LabelField, LabelForm } from '../../labels';
 import { focusedField, formOf, labelsIn } from '../../labels';
@@ -28,6 +28,8 @@ interface Desk {
   readonly entries: readonly Entry[];
   readonly folder: string;
   readonly analysis: 'off' | 'local' | 'light' | 'cloud';
+  readonly inboxRevision?: string;
+  readonly localVersion: number;
   readonly tab: EntryState;
   /** 待审核里只看哪一组 */
   readonly group: Group;
@@ -35,7 +37,7 @@ interface Desk {
   readonly query: string;
   /** 队列里的图片：打开的标签页和组里的，正在搜索时只有找到的 */
   readonly list: readonly Entry[];
-  /** 扫描结果让当前图离开筛选组时，切图前仍显示它，但不参与批量操作。 */
+  /** 正在编辑的图片不再符合筛选条件时，切图前仍显示它，但不参与批量操作。 */
   readonly pinned?: string;
   /** 画面上的图片。新的一张还没读好时，它是上一张。队列是空的就没有 */
   readonly shown?: Entry;
@@ -61,6 +63,7 @@ const NEW_DESK: Desk = {
   entries: [],
   folder: '',
   analysis: 'off',
+  localVersion: 0,
   tab: 'waiting',
   group: 'all',
   filters: reviewDefaults,
@@ -99,7 +102,6 @@ export async function openDesk(digest = '', view?: Pick<Desk, 'tab' | 'group' | 
     const { tab, group, filters, query } = view;
     update({ tab, group, filters, query });
     const left = entriesIn('waiting');
-    waiting.set(left.length);
     const current = left.find(entry => entry.digest === digest);
     const list = listShown();
     const selected = tab === 'waiting' ? current : list.find(entry => entry.digest === digest);
@@ -174,11 +176,6 @@ export function applyScan(before: readonly Entry[], scan: InboxScan): void {
   if (!current && list.length) void openEntry(list[0]);
 }
 
-function withSelection(list: readonly Entry[], current?: Entry) {
-  const pinned = current && !list.includes(current) ? current : undefined;
-  return { list: pinned ? [pinned, ...list] : list, pinned: pinned?.digest };
-}
-
 /** 存疑优先时回到队首，其余顺序按相邻项继续。 */
 function neighborOf({ digest }: Entry): Entry | undefined {
   const { list, tab, filters } = desk.get();
@@ -187,20 +184,56 @@ function neighborOf({ digest }: Entry): Entry | undefined {
   return list[at + 1] ?? list[at - 1];
 }
 
-export async function readInbox(): Promise<void> {
-  const [inbox, allNames] = await Promise.all([api.inbox(), api.names()]);
+let requested = 0;
+let applied = 0;
+
+export async function readInbox(signal?: AbortSignal): Promise<void> {
+  const request = ++requested;
+  const [inbox, allNames] = await Promise.all([loadInbox(signal), api.names()]);
+  // 如果刷新和人工审核同时在读，以较新的成功响应为准。
+  if (signal?.aborted || request < applied) return;
+  applied = request;
   names.set(allNames); // 刚通过的图片可能带来了新的合集和标签
   // 只使用后台明确启用的通道。没有模型配置时，仍可直接人工审核。
   const analysis = inbox.inbox_revision !== undefined ? 'cloud' : inbox.light ? 'light'
     : inbox.allow_local_analysis === true ? 'local' : 'off';
-  desk.set({ ...desk.get(), entries: inbox.pictures, folder: inbox.folder, analysis });
+  desk.set({
+    ...desk.get(), entries: inbox.pictures, folder: inbox.folder, analysis,
+    inboxRevision: inbox.inbox_revision, localVersion: inbox.localVersion,
+  });
+  showWaiting(entriesIn('waiting').length);
+}
+
+/** 后台刷新时保留搜索条件和当前输入。批量页自行筛选、排序，不用打开大图。 */
+export function useReviewRefresh(active = true, view: 'single' | 'batch' = 'single') {
+  const state = desk.use();
+  const batch = view === 'batch';
+  const refresh = useInboxRefresh(active, state.localVersion, async (signal) => {
+    await readInbox(signal);
+    if (!signal.aborted && !batch) await refreshSelection();
+  });
+  return { state, refresh, active, batch };
+}
+
+function withSelection(list: readonly Entry[], current?: Entry) {
+  const pinned = current && !list.includes(current) ? current : undefined;
+  return { list: pinned ? [pinned, ...list] : list, pinned: pinned?.digest };
+}
+
+async function refreshSelection() {
+  const { shown, edited, isAsking, accepting, tab } = desk.get();
+  const current = wanted && shown?.digest === wanted && !accepting.has(wanted) ? entryWith(wanted) : undefined;
+  const keep = current?.state === tab && (edited || isAsking || focusedField()) ? current : undefined;
+  const selection = withSelection(listShown(), keep);
+  update(selection);
+  await openEntry(selection.list.find((entry) => entry.digest === wanted) ?? selection.list[0]);
 }
 
 /** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
 async function draw(...digests: (string | undefined)[]): Promise<void> {
   const { group } = desk.get();
   const left = entriesIn('waiting');
-  waiting.set(left.length); // 这里已经数过了，不用再问后台
+  showWaiting(left.length); // 这里已经数过了，不用再问后台
   if (!left.some((entry) => isIn(group, entry))) update({ group: 'all' }); // 这一组都审核完了
   const list = listShown();
   update({ list, pinned: undefined });
@@ -608,7 +641,8 @@ async function showBatch(batch: Batch, before?: string): Promise<void> {
 
   const undo = { label: '撤销', action: () => undoBatch(batch, before) };
   const buttons = batch.pictures.some(({ added, draft }) => added || draft) ? [undo] : [];
-  afterMessage(() => tell(describeBatch(batch), { buttons, isProblem: batch.refused.length > 0 }));
+  const isProblem = batch.refused.length > 0 || batch.pictures.some((row) => row.warning);
+  afterMessage(() => tell(describeBatch(batch), { buttons, isProblem }));
 }
 
 /** 从队列里拿走这批新加的图片，再打开加以前的那一张 */

@@ -385,8 +385,9 @@ export const api = {
     request<RestoreJob>('inbox/restore-jobs', json('POST', { digests })),
   stopRestore: (id: string) => request<RestoreJob>(`inbox/restore-jobs/${id}/stop`, { method: 'POST' }),
   /** 把一个文件放进 inbox/，它就排进审核的队列 */
-  async addToInbox(file: File, operationId: string): Promise<AddedEntry> {
+  async addToInbox(file: File, operationId: string, expectedDigest?: string): Promise<AddedEntry> {
     const params = new URLSearchParams({ name: file.name, operation_id: operationId });
+    if (expectedDigest) params.set('expected_digest', expectedDigest);
     const response = await send(`inbox?${params}`, raw('POST', file));
     // 收到成功状态后连接仍可能中断。保留操作标识和清单，重试可取回撤销凭据。
     return response.json().catch(() => {

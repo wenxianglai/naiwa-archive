@@ -1,15 +1,17 @@
 import { useState } from 'react';
+import { openEntry } from './desk';
 import { Pick } from '../../components/LabelEditor';
 import { count } from '../../format';
 import { AcceptDialog } from './AcceptDialog';
-import { batchEntries, desk, entriesIn, openEntry, switchGroup } from './desk';
+import { batchEntries, desk, entriesIn, switchGroup } from './desk';
 import { GROUPS, isIn } from './opinion';
 import { RestoreBatch, useRestoreJob } from './RestoreBatch';
 
 export function Groups() {
   const state = desk.use();
-  const { group, filters, shown, accepting, pinned } = state;
+  const { group, accepting } = state;
   const batch = useRestoreJob();
+  const { filters, shown } = state;
   const [isOpen, setIsOpen] = useState(false);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // 不小心关掉弹窗，再打开时还是留下的
   const list = batchEntries(state);
@@ -47,7 +49,6 @@ export function Groups() {
       {filters.order === 'priority' && list.length > 0 && list[0] !== shown && (
         <button type="button" className="text-button" onClick={() => openEntry(list[0])}>查看首张</button>
       )}
-      {pinned && <p className="muted">当前图片已不符合筛选，切图后移出本组。</p>}
       {clear.length > 0 && (
         <button
           className="button button-small"
