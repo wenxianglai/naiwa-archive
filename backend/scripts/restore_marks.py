@@ -87,6 +87,10 @@ def group_number(original, mask):
             alpha = np.linspace(0, 1, overlap, dtype=np.float32)[:, None, None]
             texture[-overlap:] += alpha * (shifted[:overlap] - texture[-overlap:])
         texture = np.concatenate([texture, shifted[overlap:]])[:len(patch)]
+    # 纸边更暗，直接贴到正文会形成明显的长方形。仅取纹理，用上下留白恢复亮度。
+    border = np.concatenate([patch[:pad//2], patch[-pad//2:]])
+    blank = np.median(border, axis=(0, 1))
+    texture = blank + .72 * (texture - cv2.GaussianBlur(texture, (0, 0), pad))
     yy, xx = np.indices(patch.shape[:2], dtype=np.float32)
     margin = np.minimum.reduce([xx, yy, len(patch)-1-yy, patch.shape[1]-1-xx])
     weight = np.clip(margin / (pad-1), 0, 1)[..., None]
@@ -149,7 +153,11 @@ def tilted(original):
         ]
         if np.mean(upper[..., 0]-upper[..., 2]) < .15 or upper.mean()-lower.mean() < .10:
             continue
-        blend = np.clip((offset + 10) / 3, 0, 1)[..., None]
+        # 补色向字行内侧逐渐扩散，避免把脚边的亮点拉成长条。
+        distance = np.clip((11 - offset) / 17, 0, 1)[..., None]
+        lower += distance * (cv2.GaussianBlur(lower, (0, 0), 6/ratio) - lower)
+        upper = cv2.GaussianBlur(upper, (0, 0), 2/ratio)
+        blend = np.clip((offset + 9) / 5, 0, 1)[..., None]
         filled = (1-blend)*upper + blend*lower
-        return area, patch + weight * (cv2.GaussianBlur(filled, (0, 0), .85/ratio)-patch)
+        return area, patch + weight * (cv2.GaussianBlur(filled, (0, 0), 1.1/ratio)-patch)
     return None

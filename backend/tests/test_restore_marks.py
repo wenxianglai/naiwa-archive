@@ -26,6 +26,8 @@ def test_group_number_needs_network_prefix_and_a_separate_line_of_digits():
     image = np.full((600, 900, 3), .94, np.float32)
     image[530:552, 145:180] = (.97, .73, .34)
     image[530:552, 720:755] = (.97, .73, .34)
+    # 纸边可借用纹理，但不能把较暗的底色带进整块补丁。
+    image[567:] = .86
     base = image.copy()
     for col in range(240, 440, 40):
         image[520:560, col:col+34:2] = .11
@@ -54,9 +56,14 @@ def test_slanted_account_preserves_horizontal_text_and_reflections():
     for x in range(520, 680):
         y = 1100 - (x-550)//8
         image[1075:y, x] = (.55, .31, .15)
+        image[y+14:y+18, x, 0] += .1 * (x % 2)
     before = image.copy()
     box, patch = tilted(image)
     image[box] = patch
     assert image[1085:1114, 550:655, 2].max() < .18
+    # 脚边明暗交替的细节不应沿列延伸到字行中。
+    x = np.arange(560, 640)
+    y = 1105 - (x-550)//8
+    assert np.ptp(image[y, x, 0]) < .04
     np.testing.assert_array_equal(image[:1075], before[:1075])
     assert tilted(image) is None
