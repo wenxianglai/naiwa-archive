@@ -40,6 +40,7 @@ def test_edit_visibility_and_replace_both_directions(tmp_path):
         assert ingest(first, Metadata(), tmp_path, engine).id == 1
         gif = replacement(client, first, raw, name="test.gif")
         assert gif["filename"].endswith(".gif") and gif["digest"] == sha256(raw).hexdigest()
+        assert (gif["media_type"], gif["animated"], gif["frame_count"], gif["duration_ms"]) == ("gif", True, 2, 160)
         assert (tmp_path / "original/1.jpg").read_bytes() == first
         with Session(engine) as db:
             item = db.get_one(ArchiveItem, 1)
@@ -148,5 +149,5 @@ def test_undo_keeps_legacy_static_snapshots_readable(tmp_path):
             reserved, = reserved_files(db)
             assert (reserved.frame_count, reserved.duration_ms) == (1, None)
         commit(client, f"/merges/{merged['id']}/undo")
-        for key, image in enumerate(images, 1):
-            assert client.get(f"/library/{key}/image").content == image
+        for item_id, image in enumerate(images, 1):
+            assert client.get(f"/library/{item_id}/image").content == image
