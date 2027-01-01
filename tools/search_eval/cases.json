@@ -1,0 +1,49 @@
+[
+  {"id":"sea","intent":"图名","q":"海边双笑奶蛙","relevant":[3],"empty":false,"why":"找同名图，要求海边双笑。"},
+  {"id":"london","intent":"图名","q":"伦敦雨夜奶蛙","relevant":[5],"other":[17],"empty":false,"why":"找同名图，车窗只有相关城市标签。"},
+  {"id":"egg","intent":"片段","q":"呆萌","relevant":[6,28],"empty":false,"why":"蛋形和正面两种呆萌都可以。"},
+  {"id":"emo","intent":"变体","q":"车窗ＥｍＯ","relevant":[17],"empty":false,"why":"键盘全角并混合大小写，指向车窗emo。"},
+  {"id":"jump","intent":"组合","q":"经典 跃起","relevant":[22,30],"other":[16],"empty":false,"why":"要经典标签且属于奔跑与跃起动作，排除只有动作标签的坠落。"},
+  {"id":"rooster","intent":"近似","q":"公鸡","relevant":[32],"other":[8,13,26],"empty":false,"why":"想找图名里的公鸡，联名标签下的老鼠、猫、狗都不算。"},
+  {"id":"laugh-old","intent":"筛选","q":"大笑","filters":{"series":"经典原图"},"relevant":[22,27],"other":[16],"empty":false,"why":"在经典原图里找大笑，双笑未明确大笑。"},
+  {"id":"dragon","intent":"无结果","q":"奶龙","relevant":[],"empty":true,"why":"这份 Demo 的名称、标签和系列均无奶龙，不能用奶蛙替换。"},
+  {"id":"fall","intent":"图名","q":"高空坠落大笑","relevant":[16],"other":[22,27],"empty":false,"why":"找没有奶蛙后缀的同名图，另外两种大笑不含坠落。"},
+  {"id":"venus","intent":"图名","q":"维纳斯奶蛙","relevant":[49],"empty":false,"why":"要同名的维纳斯，不限点赞数。"},
+
+  {"id":"glance","intent":"片段","q":"一瞥","relevant":[14],"other":[10,12],"empty":false,"why":"记得惊鸿一瞥的尾词，同属观察标签还不够。"},
+  {"id":"observe","intent":"片段","q":"暗中观察","relevant":[10,12,14],"empty":false,"why":"浏览疑惑歪头与暗中观察这个话题下的全部图。"},
+  {"id":"mode","intent":"片段","q":"模式","relevant":[7,11,19,29,31],"other":[24],"empty":false,"why":"找标题里有模式的任一张，排除仅在肌肉与战斗模式标签出现的猛男。"},
+  {"id":"laugh","intent":"片段","q":"大笑","relevant":[16,22,27],"empty":false,"why":"不限制系列，标题明确为大笑的三张均可。"},
+
+  {"id":"earring","intent":"变体","q":"珍 珠　耳 环","relevant":[46],"empty":false,"why":"汉字间混入普通和全角空格，找珍珠耳环。"},
+  {"id":"mua","intent":"变体","q":"比心，MUA！","relevant":[25],"empty":false,"why":"中英文分开并带标点，找比心mua。"},
+  {"id":"code","intent":"变体","q":"ＮＷ－０００００４","relevant":[4],"empty":false,"why":"仅保留这一条全角编号对照，指向经典站立。"},
+  {"id":"reverse","intent":"变体","q":"抱头 惊恐","relevant":[18],"other":[47],"empty":false,"why":"颠倒原名的词序仍要惊恐抱头，只有震惊标签不算。"},
+
+  {"id":"cat","intent":"组合","q":"形态变体 猫咪","relevant":[13],"other":[8,26,32],"empty":false,"why":"给出系列和主角，联名话题下只要猫咪。"},
+  {"id":"art-shock","intent":"组合","q":"艺术 震惊","relevant":[47],"other":[18],"empty":false,"why":"艺术类里找震惊张嘴话题，经典原图的抱头不算。"},
+  {"id":"desk","intent":"组合","q":"表情课桌","relevant":[12],"empty":false,"why":"表情标签与密谋课桌标题片段连写，只有一张符合。"},
+  {"id":"animal-glasses","intent":"组合","q":"动物联名、眼镜","relevant":[8],"other":[13,26,32,42],"empty":false,"why":"找两个长标签的交集，其他动物只有联名，黑框只有眼镜。"},
+  {"id":"pose","intent":"组合","q":"站姿 生气","relevant":[45],"other":[4,7,9,28,42],"empty":false,"why":"同时属于经典站姿与日常、叉腰抱臂与生气两个话题。"},
+  {"id":"pink","intent":"组合","q":"粉色 形态","relevant":[21],"empty":false,"why":"在形态变体里找标题含粉色的温柔奶蛙。"},
+
+  {"id":"angel","intent":"近似","q":"天使","relevant":[29],"other":[7,11,19,21,23,31],"empty":false,"why":"找天使模式本身，排除只共用天使与变身形态标签的图。"},
+  {"id":"lotus","intent":"近似","q":"睡莲","relevant":[50],"other":[51],"empty":false,"why":"只要睡莲画作，向日葵共用标签。"},
+  {"id":"muscle","intent":"近似","q":"肌肉","relevant":[24],"other":[31],"empty":false,"why":"找肌肉猛男，战斗模式只共享话题。"},
+  {"id":"rain","intent":"近似","q":"雨夜","relevant":[5],"other":[17],"empty":false,"why":"只记得伦敦图名的一部分，车窗emo不在目标内。"},
+  {"id":"art","intent":"近似","q":"艺术","relevant":[43,46,47,48,49,50,51],"empty":false,"why":"找艺术标签下的二创，场景艺术系列的其他图片未判定。"},
+
+  {"id":"laugh-face","intent":"筛选","q":"大笑","filters":{"tag":"表情"},"relevant":[16,27],"other":[22],"empty":false,"why":"和浏览全部大笑不同，只看表情标签，捧腹没有这个标签。"},
+  {"id":"animal-dress","intent":"筛选","q":"奇幻变装","filters":{"series":"形态变体"},"relevant":[8],"other":[42,43,46,48],"empty":false,"why":"限定形态变体系列后，只有老鼠带这个变装话题。"},
+
+  {"id":"christmas","intent":"意译","q":"圣诞快乐","relevant":[15],"empty":false,"why":"发送圣诞祝福时想用唯一的圣诞红帽图，快乐不是图名的一部分。"},
+  {"id":"kitten","intent":"意译","q":"小猫","relevant":[13],"other":[8,26,32],"empty":false,"why":"口语称呼指向猫咪，未要求特定年龄。"},
+  {"id":"rage","intent":"意译","q":"发火","relevant":[7,9],"empty":false,"why":"想表达愤怒或生气，标题明确的两张可用，抱臂站立语义待核。"},
+
+  {"id":"snow","intent":"无结果","q":"伦敦雪夜","relevant":[],"empty":true,"why":"城市话题只有雨夜与车窗，没有雪夜。"},
+  {"id":"penguin","intent":"无结果","q":"星夜企鹅","relevant":[],"empty":true,"why":"星夜话题中没有企鹅，不能只保留星夜。"},
+  {"id":"cross","intent":"无结果","q":"公鸡 经典","relevant":[],"empty":true,"why":"联名话题里的图都不属于经典。"},
+  {"id":"ballet","intent":"无结果","q":"芭蕾舞","relevant":[],"empty":true,"why":"库中没有芭蕾相关名称、标签或系列。"},
+  {"id":"cat-art","intent":"无结果","q":"猫咪","filters":{"series":"二创艺术"},"relevant":[],"empty":true,"why":"猫咪确实存在，但不在要求的二创艺术系列里。"},
+  {"id":"winter","intent":"无结果","q":"冬至","relevant":[],"empty":true,"why":"节日标签下只有圣诞，没有冬至。"}
+]
