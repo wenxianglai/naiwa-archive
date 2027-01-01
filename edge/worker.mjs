@@ -26,7 +26,7 @@ function policy(url) {
   let ttl
   if (path === 'memes') {
     ttl = query.get('sort') === 'likes' ? 30 : 60
-    fields.push('tag', 'series', 'sort', 'tag_mode', 'mode', 'exclude_tag', 'min_likes', 'max_likes', 'added_before', 'added_after')
+    fields.push('tag', 'series', 'sort', 'media_type', 'tag_mode', 'mode', 'exclude_tag', 'min_likes', 'max_likes', 'added_before', 'added_after')
   } else if (/^users\/[1-9]\d*$/.test(path)) {
     fields.push('tab', 'include_comments')
     ttl = 30
@@ -74,19 +74,30 @@ function deliver(response) {
 
 async function image(request, env, ctx, origin, id) {
   const name = origin.headers.get(media)
-  if (!/^archive\/[a-f0-9]{64}\/(original|320|640)\.(jpg|png)$/.test(name)) return fail(502)
+  const match = /^archive\/[a-f0-9]{64}\/(original|320|640)\.(jpg|png|gif)$/.exec(name)
+  if (!match) return fail(502)
+  const [, size, extension] = match
+  const sizes = new URL(request.url).searchParams.getAll('size')
+  if (sizes.length > 1) return fail(422, 'INVALID_ARGUMENT', '请求参数不合法')
+  const requested = sizes[0] ?? 'original'
+  // 仅静态小图可复用原件，封面请求永远不能命中 GIF。
+  if (size !== 'original' && size !== requested) return fail(502)
+  if (extension === 'gif' && (size !== 'original' || requested !== 'original')) return fail(502)
+  const type = {jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif'}[extension]
   const key = new Request(SITE + '/_edge/' + name)
   const share = anonymous(request)
   let response = share && await caches.default.match(key)
-  if (!response) {
+  if (!response || response.headers.get('Content-Type') !== type) {
     const object = await env.MEDIA.get(name)
     if (!object) return fail(503, 'INTERNAL_ERROR', '图片正在同步，请稍后再试')
-    response = new Response(object.body, {headers: {'Content-Type': name.endsWith('.jpg') ? 'image/jpeg' : 'image/png'}})
+    const stored = object.httpMetadata?.contentType?.split(';', 1)[0].trim().toLowerCase()
+    if (stored && stored !== type && (stored === 'image/gif' || type === 'image/gif')) return fail(502)
+    response = new Response(object.body, {headers: {'Content-Type': type}})
     if (share) save(ctx, key, response, 86400)
   }
   const result = deliver(response)
   const disposition = origin.headers.get('Content-Disposition') === 'attachment' ? 'attachment' : 'inline'
-  result.headers.set('Content-Disposition', disposition + '; filename="naiwa-' + id + '.' + name.slice(-3) + '"')
+  result.headers.set('Content-Disposition', disposition + '; filename="naiwa-' + id + '.' + extension + '"')
   return result
 }
 

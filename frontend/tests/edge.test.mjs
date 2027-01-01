@@ -188,3 +188,107 @@ test('验证服务重定向时禁止跟随，注册请求不能到达源站', as
   assert.equal(response.status, 403)
   assert.equal(requests.length, 1)
 })
+
+test('GIF、静态和全部列表使用独立缓存，重复筛选参数交源站校验', async t => {
+  const {call, entries, requests} = setup(t, req => {
+    const types = new URL(req.url).searchParams.getAll('media_type')
+    if (types.length > 1) return new Response(null, {status: 422})
+    if (req.headers.get('x-naiwa-revision') === key) return new Response(null, {status: 304})
+    return Response.json({type: types[0] ?? 'all'}, {headers: {'X-Naiwa-Revision': key}})
+  })
+  const path = '/api/v1/memes?limit=20'
+  for (const type of ['all', 'gif', 'static']) {
+    const reply = await call(path + (type === 'all' ? '' : '&media_type=' + type))
+    assert.deepEqual(await reply.json(), {type})
+    assert.equal(requests.at(-1).headers.get('x-naiwa-revision'), null)
+  }
+  assert.deepEqual(await (await call('/api/v1/memes?media_type=gif&limit=20')).json(), {type: 'gif'})
+  assert.equal(requests.at(-1).headers.get('x-naiwa-revision'), key)
+  assert.equal((await call(path + '&media_type=gif&media_type=static')).status, 422)
+  assert.equal(requests.at(-1).headers.has('x-naiwa-public'), false)
+  assert.equal(entries.size, 3)
+})
+
+test('GIF 原件与两份 PNG 分开缓存，下载保留字节，换图和下架立即生效', async t => {
+  const path = '/api/v1/memes/3001/image'
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64')
+  let folder = 'archive/' + 'a'.repeat(64) + '/'
+  const {call, env, entries} = setup(t, req => {
+    if (!folder) return new Response(null, {status: 404})
+    const query = new URL(req.url).searchParams
+    const size = query.get('size') ?? 'original'
+    return new Response(null, {headers: {
+      'X-Naiwa-Media': folder + (size === 'original' ? 'original.gif' : size + '.png'),
+      'Content-Disposition': query.has('download') ? 'attachment' : 'inline',
+    }})
+  })
+  const reads = []
+  env.MEDIA.get = async name => {
+    reads.push(name)
+    return name.endsWith('.gif') ? {body: gif, httpMetadata: {contentType: 'image/gif'}} : {body: name}
+  }
+  for (const size of ['320', '640']) {
+    const cover = await call(path + '?size=' + size)
+    assert.equal(cover.headers.get('content-type'), 'image/png')
+    assert.equal(cover.headers.get('content-disposition'), 'inline; filename="naiwa-3001.png"')
+    assert.equal(await cover.text(), folder + size + '.png')
+  }
+  assert.deepEqual(reads, [folder + '320.png', folder + '640.png'])
+  for (const [query, disposition] of [['?size=original', 'inline'], ['?download=true', 'attachment'], ['', 'inline']]) {
+    const original = await call(path + query)
+    assert.equal(original.headers.get('content-type'), 'image/gif')
+    assert.equal(original.headers.get('content-disposition'), disposition + '; filename="naiwa-3001.gif"')
+    assert.equal(original.headers.get('cache-control'), 'private, no-store')
+    assert.equal(original.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(original.headers.get('cross-origin-resource-policy'), 'same-origin')
+    assert.equal(original.headers.has('x-naiwa-media'), false)
+    assert.deepEqual(Buffer.from(await original.arrayBuffer()), gif)
+  }
+  assert.equal(entries.size, 3)
+  assert.equal(reads.length, 3)
+  assert.equal((await call(path + '?size=320&download=true')).headers.get('content-disposition'),
+    'attachment; filename="naiwa-3001.png"')
+  assert.equal((await call(path, {cookie: 'test'})).status, 200)
+  assert.equal(reads.length, 4)
+  folder = 'archive/' + 'b'.repeat(64) + '/'
+  assert.equal(await (await call(path + '?size=320')).text(), folder + '320.png')
+  assert.equal((await call(path)).status, 200)
+  assert.equal(reads.at(-1), folder + 'original.gif')
+  folder = ''
+  for (const query of ['', '?size=320', '?size=640', '?download=true']) {
+    assert.equal((await call(path + query)).status, 404)
+  }
+  assert.equal(reads.length, 6)
+})
+
+test('Worker 拒绝非法对象和以动图代替封面，缺图不回退，重试可恢复', async t => {
+  const path = '/api/v1/memes/5/image'
+  const folder = 'archive/' + 'a'.repeat(64) + '/'
+  let file
+  const {call, env, entries} = setup(t, () => new Response(null, {headers: {'X-Naiwa-Media': folder + file}}))
+  const reads = []
+  env.MEDIA.get = async name => { reads.push(name); return null }
+  for (file of ['320.gif', '640.gif', 'original.gif', '640.png', '320.webp', '320.png/../original.gif']) {
+    assert.equal((await call(path + '?size=320')).status, 502)
+  }
+  for (file of ['320.gif', '640.gif', 'original.webp', 'original.GIF', 'original.gif.txt']) {
+    assert.equal((await call(path)).status, 502)
+  }
+  file = 'original.gif'
+  for (const query of ['?size=320&size=original', '?size=original&size=640']) {
+    assert.equal((await call(path + query)).status, 422)
+  }
+  assert.deepEqual(reads, [])
+  file = '320.png'
+  assert.equal((await call(path + '?size=320')).status, 503)
+  assert.deepEqual(reads, [folder + file])
+  env.MEDIA.get = async () => ({body: 'wrong', httpMetadata: {contentType: 'image/gif'}})
+  assert.equal((await call(path + '?size=320')).status, 502)
+  assert.equal(entries.size, 0)
+  env.MEDIA.get = async name => ({body: name})
+  entries.set(site + '/_edge/' + folder + file, new Response('wrong', {headers: {'Content-Type': 'image/gif'}}))
+  assert.equal(await (await call(path + '?size=320')).text(), folder + file)
+  for (file of ['original.jpg', 'original.png']) {
+    assert.equal(await (await call(path + '?size=640')).text(), folder + file)
+  }
+})
