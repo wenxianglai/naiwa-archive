@@ -52,3 +52,33 @@ def test_two_line_account_retains_the_edge_of_the_subject():
     result = repair_small(image, image, mask, mark)
     np.testing.assert_allclose(result, base, atol=1e-5)
     assert small(result, mask) is None
+
+
+@pytest.mark.parametrize("cropped", [False, True])
+def test_faint_capsule_requires_local_contrast_and_a_clean_border(cropped):
+    base = np.ones((900, 900, 3), np.float32)
+    mask = np.zeros(base.shape[:2], np.float32)
+    if cropped:
+        cv2.line(mask, (850, 890), (885, 890), 1, 20)
+    else:
+        base *= np.linspace(0.25, 0.65, 900, dtype=np.float32)[:, None, None]
+        cv2.line(mask, (864, 886), (886, 886), 1, 18)
+    base[:, -2:] = 0.1
+    ink = mask.copy()
+    ink[-16:-7, -36:-12:3] = 0
+    image = base + ink[..., None] * (-0.025 if cropped else 0.025)
+    assert small(base, mask) is None
+    assert small(image, np.zeros_like(mask)) is None
+    mark = small(image, mask)
+    assert mark and mark[0] == "capsule"
+    result = repair_small(image, image, mask, mark)
+    np.testing.assert_allclose(result, base, atol=1e-6)
+    assert small(result, mask) is None
+    mask[30:40, 30:40] = 1
+    assert small(image, mask) is None
+    mask[30:40, 30:40] = 0
+    if cropped:
+        assert small(image - 0.1, mask) is None
+    else:
+        image[-4:] += 0.08
+        assert small(image, mask) is None

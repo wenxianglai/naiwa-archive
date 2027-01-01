@@ -36,6 +36,41 @@ def _signal(image):
     return image - cv2.GaussianBlur(image, (0, 0), 2)
 
 
+def _capsule(image, support, scale):
+    x, y, w, h = cv2.boundingRect(support)
+    right, bottom = image.shape[1] - x - w, len(image) - y - h
+    if not (
+        26 * scale <= w <= 60 * scale
+        and 16 * scale <= h <= 26 * scale
+        and 2 * scale <= right <= 8 * scale
+        and 0 <= bottom <= 8 * scale
+        and 1.25 <= w / h <= (2.25 if bottom else 3.2)
+        and 0.63 < support.sum() / (w * h) < 0.97
+        and cv2.connectedComponents(support)[0] == 2
+    ):
+        return None
+    # 极淡的左侧圆弧常落在掩膜外。沿列保留原有明暗过渡，不越过右侧边框。
+    end = min(len(image), y + h + h // 6 + 1)
+    area = np.s_[y - max(2, h // 5) : end, x - h // 2 : x + w]
+    patch = image[area]
+    if np.ptp(patch, axis=(0, 1)).max() > 0.15 or np.abs(patch[0] - patch[-1]).max() > 0.055:
+        return None
+    if bottom:
+        t = np.linspace(0, 1, len(patch), dtype=np.float32)[:, None, None]
+        base = (1 - t) * patch[0] + t * patch[-1]
+    else:
+        # 贴底截断时没有下边界，只接受近白底的浅灰字。
+        if patch.min() < 0.96 or patch[0].min() < 0.98:
+            return None
+        base = patch[:1]
+    inside = support[area].astype(bool)
+    signal = (patch - base).mean(axis=2)
+    ink = signal[inside] if bottom else -signal[inside]
+    if ink.std() < 0.005 or ink.mean() < max(0.007, 3 * np.abs(signal[~inside]).mean()):
+        return None
+    return area, base
+
+
 def small(original, mask):
     side = min(mask.shape)
     if side < 240:
@@ -58,6 +93,9 @@ def small(original, mask):
     corner = np.s_[-round(120 * s) :, -round(285 * s) :]
     support = (mask[corner] > 0.5).astype(np.uint8)
     if np.mean(support) < 0.062:
+        capsule = _capsule(original[corner], support, s)
+        if capsule and np.count_nonzero(mask > 0.5) == support.sum():
+            return "capsule", (corner, *capsule)
         return None
     image = original[corner]
     if side >= 520:
@@ -125,6 +163,9 @@ def repair_small(original, clean, mask, mark):
     result = original.copy()
     if name == "clipped":
         result[area] = np.median(original[area][-4:], axis=(0, 1))
+    elif name == "capsule":
+        corner, box, base = area
+        result[corner][box] = base
     elif name == "paired":
         corner, logo, line = area
         patch = result[corner]
