@@ -121,6 +121,9 @@ def test_mixed_approval_rejection_and_undo(tmp_path):
             assert response.content == (tmp_path / (f"{size}/2.png" if size != "original" else "original/2.gif")).read_bytes()
             assert response.headers["content-type"] == ("image/gif" if size == "original" else "image/png")
         assert client.get("/library/2/image").content == raw
+        for invalid in (raw, single_frame_apng(), sample((200, 201))):
+            (tmp_path / "320/2.png").write_bytes(invalid)
+            assert client.get("/library/2/image?size=320").status_code == 404
         (tmp_path / "320/2.png").unlink()
         assert client.get("/library/2/image?size=320").status_code == 404
 

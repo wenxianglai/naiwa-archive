@@ -28,7 +28,7 @@ from app.light_models import light_models
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.gif import is_gif
+from app.services.gif import check_cover_file, is_gif
 from app.services.ingest import Metadata, decode_archive, ingest, lock_writes, matches_image
 from app.services.previews import PreviewBatch
 
@@ -143,6 +143,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
 
     def read_image(row: ArchiveItem, size: Size) -> FileResponse:
         path = root / row.media_key(size)
+        if row.extension == "gif" and size != "original" and not check_cover_file(path, row.width, row.height, int(size)):
+            raise HTTPException(404, "图片封面缺失或格式不符")
         if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
             raise HTTPException(404, "图片文件缺失")
         return FileResponse(path, media_type=row.media_file(size).mime)

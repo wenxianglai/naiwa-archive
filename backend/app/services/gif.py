@@ -2,6 +2,8 @@
 from collections.abc import Iterator
 from io import BytesIO
 import math
+from pathlib import Path
+from stat import S_ISREG
 from struct import error as StructError, unpack, unpack_from
 from threading import BoundedSemaphore
 from typing import BinaryIO
@@ -17,6 +19,9 @@ MAX_PIXELS = 100_000_000
 _DECODERS = BoundedSemaphore(2)
 _INVALID = "GIF 文件损坏或截断"
 _TOO_LARGE = "GIF 文件超过 10 MiB"
+_PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+_BAD_COVER = "GIF 封面必须是尺寸正确的完整静态 PNG"
+_COVER_ERRORS = (OSError, SyntaxError, StructError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning)
 
 
 def is_gif(raw: bytes) -> bool:
@@ -37,22 +42,43 @@ def preview_dimensions(width: int, height: int, limit: int) -> tuple[int, int]:
     return min(candidates, key=lambda size: abs(aspect - size[0] / size[1]))
 
 
-def validate_cover(raw: bytes, width: int, height: int, limit: int) -> None:
-    """A complete, static PNG at the exact stored resolution, even for tiny GIFs."""
-    invalid = "GIF 封面必须是尺寸正确的完整静态 PNG"
-    if (min(width, height, limit) < 1 or max(width, height) > MAX_SIDE or len(raw) > GIF_MAX_BYTES
-            or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
-        raise ValueError(invalid)
-    try:
-        with Image.open(BytesIO(raw), formats=("PNG",)) as image:
-            # APNG can have only one frame, so is_animated alone is insufficient.
-            if image.size != preview_dimensions(width, height, limit) or image.get_format_mimetype() != "image/png":
-                raise ValueError(invalid)
+def _cover_header(stream: BinaryIO, width: int, height: int, limit: int, *, verify: bool) -> None:
+    length = stream.seek(0, 2)
+    if (min(width, height, limit) < 1 or max(width, height) > MAX_SIDE
+            or not len(_PNG_END) <= length <= GIF_MAX_BYTES):
+        raise ValueError(_BAD_COVER)
+    stream.seek(-len(_PNG_END), 2)
+    if stream.read(len(_PNG_END)) != _PNG_END:
+        raise ValueError(_BAD_COVER)
+    stream.seek(0)
+    with Image.open(stream, formats=("PNG",)) as image:
+        # APNG can have only one frame, so is_animated alone is insufficient.
+        if image.size != preview_dimensions(width, height, limit) or image.get_format_mimetype() != "image/png":
+            raise ValueError(_BAD_COVER)
+        if verify:
             image.verify()
+
+
+def check_cover_file(path: Path, width: int, height: int, limit: int) -> bool:
+    """Lightweight response guard. Read the PNG header and terminator without decoding pixels."""
+    try:
+        if path.parent.is_symlink() or not S_ISREG(path.lstat().st_mode):
+            return False
+        with path.open("rb") as stream:
+            _cover_header(stream, width, height, limit, verify=False)
+        return True
+    except _COVER_ERRORS:
+        return False
+
+
+def validate_cover(raw: bytes, width: int, height: int, limit: int) -> None:
+    """Also verify checksums and decode the actual pixels before publishing or restoring."""
+    try:
+        _cover_header(BytesIO(raw), width, height, limit, verify=True)
         with Image.open(BytesIO(raw), formats=("PNG",)) as image:
             image.load()
-    except (OSError, SyntaxError, StructError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
-        raise ValueError(invalid) from exc
+    except _COVER_ERRORS as exc:
+        raise ValueError(_BAD_COVER) from exc
 
 
 def read_media(stream: BinaryIO, *, gif: bool = False) -> bytes:

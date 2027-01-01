@@ -1,11 +1,12 @@
 from io import BytesIO
 from struct import pack
+from unittest.mock import patch
 from zlib import crc32
 
 from PIL import Image
 import pytest
 
-from app.services.gif import validate_cover
+from app.services.gif import check_cover_file, validate_cover
 from app.services.ingest import preview
 from tests.gif_samples import gif_bytes
 
@@ -42,3 +43,23 @@ def test_cover_dimensions_match_real_preview(size: tuple[int, int]):
     with Image.new("RGBA", size) as image:
         for limit in (320, 640):
             validate_cover(preview(image, "png", limit), *size, limit)
+
+
+def test_cover_file_guard_checks_png_without_decoding(tmp_path):
+    path = tmp_path / "1.png"
+    with Image.new("RGBA", (200, 200)) as image:
+        png = preview(image, "png", 320)
+    assert not check_cover_file(path, 200, 200, 320)
+    for invalid in (gif_bytes(), single_frame_apng(), png[:-1]):
+        path.write_bytes(invalid)
+        assert not check_cover_file(path, 200, 200, 320)
+    path.write_bytes(png)
+    with patch("PIL.PngImagePlugin.PngImageFile.load", side_effect=AssertionError):
+        assert check_cover_file(path, 200, 200, 320)
+        assert not check_cover_file(path, 200, 199, 320)
+    link = tmp_path / "link.png"
+    try:
+        link.symlink_to(path)
+    except OSError:
+        return  # Windows developers may lack permission to create symlinks.
+    assert not check_cover_file(link, 200, 200, 320)
