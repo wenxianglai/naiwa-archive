@@ -143,6 +143,11 @@ def check(engine):
         config.attributes["connection"] = conn
         command.upgrade(config, "head")
     script("02_operations.sql")
+    # 模拟从 pg_0019 升级的存量列授权。03 必须同时覆盖旧库补权和重复执行。
+    with engine.begin() as conn:
+        conn.exec_driver_sql("REVOKE SELECT (frame_count, duration_ms) ON public.memes FROM naiwa_publisher")
+        conn.exec_driver_sql("SET LOCAL ROLE naiwa_publisher")
+        assert_denied(conn, "SELECT frame_count, duration_ms FROM public.memes")
     for _ in range(2):  # 已授权的库也能重复执行。
         script("03_admin_health.sql")
     script("verify.sql")
