@@ -127,7 +127,7 @@ def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch,
     assert sha256(source.read_bytes()).hexdigest() == digest
 
 
-@pytest.mark.parametrize("output", [".restore", ".restore/light", ".restore/light-v7", ".restore/light-v8", ".restore/light-v9"])
+@pytest.mark.parametrize("output", [".restore", ".restore/light", ".restore/light-v7", ".restore/light-v8", ".restore/light-v9", ".restore/light-v10"])
 @pytest.mark.parametrize(("scene", "issues"), [("keep", []), ("enhance", ["unclear"])])
 def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, scene, issues):
     source = tmp_path / "待审.png"
@@ -144,12 +144,12 @@ def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, s
 
     monkeypatch.setattr(restore_images, "load_light", lambda _: (unexpected_erase, None))
     assert restore_images.main() == 0
-    report = json.loads((folder / "light-v9" / f"{digest}.json").read_bytes())
+    report = json.loads((folder / "light-v10" / f"{digest}.json").read_bytes())
     assert report == {"version": 4, "review": review, "issues": issues}
     assert not list(folder.rglob("*.png"))
 
 
-@pytest.mark.parametrize("output", [".restore/light", ".restore/light-v7", ".restore/light-v8", ".restore/light-v9"])
+@pytest.mark.parametrize("output", [".restore/light", ".restore/light-v7", ".restore/light-v8", ".restore/light-v9", ".restore/light-v10"])
 def test_legacy_scan_cannot_write_light_report(tmp_path, monkeypatch, output):
     source = tmp_path / "待审.png"
     picture(source)

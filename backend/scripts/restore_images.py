@@ -28,7 +28,7 @@ MIN_EDGE_VARIANCE = 35
 EDGE_CHANGE = 4 / 255
 CENTER_CHANGE = 32 / 255
 REPORT_VERSION = 4
-LIGHT_CACHE = "light-v9"
+LIGHT_CACHE = "light-v10"
 SCENE_ISSUES = dict(SCENES.values())
 LIGHT_FILES = (
     "scripts/student_restore.py", "scripts/student_core.py",
@@ -210,6 +210,8 @@ def load_light(models: Path):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import numpy as np
     from scripts import restore_diagonal as diagonal
+    from scripts.restore_account import account
+    from scripts.restore_marks import clipped, group_number, tilted
     from scripts.restore_badge import badge, repair_badge
     from scripts.restore_date import dated, repair_date
     from scripts.restore_detail import enhance
@@ -249,7 +251,10 @@ def load_light(models: Path):
         signed = signature(original)
         cropped = footer(original)
         middle, tail = diagonal_fragments(original) if not scale else (False, False)
-        label = None if stamp or tiny or framed else edge_label(original, mask, network)
+        label = None
+        if not (stamp or tiny or framed or signed or scale or transparent or cropped or handwritten):
+            label = (account(original, mask, network) or edge_label(original, mask, network)
+                     or clipped(original, mask) or group_number(original, mask) or tilted(original))
         if not (marked or label or stamp or tiny or framed or handwritten or scale or transparent or signed or cropped or middle or tail):
             return None
         if stamp:
@@ -259,7 +264,8 @@ def load_light(models: Path):
         elif tiny:
             clean = repair_small(original, clean, mask, tiny)
         else:
-            clean = protect(original, clean, mask) if marked else original
+            # 已定位的账号只改动对应区域，避免网络把同一画面的印章也抹掉。
+            clean = protect(original, clean, mask) if marked and label is None else original
         if label:
             box, replacement = label
             if clean is original:
@@ -494,7 +500,7 @@ def main() -> int:
     if args.light and out.name == ".restore":
         out = out / LIGHT_CACHE
     review_dir = out
-    if out.parent.name == ".restore" and out.name in ("light", "light-v7", "light-v8", LIGHT_CACHE):
+    if out.parent.name == ".restore" and out.name in ("light", "light-v7", "light-v8", "light-v9", LIGHT_CACHE):
         if not args.light:
             parser.error("轻量模型的结果目录不能用于完整版")
         # 兼容原来的批处理命令，旧报告和预览保留在原处。

@@ -90,7 +90,7 @@ def test_light_suggestions_do_not_publish_or_reject(runtime, tmp_path, monkeypat
         with Image.open(BytesIO(png)) as output:
             assert output.format == "PNG" and output.size == size
         result = client.post(path + "/accept", params={"restored": restored}, json={}).raise_for_status()
-        cached = root / ".restore/light-v9" / f"{digest}.json"
+        cached = root / ".restore/light-v10" / f"{digest}.json"
         assert json.loads(cached.read_bytes())["residual_watermark"] is False
         # 以缩图前的原图作对照，确保清晰度提升来自细节恢复，而非额外噪点。
         with Image.open(PROJECT / "frontend/public/images/naiwa-04.webp") as source, Image.open(BytesIO(png)) as saved:

@@ -185,7 +185,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             assert (await self.wait_finished())["counts"]["keep"] == 1
             command = launch.call_args.args[0]
             assert command[:2] == ["custom-python", "-I"] and "--light" in command and "--worker" in command
-            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light-v9")
+            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light-v10")
             assert command[command.index("--review-dir") + 1] == str(self.root.resolve() / ".restore")
         (models / "model/student/restore_grow2.onnx").unlink()
         assert (await self.admin.post(path, json=selection)).status_code == 503
