@@ -199,17 +199,17 @@ def erase_diagonal(model, original, clean, middle: bool, tail: bool):
 def load_light(models: Path):
     check_models(models, light=True)
     # 管理端用 -I 启动脚本，显式加载同目录的轻量修复模块。
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import numpy as np
-    import restore_diagonal as diagonal
-    from restore_badge import badge, repair_badge
-    from restore_date import dated, repair_date
-    from restore_detail import enhance
-    from restore_footer import footer, repair_footer
-    from restore_guard import protect
-    from restore_inset import inset, repair_inset
-    from restore_signature import repair_signature, signature
-    from restore_small import repair_small, small
+    from scripts import restore_diagonal as diagonal
+    from scripts.restore_badge import badge, repair_badge
+    from scripts.restore_date import dated, repair_date
+    from scripts.restore_detail import enhance
+    from scripts.restore_footer import footer, repair_footer
+    from scripts.restore_guard import protect
+    from scripts.restore_inset import inset, repair_inset
+    from scripts.restore_signature import repair_signature, signature
+    from scripts.restore_small import repair_small, small
 
     sys.path.insert(0, str(models / "scripts"))
     from student_restore import Restore, to_array, to_image  # type: ignore[import-not-found]

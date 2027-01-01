@@ -5,7 +5,7 @@ from functools import lru_cache
 
 @lru_cache(maxsize=1)
 def _letters():
-    import cv2
+    import cv2  # type: ignore[import-not-found]
     import numpy as np
 
     # 描出在画面内可见的笔画，保留字距及大小写差异。

@@ -1,6 +1,6 @@
 """在遮挡周围寻找与网络预测轮廓匹配的原图纹理。"""
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 
 

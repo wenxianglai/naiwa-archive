@@ -1,6 +1,6 @@
 """限制轻量模型的通用擦除范围。检测结果仍交给复检。"""
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 
 

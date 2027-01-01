@@ -2,7 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image
 

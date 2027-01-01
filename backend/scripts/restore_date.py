@@ -2,7 +2,7 @@
 
 
 def _marks(original):
-    import cv2
+    import cv2  # type: ignore[import-not-found]
     import numpy as np
 
     side = min(original.shape[:2])

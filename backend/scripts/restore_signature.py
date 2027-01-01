@@ -6,7 +6,7 @@ from functools import lru_cache
 @lru_cache(maxsize=6)
 def _strokes(rounded, horizontal=False, tilt=7):
     """两种细线排版。以四倍分辨率描出首尾、字距和装饰线，避免旋转时丢失笔画。"""
-    import cv2
+    import cv2  # type: ignore[import-not-found]
     import numpy as np
 
     if rounded:
@@ -182,14 +182,14 @@ def _locations(original):
                         & (area > .46 * ww * hh) & (left > 0) & (top > 0)
                         & (left + ww < gray.shape[1]) & (top + hh < gray.shape[0]))
             for i in np.flatnonzero(possible):
-                l, t, a, b, _ = stats[i]
-                points = cv2.findNonZero((labels[t:t + b, l:l + a] == i).astype(np.uint8))
+                box_left, t, a, b, _ = stats[i]
+                points = cv2.findNonZero((labels[t:t + b, box_left:box_left + a] == i).astype(np.uint8))
                 (cx, cy), (major, minor), angle = cv2.minAreaRect(points)
                 if major < minor:
                     major, minor, angle = minor, major, angle - 90
                 if not 1.2 * minor < major < 1.65 * minor:
                     continue
-                cx, cy = cx + int(l), cy + int(t)
+                cx, cy = cx + int(box_left), cy + int(t)
                 for rotation in (angle, angle + 180):
                     matrix = cv2.getRotationMatrix2D((cx, cy), rotation, 25 / major)
                     matrix[:, 2] += (17 - cx, 13 - cy)
@@ -237,7 +237,7 @@ def _edge(clean, matrix):
         return clean
     # 只在角标附近沿弧线两侧取色，避免把远处身体的明暗变化带进来。
     y = np.arange(220)[:, None]
-    distance = np.float32(y - line)
+    distance = np.asarray(y - line, dtype=np.float32)
     color = strip[np.clip(np.int32(line + 13), 0, 219), x]
     color = cv2.GaussianBlur(color[None], (41, 1), 9)
     mix = np.clip((distance + 2) / 3, 0, 1)[..., None]

@@ -16,7 +16,7 @@ def _edges(gray):
 
 
 def _mark(gray):
-    import cv2
+    import cv2  # type: ignore[import-not-found]
     import numpy as np
 
     def match(region, pattern, contrast=3, highpass=True):
@@ -161,15 +161,15 @@ def _platform(original, mask):
             continue
         stats = cv2.connectedComponentsWithStats((region > 0).astype(np.uint8))[2]
         for u, v, a, b, count in stats[1:]:
-            l, t = x + int(u), y + int(v)
-            r, d = l + int(a), t + int(b)
+            box_left, t = x + int(u), y + int(v)
+            r, d = box_left + int(a), t + int(b)
             if b < 12 or count < a * b * .38:
                 continue
-            patch = original[t:d, l:r]
+            patch = original[t:d, box_left:r]
             gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
             if not x:
                 # bilibili 末尾两个相同的字组。比较高频，忽略身后的色带。
-                if (h > 500 or l > .04*w or t > .05*h or not .05 < b/h < .1
+                if (h > 500 or box_left > .04*w or t > .05*h or not .05 < b/h < .1
                         or not 1.8 <= a/b <= 5):
                     continue
                 hp = gray - cv2.GaussianBlur(gray, (0, 0), 2)
@@ -177,7 +177,7 @@ def _platform(original, mask):
                     right, left = hp[:, -period:], hp[:, -2*period:-period]
                     if (min(right.std(), left.std()) > .08
                             and cv2.matchTemplate(left, right, cv2.TM_CCOEFF_NORMED).item() > .42):
-                        return l, t, r, d, "bili"
+                        return box_left, t, r, d, "bili"
                 continue
             if min(w, h) < 480 or min(w-r, h-d) < 3 or max(w-r, h-d) > .7*b:
                 continue
@@ -186,9 +186,9 @@ def _platform(original, mask):
                 yy = np.abs(np.linspace(-1, 1, b))[:, None]
                 xx = np.abs(np.linspace(-1, 1, a))[None, :]
                 star = np.sqrt(xx) + np.sqrt(yy) < 1.30
-                support = mask[t:d, l:r] > 0
+                support = mask[t:d, box_left:r] > 0
                 if (support ^ star).mean() < .13 and gray[star].mean() > gray[~star].mean() + .07:
-                    return l, t, r, d, "star"
+                    return box_left, t, r, d, "star"
             if 2.45 < a/b < 2.95 and .024 < b/w < .045:
                 # Grok 的斜杠穿过圆环。
                 icon = cv2.resize(gray[:, :b], (37, 37))
@@ -197,13 +197,14 @@ def _platform(original, mask):
                 cv2.circle(ring, (18, 18), 11, 1, 2)
                 cv2.line(ring, (5, 31), (31, 5), 1, 2)
                 if icon.std() > .04 and cv2.matchTemplate(icon, ring, cv2.TM_CCOEFF_NORMED).item() > .35:
-                    return l, t, r, d, "grok"
+                    return box_left, t, r, d, "grok"
             if 2.25 < a/b < 2.5 and .039 < b/w < .055 and gray.min() > .76:
                 # 浅色底上的千问。首字的长横贯穿左右，竖画下方两侧留空。
-                mark = cv2.resize(mask[t:d, l:r], (24, 16))
+                mark = cv2.resize(mask[t:d, box_left:r], (24, 16))
                 if (mark[10:13, 15:17].mean() < .35 and mark[7:9, 10:16].mean() > .6
                         and mark[10:13, 12:14].mean() > .4 and mark[11:14, 10:12].mean() < .25):
-                    return l, t, r, d, "light"
+                    return box_left, t, r, d, "light"
+    return None
 
 
 def inset(original, mask=None) -> bool:
@@ -238,25 +239,25 @@ def repair_inset(original, clean, mask=None, network=None):
     bounds = _bounds(original) or _platform(original, mask)
     if not bounds:
         return clean
-    l, t, r, b, kind = bounds
+    box_left, t, r, b, kind = bounds
     result = clean.copy()
-    block = result[t:b, l:r]
+    block = result[t:b, box_left:r]
     if kind in ("grok", "star", "light", "bili"):
-        region = mask[t:b, l:r] > 0
+        region = mask[t:b, box_left:r] > 0
         if kind == "grok":
             if network is None:
                 return clean
-            block[region] = network[t:b, l:r][region]
+            block[region] = network[t:b, box_left:r][region]
         elif kind == "star":
             # 丝带、衣角等斜边从星形两侧穿过，沿掩膜边缘插值。
-            patch = original[t-3:b+3, l-3:r+3]
+            patch = original[t-3:b+3, box_left-3:r+3]
             pixels = np.rint(patch * 255).astype(np.uint8)
             area = np.pad(region.astype(np.uint8), 3)
             block[region] = cv2.inpaint(pixels, area, 3, cv2.INPAINT_NS)[area > 0] / 255
             if network is not None:
-                block[region] = .6 * network[t:b, l:r][region] + .4 * block[region]
+                block[region] = .6 * network[t:b, box_left:r][region] + .4 * block[region]
         elif kind == "light":
-            edge = np.concatenate((original[t-2:t, l:r], original[b:b+2, l:r]))
+            edge = np.concatenate((original[t-2:t, box_left:r], original[b:b+2, box_left:r]))
             if np.max(edge.std((0, 1))) < .015:
                 color = np.median(edge, axis=(0, 1))
                 radius = max(1, (b-t)//10)
@@ -265,7 +266,7 @@ def repair_inset(original, clean, mask=None, network=None):
                 block[region | holes] = color
         else:
             # 顶部账号下方常有竖直的窗框、灯柱。
-            rows = original[b:b+3, l:r].mean(0)
+            rows = original[b:b+3, box_left:r].mean(0)
             values = np.broadcast_to(rows, block.shape).copy()
             # 在同色底上延伸右边的横线，遇到竖框即停。
             if r + 3 < clean.shape[1]:
@@ -277,21 +278,21 @@ def repair_inset(original, clean, mask=None, network=None):
         return result
     if kind == "cut":
         # 被内框切断的文字下方没有可用样本，延续上方轮廓和亮度斜率。
-        slope = np.clip((clean[t-2, l:r] - clean[t-6, l:r]) / 4, -.012, .012)
-        block[:] = np.clip(clean[t-2, l:r] + slope * np.arange(2, b-t+2)[:, None, None], 0, 1)
+        slope = np.clip((clean[t-2, box_left:r] - clean[t-6, box_left:r]) / 4, -.012, .012)
+        block[:] = np.clip(clean[t-2, box_left:r] + slope * np.arange(2, b-t+2)[:, None, None], 0, 1)
         return result
     if kind in ("dots", "grid", "line", "account"):
-        above = clean[:t, l:r]
+        above = clean[:t, box_left:r]
         high = _detail(above, b - t) if kind != "account" else 0
         a = cv2.GaussianBlur(above[-3:], (3, 3), .85)[-1]
-        z = cv2.GaussianBlur(clean[b:b+2, l:r], (3, 3), .85)[0]
+        z = cv2.GaussianBlur(clean[b:b+2, box_left:r], (3, 3), .85)[0]
         weight = np.linspace(0, 1, b-t+2, dtype=np.float32)[1:-1, None, None]
         if kind == "grid":
             z = a = np.median(above[-3:], axis=(0, 1))
         if kind == "line":
             # 投影覆盖了字形上下几行。用背景的中位数估计明度，避开贴近字的手脚。
             backdrop = np.median(above[-6:], axis=(0, 1))
-            sides = np.stack([clean[t:b, l-2:l].mean(1), clean[t:b, r:r+2].mean(1)])
+            sides = np.stack([clean[t:b, box_left-2:box_left].mean(1), clean[t:b, r:r+2].mean(1)])
             if np.max(np.abs(sides[0] - sides[1])) < .09:
                 # 两侧同色时沿水平方向接续渐变，叠回前面估计的网点。
                 band = cv2.GaussianBlur(sides.mean(0)[:, None], (1, 5), 1.2)
@@ -304,7 +305,7 @@ def repair_inset(original, clean, mask=None, network=None):
             else:
                 a = np.clip(a, z - .10, z + .10)
                 weight = 1 - (1-weight)**3
-            keep = (clean[t:b, l:r].mean(2) < .68) & (backdrop.mean() > .78)
+            keep = (clean[t:b, box_left:r].mean(2) < .68) & (backdrop.mean() > .78)
             # 离散暗点属于字的阴影，只有与主体相连的暗部需要保留。
             keep = cv2.morphologyEx(keep.astype(np.uint8), cv2.MORPH_OPEN,
                                     np.ones((3, 2), np.uint8)).astype(bool)
@@ -314,11 +315,11 @@ def repair_inset(original, clean, mask=None, network=None):
         return result
     # 仅取内框附近的一小块计算，写回时保持遮罩外的浮点像素不变。
     pad = max(2, round(3 * len(clean) / 261))
-    x, y = max(0, l - pad), max(0, t - pad)
+    x, y = max(0, box_left - pad), max(0, t - pad)
     patch = clean[y:b + pad, x:r + pad]
     mask = np.zeros(patch.shape[:2], np.uint8)
-    mask[t - y:b - y, l - x:r - x] = 1
+    mask[t - y:b - y, box_left - x:r - x] = 1
     pixels = np.rint(patch * 255).astype(np.uint8)
     repaired = cv2.inpaint(pixels, mask, pad, cv2.INPAINT_NS)
-    result[t:b, l:r] = repaired[t - y:b - y, l - x:r - x] / 255
+    result[t:b, box_left:r] = repaired[t - y:b - y, box_left - x:r - x] / 255
     return result

@@ -3,16 +3,12 @@
 from functools import lru_cache
 from pathlib import Path
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image
 
-if __package__:
-    from .restore_ai import detect_ai, repair_ai
-    from .restore_surface import finish
-else:
-    from restore_ai import detect_ai, repair_ai
-    from restore_surface import finish
+from .restore_ai import detect_ai, repair_ai
+from .restore_surface import finish
 
 
 def _high(gray):
@@ -24,7 +20,7 @@ def _patterns(name):
     # 二值模板只含平台字形，不含账号和底图。
     with Image.open(Path(__file__).with_name(name + "_stencil.png")) as image:
         mask = np.asarray(image, np.float32)
-    factors = (.66, .91, .96, 1, 1.04, 1.1, 1.26, 1.31, 1.85) if name == "rednote" else (.82, .9, 1, 1.05)
+    factors: tuple[float, ...] = (.66, .91, .96, 1, 1.04, 1.1, 1.26, 1.31, 1.85) if name == "rednote" else (.82, .9, 1, 1.05)
     if name in ("workbuddy", "account"):
         factors = (1.,)
     patterns = []
@@ -36,7 +32,7 @@ def _patterns(name):
 
 
 def _match(signal, name):
-    best = (0.,)
+    best: tuple[float, ...] = (0.,)
     for pattern in _patterns(name):
         scores = cv2.matchTemplate(signal, pattern, cv2.TM_CCORR_NORMED)
         if name == "doubao":

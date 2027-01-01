@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image
 
@@ -32,7 +32,7 @@ def detect_ai(original, mask):
     if np.mean(support) < .115:
         return None
     signal = _high(cv2.resize(_gray(original[area]), (200, 88)))
-    best = (.24,)
+    best: tuple[float, ...] = (.24,)
     for w, h in ((116, 24), (132, 28), (135, 30), (139, 31), (145, 30)):
         text = cv2.resize(_stencil("doubao_stencil"), (w, h), interpolation=cv2.INTER_CUBIC)
         pattern = _high(cv2.GaussianBlur(np.pad(text, 4), (5, 5), .55))[4:-4, 4:-4]

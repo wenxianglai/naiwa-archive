@@ -1,6 +1,6 @@
 """小尺寸角标。只修补字形和网络响应能相互验证的局部。"""
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 
 

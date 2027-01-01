@@ -84,7 +84,7 @@ def test_restore_only_changes_the_diagonal_letters(tmp_path, missed_watermark, m
     result = read_preview(tmp_path, sha256(raw).hexdigest(), report.restored)
     with Image.open(BytesIO(result)) as saved, Image.open(BytesIO(sample("blank"))) as expected:
         assert saved.getpixel((38, 38)) == (255, 255, 255)
-        assert max(channel[1] for channel in ImageChops.difference(saved, expected).getextrema()) < 20
+        assert max(ImageChops.difference(saved, expected).tobytes()) < 20
     assert report.residual_watermark is False
 
 
@@ -108,6 +108,7 @@ def test_native_size_watermark_and_partial_output(tmp_path, missed_watermark, si
     sample.save(data, "PNG")
     raw = data.getvalue()
     report = preview(tmp_path, raw)
+    assert report.restored is not None
     output = read_preview(tmp_path, sha256(raw).hexdigest(), report.restored)
     with Image.open(BytesIO(output)) as restored:
         assert restored.size == (size if part == "tail" else (w * 4, h * 4))
@@ -120,7 +121,7 @@ def test_native_size_watermark_and_partial_output(tmp_path, missed_watermark, si
         if part == "alpha":
             assert restored.getchannel("A").tobytes() == expected.getchannel("A").tobytes()
         expected_rgb = blank.convert("RGB").resize(restored.size, Image.Resampling.LANCZOS)
-        assert max(high for _, high in ImageChops.difference(restored.convert("RGB"), expected_rgb).getextrema()) < 10
+        assert max(ImageChops.difference(restored.convert("RGB"), expected_rgb).tobytes()) < 10
     assert report.residual_watermark is False
 
 
@@ -152,6 +153,7 @@ def test_unsafe_footer_with_center_mark_cannot_escape_by_resizing(tmp_path, miss
     raw = data.getvalue()
     report = preview(tmp_path, raw)
     assert set(report.issues) == {"watermark", "unclear"}
+    assert report.restored is not None
     output = read_preview(tmp_path, sha256(raw).hexdigest(), report.restored)
     with Image.open(BytesIO(output)) as saved:
         assert saved.size == sample.size
@@ -176,6 +178,7 @@ def test_partial_alpha_is_not_amplified_or_lost_on_resize(tmp_path, missed_water
     raw = data.getvalue()
     report = preview(tmp_path, raw)
     assert "watermark" in report.issues
+    assert report.restored is not None
     output = read_preview(tmp_path, sha256(raw).hexdigest(), report.restored)
     with Image.open(BytesIO(output)) as result:
         assert result.size == sample.size

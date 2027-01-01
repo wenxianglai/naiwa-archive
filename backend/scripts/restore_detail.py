@@ -1,6 +1,6 @@
 """轻量高清预览保留像素画的硬边和原图的细纹。"""
 
-import cv2
+import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image, ImageOps
 

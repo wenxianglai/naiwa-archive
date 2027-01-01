@@ -51,7 +51,9 @@ def test_model_cannot_erase_snow_reflections_or_fine_stripes():
     assert (after[before < 0] <= before[before < 0]).all()
     for x, y in ((284, 67), (39, 43)):
         point = round(x * size[0] / rgb.width), round(y * size[1] / rgb.height)
-        assert result.getpixel(point)[0] >= base.getpixel(point)[0] > 150
+        before_pixel, after_pixel = base.getpixel(point), result.getpixel(point)
+        assert isinstance(before_pixel, tuple) and isinstance(after_pixel, tuple)
+        assert after_pixel[0] >= before_pixel[0] > 150
 
 
 def test_agreeing_model_sharpens_without_tinting_or_changing_flat_areas():
