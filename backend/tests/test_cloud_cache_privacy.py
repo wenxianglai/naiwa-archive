@@ -78,9 +78,14 @@ async def exercise(root, engine, revision, capsys):
             matches = await private(api, "memes") == {**page, "liked_ids": liked}
             assert matches, "only the current viewer's liked_ids should differ from the public page"
 
-        for member, item in ((a, 1), (b, 2)):
-            await check_search(member, [item])
-            assert (await private(member, "me/likes"))["liked_ids"] == [item]
+        async def check_member(api, item):
+            await check_search(api, [item])
+            body = await private(api, "me/likes")
+            assert [row["id"] for row in body["data"]] == body["liked_ids"] == [item]
+            assert body["total"] == 1 and body["next_cursor"] is None
+
+        await check_member(a, 1)
+        await check_member(b, 2)
 
         # Revoke A through a copy so A still sends the original Cookie.
         async with browser(a.cookies) as revoker:
@@ -89,7 +94,7 @@ async def exercise(root, engine, revision, capsys):
         await check_search(a, [])
         for viewer in (a, guest):
             assert (await private(viewer, "me/likes", 401))["error"]["code"] == "AUTH_REQUIRED"
-        await check_search(b, [2])
+        await check_member(b, 2)
 
 
 def test_public_revision_skips_personal_and_revoked_sessions(gallery, monkeypatch, capsys):
