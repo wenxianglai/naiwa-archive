@@ -39,15 +39,54 @@ class ShareTests(unittest.TestCase):
     def test_hash_only_on_first_navigation_and_correct_original(self):
         row = {
             **unavailable(), "case": "legacy", "request": "/", "api": {DETAIL: [200], IMAGE: [200]},
-            "dom": snapshot(title=NAME, heading=NAME, picture=[{"src": IMAGE, "loaded": True}]),
+            "dom": snapshot(title=NAME, heading=NAME, picture=[
+                {"src": IMAGE, "currentSrc": ORIGIN + IMAGE, "loaded": True, "decoded": True},
+            ]),
         }
         self.assertEqual(problems(row, {3: NAME}), [])
         self.assertIn("route", problems({**row, "url": "/#NW-000003"}, {3: NAME}))
         self.assertIn("route", problems({**row, "visit": "reload"}, {3: NAME}))
         row.update(visit="reload", request=PICTURE)
         self.assertEqual(problems(row, {3: NAME}), [])
-        row["dom"]["picture"][0]["src"] = IMAGE.replace("/3/", "/4/")
-        self.assertIn("picture", problems(row, {3: NAME}))
+        # 原图预载 200，src 未变，srcset 可以让浏览器实际解码另一张图。
+        preview = IMAGE.replace("original", "640")
+        row["api"][preview] = [200]
+        row["dom"]["picture"].append({"src": IMAGE, "currentSrc": ORIGIN + IMAGE, "loaded": True, "decoded": False})
+        for selected in (ORIGIN + preview, ORIGIN + IMAGE.replace("/3/", "/4/"),
+                         ORIGIN + "/wrong" + IMAGE, "https://example.invalid" + IMAGE, ""):
+            with self.subTest(currentSrc=selected):
+                row["dom"]["picture"][0]["currentSrc"] = selected
+                self.assertIn("picture", problems(row, {3: NAME}))
+
+    def test_target_in_static_og_and_body_after_a_logo(self):
+        logo = {"src": "/images/logo.svg", "alt": "站点标志", "loaded": True}
+        dom = snapshot(heading="没有找到这张图片", firstImage=logo["src"], bodyImages=[logo],
+                       og=[["og:image", logo["src"]]])
+        row = {**unavailable(), "dom": dom}
+        self.assertEqual(problems(row, {3: NAME}), [])
+        for layer in ("raw", "dom"):
+            for leak in (
+                {"og": [["og:image", ORIGIN + "/images/naiwa-03.webp?v=1"]]},
+                {"og": [["og:image", "../images/naiwa-03.webp"]]},
+                {"bodyImages": [logo, {"src": "/images/naiwa-03.webp", "loaded": True}]},
+                {"bodyImages": [logo, {**logo, "currentSrc": ORIGIN + IMAGE}]},
+                {"bodyImages": [logo, {**logo, "alt": NAME}]},
+            ):
+                with self.subTest(layer=layer, leak=leak):
+                    bad = {**row, layer: {**row[layer], **leak}}
+                    self.assertIn("stale", problems(bad, {3: NAME}))
+
+    def test_missing_number_still_rejects_another_known_title_or_stage_image(self):
+        path = "/picture/NW-999999"
+        row = {**unavailable(), "case": "missing", "request": path, "url": path,
+               "api": {"/api/v1/memes/999999": [404]}}
+        for leak in (
+            {"title": NAME}, {"picture": [{"src": IMAGE, "loaded": True}]},
+            {"og": [["og:image", DETAIL + "/image?size=640"]]},
+            {"og": [["og:image", "/images/naiwa-03.webp"]]},
+        ):
+            bad = {**row, "dom": {**row["dom"], **leak}}
+            self.assertEqual(problems(bad, {3: NAME}), ["stale"])
 
     def test_missing_optional_metadata_is_ok_but_stale_content_is_not(self):
         row = unavailable()
@@ -61,7 +100,7 @@ class ShareTests(unittest.TestCase):
     def test_before_404_separates_reference_from_loaded_image(self):
         before = snapshot(title=NAME, picture=[{"src": IMAGE, "loaded": False}])
         row = {**unavailable(), "case": "warm-removed", "visit": "reload", "before404": before}
-        self.assertEqual(old_content(before, {3: NAME}), ["text", "image-link"])
+        self.assertEqual(old_content(before, {3: NAME}, 3), ["text", "image-link"])
         self.assertEqual(problems(row, {3: NAME}), [])
         fresh = {**row, "case": "removed", "visit": "direct"}
         self.assertIn("stale-preview", problems(fresh, {3: NAME}))

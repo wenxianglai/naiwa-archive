@@ -3,16 +3,17 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
-from playwright.async_api import Browser, Page, Route, async_playwright
+from playwright.async_api import Browser, Page, Playwright, Route, async_playwright
 from sqlalchemy.orm import Session
 
 HERE = Path(__file__).resolve().parent
@@ -29,9 +30,15 @@ CASES = {
     "review": "/picture/NW-000004", "public": PICTURE, "removed": PICTURE,
 }
 
-# response.text() 与当前 document 共用选择器。图片墙只列第一张，详情只看主图。
-SNAPSHOT = """html => {
+# 原始 HTML 保留 src。运行脚本后还要看浏览器从 srcset 等候选中选出的 currentSrc。
+SNAPSHOT = """async ([html, checkBody, checkOriginal]) => {
   const doc = html === null ? document : new DOMParser().parseFromString(html, 'text/html')
+  const stage = Array.from(doc.querySelectorAll('.picture-stage img'))
+  const visible = checkOriginal ? stage.filter(i => i.checkVisibility({visibilityProperty: true, opacityProperty: true})) : []
+  const original = visible.length === 1 ? visible[0] : null
+  if (original) await original.decode()
+  const image = i => ({src: i.getAttribute('src'), currentSrc: i.currentSrc || null,
+                       alt: i.alt, loaded: i.complete && i.naturalWidth > 0, decoded: i === original})
   const meta = name => doc.querySelector('meta[name="' + name + '"]')?.content ?? null
   return {
     title: doc.title, description: meta('description'), robots: meta('robots'),
@@ -39,8 +46,8 @@ SNAPSHOT = """html => {
     og: Array.from(doc.querySelectorAll('meta[property^="og:"]'), m => [m.getAttribute('property'), m.content]),
     heading: doc.querySelector('main h1')?.textContent ?? null,
     firstImage: doc.querySelector('main img[src], body > img[src]')?.getAttribute('src') ?? null,
-    picture: Array.from(doc.querySelectorAll('.picture-stage img'), i =>
-      ({src: i.getAttribute('src'), alt: i.alt, loaded: i.complete && i.naturalWidth > 0}))
+    picture: stage.map(image),
+    bodyImages: checkBody ? Array.from(doc.querySelectorAll('body img:not(.picture-stage img)'), image) : []
   }
 }"""
 
@@ -50,22 +57,35 @@ def static_file(dist: Path, path: str) -> Path | None:
     return target if target.is_relative_to(dist) and target.is_file() else None
 
 
-def old_content(snapshot: dict, names: dict[int, str]) -> list[str]:
-    """区分标题、图片引用与真正已载入的主图。请求过 URL 不等于看到旧图。"""
+def old_content(snapshot: dict, names: dict[int, str], item: int) -> list[str]:
+    """主图区仍检查任意旧图，其他正文图片只匹配目标图，避免误报站点标志。"""
+    paths = {f"/api/v1/memes/{item}/image", f"/images/naiwa-{item:02d}.webp"}
+
+    def target(url: str | None, *, preview: bool = False) -> bool:
+        path = urlsplit(urljoin(ORIGIN + "/picture/", url or "")).path
+        if preview:
+            # 分享卡片不能拿另一张图冒充缺失的编号，正文中允许其他图片。
+            return re.fullmatch(r"/api/v1/memes/\d+/image|/images/naiwa-\d+\.webp", path) is not None
+        return path in paths
+
     def mentions_name(value: str) -> bool:
         return any(name and name in value for name in names.values())
 
     found = []
+    stage, body = snapshot["picture"], snapshot.get("bodyImages", [])
     text = [snapshot[key] or "" for key in ("title", "heading", "description")]
-    text.extend(img.get("alt", "") for img in snapshot["picture"])
-    if any(map(mentions_name, text)):
+    text.extend(img.get("alt", "") for img in stage)
+    name = names.get(item)
+    if any(map(mentions_name, text)) or (name and any(name in img.get("alt", "") for img in body)):
         found.append("text")
-    image = "/api/v1/memes/"
-    if any(image in value or mentions_name(value) for _, value in snapshot["og"]):
+    if any(mentions_name(value) or (key.startswith("og:image") and target(value, preview=True))
+           for key, value in snapshot["og"]):
         found.append("og")
-    if image in (snapshot["firstImage"] or "") or snapshot["picture"]:
+    if stage or target(snapshot["firstImage"]) or any(target(i.get("src")) or target(i.get("currentSrc")) for i in body):
         found.append("image-link")
-    if any(i["loaded"] for i in snapshot["picture"]):
+    if any(i["loaded"] for i in stage) or any(
+        i.get("loaded") and target(i.get("currentSrc") or i.get("src")) for i in body
+    ):
         found.append("loaded-picture")
     return found
 
@@ -94,15 +114,17 @@ def problems(row: dict, names: dict[int, str]) -> list[str]:
         original = detail + "/image?size=original"
         if (dom["heading"] != names[item] or names[item] not in dom["title"]
                 or not statuses.get(original) or not any(
-                    img["src"] == original and img["loaded"] for img in dom["picture"])):
+                    img.get("decoded") and img["loaded"] and img["currentSrc"] == ORIGIN + original
+                    for img in dom["picture"])):
             errors.append("picture")
     else:
         if dom["heading"] != "没有找到这张图片" or (not item and statuses):
             errors.append("missing")
-        if old_content(row["raw"], names) or old_content(dom, names):
+        if old_content(row["raw"], names, item) or old_content(dom, names, item):
             errors.append("stale")
         if "before404" in row:
-            before = old_content(row["before404"], names)
+            before = old_content(row["before404"], names, item)
+            row["oldBefore404"] = before
             if "loaded-picture" in before:
                 errors.append("stale-image")
             if case != "warm-removed" and ("text" in before or "og" in before):
@@ -145,6 +167,11 @@ class LocalSPA:
             await route.fulfill(status=404)
 
     async def visit(self, page: Page, case: str, address: str | None = None) -> dict:
+        async def snapshot(html: str | None = None) -> dict:
+            check_body = case not in ("home", "explore", "public", "legacy")
+            check_original = html is None and case in ("public", "legacy")
+            return await page.evaluate(SNAPSHOT, [html, check_body, check_original])
+
         self.statuses.clear()
         if case in ("missing", "review", "removed", "warm-removed"):
             self.ready.clear()
@@ -160,7 +187,7 @@ class LocalSPA:
                     raise RuntimeError(f"{case} 详情没有返回 404")
                 await page.locator(".page-picture main").wait_for(state="attached")
                 await page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-                before = await page.evaluate(SNAPSHOT, None)
+                before = await snapshot()
         finally:
             self.hold.set()
 
@@ -168,16 +195,14 @@ class LocalSPA:
             await page.locator(".page-landing" if case == "home" else ".page-explore .card").first.wait_for()
         elif case in ("public", "legacy"):
             await page.locator(".picture-code").wait_for()
-            original = page.locator('.picture-stage img[src$="size=original"]')
-            await original.wait_for()
-            await original.evaluate("img => img.decode()")
+            await page.locator(".picture-stage img:visible").first.wait_for()
         else:
             await page.locator(".picture-problem").wait_for()
         await page.wait_for_load_state("networkidle")
         result = {
             "case": case, "visit": "direct" if address else "reload", "request": urlsplit(response.url).path,
             "status": response.status, "url": page.url.removeprefix(ORIGIN), "api": dict(self.statuses),
-            "raw": await page.evaluate(SNAPSHOT, await response.text()), "dom": await page.evaluate(SNAPSHOT, None),
+            "raw": await snapshot(await response.text()), "dom": await snapshot(),
         }
         if before:
             result["before404"] = before
@@ -203,6 +228,25 @@ async def inspect_link(browser: Browser, dist: Path, api: httpx.AsyncClient, cas
         return rows
 
 
+def driver_environment(folder: Path, chromium: str | None) -> dict[str, str]:
+    env = demo.environment(folder, 5173)
+    if not chromium:
+        # 让 Playwright 的驱动定位已安装的浏览器。传给浏览器进程的 HOME 仍为临时目录。
+        cache = ("HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH")
+        env.update({key: os.environ[key] for key in cache if key in os.environ})
+    return env
+
+
+async def launch(pw: Playwright, folder: Path, chromium: str | None) -> Browser:
+    # Chromium 在 TMPDIR 下再建临时目录。缩短 Linux 上 SingletonSocket 的路径。
+    env: dict[str, str | float | bool] = {
+        **demo.environment(folder, 5173), "HOME": str(folder), "TMPDIR": str(folder.parent),
+    }
+    return await pw.chromium.launch(executable_path=chromium, env=env, args=[
+        "--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-server", "--disable-preconnect", "--disable-quic",
+    ])
+
+
 async def audit(folder: Path, chromium: str | None) -> dict:
     frontend = folder / "frontend"
     dist = folder / "site/dist"
@@ -225,20 +269,12 @@ async def audit(folder: Path, chromium: str | None) -> dict:
         if engine.dialect.name != "sqlite" or not Path(engine.url.database).resolve().is_relative_to(folder):
             raise RuntimeError("只能使用本次启动的临时 SQLite 图库")
         remove(4)
-        # Chromium 在 TMPDIR 下再建临时目录。缩短 Linux 上 SingletonSocket 的路径。
-        env: dict[str, str | float | bool] = {
-            **demo.environment(folder, 5173), "HOME": str(folder), "TMPDIR": str(folder.parent),
-        }
-        async with await pw.chromium.launch(executable_path=chromium, env=env, args=[
-            "--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-server", "--disable-preconnect", "--disable-quic",
-        ]) as browser:
+        async with await launch(pw, folder, chromium) as browser:
             for case in CASES:
                 transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
                 async with httpx.AsyncClient(transport=transport, trust_env=False) as api:
                     rows.extend(await inspect_link(browser, dist, api, case, remove))
             for row in rows:
-                if "before404" in row:
-                    row["oldBefore404"] = old_content(row["before404"], names)
                 row["errors"] = problems(row, names)
             return {
                 "chromium": browser.version,
@@ -253,11 +289,7 @@ def main() -> None:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="") as tmp:
         folder = Path(tmp).resolve()
-        env = demo.environment(folder, 5173)
-        if not args.chromium:
-            # 让 Playwright 的驱动定位已安装的浏览器。传给浏览器进程的 HOME 仍为临时目录。
-            cache = ("HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH")
-            env.update({key: os.environ[key] for key in cache if key in os.environ})
+        env = driver_environment(folder, args.chromium)
         paths = sorted({urlsplit(url).path for url in CASES.values()})
         with patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", tmp), \
                 patch.object(sys, "path", [str(folder / "frontend/demo"), *sys.path]):
