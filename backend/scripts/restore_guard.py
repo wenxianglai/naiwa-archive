@@ -90,14 +90,45 @@ def _stacked(delta):
             and density[1].min() > .08 and density[1].max() < .72)
 
 
-def _note(delta):
+def _sloped_background(patch):
+    # 用上下两行的明暗交界推回被账号遮住的斜边。两边必须平滑，且与未遮挡区域吻合。
+    h, w = patch.shape[:2]
+    edges = patch[[0, -1]]
+    steps = np.diff(edges.mean(2), axis=1)
+    if np.std(steps) > .012 or np.min(np.abs([steps.min(1), steps.max(1)])) < .018:
+        return None
+    left, right = steps.argmax(1), steps.argmin(1)
+    if (max(left) > .3*w or min(right) < .7*w or min(left) < 2 or max(right) > w-4
+            or np.abs(np.diff([left, right])).max() > h):
+        return None
+    knots = np.column_stack((np.zeros(2), left + .5, right + .5, np.full(2, w - 1)))
+    t = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+    lines = (1-t)*knots[0] + t*knots[1]
+    x = np.arange(w)
+
+    def warp(row):
+        coords = np.array([np.interp(x, line, knots[row]) for line in lines], np.float32)
+        return cv2.remap(edges[row:row+1], coords, np.zeros_like(coords), cv2.INTER_LINEAR)
+
+    fill = (1-t[..., None])*warp(0) + t[..., None]*warp(1)
+    if np.mean(np.abs(fill-patch).max(2) < .045) < .55:
+        return None
+    return fill
+
+
+def _note(delta, *, gap=False):
     # 底部居中的抖音号。音符右侧是一排分开的白字，不擦普通字幕。
     h, w = delta.shape
     ink = (delta > 65 / 255).astype(np.uint8)
     _, _, boxes, _ = cv2.connectedComponentsWithStats(ink)
     letters = [(x, y, a, b) for x, y, a, b, _ in boxes[1:] if b > .4*h]
-    if len(letters) < 8 or not all(.04 < n < .55 for n in cv2.resize(
-            ink.astype(np.float32), (8, 1), interpolation=cv2.INTER_AREA)[0]):
+    density = cv2.resize(ink.astype(np.float32), (8, 1), interpolation=cv2.INTER_AREA)[0]
+    if gap:
+        # 账号前的冒号和空格可能单占一格，仍需看到完整的数字串。
+        if len(letters) < 12 or density[3] > .04:
+            return False
+        density = np.delete(density, 3)
+    if len(letters) < 8 or not np.all((density > .04) & (density < .55)):
         return False
     x, y, a, b = min(letters)
     if x > h/3 or not .6 < a/b < 1.1:
@@ -252,6 +283,10 @@ def edge_label(original, mask, prediction=None):
         delta = (patch[core] - background[core]).mean(2)
         if note:
             if not _note(delta):
+                if _note(delta, gap=True):
+                    slope = _sloped_background(patch)
+                    if slope is not None:
+                        return box, slope
                 continue
             # 只补白色笔画，保留脚边等从侧面进入的轮廓。
             ink = np.zeros(patch.shape[:2], np.uint8)

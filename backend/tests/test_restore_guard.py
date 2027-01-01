@@ -221,3 +221,23 @@ def test_two_line_icon_needs_both_colors_before_extending_the_mask():
     box, repaired = edge_label(source, mask, source)
     assert box[1].start <= 265
     np.testing.assert_allclose(repaired, .94, atol=.001)
+
+
+def test_account_with_gap_follows_sloping_edges_and_preserves_caption():
+    y, x = np.indices((400, 400))
+    dist = np.abs(x - 200) + (y - 367) * .35
+    floor = .42 + np.clip((73-dist) * .03, 0, .12)
+    base = np.repeat(floor[..., None], 3, axis=2).astype(np.float32)
+    mask = np.zeros_like(floor)
+    mask[370:392, 112:288] = 1
+    marked = base.copy()
+    for col in [135, 144, 153, 162, 171, *range(202, 282, 9)]:
+        cv2.line(marked, (col, 375), (col, 388), (1.,)*3, 2)
+    assert edge_label(marked, mask) is None
+    cv2.circle(marked, (119, 384), 4, (1.,)*3, 2)
+    cv2.line(marked, (123, 384), (123, 372), (1.,)*3, 2)
+    cv2.line(marked, (123, 373), (128, 376), (1.,)*3, 2)
+    box, patch = edge_label(marked, mask)
+    marked[box] = patch
+    assert np.abs(marked - base).max() < .05
+    assert edge_label(marked, mask) is None
