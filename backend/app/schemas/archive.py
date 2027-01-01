@@ -1,7 +1,10 @@
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator, BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, StringConstraints,
+    field_validator, model_serializer, model_validator,
+)
 
 
 def valid_text(value: str) -> str:
@@ -16,6 +19,7 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 SearchText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80),
                        AfterValidator(valid_text)]
 Size = Literal["320", "640", "original"]
+MediaType = Literal["static", "gif"]
 
 
 class Contract(BaseModel):
@@ -31,6 +35,29 @@ class Meme(Contract):
     width: int = Field(gt=0, description="原图按显示方向计算的宽度（px）")
     height: int = Field(gt=0, description="原图按显示方向计算的高度（px）")
     created_at: datetime = Field(description="首次收录时间（UTC），替换原图时保留")
+
+    media_type: MediaType = Field("static", description="GIF 按文件格式区分，含单帧。静态图省略媒体扩展字段")
+    animated: bool = Field(False, description="仅多帧 GIF 为 true")
+    frame_count: int = Field(1, ge=1, le=300)
+    duration_ms: int | None = Field(None, ge=0, le=30000, description="GIF 单轮声明时长，不乘循环次数")
+
+    @model_validator(mode="after")
+    def media_facts(self):
+        if self.media_type == "static":
+            if self.animated or self.frame_count != 1 or self.duration_ms is not None:
+                raise ValueError("静态图不能有动画属性")
+        elif self.animated != (self.frame_count > 1) or self.duration_ms is None:
+            raise ValueError("GIF 帧数、时长或动画标志无效")
+        return self
+
+    @model_serializer(mode="wrap")
+    def wire_fields(self, serialize: SerializerFunctionWrapHandler):
+        # Preserve the exact v1 keys of a static item, including on mixed pages.
+        fields = serialize(self)
+        if self.media_type == "static":
+            for key in ("media_type", "animated", "frame_count", "duration_ms"):
+                fields.pop(key, None)
+        return fields
 
     @field_validator("created_at")
     @classmethod
@@ -49,6 +76,7 @@ LikeBound = Annotated[int, Field(ge=0, le=2**31 - 1)]
 
 
 class SearchQuery(PageQuery):
+    media_type: MediaType | None = Field(None, description="gif 含单帧 GIF，static 仅静态图库，省略为全部")
     q: SearchText | None = Field(
         None, description="编号或名称、标签、系列。text 和 hybrid 支持多词 AND、全角及 NW 编号"
     )
@@ -109,6 +137,7 @@ class Facets(Contract):
 
 
 class Category(Facet):
+    gif_ids: list[Id] = Field(default_factory=list, exclude_if=lambda ids: not ids, description="封面中的 GIF 编号")
     covers: list[Id] = Field(min_length=1, max_length=3, description="封面图片编号，标签一张，系列最多三张")
 
 

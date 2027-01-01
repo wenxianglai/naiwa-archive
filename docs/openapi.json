@@ -49,6 +49,28 @@
             "description": "上一页的 next_cursor，首页省略"
           },
           {
+            "name": "media_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "static",
+                    "gif"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "gif 含单帧 GIF，static 仅静态图库，省略为全部",
+              "title": "Media Type"
+            },
+            "description": "gif 含单帧 GIF，static 仅静态图库，省略为全部"
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -468,7 +490,7 @@
         ],
         "responses": {
           "200": {
-            "description": "原图或等比预览，超小原图直接返回",
+            "description": "GIF 预览始终为静态 PNG，静态小图可复用原件",
             "content": {
               "image/png": {
                 "schema": {
@@ -477,6 +499,12 @@
                 }
               },
               "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -2764,6 +2792,15 @@
             "minimum": 0.0,
             "title": "Count"
           },
+          "gif_ids": {
+            "items": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "type": "array",
+            "title": "Gif Ids",
+            "description": "封面中的 GIF 编号"
+          },
           "covers": {
             "items": {
               "type": "integer",
@@ -3148,6 +3185,43 @@
             "format": "date-time",
             "title": "Created At",
             "description": "首次收录时间（UTC），替换原图时保留"
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "static",
+              "gif"
+            ],
+            "title": "Media Type",
+            "description": "GIF 按文件格式区分，含单帧。静态图省略媒体扩展字段",
+            "default": "static"
+          },
+          "animated": {
+            "type": "boolean",
+            "title": "Animated",
+            "description": "仅多帧 GIF 为 true",
+            "default": false
+          },
+          "frame_count": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Frame Count",
+            "default": 1
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms",
+            "description": "GIF 单轮声明时长，不乘循环次数"
           }
         },
         "additionalProperties": false,

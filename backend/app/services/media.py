@@ -7,7 +7,6 @@ from PIL import Image
 from app.schemas.archive import Size
 
 Extension = Literal["jpg", "png", "gif"]
-MediaType = Literal["static", "gif"]
 MIME = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif"}
 GIF_MAX_BYTES = 10 * 1024 * 1024
 

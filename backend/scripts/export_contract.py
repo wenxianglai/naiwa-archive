@@ -8,7 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 from app.api.browser_security import allowed_origins
-from app.mock import configured_account, create_fixture_app
+from app.mock import add_gif_fixture, configured_account, create_fixture_app
 from app.schemas.accounts import Profile, Register
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
@@ -71,6 +71,8 @@ async def artifacts() -> dict[str, bytes]:
             image.raise_for_status()
             ext = {"image/jpeg": "jpg", "image/png": "png"}[image.headers["content-type"]]
             files[f"mock/images/{item['id']}.{ext}"] = image.content
+        add_gif_fixture(app)
+        await sample("gif", "memes?media_type=gif")
     return files
 
 

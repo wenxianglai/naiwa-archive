@@ -69,6 +69,8 @@ def parse(text: str | None) -> Words:
 
 
 def model_input(query: SearchQuery) -> str | None:
+    if query.media_type == "gif":
+        return None  # GIFs are never indexed by the image model.
     if not query.advanced:
         return query.ask
     words = parse(query.q or query.ask)
@@ -86,6 +88,8 @@ def midnight(day: date) -> datetime:
 def filtered(query: SearchQuery):
     """Exact filters apply to both retrieval paths in advanced search."""
     stmt = select(Item).where(Item.visible())
+    if query.media_type:
+        stmt = stmt.where(Item.extension == "gif" if query.media_type == "gif" else Item.extension != "gif")
     if query.series:
         stmt = stmt.where(Item.collection.has(Series.name == query.series))
     if query.tag and query.tag_mode == "any":

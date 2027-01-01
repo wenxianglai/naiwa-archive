@@ -91,7 +91,9 @@ type Categories = { tags: Category[]; series: Category[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```
 
-响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。图片 URL 从 ID 推导。TypeScript client 保留四字段的 Meme 供旧缓存使用。所有图片 Response 对象统一为 MemeResponse，未命名时显示编号。可用原图宽高预留空间。替换原图会更新尺寸，保留名称和收录时间。请勿用收录时间推断首次出现时间。
+GIF 项额外返回 `media_type: "gif"`、`animated`、`frame_count` 和 `duration_ms`，见[混合图库筛选示例](mock/gif.json)。单帧 GIF 仍返回 gif，animated 为 false。duration_ms 按文件声明的帧延时求和，不含循环次数。旧响应和静态图省略这四项，按 static、false、1、null 处理。列表、详情、相关图片、已点赞使用同一格式。
+
+响应里上方代码块中的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。图片 URL 从 ID 推导。TypeScript client 保留四字段的 Meme 供旧缓存使用。所有图片 Response 对象统一为 MemeResponse，未命名时显示编号。可用原图宽高预留空间。替换原图会更新尺寸，保留名称和收录时间。请勿用收录时间推断首次出现时间。
 
 ## 3. 列表、搜索、筛选与排行
 
@@ -103,6 +105,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 | 查询参数 | 类型与默认值 | 规则 |
 | --- | --- | --- |
+| `media_type` | `gif` 或 `static` | 省略时返回全部。按格式筛选后再搜索、计数、排序和分页。切换后从第一页开始，不复用游标 |
 | `q` | 可选字符串 | 去首尾空白后 1–80 字符。旧版纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
 | `ask` | 可选字符串 | 访客写的原话，去首尾空白后 1–80 字符。以下描述适用于旧请求。[搜索模型](SEARCH.md)找到的图片排在最前面，最像的在前，不受其他条件和 `sort` 影响。纯数字是编号，不问模型。后面是符合其他条件的图片，不重复。没有 `q`、`tag` 和 `series` 时，后面是名称、标签或系列名包含 `ask` 的图片。没有启动模型时，和不传 `ask` 一样，只看其他条件 |
 | `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，默认全部满足，重复值不改变结果 |
@@ -179,7 +182,7 @@ if (first.next_cursor !== null) {
 
 ### GET /memes/{id}/related
 
-优先返回[离线计算](IMPORT.md#similar)的画面相似图片，最像的在前，最多 24 张。排除自身和已下架的图片。`total` 为仍可展示的推荐数量。排名变化导致游标失效时，请从第一页重新请求。
+GIF 只使用下文的标签和系列关联。静态图优先返回[离线计算](IMPORT.md#similar)的画面相似图片，最像的在前，最多 24 张。排除自身和已下架的图片。`total` 为仍可展示的推荐数量。排名变化导致游标失效时，请从第一页重新请求。
 
 没有可展示的相似图片时，按同一非空系列或至少一个共同标签筛选。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。
 
@@ -217,7 +220,7 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
 
 ### GET /categories
 
-分类页一次取得 `tags` 和 `series` 两个数组。顺序、名称和数量与上面两个接口相同，每项多一个 `covers` 数组。无查询参数，不分页。完整响应见 [categories.json](./mock/categories.json)。
+分类页一次取得 `tags` 和 `series` 两个数组。顺序、名称和数量与上面两个接口相同，每项多一个 `covers` 数组。若其中包含 GIF，另返回 `gif_ids` 编号数组，用于显示标识。无查询参数，不分页。完整响应见 [categories.json](./mock/categories.json)。
 
 `covers` 是在架主图的编号，按点赞数降序，同赞数按编号降序。每个系列最多取前三张。每个标签取一张，按标签顺序优先选择前面没用过的图，最多在每个标签的前 40 张中选。没有其他选择时复用第一张。
 
@@ -239,7 +242,7 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
 | 详情、复制 | `GET /memes/1/image?size=original` |
 | 保存原图 | `GET /memes/1/image?size=original&download=true` |
 
-成功直接返回 `image/jpeg` 或 `image/png` 文件流，失败返回 JSON。预览按最长边等比缩小，不放大，不裁剪。未超过上限时返回原文件。`download=true` 只影响 `Content-Disposition`，因此保存原图时记得指定 `original`。文件名示例为 `naiwa-1.jpg`。
+静态原件为 `image/jpeg` 或 `image/png`，GIF 原件为 `image/gif`。失败返回 JSON。预览按最长边等比缩小，不放大，不裁剪。静态图未超过上限时返回原文件。GIF 的 320 和 640 请求始终返回首帧静态 PNG，缺图不回退。列表只请求预览，详情按用户动态效果偏好获取原件。保存动图请求 `?download=true` 或 `?size=original&download=true`，文件名如 `naiwa-25.gif`。`download=true` 只影响 `Content-Disposition`，因此保存原图时记得指定 `original`。文件名示例为 `naiwa-1.jpg`。
 
 ```ts
 // 绑定到 img.src 和 a.href
@@ -247,7 +250,7 @@ const preview = api.image(1, 320)
 const download = api.image(1, 'original', true)
 ```
 
-复制需由用户点击触发。浏览器的剪贴板格式支持可能不同，可以把 JPEG 解码成 PNG 后写入剪贴板。遇到不支持、权限被拒、跨域或网络失败，保留“保存原图”和长按图片的入口。下面的转换只作用于剪贴板，下载仍使用原文件。
+复制需由用户点击触发。静态 PNG 剪贴板只能复制封面，保留动画请保存原件。浏览器的剪贴板格式支持可能不同，可以把 JPEG 解码成 PNG 后写入剪贴板。遇到不支持、权限被拒、跨域或网络失败，保留“保存原图”和长按图片的入口。下面的转换只作用于剪贴板，下载仍使用原文件。
 
 ```ts
 async function asPng(id: number): Promise<Blob> {

@@ -15,6 +15,7 @@ from app.schemas.archive import (
     SuggestQuery,
 )
 from app.services.archive import Archive, require_media
+from app.services.media import MIME
 from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
 from app.services.search import can_suggest, model_input
 
@@ -82,8 +83,8 @@ binary = {"schema": {"type": "string", "format": "binary"}}
 
 @router.get("/memes/{id}/image", summary="图片文件", tags=["档案"], response_class=Response, responses={
     **READ, **RATE_LIMIT,
-    200: {"description": "原图或等比预览，超小原图直接返回",
-          "content": {"image/png": binary, "image/jpeg": binary},
+    200: {"description": "GIF 预览始终为静态 PNG，静态小图可复用原件",
+          "content": {"image/png": binary, "image/jpeg": binary, "image/gif": binary},
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
 async def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
@@ -104,7 +105,7 @@ def _single_image(id: int, request: Request, size: Size, download: bool) -> Resp
             return Response(headers={"X-Naiwa-Media": item.r2_key(size),
                                      "Content-Disposition": "attachment" if download else "inline"})
         path, ext = store.image(id, size)
-    mime = "image/jpeg" if ext == "jpg" else "image/png"
+    mime = MIME[ext]
     disposition = "attachment" if download else "inline"
     return FileResponse(path, media_type=mime, headers={
         "Content-Disposition": f'{disposition}; filename="naiwa-{id}.{ext}"',

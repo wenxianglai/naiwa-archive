@@ -1,0 +1,147 @@
+"""Mixed archive over the same HTTP contract in both database modes."""
+from datetime import datetime, timezone
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import Mock
+
+from PIL import Image
+from pydantic import ValidationError
+import pytest
+from sqlalchemy import event, update
+
+from app.main import create_app
+from app.models import ArchiveItem as Item
+from app.schemas.archive import Meme
+from app.services.ingest import Metadata, ingest
+from tests.auth_helpers import signup
+from tests.gif_samples import gif_bytes
+from tests.stores import store
+from tests.test_ingest import sample
+from tests.test_live_api import client
+
+
+class GifAPI(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.engine = self.enterContext(store(self.root))
+        self.app = create_app(self.root, engine=self.engine)
+        await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
+        self.api = await self.enterAsyncContext(client(self.app))
+        self.media = [sample((200, 200), "RGB", "JPEG"), gif_bytes(), sample((200, 200)), gif_bytes(frames=1)]
+        for i, raw in enumerate(self.media, 1):
+            metadata = Metadata(name="跳舞" if i == 2 else "奶蛙跳舞", tag=["经典", "大笑"], series="测试")
+            assert ingest(raw, metadata, self.root, self.engine).id == i
+
+    async def test_media_properties_and_favorites(self):
+        page = (await self.api.get("memes?sort=oldest")).json()
+        assert [m["id"] for m in page["data"]] == [1, 2, 3, 4]
+        static, animated, png, single = page["data"]
+        facts = {"media_type", "animated", "frame_count", "duration_ms"}
+        assert not facts.intersection(static) and static.keys() == png.keys()
+        assert Meme.model_validate(static).media_type == "static"
+        assert {k: animated[k] for k in facts} == dict(media_type="gif", animated=True, frame_count=2, duration_ms=160)
+        assert {k: single[k] for k in facts} == dict(media_type="gif", animated=False, frame_count=1, duration_ms=80)
+        for invalid in [dict(animated=False), dict(duration_ms=None), dict(media_type="static"), dict(frame_count=301)]:
+            with pytest.raises(ValidationError):
+                Meme.model_validate({**animated, **invalid})
+        assert (await self.api.get("memes/2")).json()["data"] == animated
+        assert animated in (await self.api.get("memes/1/related")).json()["data"]
+        await signup(self.api)
+        assert (await self.api.put("memes/2/like")).status_code == 200
+        assert (await self.api.get("me/likes")).json()["data"] == [{**animated, "likes": 1}]
+        categories = (await self.api.get("categories")).json()
+        assert [tag["covers"] for tag in categories["tags"]] == [[2], [4]]
+        assert [tag["gif_ids"] for tag in categories["tags"]] == [[2], [4]]
+        assert categories["series"] == [{"name": "测试", "count": 4, "covers": [2, 4, 3], "gif_ids": [2, 4]}]
+
+    async def test_filters_before_count_cursor_and_fallback(self):
+        await signup(self.api)
+        await self.api.put("memes/2/like")
+        await self.api.put("memes/3/like")
+        filters = {"media_type": "gif", "tag": "经典", "series": "测试", "sort": "likes", "limit": 1}
+        first = (await self.api.get("memes", params=filters)).json()
+        assert first["total"] == 2 and first["liked_ids"] == [2] and first["next_cursor"]
+        cursor = first["next_cursor"]
+        last = (await self.api.get("memes", params={**filters, "cursor": cursor})).json()
+        assert last["total"] == 2 and last["liked_ids"] == [] and last["next_cursor"] is None
+        assert last["data"][0]["id"] == 4
+        for select in ("static", None):
+            other = {**filters, "cursor": cursor}
+            if select:
+                other["media_type"] = select
+            else:
+                del other["media_type"]
+            assert (await self.api.get("memes", params=other)).status_code == 422
+        for value in ["webp", "all", "GIF", "", "gif&media_type=static"]:
+            assert (await self.api.get("memes?media_type=" + value)).status_code == 422
+        with self.engine.begin() as db:
+            db.execute(update(Item).where(Item.id == 4).values(deleted_at=datetime.now(timezone.utc)))
+        self.app.state.finder = Mock(return_value=[sha256(raw).hexdigest() for raw in self.media])
+        for params in [dict(q="跳舞"), dict(ask="跳舞"), dict(mode="text", q="奶蛙跳舞"),
+                       dict(mode="hybrid", q="奶蛙跳舞"), dict(mode="text", q="NW-2")]:
+            resp = await self.api.get("memes", params={"media_type": "gif", **params})
+            body = resp.json()
+            assert body["total"] == 1 and body["data"][0]["id"] == 2, (params, body)
+        self.app.state.finder.assert_not_called()
+        statics = (await self.api.get("memes?media_type=static&sort=likes")).json()
+        assert [m["id"] for m in statics["data"]] == [3, 1]
+        assert statics["liked_ids"] == [3]
+
+    async def test_file_delivery_and_visibility(self):
+        url = "memes/2/image"
+        for size in ("320", "640"):
+            response = await self.api.get(url, params={"size": size})
+            assert response.headers["content-type"] == "image/png"
+            with Image.open(BytesIO(response.content)) as cover:
+                assert cover.size == (200, 200) and cover.format == "PNG"
+                assert getattr(cover, "n_frames", 1) == 1 and cover.getpixel((0, 0))[3] == 0
+        for path in (url, url + "?size=original", url + "?download=true"):
+            response = await self.api.get(path)
+            assert response.content == self.media[1]
+            assert response.headers["content-type"] == "image/gif"
+            assert response.headers["content-disposition"].endswith('filename="naiwa-2.gif"')
+            assert response.headers["content-disposition"].startswith("attachment" if "download" in path else "inline")
+        (self.root / "320/2.png").unlink()
+        assert (await self.api.get(url + "?size=320")).status_code == 404
+        for item_id, ext in [(1, "jpg"), (3, "png")]:
+            response = await self.api.get(f"memes/{item_id}/image?size=320")
+            assert response.content == self.media[item_id - 1]
+            assert response.headers["content-disposition"].endswith(f'.{ext}"')
+        self.app.state.r2 = True
+        prefix = f"archive/{sha256(self.media[1]).hexdigest()}/"
+        for query, name in [("", "original.gif"), ("?size=320", "320.png"), ("?size=640", "640.png"),
+                            ("?download=true", "original.gif"), ("?size=640&download=true", "640.png")]:
+            result = await self.api.get(url + query)
+            assert result.headers["x-naiwa-media"] == prefix + name
+        with self.engine.begin() as db:
+            db.execute(update(Item).where(Item.id == 2).values(deleted_at=datetime.now(timezone.utc)))
+        for mode in (False, True):
+            self.app.state.r2 = mode
+            for path in ("memes/2", url, url + "?size=320", url + "?download=true"):
+                hidden = await self.api.get(path)
+                assert hidden.status_code == 404 and "x-naiwa-media" not in hidden.headers
+
+    async def test_mixed_pages_and_categories_use_one_query_each(self):
+        reads = []
+
+        @event.listens_for(self.engine, "before_cursor_execute")
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT"):
+                reads.append(statement)
+
+        for path in ("memes", "memes?media_type=gif", "memes?media_type=static", "categories"):
+            reads.clear()
+            assert (await self.api.get(path)).status_code == 200
+            assert len(reads) == 1, path
+
+    async def test_no_public_upload_and_no_gif_avatar(self):
+        await signup(self.api)
+        self.app.state.allow_custom_avatar = True
+        for i in (1, 3):
+            headers = {"Content-Type": "application/octet-stream"}
+            response = await self.api.put("me/avatar", content=self.media[i], headers=headers)
+            assert response.status_code == 422
+            assert (await self.api.post("submissions", content=self.media[i], headers=headers)).status_code == 404

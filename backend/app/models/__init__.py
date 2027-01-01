@@ -5,8 +5,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, false, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from app.schemas.archive import Meme, Size
-from app.services.media import Extension, MediaFile, MediaType, resolve_media
+from app.schemas.archive import MediaType, Meme, Size
+from app.services.media import Extension, MediaFile, resolve_media
 
 ID = BigInteger().with_variant(Integer, "sqlite")
 

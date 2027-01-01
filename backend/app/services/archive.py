@@ -44,7 +44,7 @@ def cursor_key(query: PageQuery, scope: str) -> str:
         # Preserve the exact pre-Search-Core fingerprint when all extensions are off.
         for field in ("tag", "exclude_tag"):
             filters[field] = sorted(set(filters[field]))
-        for field in ("mode", "tag_mode", "exclude_tag", "min_likes", "max_likes", "added_after", "added_before"):
+        for field in ("media_type", "mode", "tag_mode", "exclude_tag", "min_likes", "max_likes", "added_after", "added_before"):
             if filters[field] == SearchQuery.model_fields[field].get_default(call_default_factory=True):
                 del filters[field]
     if filters.get("ask") is None:
@@ -163,7 +163,7 @@ class Archive:
         if not hashes:
             return []
         rows = self.db.execute(select(Item.sha256, Item.id).where(
-            Item.sha256.in_(hashes), Item.visible()
+            Item.sha256.in_(hashes), Item.visible(), Item.extension != "gif"
         ))
         ids = {sha256: item_id for sha256, item_id in rows}
         return [ids[value] for value in hashes if value in ids]
@@ -191,7 +191,7 @@ class Archive:
             priority = case({item_id: len(first) - i for i, item_id in enumerate(first)}, value=Item.id, else_=0)
             # The original ask prefix ignores tag/series. Opting into an extended filter
             # makes all filters strict even for a client that has not set mode yet.
-            if (query.exclude_tag or query.tag_mode == "any" or query.min_likes is not None
+            if (query.media_type or query.exclude_tag or query.tag_mode == "any" or query.min_likes is not None
                     or query.max_likes is not None or query.added_after or query.added_before):
                 base = search_engine.filtered(query)
             else:
@@ -240,9 +240,9 @@ class Archive:
         item = self.get(item_id)
         ranked = self.db.scalars(
             select(SimilarMeme.similar_id).join(Item, Item.id == SimilarMeme.similar_id)
-            .where(SimilarMeme.meme_id == item_id, Item.visible(), Item.id != item_id)
+            .where(SimilarMeme.meme_id == item_id, Item.visible(), Item.id != item_id, Item.extension != "gif")
             .order_by(SimilarMeme.position)
-        ).all()
+        ).all() if item.extension != "gif" else []
         if ranked:
             # 离线排名最多 24 张。重算或下架改变顺序后，旧游标不能再用。
             priority = case({i: -pos for pos, i in enumerate(ranked)}, value=Item.id)
@@ -267,10 +267,10 @@ class Archive:
         return Facets(data=[Facet(name=label, count=count) for label, count in counts])
 
     @staticmethod
-    def _cover_candidates(*, series: bool) -> Select[tuple[bool, str, int, int, int]]:
+    def _cover_candidates(*, series: bool) -> Select[tuple[bool, str, int, int, int, str]]:
         name = Series.name if series else Tag.name
         stmt = select(
-            name, Item.id,
+            name, Item.id, Item.extension,
             func.count().over(partition_by=name).label("total"),
             func.row_number().over(partition_by=name, order_by=(Item.likes.desc(), Item.id.desc())).label("position"),
         ).select_from(Item).where(Item.visible())
@@ -278,14 +278,17 @@ class Archive:
         ranked = stmt.subquery().c
         # 分类页最多展示 40 个话题，前面的话题最多占用 39 张候选图。
         candidate_limit = 3 if series else MOST_TOPICS
-        return select(literal(series), ranked.name, ranked.total, ranked.id, ranked.position).where(
+        return select(literal(series), ranked.name, ranked.total, ranked.id, ranked.position, ranked.extension).where(
             ranked.position <= candidate_limit
         )
 
     def categories(self) -> Categories:
         rows = self._cover_candidates(series=False).union_all(self._cover_candidates(series=True))
         candidates: dict[tuple[bool, str, int], list[int]] = {}
-        for series, label, count, item_id, _ in self.db.execute(rows.order_by("position")):
+        gif_ids: set[int] = set()
+        for series, label, count, item_id, _, ext in self.db.execute(rows.order_by("position")):
+            if ext == "gif":
+                gif_ids.add(item_id)
             candidates.setdefault((series, label, count), []).append(item_id)
 
         used: set[int] = set()
@@ -297,7 +300,8 @@ class Archive:
                 used.add(cover)
                 covers = [cover]
             group = result.series if series else result.tags
-            group.append(Category(name=label, count=count, covers=covers))
+            group.append(Category(name=label, count=count, covers=covers,
+                                  gif_ids=[i for i in covers if i in gif_ids]))
         return result
 
     def suggestions(self, typed: str, likely: list[tuple[str, list[str]]]) -> Suggestions:
@@ -338,4 +342,4 @@ class Archive:
         path = self.root / row.media_key(size)
         if not path.is_file() or not path.resolve().is_relative_to(self.root):
             raise MissingMeme
-        return path, row.extension
+        return path, row.media_file(size).extension
