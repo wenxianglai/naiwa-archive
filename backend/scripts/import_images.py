@@ -14,8 +14,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from admin.inbox import _library, _scan, save_pending
+from admin.uploads import check_format
 from app.database import PROJECT, check_schema, database, storage_root
-from app.services.ingest import Metadata, decode
+from app.services.gif import read_media
+from app.services.ingest import Metadata, decode_archive
 from scripts.inbox_files import natural_key, review_lock
 
 
@@ -51,24 +53,26 @@ def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry
             for path in files:
                 result = {"file": path.name}
                 try:
-                    raw = path.read_bytes()
+                    with path.open("rb") as stream:
+                        raw = read_media(stream, gif=path.suffix.lower() == ".gif")
+                    check_format(raw, path.name)
                     digest = hashlib.sha256(raw).hexdigest()
                     result["digest"] = digest
                     if digest in seen:
                         result["status"] = "duplicate"
                     else:
-                        extension, image = decode(raw)
-                        image.close()
+                        decoded = decode_archive(raw)
+                        decoded.image.close()
                         meta = overrides.get(path.name, Metadata())
                         fields = {**defaults.model_dump(exclude_unset=True), **meta.model_dump(exclude_unset=True)}
                         if not dry_run:
-                            save_pending(inbox, path.name, raw, digest, extension, Metadata(**fields))
+                            save_pending(inbox, path.name, raw, digest, decoded.extension, Metadata(**fields))
                         result["status"] = "ready" if dry_run else "queued"
                         seen.add(digest)
                 except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                         Image.DecompressionBombWarning) as exc:
                     result["status"] = "error"
-                    result["message"] = ("无法识别为静态 JPEG 或 PNG"
+                    result["message"] = ("无法识别为静态 JPEG、PNG 或 GIF"
                                          if isinstance(exc, Image.UnidentifiedImageError) else str(exc))
                 stats[result["status"]] += 1
                 print(json.dumps(result, ensure_ascii=False))
@@ -80,7 +84,7 @@ def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="将本地静态 JPEG / PNG 按文件名自然排序送审，不发布图片")
+    parser = argparse.ArgumentParser(description="将本地静态 JPEG / PNG 或 GIF 按文件名自然排序送审，不发布图片")
     parser.add_argument("source", type=Path, help="输入目录，只处理当前层")
     parser.add_argument("--tag", action="append", default=[], help="默认标签，可重复")
     parser.add_argument("--series", help="默认系列")

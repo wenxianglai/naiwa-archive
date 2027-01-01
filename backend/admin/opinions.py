@@ -94,7 +94,9 @@ def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *,
     """Gives each picture that isn't in the library its `model`, and finds copies among the waiting ones. Only one
     picture of several copies stays unmarked: the others have it as `twin`, or as `similar` when it is in the library.
     `library` is digest -> id of the pictures that it shows, also for originals that were replaced."""
-    opinions = {opinion.digest: opinion for opinion in _read(inbox / ANSWERS)}
+    gifs = {view["digest"] for view in pictures if view.get("media_type") == "gif"}
+    opinions = {opinion.digest: opinion for opinion in _read(inbox / ANSWERS)
+                if opinion.digest not in gifs and opinion.copy_of not in gifs}
     _, answers = light_answers(inbox, models)
     try:
         version = current_review_version(root) if root else None
@@ -120,7 +122,7 @@ def add_opinions(pictures: list[dict], inbox: Path, library: dict[str, int], *,
     for view in pictures:
         view["model"] = view["twin"] = None
         match = opinions.get(view["digest"])
-        if view["state"] == "accepted":
+        if view["state"] == "accepted" or view["digest"] in gifs:
             continue
         if models is not None:
             if answer := answers.get(view["digest"]):

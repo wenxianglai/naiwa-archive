@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
@@ -16,9 +16,11 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from admin.uploads import archive_upload
 from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Series, SimilarMeme, Tag
 from app.schemas.archive import Label
 from app.services.duplicates import fingerprint
+from app.services.gif import is_gif
 from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
 
@@ -84,11 +86,13 @@ def _original(root: Path, item: Item, *, verify: bool) -> tuple[Path, int, int, 
 
 
 @contextmanager
-def validated_image():
+def validated_image(raw: bytes = b""):
     try:
         yield
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
             Image.DecompressionBombError) as exc:
+        if is_gif(raw) and isinstance(exc, ValueError):
+            raise HTTPException(422, str(exc)) from exc
         raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
 
 
@@ -183,11 +187,11 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
 
     @router.put("/library/{item_id}/image")
     def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
-                raw: bytes = Body(media_type="application/octet-stream")):
+                raw: bytes = Depends(archive_upload)):
         digest = sha256(raw).hexdigest()
         if restored is not None and restored != digest:
             raise HTTPException(409, "修复图已改变，请重新预览")
-        with validated_image():
+        with validated_image(raw):
             new, files = prepare(raw, digest)
         with replacing(digest), Session(engine) as db, db.begin():
             lock_writes(db)
@@ -199,6 +203,8 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
             if restored is not None:
                 from admin.restore import read_preview
 
+                if item.extension == "gif" or new.extension == "gif":
+                    raise HTTPException(422, "GIF 不支持自动修复，可手动替换原图")
                 _original(root, item, verify=True)
                 read_preview(root, x_previous_digest, restored)
             reserved = reserved_media().subquery()
@@ -208,7 +214,7 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
                 raise HTTPException(409, "馆里已经有这张图片了，已下架的也算")
             if restored and db.get(RestoreSource, item.sha256) is None:
                 db.add(RestoreSource(sha256=item.sha256, meme_id=item.media_owner_id or item.id))
-            for attr in ("sha256", "extension", "width", "height", "file_size"):
+            for attr in ("sha256", "extension", "width", "height", "file_size", "frame_count", "duration_ms"):
                 setattr(item, attr, getattr(new, attr))
             # Previous files stay readable for in-flight requests and recovery.
             item.media_owner_id = None

@@ -57,7 +57,8 @@ def compare(digests: set[str], similar) -> dict[str, list[str]]:
 def store(db: Session, alike: dict[str, list[str]]) -> None:
     lock_writes(db)
     # 锁定后重新读取摘要，跳过推理期间已替换的图片。
-    ids = {digest: key for digest, key in db.execute(select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible()))}
+    query = select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible(), ArchiveItem.extension != "gif")
+    ids = {digest: key for digest, key in db.execute(query)}
     rows = [{"meme_id": ids[digest], "similar_id": ids[other], "position": position}
             for digest, similar in alike.items() if digest in ids
             for position, other in enumerate(similar) if other in ids]
@@ -71,7 +72,8 @@ def run(models: Path, looks: Path) -> int:
     try:
         check_schema(engine)
         with Session(engine) as db:
-            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))).all()
+            query = select(ArchiveItem).where(ArchiveItem.visible(), ArchiveItem.extension != "gif")
+            online = db.scalars(query.options(raiseload("*"))).all()
         print("正在打开模型", flush=True)
         similar = open_model(models, looks)
         known = set(similar.load()[0])

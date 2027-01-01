@@ -32,7 +32,8 @@ from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
 from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
-from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
+from admin.uploads import read_picture
+from app.services.ingest import Metadata, decode_archive as decode, ingest, lock_writes, prepare, publish
 from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
@@ -227,8 +228,8 @@ def can_write(folder: Path) -> bool:
 def read_original(root: Path, item: Item) -> bytes | None:
     """None when the file is gone, or isn't the one that was imported."""
     try:
-        raw = (root / item.media_key("original")).read_bytes()
-    except OSError:
+        raw = read_picture(root / item.media_key("original"))
+    except (OSError, ValueError):
         return None
     return raw if sha256(raw).hexdigest() == item.sha256 else None
 
@@ -272,7 +273,7 @@ def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
     with Session(engine) as db:
         db.scalar(known)
     done()
-    decode(raw)[1].close()
+    decode(raw).image.close()
     done()
     item, files = prepare(raw, digest)  # this decodes the picture again
     done()

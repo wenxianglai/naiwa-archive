@@ -13,7 +13,7 @@ import time
 from collections import Counter, deque
 from contextlib import redirect_stdout, suppress
 from functools import lru_cache
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from stat import S_ISREG
 from queue import Empty, Queue
@@ -76,7 +76,12 @@ def serve_light(models: Path, inbox: Path) -> int:
 def digest_of(path: Path) -> str | None:
     """None when nobody can read the file, for example because it was just moved."""
     try:
-        return sha256(path.read_bytes()).hexdigest()
+        # This script runs in a separate ML environment. A renamed GIF must not reach it.
+        with path.open("rb") as stream:
+            if stream.read(6) in (b"GIF87a", b"GIF89a"):
+                return None
+            stream.seek(0)
+            return file_digest(stream, "sha256").hexdigest()
     except OSError:
         return None
 

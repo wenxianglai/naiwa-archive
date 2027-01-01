@@ -95,7 +95,7 @@ class AutoReview:
         for entry in _files(self.inbox):
             if self.stop.is_set():
                 return INTERVAL
-            if entry.reason is None and entry.digest not in done:
+            if entry.media_type == "static" and entry.reason is None and entry.digest not in done:
                 pending.setdefault(entry.digest, entry)
         if not pending:
             return INTERVAL

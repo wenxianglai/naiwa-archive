@@ -2,6 +2,7 @@
 import hashlib
 import os
 import warnings
+from contextlib import suppress
 from uuid import uuid4
 from io import BytesIO
 from pathlib import Path
@@ -112,14 +113,16 @@ def publish(root: Path, item: ArchiveItem, files: dict[Size, bytes],
         for path, contents in targets.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
-                created.append(path)
+                created.append((path, os.fstat(output.fileno())))
                 output.write(contents)
                 output.flush()
                 os.fsync(output.fileno())
     except BaseException:
         # No COMMIT has been attempted yet. Only remove files we created.
-        for path in reversed(created):
-            path.unlink(missing_ok=True)
+        for path, owned in reversed(created):
+            with suppress(OSError):
+                if os.path.samestat(owned, path.lstat()):
+                    path.unlink()
         raise
     # Never unlink after this point. If COMMIT is interrupted its outcome may
     # be unknown. A later retry can reuse the row or publish to a fresh path.

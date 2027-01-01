@@ -91,7 +91,7 @@ class Queue:
         return results
 
     def add_suggestions(self, pictures: list[dict], revision: int) -> None:
-        waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
+        waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting" and p.get("media_type") != "gif"}
         results = self._load(waiting)
         with self.moving:
             # 扫描图库期间可能有人提交结果或人工通过。旧快照不能覆盖新缓存。
@@ -142,7 +142,7 @@ class Queue:
             entry = scan.entries.get(digest)
             if entry is None and scan.incomplete and digest not in scan.accepted:
                 raise HTTPException(503, "暂时无法确认待审图片，请稍后重试")
-            if not entry or not entry.width or not entry.height:
+            if not entry or entry.media_type == "gif" or not entry.width or not entry.height:
                 raise HTTPException(409, "图片已处理或已改变，请刷新待审列表")
             if entry.size > MAX_IMAGE:
                 raise HTTPException(413, "模型只处理不超过 32 MiB 的原图，仍可手动审核")
@@ -167,7 +167,8 @@ class Queue:
                 results = self.results
                 if results is None:
                     scan = waiting() if self.folder.is_dir() else None
-                    results = self._load(scan.entries) if scan else {}
+                    results = self._load(key for key, entry in scan.entries.items()
+                                         if entry.media_type == "static") if scan else {}
                     if scan is None or not scan.incomplete:
                         self.results = results
                 return {"operator": operator(request), "connected": monotonic() < self.last_seen + ONLINE,
@@ -182,10 +183,15 @@ class Queue:
                     raise HTTPException(409, "模型设备未连接")
                 active = {key for key, job in self.jobs.items() if job.state != "failed"}
                 new = [key for key in dict.fromkeys(selection.digests) if key not in active]
-                if len(active) + len(new) > MAX_JOBS:
-                    raise HTTPException(429, "模型队列已满，请稍后重试")
+                skipped = 0
                 if new:
                     scan = waiting()
+                    # GIFs remain available for human review and never occupy a queue slot.
+                    skipped_gifs = {key for key in new if key in scan.entries and scan.entries[key].media_type == "gif"}
+                    skipped = len(skipped_gifs)
+                    new = [key for key in new if key not in skipped_gifs]
+                    if len(active) + len(new) > MAX_JOBS:
+                        raise HTTPException(429, "模型队列已满，请稍后重试")
                     for digest in new:
                         candidate(scan, digest)
                 # 整批验证成功才入队。手动重试排到队尾，空间不足时只清理旧失败记录。
@@ -197,7 +203,7 @@ class Queue:
                         break
                     if self.jobs[digest].state == "failed":
                         del self.jobs[digest]
-                return {"queued": len(new)}
+                return {"queued": len(new), **({"skipped": skipped} if skipped else {})}
 
         @router.post("/heartbeat", dependencies=[Depends(require_worker)])
         def heartbeat():

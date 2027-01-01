@@ -5,7 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -23,11 +23,13 @@ from admin.analysis import Analyzer
 from admin.auto_review import AutoReview
 from admin.light_review import LightReview
 from admin.manage import describe, routes as manage_routes
+from admin.uploads import archive_upload
 from app.light_models import light_models
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
-from app.services.ingest import Metadata, decode, ingest, lock_writes, matches_image
+from app.services.gif import is_gif
+from app.services.ingest import Metadata, decode_archive, ingest, lock_writes, matches_image
 from app.services.previews import PreviewBatch
 
 # The pages are React files in frontend/src/admin/. `npm run build:admin` writes them here.
@@ -143,7 +145,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         path = root / row.media_key(size)
         if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
             raise HTTPException(404, "图片文件缺失")
-        return FileResponse(path, media_type="image/jpeg" if row.extension == "jpg" else "image/png")
+        return FileResponse(path, media_type=row.media_file(size).mime)
 
     @app.get("/library/{item_id}/image")
     async def image(item_id: int, size: Size = "original"):
@@ -161,6 +163,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             row = db.get(ArchiveItem, item_id)
             if row is None or row.merged_into_id is not None or row.deleted_at is not None:
                 raise HTTPException(404, "找不到这条档案")
+            if row.extension == "gif":
+                raise HTTPException(422, "GIF 不支持自动修复，可手动替换原图")
             if not (root / row.media_key("original")).resolve().is_relative_to(root.resolve()):
                 raise HTTPException(404, "图片文件缺失")
             raw = checks.read_original(root, row) if row.sha256 == digest else None
@@ -192,7 +196,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             return describe(row)
 
     @app.post("/inspect")
-    def inspect_image(raw: bytes = Body(b"", media_type="application/octet-stream")):
+    def inspect_image(raw: bytes = Depends(archive_upload)):
         digest = sha256(raw).hexdigest()
         with Session(engine) as db:
             row = db.scalar(select(ArchiveItem).where(matches_image(digest)))
@@ -201,11 +205,17 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
             if row:
                 return {"digest": digest, "existing": describe(row)}
         try:
-            ext, decoded = decode(raw)
-            with decoded:
-                return {"digest": digest, "extension": ext, "width": decoded.width, "height": decoded.height}
+            decoded = decode_archive(raw)
+            with decoded.image as image:
+                return {"digest": digest, "extension": decoded.extension,
+                        "width": image.width, "height": image.height,
+                        "media_type": "gif" if decoded.extension == "gif" else "static",
+                        "animated": decoded.frame_count > 1, "frame_count": decoded.frame_count,
+                        "duration_ms": decoded.duration_ms}
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as exc:
+            if is_gif(raw) and isinstance(exc, ValueError):
+                raise HTTPException(422, str(exc)) from exc
             raise HTTPException(422, "无法读取，请使用完整的静态 JPEG 或 PNG") from exc
 
     @app.get("/")

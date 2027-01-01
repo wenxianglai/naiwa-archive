@@ -21,7 +21,7 @@ from threading import Lock
 from typing import Literal, TypeVar, get_args
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,21 +37,24 @@ from admin.downloads import (
 from admin.manage import validated_image
 from admin.analysis import Analyzer
 from admin.opinions import add_opinions, current_review_version, light_answers, save_opinion
+from admin.uploads import PICTURE_SUFFIXES, STATIC_SUFFIXES, archive_upload, check_format, read_picture
 from app.database import begin_request
 from app.light_models import light_models
 from app.models import ArchiveItem as Item, RestoreSource
-from app.services.ingest import Metadata, Result, decode, reserved_media
+from app.schemas.archive import MediaType
+from app.services.gif import is_gif
+from app.services.ingest import Metadata, Result, decode, decode_archive, preview, reserved_media
+from app.services.media import Extension
 from scripts import crawl_store
 from scripts.inbox_files import checked_file, move_copies, move_exclusive, move_without_overwrite, natural_key, review_lock
 from scripts.naiwahub import Candidate
 
-PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 REJECTED = "退回"
 Reason = Literal["不是奶蛙", "重复了", "太模糊", "带广告", "不合适"]
 REASONS: tuple[str, ...] = get_args(Reason)
 FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
-Fingerprint = tuple[str, int | None, int, int]
+Fingerprint = tuple[str, int | None, int, int, MediaType]
 T = TypeVar("T")
 _CACHE: dict[tuple[str, int, int], Fingerprint | Future[Fingerprint]] = {}
 _CACHE_LOCK = Lock()
@@ -95,6 +98,7 @@ class Entry:
     width: int
     height: int
     imported_at: float
+    media_type: MediaType
     other_reasons: tuple[str, ...] = ()
     source_title: str | None = None
 
@@ -139,7 +143,11 @@ def _candidates(folder: Path, *, pending_only: bool, report: _ScanReport | None)
 
 def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
     try:
-        with Image.open(BytesIO(raw)) as source:
+        if is_gif(raw):
+            # Validate every frame once per digest. GIFs never get a perceptual hash.
+            with decode_archive(raw).image as first:
+                return None, first.width, first.height
+        with Image.open(BytesIO(raw), formats=["JPEG", "PNG"]) as source:
             width, height = source.size
             source.draft("L", (128, 128))
             frame = source.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
@@ -156,13 +164,14 @@ def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
 
 
 def _fingerprint(path: Path) -> Fingerprint:
-    raw = path.read_bytes()
+    raw = read_picture(path)
     digest = hashlib.sha256(raw).hexdigest()
     # 同一张图可能同时出现在待审、退回和图库中。只复用解码结果，每个文件仍独立核对内容。
     with _LOCKS[hash(digest) % len(_LOCKS)]:
         value = _PICTURES.get(digest)
         if value is None:
-            value = _PICTURES[digest] = (digest, *inspect_picture(raw))
+            kind: MediaType = "gif" if is_gif(raw) else "static"
+            value = _PICTURES[digest] = (digest, *inspect_picture(raw), kind)
     return value
 
 
@@ -182,7 +191,7 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
         if isinstance(result, Future):
             try:
                 value = result.result()
-            except OSError:
+            except (OSError, ValueError):
                 with _CACHE_LOCK:
                     if _CACHE.get(key) is result:
                         del _CACHE[key]
@@ -215,9 +224,12 @@ def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | No
             if report is not None:
                 report.incomplete = True
     for path, stat, reason, picture in _fingerprints(files, report=report):
-        digest, dhash, width, height = picture
+        digest, dhash, width, height, kind = picture
+        if (kind == "gif") != (path.suffix.lower() == ".gif"):
+            # A mismatched file placed directly in inbox can still be rejected by hand.
+            kind, dhash, width, height = "gif", None, 0, 0
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
-                    width, height, getattr(stat, "st_birthtime", stat.st_mtime))
+                    width, height, getattr(stat, "st_birthtime", stat.st_mtime), kind)
 
 
 def _scan(folder: Path) -> dict[str, Entry]:
@@ -233,7 +245,7 @@ def _scan(folder: Path) -> dict[str, Entry]:
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     """(id, dhash) for every shown library picture whose original file can still be read."""
     files = []
-    for item in db.scalars(select(Item).where(Item.visible()).options(raiseload("*"))):
+    for item in db.scalars(select(Item).where(Item.visible(), Item.extension != "gif").options(raiseload("*"))):
         path = root / item.media_key("original")
         with suppress(OSError):
             files.append((path, path.stat(), item.id))
@@ -255,7 +267,7 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
     if replaced:
         files = []
         for entry in _listing(root / "original"):
-            match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", entry.name)
+            match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png|gif)", entry.name)
             if match and (owner := int(match[1])) in replaced:
                 with suppress(OSError):
                     files.append((Path(entry.path), entry.stat(), owner))
@@ -278,6 +290,7 @@ def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
     state = "accepted" if meme else "rejected" if entry.reason else "waiting"
     return {
         "digest": entry.digest, "name": entry.name, "bytes": entry.size, "state": state,
+        "media_type": entry.media_type,
         "width": entry.width, "height": entry.height, "imported_at": entry.imported_at,
         "reason": "、".join((entry.reason, *entry.other_reasons)) if entry.reason and not meme else None,
         "meme": meme.id if meme else None, "title": meme.name if meme else None,
@@ -418,10 +431,12 @@ def _forget(path: Path):
 def _verified(entry: Entry, *, strict: bool = False) -> bytes | None:
     try:
         if S_ISREG(entry.path.lstat().st_mode):
-            raw = entry.path.read_bytes()
+            raw = read_picture(entry.path)
             if hashlib.sha256(raw).hexdigest() == entry.digest:
                 return raw
             _forget(entry.path)
+    except ValueError:
+        _forget(entry.path)
     except OSError as exc:
         if strict and not isinstance(exc, FileNotFoundError):
             raise
@@ -555,7 +570,8 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             begin_request(db, write=False)
             entries = sorted(refresh().values(), key=lambda e: natural_key(e.path))
             library = _library(db, root) if entries else {}
-            waiting = any(entry.reason is None and entry.digest not in library for entry in entries)
+            waiting = any(entry.media_type == "static" and entry.reason is None and entry.digest not in library
+                          for entry in entries)
             shown = _shown_hashes(db, root) if waiting else []
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
             shown_ids = {item_id for item_id, _ in shown}
@@ -571,8 +587,14 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
 
     def save(name: str, raw: bytes, digest: str, source: Candidate | None = None,
              request: Download | None = None, operation_id: str | None = None):
-        with validated_image():
-            extension, picture = decode(raw)
+        with validated_image(raw):
+            # Crawlers and third-party downloads keep their static-only decoder.
+            extension: Extension
+            if source is not None:
+                extension, picture = decode(raw)
+            else:
+                decoded = decode_archive(raw)
+                extension, picture = decoded.extension, decoded.image
             actual = picture.size
             picture.close()
         expected = dimensions(source) if source else (0, 0)
@@ -582,8 +604,9 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             entries = _scan(inbox)
             library = _library(db, root)
             if source and source.asset and digest not in entries and digest not in library:
-                files = {d: e.path for d, e in entries.items()}
-                for path, key in file_digests(Path(entry.path) for entry in _listing(root / "original")):
+                files = {d: e.path for d, e in entries.items() if e.media_type == "static"}
+                for path, key in file_digests(Path(entry.path) for entry in _listing(root / "original")
+                                              if Path(entry.name).suffix.lower() in STATIC_SUFFIXES):
                     if key in library:
                         files.setdefault(key, path)
                 similar = crawl_store.Similar()
@@ -629,7 +652,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             return {"digest": digest, "state": "waiting", "added": True, "undo_token": uploaded.token}
 
     @router.post("/inbox")
-    def add(name: str, raw: bytes = Body(b"", media_type="application/octet-stream"),
+    def add(name: str, raw: bytes = Depends(archive_upload),
             operation_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,80}$"),
             expected_digest: str | None = Query(None, pattern=r"^[0-9a-f]{64}$")):
         digest = hashlib.sha256(raw).hexdigest()
@@ -700,8 +723,10 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             raise HTTPException(403, "云端不运行修复模型，请直接人工审核")
         with changing(), Session(engine) as db:
             selected = set(selection.digests) - _library(db, root).keys()
-            files = {digest: entry.path.absolute() for digest, entry in _scan(inbox).items()
-                     if digest in selected and entry.reason is None}
+            waiting = [entry for digest, entry in _scan(inbox).items() if digest in selected and entry.reason is None]
+            files = {e.digest: e.path.absolute() for e in waiting if e.media_type == "static"}
+            if waiting and not files:
+                raise HTTPException(422, "GIF 不支持自动修复，请直接人工审核")
             return jobs.start(files)
 
     router.get("/inbox/restore-jobs")(jobs.status)
@@ -715,6 +740,13 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             raw = _verified(entry) if entry else None
         if entry is None or raw is None:
             raise HTTPException(404, "找不到这张图片")
+        if entry.media_type == "gif":
+            if not entry.width:
+                raise HTTPException(422, "GIF 损坏或扩展名与内容不符")
+            if thumbnail:
+                with validated_image(raw), decode_archive(raw).image as first:
+                    return Response(preview(first, "png", 192), media_type="image/png")
+            return Response(raw, media_type="image/gif")
         return _thumbnail(raw) if thumbnail else Response(raw, media_type=_media_type(entry.path))
 
     @router.get("/inbox/{digest}/image")
@@ -732,7 +764,10 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             library = _library(db, root)
             if digest in library:
                 raise HTTPException(409, conflict)
-            if expected is not None:
+            if expected is not None and entry.media_type == "gif":
+                if expected != (None, None, False):
+                    raise HTTPException(409, "重复提示已变化，请重新预览")
+            elif expected is not None:
                 # 前一张刚收录的图片也可能是本张的新重复项。
                 shown = _shown_hashes(db, root)
                 ids = {item_id for item_id, _ in shown}
@@ -740,13 +775,17 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                 view = _view(entry, None, shown)
                 waiting = [view if item.digest == digest else dict(digest=item.digest, state="waiting", similar=None)
                            for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
-                           if not item.reason and item.digest not in library]
+                           if not item.reason and item.digest not in library and item.media_type == "static"]
                 add_opinions(waiting, inbox, originals, root=root, models=light)
                 if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
         raw = _verified(entry)
         if raw is None:
             raise HTTPException(409, conflict)
+        try:
+            check_format(raw, entry.name)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         return raw
 
     @router.post("/inbox/{digest}/analyze")
@@ -759,6 +798,8 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
         entry = previews.get(digest) or refresh().get(digest)
         if not entry or entry.reason or _verified(entry) is None:
             raise HTTPException(409, conflict)
+        if entry.media_type == "gif":
+            return {"status": "unavailable", "message": "GIF 仅支持人工审核"}
         with Session(engine) as db:
             if digest in _library(db, root):
                 raise HTTPException(409, conflict)
@@ -804,7 +845,9 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             raw = waiting_image(digest, expected)
             if restored is not None and bulk:
                 raise HTTPException(409, "修复图请单独审核")
-            with validated_image():
+            if restored is not None and is_gif(raw):
+                raise HTTPException(422, "GIF 不支持自动修复，请直接人工审核")
+            with validated_image(raw):
                 if restored is None:
                     result = approve(raw, metadata, root, engine)
                 else:
