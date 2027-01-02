@@ -10,8 +10,8 @@ from starlette.concurrency import run_in_threadpool
 from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
 from app.schemas.archive import (
-    Categories, Detail, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery, Size, Suggestions,
-    SuggestQuery,
+    Categories, Detail, ExploreNeighbors, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery,
+    Size, Suggestions, SuggestQuery,
 )
 from app.schemas.profiles import PicturePeople, ProfilePage, ProfileQuery
 from app.services import profiles
@@ -72,6 +72,16 @@ def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> Meme
     found = request.app.state.finder(prompt) if prompt else []
     with archive(request) as store:
         return store.search(query, found)
+
+
+@router.get("/explore-neighbors", summary="探索页相似图片", tags=["档案"], response_model_exclude_none=True)
+def explore_neighbors(request: Request) -> ExploreNeighbors:
+    state = request.app.state
+    if state.explore_index is None:
+        return ExploreNeighbors(pairs={}, total=0, matched=0)
+    rebuilding = state.explore_rebuild is not None and state.explore_rebuild.ensure(state.root)
+    (pairs, total, matched), ready = state.explore_index.snapshot(state.engine, state.root, rebuilding=rebuilding)
+    return ExploreNeighbors(pairs=pairs, total=total, matched=matched, ready_ids=ready)
 
 
 @router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=READ)

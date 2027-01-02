@@ -16,16 +16,55 @@
 
 用图片编号对表示相似关系。只要一方把另一方列为相似图，就检查这对图片。不要传递推断，甲像乙、乙像丙，不代表甲像丙。
 
-[生成脚本](../backend/scripts/explore_neighbors.py) 只读查询 PostgreSQL 中的在架图片，按文件摘要和模型版本匹配 `inbox/.similar.db` 中的主题向量。两个单位向量的点积达到 0.60 就保留这对编号，包括近乎相同的副本。详情页的推荐名次和条数不影响排布。
+[浏览器](../frontend/src/data/exploreNeighbors.ts) 打开无搜索词的探索页时请求 [GET /api/v1/explore-neighbors](API.md#get-explore-neighbors)。同一份网站构建可以连接不同图库。打包时无需访问数据库或生成编号表。先更新后端，再发布前端。旧版后端没有这个接口，页面会沿用接口顺序。示例图库和 Mock 跳过相似图排布。
 
-用 `bun run dev:real` 启动真实图库时，如果有本地缓存和同级目录 `naiwa-yolo-model` 的模型文件，会自动更新 `frontend/src/data/explore-neighbors.generated.json`。编号表只用于当前图库，不提交。新增、替换或下架图片后，先更新特征缓存，再重启开发服务或在项目根目录执行以下命令并刷新页面。打包网站前也要为目标图库生成一次。
+[后端](../backend/app/services/explore_neighbors.py) 在每次请求时核对在架图片，用文件摘要匹配 `inbox/.similar.db` 中的主题向量。缓存路径可在根目录 `.env` 中用 `NAIWA_EXPLORE_CACHE` 指定。已有特征无需原模型权重。只有模型版本和维度都相同的向量才参与点积计算，达到 0.60 即视为相似。一张图可以有多个版本的特征，任一可比版本达到门槛就保留这对编号。
 
-```powershell
-Set-Location backend
-uv run --python 3.11 --with-requirements requirements.txt python -m scripts.explore_neighbors
+## 收录时预计算双模型特征
+
+如果收录端和 API 能共享一个持久目录，可以启用双模型模式。它独立于上面的审核缓存。两个检测器分别选帧和裁剪，共用原来的主题网络。每张图保存两份向量，分别计算点积。任意一份达到 0.60 就分开排布，重复的图片对只保留一次。
+
+在收录端准备可信的原模型目录和轻量模型目录。原模型需要下文列出的文件。轻量目录需包含完整的 `scripts/student_detect.py`、`scripts/student_core.py`、`model/student/detect.json` 和 `model/student/detect.onnx`，检测器必须返回帧号和检测框。两个目录里的脚本会被执行。配置示例：
+
+```dotenv
+NAIWA_EXPLORE_MODELS=.naiwa-explore
+NAIWA_EXPLORE_LIGHT_MODELS=.naiwa-light
+NAIWA_EXPLORE_DUAL_DIR=.cache/explore-dual
 ```
 
-[浏览器](../frontend/src/data/exploreNeighbors.ts) 只按需加载编号表，手机无需运行模型。生成失败时会保留上一次的文件，缺少特征的图片没有相似约束。没有编号表或加载失败时，图片按接口顺序显示。示例图库和 Mock 跳过这一步。
+1. 先在收录端设置这些变量。在项目根目录执行 `uv run --python 3.12 backend/scripts/precompute_explore.py`。脚本从新到旧补齐在架图片，再处理可恢复的下架图片、被合并的图片和撤销合并所需的历史原图，跳过待审图片。脚本只读 PostgreSQL 和原图，不改变审核或上架状态，可中断续跑。若指定 `NAIWA_EXPLORE_PYTHON`，请安装脚本头部列出的依赖，包括读取合并记录所需的 FastAPI。
+2. 补齐后再给 API 配置指向同一目录的 `NAIWA_EXPLORE_DUAL_DIR` 并重启。目录须支持硬链接和原子替换，不能作为静态文件公开。启动时不需要加载模型。首次请求读取特征并计算相似对，之后只要在架图片编号和摘要不变，就复用进程内结果。
+3. 新收录、修复后收录以及换图都先校验原图，按最终内容的 SHA-256 预计算。恢复上架和撤销合并也检查最终要公开的每份原图，缺少特征时先补齐，再在写锁下复核摘要和档案状态。推理期间不持有图库写锁。两个向量一起写入，生成失败时管理端返回 503，整批图片保持原来的可见状态。预演和重复收录跳过推理。事务失败时未引用的特征不会出现在接口中，重试时可复用。
+
+丢失或损坏的特征会触发后台补齐，只展示连续核验通过的批次。API 自动补齐时传入 `--visible-only`，只处理在架图片，不读取合并记录。自动补齐要求 API 也有模型、运行环境和目录写权限。仅能读取特征的节点需在收录端重新运行补齐命令，缺失位置及其后面的图片会等待。更换权重时用新目录回填，再同时切换收录端和 API，避免混用模型。移除双模型目录配置并重启可切回单模型模式。示例图库和 Mock 不启动双模型。
+
+## 单模型缓存缺失时如何恢复
+
+当主缓存有同一版本、同一维度的特征覆盖全部在架图片时，接口在本机保存一份独立副本。默认路径为 `.cache/explore-features.db`。用 `NAIWA_EXPLORE_RECOVERY_DIR` 指定持久目录，避免与主缓存一同清理。目录只供后端使用，不能对外提供静态文件。主缓存和 PostgreSQL 图库始终只读。
+
+主缓存丢失、损坏或特征不齐时，后端按内容摘要、模型版本和维度从副本中补齐，重启后仍可使用。缓存有 `id` 列时只使用 `id` 与 `name` 一致的行，仍兼容只保留 `name`、`version`、`theme` 的精简快照。更换图片不会沿用原编号对应的特征。主缓存不完整时不会覆盖副本。发布新副本前先写临时文件，写入失败不影响当前请求。
+
+真实图库 API 启动时和收到探索页相似图片请求时都会检查文件。如果两份文件都不存在，后端先检查模型文件，再启动独立进程用原图重建恢复文件。模型缺失时仍返回缩略图比较结果。多个进程共享同一恢复目录时，只有一个进程执行推理。重建期间若已有其他进程发布了恢复文件，自动任务不会覆盖它。失败后至少等 5 分钟，下一次请求再试。示例图库和 Mock 不启动任务。
+
+模型目录依次取 `NAIWA_EXPLORE_MODELS`、`NAIWA_YOLO_MODELS`、项目中的 `.naiwa-explore/` 或旁边的 `naiwa-yolo-model/`。其中需要 `scripts/similar.py`、`scripts/gallery_check.py`、`model/gallery.json`、`model/similar.pt` 和配置指定的检测权重。后端会执行这里的 Python 代码，只使用可信目录。默认通过 uv 启动 Python 3.12，首次运行可能需要下载依赖。也可以将 `NAIWA_EXPLORE_PYTHON` 设为已安装脚本依赖的解释器。模型权重需提前准备，恢复目录需支持硬链接。
+
+自动重建沿用探索页的新图优先顺序。前 6 张、前 16 张完成后各发布一次进度，让手机和桌面都能尽早看到图片。接下来在第 40 张及后续每 40 张处发布进度。每批核对原图摘要、向量和模型版本后，把本批和之前所有已验证的特征写入临时进度文件 `explore-features.building.db`。接口按当前在架图片的摘要取出特征，返回 `ready_ids` 和这些图片之间的全部相似关系，包含跨页的图片对。最终恢复文件仍需全库校验，成功发布后不再使用进度文件。
+
+首次加载且还没有图片可展示时，页面等待首批特征。每次图库或重建进度变化，后端都核对已验证的特征是否从最新的在架图片开始连续覆盖。若换图或上架新图使这批特征不再连续，或已显示过图片但重试还没有进度，后端就按当前在架图片比较缩略图，省略 `ready_ids`。进度恢复连续或完整索引发布后，再切回模型结果。
+
+浏览器核对已取回的图片编号。首页没凑齐时，每 750 毫秒复查一次。只有已验证的编号与列表开头连续匹配、且当前列宽下能排开相似图时，才提前显示这一批。无解时等下一批，首页凑齐后仍按原有 40 张的分页边界排布。下一页还没准备好时保留已有图片，暂停翻页，每 3 秒复查一次。准备好后自动追加。回到之前打开的多页列表时也按这一规则处理，只有真正的末页才拉平底部。当前需要的图片都已就绪时暂停请求，离开探索页时停止检查。
+
+两个文件同时损坏、现有文件缺少新图的特征或要主动更换模型时，可以手动重建。尽量使用生成原特征的同一版本。
+
+```sh
+uv run backend/scripts/find_similar.py --explore-only --models ../naiwa-yolo-model
+```
+
+这个命令只更新恢复文件，不改审核数据和相关图片排名。原图不可读、摘要不符或提取失败时保留已有副本。只读部署可在另一台有权限读取原图和图库的机器上生成副本，再复制到指定目录。重新打开探索页即可读取。
+
+模型未安装、重建失败或已有文件缺少共同特征时，后端可比较缩略图。将 320 像素预览缩至 8 × 8，RGB 分量归一化到 0 至 1，均方根误差不超过 0.05 时保留这对编号。这只能识别画面近似的副本，可能漏掉主题相似但构图不同的图片。读不到预览时保留图片，跳过该项比较。
+
+服务在内存中复用结果。新增、替换、合并或下架图片，以及更新特征缓存后，重新打开探索页即可获取新编号对。接口响应中的 `matched` 只统计有特征的图片数。即使它等于 `total`，不同模型版本的图片之间仍可能需要比较缩略图。首次比较缩略图可能较慢。相似表请求暂时失败时保留已排好的页面并自动重试。
 
 ## 怎样换位
 
@@ -43,6 +82,6 @@ uv run --python 3.11 --with-requirements requirements.txt python -m scripts.expl
 
 ## 如何验证
 
-在 `frontend/` 运行 `node --test tests/picture-wall*.test.mjs tests/explore-neighbors.test.mjs tests/thumbnail-proxy.test.mjs`。在后端测试环境中运行 `python -m pytest -q tests/test_explore_neighbors.py`，核对下架、合并、换图和模型版本变化后的导出结果。
+在 `frontend/` 运行 `node --test tests/picture-wall*.test.mjs tests/explore-neighbors.test.mjs tests/thumbnail-proxy.test.mjs`。在后端测试环境中运行 `python -m pytest -q tests/test_explore_dual.py tests/test_explore_neighbors.py tests/test_explore_rebuild.py`，核对上下架、撤销合并、换图、缓存恢复和模型版本变化后的相似对。
 
 用浏览器打开无搜索词的 `/explore`。每次加载下一页时，核对已显示图片顺序和新一页的编号集合。到达末页后，按每张卡片的实际矩形复查相似对。检查缩略图时要回滚到浏览器跳过的图片，确认每张图都加载成功。开发和预览服务的 API 代理复用到后端的连接，避免快速滚动时耗尽本地端口。

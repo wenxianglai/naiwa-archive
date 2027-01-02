@@ -1,27 +1,74 @@
-import { useEffect } from 'react';
-import { createStore } from './store';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { useNavigationType } from 'react-router-dom';
+import { ApiError } from '../../naiwa';
+import { api } from './api';
+import type { ShownPictures } from './pictures';
 
-type Pairs = Record<string, number[]>;
 export type Neighbors = ReadonlyMap<number, ReadonlySet<number>>;
 
-// 只在真实图库打开无搜索词的探索页时，才加载本地生成的编号表。
-const files = import.meta.glob<Pairs>('./explore-neighbors.generated.json', { import: 'default' });
-const load = files['./explore-neighbors.generated.json'];
 const data = import.meta.env.VITE_NAIWA_DATA;
 const mode = import.meta.env.MODE;
-const enabled = !!load && data !== 'mock' && data !== 'demo' && mode !== 'mock' && mode !== 'demo';
-const index = createStore<Neighbors | null>(null);
-let loading = false;
+const enabled = data !== 'mock' && data !== 'demo' && mode !== 'mock' && mode !== 'demo';
+
+interface Index {
+  pairs: Neighbors;
+  ready?: ReadonlySet<number>;
+}
+
+let previous: Index | null = null;
+
+/** 首屏可先排已核对的连续图片。后续只追加整页，不跨过缺失的编号。 */
+export function readyPages(list: ShownPictures, ready?: ReadonlySet<number>): ShownPictures {
+  if (!ready) return list;
+  const pending = list.pictures.findIndex(item => !ready.has(item.id));
+  if (pending < 0) return list;
+  const count = pending < list.source.first && pending === ready.size
+    ? pending : pending - pending % list.source.first;
+  return { ...list, pictures: list.pictures.slice(0, count), status: 'loading', hasMore: true };
+}
 
 /** null 表示等待首次排版，undefined 表示沿用接口顺序。 */
-export function useExploreNeighbors(explore: boolean) {
-  const current = index.use();
+export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['pictures'], pageSize: number) {
+  const navigation = useNavigationType();
+  const active = enabled && explore;
+  const [index, setIndex] = useState(() => active && navigation === 'POP' ? previous : null);
+  const needsMore = useEffectEvent((ready: ReadonlySet<number>) => pictures.some(item => !ready.has(item.id)));
   useEffect(() => {
-    if (!explore || !enabled || loading || current) return;
-    loading = true;
-    load().then(pairs => {
-      index.set(new Map(Object.entries(pairs).map(([id, ids]) => [Number(id), new Set(ids)])));
-    }).catch(() => index.set(new Map()));
-  }, [explore, current]);
-  return explore && enabled ? current : undefined;
+    if (!active) {
+      setIndex(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let verified: ReadonlySet<number> | undefined;
+    async function load() {
+      if (cancelled) return;
+      // 访客还没翻到下一页时，无需反复下载整个相似表。
+      if (verified && !needsMore(verified)) {
+        timer = setTimeout(load, 3000);
+        return;
+      }
+      const data = await api.exploreNeighbors().catch(error =>
+        error instanceof ApiError && error.status === 404 ? { pairs: {}, total: 0, matched: 0, ready_ids: null } : null);
+      if (cancelled) return;
+      if (!data) {
+        timer = setTimeout(load, 3000);
+        return;
+      }
+      verified = data.ready_ids ? new Set(data.ready_ids) : undefined;
+      previous = {
+        pairs: new Map(Object.entries(data.pairs).map(([id, ids]) => [Number(id), new Set(ids)])),
+        ready: verified,
+      };
+      setIndex(previous);
+      if (verified) timer = setTimeout(load, verified.size < pageSize ? 750 : 3000);
+      else if (data.total > 0 && data.matched === 0) timer = setTimeout(load, 30_000);
+    }
+    queueMicrotask(load);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [active, pageSize]);
+  return active ? index : undefined;
 }

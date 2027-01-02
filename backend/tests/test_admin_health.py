@@ -161,14 +161,15 @@ def test_cloud_get_and_no_write_or_origin_override(cloud):
     assert https.call_count == len(paths)
 
 
-def test_cloud_category_check_reaches_only_the_read_endpoint(cloud):
+@pytest.mark.parametrize("path", ["/categories", "/explore-neighbors"])
+def test_cloud_gallery_check_reaches_only_the_read_endpoint(cloud, path):
     client, https = cloud
     conn = https.return_value
     conn.getresponse.return_value = response({}, status=429)
-    result = client.get("/checks/call", params={"path": "/categories"})
+    result = client.get("/checks/call", params={"path": path})
     assert result.status_code == 200 and result.json()["code"] == 429
-    assert client.get("/checks/call", params={"path": "/categories/merge"}).status_code == 400
-    conn.request.assert_called_once_with("GET", "/api/v1/categories", None, {})
+    assert client.get("/checks/call", params={"path": path + "/merge"}).status_code == 400
+    conn.request.assert_called_once_with("GET", "/api/v1" + path, None, {})
 
 
 def test_cloud_rejects_invalid_images_and_oversize_json(cloud):

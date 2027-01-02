@@ -12,9 +12,10 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from admin import merge_state as changes
-from admin.manage import to_iso
+from admin.manage import prepare_restored, to_iso
 from app.database import begin_request
 from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike
+from app.services.explore_features import feature_directory
 from app.services.ingest import Metadata, lock_writes
 
 Id = Annotated[int, Field(gt=0, le=2**63-1)]
@@ -191,8 +192,43 @@ def revert_metadata(current: dict, snapshot: dict, change: Undo) -> tuple[dict, 
     return proposed, conflicts
 
 
+def plan_undo(
+    db: Session, root: Path, merge_id: int, change: Undo, *, write: bool,
+) -> tuple[dict, MemeMerge, Item, Item, changes.Votes, changes.Votes]:
+    row = record(db, merge_id)
+    if row.undone_at is not None or latest(db, row.target_id) != merge_id:
+        raise HTTPException(409, "只能撤销该主图最近一次尚未撤销的合并")
+    ids = [row.target_id, row.source_id]
+    rows = load_pair(db, ids, write=write)
+    target, source = rows[row.target_id], rows[row.source_id]
+    if target.merged_into_id or source.merged_into_id != target.id or changes.votes(db, source):
+        raise HTTPException(409, "档案关系已经改变")
+    current, hidden = changes.state(target), changes.state(source)
+    a, conflicts = revert_metadata(current, row.snapshot, change)
+    # Hidden labels stay linked to vocabulary renames.
+    b = {**row.snapshot["source"], "tag": hidden["tag"], "series": hidden["series"]}
+    votes = changes.votes(db, target)
+    va, vb = changes.split(db, merge_id, votes)
+    a["likes"], b["likes"] = a["legacy_likes"] + len(va), b["legacy_likes"] + len(vb)
+    changes.verify_media(db, root, ids, a, b)
+    preview = {"current": current, "target": a, "source": b, "conflicts": conflicts,
+               "can_undo": not conflicts}
+    preview["revision"] = fingerprint(merge_id, change.resolve, preview, hidden, va, vb)
+    return preview, row, target, source, va, vb
+
+
 def undo(root: Path, engine: Engine, merge_id: int, change: Undo) -> dict:
     digest = fingerprint("undo", merge_id, change.model_dump())
+    if isinstance(change, Write) and (directory := feature_directory()):
+        # 先按冲突选择解析两份最终原图。关闭只读事务后推理，再在写锁下复核整个预览。
+        with Session(engine) as db:
+            begin_request(db, write=False)
+            if previous := replay(db, change, digest, undo=True):
+                return previous
+            preview, *_ = plan_undo(db, root, merge_id, change, write=False)
+            require_revision(change, preview)
+        originals = (changes.media_item(preview[key]["media"]) for key in ("target", "source"))
+        prepare_restored(root, directory, originals)
     with Session(engine) as db, db.begin():
         if isinstance(change, Write):
             lock_writes(db)
@@ -200,28 +236,11 @@ def undo(root: Path, engine: Engine, merge_id: int, change: Undo) -> dict:
                 return previous
         else:
             begin_request(db, write=False)
-        row = record(db, merge_id)
-        if row.undone_at is not None or latest(db, row.target_id) != merge_id:
-            raise HTTPException(409, "只能撤销该主图最近一次尚未撤销的合并")
-        ids = [row.target_id, row.source_id]
-        rows = load_pair(db, ids, write=isinstance(change, Write))
-        target, source = rows[row.target_id], rows[row.source_id]
-        if target.merged_into_id or source.merged_into_id != target.id or changes.votes(db, source):
-            raise HTTPException(409, "档案关系已经改变")
-        current, hidden = changes.state(target), changes.state(source)
-        a, conflicts = revert_metadata(current, row.snapshot, change)
-        # Hidden labels stay linked to vocabulary renames.
-        b = {**row.snapshot["source"], "tag": hidden["tag"], "series": hidden["series"]}
-        votes = changes.votes(db, target)
-        va, vb = changes.split(db, merge_id, votes)
-        a["likes"], b["likes"] = a["legacy_likes"] + len(va), b["legacy_likes"] + len(vb)
-        changes.verify_media(db, root, ids, a, b)
-        preview = {"current": current, "target": a, "source": b, "conflicts": conflicts,
-                   "can_undo": not conflicts}
-        preview["revision"] = fingerprint(merge_id, change.resolve, preview, hidden, va, vb)
+        preview, row, target, source, va, vb = plan_undo(db, root, merge_id, change, write=isinstance(change, Write))
         if not isinstance(change, Write):
             return preview
         require_revision(change, preview)
+        a, b = preview["target"], preview["source"]
         changes.apply_pair(db, target, source, a, b, va, vb, undo=True)
         db.execute(delete(MergeLike).where(MergeLike.merge_id == merge_id))
         row.undo_operation_id, row.undo_hash = change.operation_id, digest

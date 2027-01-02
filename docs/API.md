@@ -52,6 +52,7 @@ const hotTags = tags.data.slice(0, 5)
 | 页面或动作 | 方法与路径 | 客户端 | 成功响应 |
 | --- | --- | --- | --- |
 | 首页、搜索、筛选、总榜 | `GET /memes` | `api.list(query)` | `Page` |
+| 探索页相似图片 | `GET /explore-neighbors` | `api.exploreNeighbors()` | `ExploreNeighbors` |
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
 | 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
@@ -96,6 +97,7 @@ type Page = {
   total: number           // 当前条件下的总数，不是本页长度
   next_cursor: string | null
 }
+type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number; ready_ids?: number[] | null }
 type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
 type Category = { name: string; count: number; covers: number[] }
@@ -161,6 +163,15 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 发言动态的 `kind` 为 `comment`，另含 `comment_id`、`text`、`is_reply` 和被回复者昵称 `reply_to`。原回复删除后，仍可根据 `is_reply` 识别回复，昵称为 null。按收录、点赞或发言时间倒序，同一时间按图片编号降序、投稿优先、点赞其次、评论编号降序排列。下架和已合并的旧编号不展示。每页默认 20 条，最多 50 条。`next_cursor` 为 null 表示结束，切换用户、栏目、评论选项或喜欢可见性后应从头查询。`liked_ids` 始终指当前访客自己点过赞的图片。
 
 `GET /memes/{id}/people` 返回 `contributor` 和 `likers`。没有归属或投稿人未公开主页时，前者为 null。后者仅含同时公开主页和喜欢列表的最近 8 人，同一时刻按用户编号降序。各条目只含 `id`、`nickname`、`avatar_id` 和 `has_custom_avatar`。图片的总点赞数包括未公开的点赞。
+
+### GET /explore-neighbors
+
+无参数，公开只读。探索页打开时请求，重建期间按需复查。返回当前图库的相似图片编号对，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
+
+- `pairs` 的键是图片编号的十进制字符串，值是相似图片的编号数组。每对只返回一个方向，客户端应双向检查。
+- `matched` 是从主缓存、恢复文件或已验证批次取得可用特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- 两份文件都缺失时，真实图库会在后台重建恢复文件。重建时 `ready_ids` 是已完成相互比较的编号，包括没有相似图的图片。空数组表示第一批尚未就绪。首屏可以先显示已核对的连续图片，之后按整页追加。字段缺省或为 null 时不限制分页。
+- 示例图库和 Mock 均不读取真实特征。[Mock 响应](mock/explore-neighbors.json)的编号表为空，两项计数均为零。
 
 ### GET /memes
 

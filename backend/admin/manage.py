@@ -1,5 +1,5 @@
 """Local-only collection operations. No routes are mounted on the public application."""
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -20,6 +20,7 @@ from app.models import ArchiveItem as Item, Avatar, MemeTag, RestoreSource, Seri
 from app.schemas.archive import Label
 from app.services.archive import ordered_tags
 from app.services.duplicates import fingerprint
+from app.services.explore_features import PrecomputeError, feature_directory, precompute
 from app.services.ingest import Metadata, decode, lock_writes, matches_image, prepare, publish, reserved_media
 from app.services.labels import resolve, assign_labels
 
@@ -109,12 +110,20 @@ def _original(root: Path, item: Item, *, verify: bool) -> tuple[Path, int, int, 
 def validated_image():
     try:
         yield
+    except PrecomputeError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning,
             Image.DecompressionBombError) as exc:
         raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG") from exc
 
 
-def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractContextManager]):
+def prepare_restored(root: Path, directory: Path, items: Iterable[Item]) -> None:
+    with validated_image():
+        for item in items:
+            precompute(root / item.media_key("original"), item.sha256, item.extension, directory=directory)
+
+
+def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractContextManager], demo: bool = False):
     router = APIRouter()
 
     @router.post("/batch/contributors")
@@ -155,10 +164,13 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
             # Hash large batches outside the write lock, then recheck the files and rows under it.
             with Session(engine) as db:
                 trashed = db.scalars(select(Item).where(Item.id.in_(previous), Item.deleted_at.is_not(None),
-                                                        Item.merged_into_id.is_(None))).all()
+                                                        Item.merged_into_id.is_(None),
+                                                        Item.review_pending.is_(False))).all()
             if len(trashed) != len(previous) or any(row.sha256 != previous[row.id].digest for row in trashed):
                 raise HTTPException(409, "档案已改变，请刷新后重试")
             originals = {row.id: _original(root, row, verify=True) for row in trashed}
+            if not demo and (directory := feature_directory()):
+                prepare_restored(root, directory, trashed)
         with Session(engine) as db, db.begin():
             lock_writes(db)
             items = db.scalars(select(Item).where(Item.id.in_(previous)).order_by(Item.id)
@@ -257,6 +269,8 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
             read_repair(root, x_previous_digest, restored, source)
         with validated_image():
             new, files = prepare(raw, digest)
+            if engine.dialect.name == "postgresql":
+                precompute(raw, digest, new.extension)
         with replacing(digest), Session(engine) as db, db.begin():
             lock_writes(db)
             item = current_item(db, item_id, x_previous_digest, lock=True)

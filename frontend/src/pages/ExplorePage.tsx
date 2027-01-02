@@ -5,7 +5,7 @@ import { ListEnd } from '../components/ListEnd';
 import { PictureWall } from '../components/PictureWall';
 import { SearchResults } from '../components/SearchResults';
 import { useNames } from '../data/categories';
-import { useExploreNeighbors } from '../data/exploreNeighbors';
+import { readyPages, useExploreNeighbors } from '../data/exploreNeighbors';
 import { allPictures, usePictures, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
@@ -81,7 +81,8 @@ export function ExplorePage() {
   const searching = text !== '' && text === rawQuery.trim() && requested.waitingForFirstPage;
   const emptyPreview = !submitted && text !== '' && requested.status === 'ready' && requested.total === 0;
   const result = searching ? `正在搜索“${text}”…` : emptyPreview ? '没有直接匹配的图片' : describeResult(list);
-  const neighbors = useExploreNeighbors(list.source.text === '');
+  const neighbors = useExploreNeighbors(list.source.text === '', list.pictures, list.source.first);
+  const shown = readyPages(list, neighbors?.ready);
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
 
   return (
@@ -110,7 +111,7 @@ export function ExplorePage() {
             )}
           </div>
 
-          <PictureWall list={list} neighbors={neighbors} resetKey={rawQuery} label="奶蛙画廊" />
+          <PictureWall list={shown} neighbors={neighbors === null ? null : neighbors?.pairs} resetKey={rawQuery} label="奶蛙画廊" />
         </div>
 
         {isNothing && list.source.text !== '' && !(submitted && searching) && (
@@ -132,11 +133,15 @@ export function ExplorePage() {
           </section>
         )}
 
-        <ListEnd list={requested} waitingInHeading={searching}>
-          {list.source.text === '' && isNothing && (
-            <p className="gallery-end body-md notice-enter">档案馆里还没有图片</p>
-          )}
-        </ListEnd>
+        {shown !== list ? (
+          <p className="list-end body-md" role="status">正在整理图片，准备好后会自动显示…</p>
+        ) : (
+          <ListEnd list={requested} waitingInHeading={searching}>
+            {list.source.text === '' && isNothing && (
+              <p className="gallery-end body-md notice-enter">档案馆里还没有图片</p>
+            )}
+          </ListEnd>
+        )}
       </SearchResults>
     </AppShell>
   );

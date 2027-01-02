@@ -35,7 +35,7 @@ from app.services.labels import set_labels
 WEBSITE = "127.0.0.1:8000"
 STAGING = "https://staging.naiwa-archive.com"
 READ_PATH = re.compile(
-    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related|/people|/comments)?)?|suggestions|tags|series|categories|"
+    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related|/people|/comments)?)?|explore-neighbors|suggestions|tags|series|categories|"
     r"comments/[1-9][0-9]*/avatar|users/[1-9][0-9]*(?:/avatar)?|"
     r"me(?:/likes|/avatar|/submissions|/notifications)?|avatars(?:/[1-9][0-9]*/image)?)"
     r"(?:\?[A-Za-z0-9%+_.~=&*-]*)?"

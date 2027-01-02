@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from admin.server import create_app
 from app.main import create_app as public
 from app.models import ArchiveItem, Series, SimilarMeme, User
+from app.services.explore_features import PrecomputeError
 from app.services.ingest import Metadata, ingest
 from scripts.export_contract import DOCS
 from tests.stores import record_scan, store
@@ -310,6 +311,17 @@ class TestManage(IsolatedAsyncioTestCase):
         with Image.open(BytesIO(raw("4.png"))) as image:
             assert (row["width"], row["height"]) == image.size
         assert (await self.api.get("me/likes")).json()["liked_ids"] == [1]
+
+    async def test_replace_preserves_previous_image_when_precomputation_fails(self):
+        if self.engine.dialect.name != "postgresql":
+            self.skipTest("仅真实图库启用双模型")
+        headers = {"X-Previous-Digest": self.rows[0]["digest"], "Content-Type": "application/octet-stream"}
+        with patch("admin.manage.precompute", side_effect=PrecomputeError("模型不可用")) as worker:
+            response = await self.admin.put("/library/1/image", content=raw("4.png"), headers=headers)
+            assert response.status_code == 503
+            worker.assert_called_once()
+        assert (await self.api.get("memes/1/image")).content == raw("1.jpg")
+        assert (await self.items())[0]["digest"] == self.rows[0]["digest"]
 
     async def test_replace_forgets_what_the_old_picture_looked_like(self):
         async def related(item_id):
