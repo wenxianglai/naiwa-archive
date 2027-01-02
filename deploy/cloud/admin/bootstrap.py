@@ -7,7 +7,9 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from admin.inbox import REASONS, REJECTED
 from admin.merge_state import reserved_files
+from admin.uploads import PICTURE_SUFFIXES
 from app.database import database, storage_root
 from app.models import ArchiveItem
 from app.services.gif import decode_gif, is_gif, read_media
@@ -47,13 +49,25 @@ def write(path, data, *, inbox_digest=None):
 
 
 def inbox_has(inbox, digest):
-    # Older backups may have retained a rejected or renamed seed without the marker.
-    for path in inbox.rglob("*"):
-        if (path.suffix.lower() in (".jpg", ".jpeg", ".png", ".gif")
-                and path.is_file() and path.resolve() == path):
+    # Match the review queue. Hidden, nested and misnamed waiting files cannot replace a usable seed.
+    # A previous rejection is still a decision, even when made because of a bad suffix.
+    mismatched_waiting = False
+    for folder in [inbox, *(inbox / REJECTED / reason for reason in REASONS)]:
+        if not folder.is_dir() or folder.resolve() != folder:
+            continue
+        for path in folder.iterdir():
+            if (path.name.startswith(".") or path.suffix.lower() not in PICTURE_SUFFIXES
+                    or path.is_symlink() or not path.is_file()):
+                continue
             with path.open("rb") as stream:
-                if file_digest(stream, "sha256").hexdigest() == digest:
+                if file_digest(stream, "sha256").hexdigest() != digest:
+                    continue
+                if folder != inbox:
+                    return not mismatched_waiting
+                stream.seek(0)
+                if is_gif(stream.read(6)) == (path.suffix.lower() == ".gif"):
                     return True
+                mismatched_waiting = True
     return False
 
 
@@ -136,7 +150,7 @@ def hydrate():
         name = b64decode(os.environ["INBOX_NAME"], validate=True).decode("utf8")
         suffix = Path(name).suffix.lower()
         if (Path(name).name != name or "\\" in name or name.startswith(".")
-                or suffix not in (".jpg", ".png", ".jpeg", ".gif")):
+                or suffix not in PICTURE_SUFFIXES):
             raise ValueError("inbox path")
         inbox = root / "inbox"
         with review_lock(inbox):

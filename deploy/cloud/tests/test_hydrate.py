@@ -93,6 +93,11 @@ def test_hydrate_gif_recreates_covers_and_never_clobbers_inbox(tmp_path, monkeyp
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     (inbox / "pending.gif").write_bytes(other)
+    # None of these is a usable waiting or rejected copy of the seed.
+    ignored = ["wrong.jpg", ".hidden.gif", "junk/nested.gif", "退回/未知目录/ignored.gif"]
+    for name in ignored:
+        (inbox / name).parent.mkdir(parents=True, exist_ok=True)
+        (inbox / name).write_bytes(seed)
     monkeypatch.setenv("NAIWA_STORAGE", str(tmp_path))
     monkeypatch.setenv("R2_BUCKET", "test")
     monkeypatch.setenv("INBOX_SEED", digest)
@@ -102,6 +107,7 @@ def test_hydrate_gif_recreates_covers_and_never_clobbers_inbox(tmp_path, monkeyp
     bootstrap.hydrate()
     assert fetched == [key, seed_key]
     assert (inbox / "pending.gif").read_bytes() == other
+    assert all((inbox / name).read_bytes() == seed for name in ignored)
     previous = inbox / f"pending-{digest[:8]}.gif"
     assert previous.read_bytes() == seed
     for size, data in files.items():
@@ -111,6 +117,7 @@ def test_hydrate_gif_recreates_covers_and_never_clobbers_inbox(tmp_path, monkeyp
     rejected = inbox / "退回/不合适/old.gif"
     rejected.parent.mkdir(parents=True)
     previous.rename(rejected)
+    (inbox / "wrong.jpg").unlink()
     (tmp_path / ".inbox-seeded").unlink()
     bootstrap.hydrate()
     assert fetched == [key, seed_key] and rejected.read_bytes() == seed and not previous.exists()
@@ -126,6 +133,28 @@ def test_hydrate_gif_recreates_covers_and_never_clobbers_inbox(tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="digest mismatch"):
         bootstrap.hydrate()
     db.dispose()
+
+
+def test_inbox_seed_respects_suffix_and_rejection_for_static_media(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "backend"))
+    from deploy.cloud.admin.bootstrap import inbox_has
+
+    data = BytesIO()
+    Image.new("RGB", (40, 40)).save(data, "PNG")
+    digest = hashlib.sha256(data.getvalue()).hexdigest()
+    path = tmp_path / "waiting.gif"
+    path.write_bytes(data.getvalue())
+    assert not inbox_has(tmp_path, digest)
+    valid = tmp_path / "correct.PNG"
+    valid.write_bytes(data.getvalue())
+    assert inbox_has(tmp_path, digest)
+    valid.unlink()
+    rejected = tmp_path / "退回/重复了"
+    rejected.mkdir(parents=True)
+    path.rename(rejected / path.name)
+    assert inbox_has(tmp_path, digest)
+    path.write_bytes(data.getvalue())
+    assert not inbox_has(tmp_path, digest)  # An active waiting group takes priority over old rejections.
 
 
 def test_hydrate_active_merge_before_undo_from_original_objects_only(tmp_path, monkeypatch):
