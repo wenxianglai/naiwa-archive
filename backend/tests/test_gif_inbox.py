@@ -1,5 +1,7 @@
 """Digest groups must choose a reviewable pending file without losing any copies."""
-from hashlib import sha256
+from hashlib import file_digest, sha256
+import os
+from pathlib import Path
 import json
 from unittest.mock import patch
 
@@ -12,7 +14,7 @@ from scripts.import_images import run
 from tests.gif_samples import gif_bytes
 from tests.test_gif_admin import upload
 from tests.test_ingest import sample
-from tests.test_model_review import claim, finish, poll, site, start
+from tests.test_model_review import RAW, claim, finish, poll, site, start
 
 
 @pytest.fixture(params=["png", "gif"])
@@ -132,3 +134,77 @@ def test_batch_import_can_recover_a_pending_group_but_not_rejected(tmp_path, pic
         assert client.put(f"/inbox/{digest}", json={"reason": "带广告"}).json()["state"] == "rejected"
         (folder / inbox.REJECTED / "带广告" / ("1" + good)).unlink()
         assert batch() == "duplicate"
+
+
+@pytest.fixture(params=[".gif", ".jpg"])
+def oversized(tmp_path, request, monkeypatch):
+    raw = gif_bytes(marker=23)
+    folder = tmp_path / "inbox"
+    folder.mkdir()
+    path = folder / ("too-large" + request.param)
+    path.write_bytes(raw)
+    for module in ("admin.uploads", "app.services.gif"):
+        monkeypatch.setattr(module + ".GIF_MAX_BYTES", len(raw) - 1)
+    return path, raw, sha256(raw).hexdigest()
+
+
+def test_inbox_streams_oversized_gif_for_rejection_only(tmp_path, oversized, monkeypatch):
+    file, raw, digest = oversized
+    path = f"/inbox/{digest}"
+    read = Path.read_bytes
+
+    def no_buffering(p):
+        assert p.name != file.name
+        return read(p)
+
+    monkeypatch.setattr(Path, "read_bytes", no_buffering)
+    with site(tmp_path) as client, patch("admin.inbox.decode_archive", side_effect=AssertionError), \
+            patch("admin.inbox.hashlib.file_digest", wraps=file_digest) as stream_hash:
+        row, = client.get("/inbox").json()["pictures"]
+        assert row["digest"] == digest and row["state"] == "waiting"
+        assert row["width"] == 0 and row["media_type"] == "gif"
+        assert client.get("/status").json()["waiting"] == 1
+        assert client.get(path + "/image").status_code == 422
+        assert client.get(path + "/image?thumbnail=true").status_code == 422
+        assert client.post(path + "/accept", json={}).status_code == 422
+        assert client.post("/inbox", params={"name": file.name}, content=raw, headers=RAW).status_code == 413
+        assert poll(client).status_code == 204
+        assert start(client, "0" * 64).status_code == 409
+        still = upload(client, sample(), "still.png")["digest"]
+        assert start(client, digest, still).json() == {"queued": 1, "skipped": 1}
+        assert finish(client, still, claim(client, still)).status_code == 204
+        # A second scan reuses the digest. Non-inbox callers keep their strict byte limit.
+        stream_hash.assert_called_once()
+        with pytest.raises(ValueError):
+            list(inbox.file_digests([file]))
+        rejected = client.put(path, json={"reason": "带广告", "waiting_only": True}).json()
+        assert rejected["state"] == "rejected" and not file.exists()
+        assert read(file.parent / inbox.REJECTED / "带广告" / file.name) == raw
+        assert client.get("/library").json()["items"] == []
+
+
+def test_oversized_rejection_rechecks_full_digest_before_moving(tmp_path, oversized):
+    file, raw, digest = oversized
+    with site(tmp_path) as client:
+        row, = client.get("/inbox").json()["pictures"]
+        assert row["digest"] == digest
+        stamp = file.stat()
+        replacement = raw[:-1] + b"X"
+        file.write_bytes(replacement)
+        os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert client.put(f"/inbox/{digest}", json={"reason": "带广告"}).status_code == 409
+        assert file.read_bytes() == replacement
+        updated, = client.get("/inbox").json()["pictures"]
+        assert updated["digest"] == sha256(replacement).hexdigest()
+        assert updated["state"] == "waiting"
+
+
+def test_oversized_hash_failure_stays_retryable(tmp_path, oversized):
+    _, _, digest = oversized
+    with site(tmp_path) as client:
+        assert poll(client).status_code == 204
+        with patch("admin.inbox.hashlib.file_digest", side_effect=PermissionError):
+            assert start(client, digest).status_code == 503
+            assert start(client, "0" * 64).status_code == 503
+        assert start(client, "0" * 64).status_code == 409
+        assert start(client, digest).json() == {"queued": 0, "skipped": 1}

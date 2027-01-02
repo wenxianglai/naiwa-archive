@@ -45,7 +45,7 @@ from app.database import begin_request
 from app.light_models import light_models
 from app.models import ArchiveItem as Item, RestoreSource
 from app.schemas.archive import MediaType
-from app.services.gif import is_gif
+from app.services.gif import GifTooLarge, is_gif
 from app.services.ingest import Metadata, Result, decode, decode_archive, preview, reserved_media
 from app.services.media import Extension
 from scripts import crawl_store
@@ -75,10 +75,16 @@ class Fingerprint(NamedTuple):
     timing: GifTiming | None = None
 
 
+class _FileKey(NamedTuple):
+    path: str
+    size: int
+    mtime_ns: int
+    inbox: bool  # Only the inbox can retain an oversized GIF for manual rejection.
+
+
 T = TypeVar("T")
 _BATCH_SIZE = 64
 _CACHE_LIMIT = 32768
-_FileKey = tuple[str, int, int]
 _CACHE: OrderedDict[_FileKey, Fingerprint] = OrderedDict()
 # 正在执行的任务、当前批次和候选区持有强引用。调用方提前结束时不再保留整批 Future。
 _READS: WeakValueDictionary[_FileKey, Future[Fingerprint]] = WeakValueDictionary()
@@ -229,15 +235,25 @@ def _fingerprint(path: Path) -> Fingerprint:
         return Fingerprint(digest, None, 0, 0, "gif")
 
 
+def _inbox_fingerprint(path: Path) -> Fingerprint:
+    try:
+        return _fingerprint(path)
+    except GifTooLarge:
+        # The whole digest is needed for checked_file to verify the move. I/O errors still propagate.
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        return Fingerprint(digest, None, 0, 0, "gif")
+
+
 def _fingerprints(files: Iterable[tuple[Path, os.stat_result, T]], *,
-                  skip_unreadable: bool = True,
+                  inbox: bool = False, skip_unreadable: bool = True,
                   report: _ScanReport | None = None) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
     # 缓存已满时暂存一批新结果，等遍历结束再替换最久未用的记录。
     # 否则顺序扫描比容量多一张图的目录时，每次未命中都会淘汰下一张图。
     deferred: OrderedDict[_FileKey, Future[Fingerprint]] = OrderedDict()
     remaining = iter(files)
     while batch := list(islice(remaining, _BATCH_SIZE)):
-        yield from _read_batch(batch, deferred, skip_unreadable, report)
+        yield from _read_batch(batch, deferred, inbox, skip_unreadable, report)
 
     with _CACHE_LOCK:
         for key, read in deferred.items():
@@ -257,18 +273,18 @@ def _cached_or_submit(path: Path, key: _FileKey) -> Fingerprint | Future[Fingerp
         read = _READS.get(key)
         # 查重遇错会提前退出，可能还有本批次未消费的失败任务。恢复后要重新读取。
         if read is None or read.cancelled() or (read.done() and read.exception() is not None):
-            read = _READS[key] = _DECODERS.submit(_fingerprint, path)
+            read = _READS[key] = _DECODERS.submit(_inbox_fingerprint if key.inbox else _fingerprint, path)
         return read
 
 
 def _read_batch(
     files: list[tuple[Path, os.stat_result, T]], deferred: OrderedDict[_FileKey, Future[Fingerprint]],
-    skip_unreadable: bool, report: _ScanReport | None,
+    inbox: bool, skip_unreadable: bool, report: _ScanReport | None,
 ) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
     # 状态栏和审核页会同时扫描。共享进行中的读取，按原顺序返回以保留审核优先级。
     pending = []
     for path, stat, label in files:
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        key = _FileKey(str(path), stat.st_size, stat.st_mtime_ns, inbox)
         pending.append((path, stat, label, key, _cached_or_submit(path, key)))
     for path, stat, label, key, result in pending:
         if isinstance(result, Future):
@@ -314,7 +330,7 @@ def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | No
                 if report is not None:
                     report.incomplete = True
 
-    for path, stat, reason, picture in _fingerprints(files(), report=report):
+    for path, stat, reason, picture in _fingerprints(files(), inbox=True, report=report):
         digest, dhash, width, height, kind, timing = picture
         if (kind == "gif") != (path.suffix.lower() == ".gif"):
             # A mismatched file placed directly in inbox can still be rejected by hand.
@@ -535,10 +551,17 @@ def _write(raw: bytes, target: Path, digest: str, source: Candidate | None = Non
 def _forget(path: Path):
     # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
     stat = path.stat()
-    key = (str(path), stat.st_size, stat.st_mtime_ns)
     with _CACHE_LOCK:
-        _CACHE.pop(key, None)
-        _READS.pop(key, None)
+        for inbox in (False, True):
+            key = _FileKey(str(path), stat.st_size, stat.st_mtime_ns, inbox)
+            _CACHE.pop(key, None)
+            _READS.pop(key, None)
+
+
+def _review_bytes(entry: Entry) -> bytes | None:
+    if entry.media_type == "gif" and not entry.width:
+        raise HTTPException(422, "GIF 损坏、超限或扩展名与内容不符")
+    return _verified(entry)
 
 
 def _verified(entry: Entry, *, strict: bool = False) -> bytes | None:
@@ -855,15 +878,13 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             if raw is not None:
                 return entry, raw
         entry = refresh().get(digest)
-        return entry, _verified(entry) if entry else None
+        return entry, _review_bytes(entry) if entry else None
 
     def read_image(digest: str, thumbnail: bool):
         entry, raw = preview_copy(digest)
         if entry is None or raw is None:
             raise HTTPException(404, "找不到这张图片")
         if entry.media_type == "gif":
-            if not entry.width:
-                raise HTTPException(422, "GIF 损坏或扩展名与内容不符")
             if thumbnail:
                 with validated_image(raw), decode_archive(raw).image as first:
                     return Response(preview(first, "png", 192), media_type="image/png")
@@ -900,7 +921,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                 add_opinions(waiting, inbox, originals, root=root, models=light)
                 if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
-        raw = _verified(entry)
+        raw = _review_bytes(entry)
         if raw is None:
             raise HTTPException(409, conflict)
         try:
