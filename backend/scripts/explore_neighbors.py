@@ -47,7 +47,8 @@ def export(engine, cache: Path, version: str, output: Path) -> None:
     with engine.connect() as conn:
         if engine.dialect.name == "postgresql":
             conn.exec_driver_sql("SET TRANSACTION READ ONLY")
-        visible = dict(conn.execute(select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible())).all())
+        stmt = select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible("static"))
+        visible = dict(conn.execute(stmt).all())
     with closing(sqlite3.connect(cache.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute("SELECT name, theme FROM pictures WHERE version = ?", (version,))
         features = {visible[name]: data for name, data in rows if name in visible}

@@ -17,7 +17,7 @@ def test_export_only_pairs_current_visible_pictures(tmp_path):
     with closing(sqlite3.connect(cache)) as conn:
         conn.execute("CREATE TABLE pictures (name TEXT, version TEXT, theme BLOB)")
         conn.executemany("INSERT INTO pictures VALUES (?, ?, ?)", [
-            (str(i), "old" if i == 5 else "current", pack("ff", 1, 0)) for i in range(1, 8)
+            (str(i), "old" if i == 5 else "current", pack("ff", 1, 0)) for i in range(1, 10)
         ])
         conn.commit()
     with store(tmp_path) as engine:
@@ -27,6 +27,10 @@ def test_export_only_pairs_current_visible_pictures(tmp_path):
                                    width=10, height=10, file_size=100,
                                    deleted_at=datetime.now(timezone.utc) if i == 3 else None,
                                    merged_into_id=1 if i == 4 else None))
+            # A stale feature cache must not supply neighbors for a GIF, even a single-frame one.
+            for i, frames in ((7, 1), (8, 2)):
+                db.add(ArchiveItem(id=i, sha256=str(i), extension="gif", frame_count=frames, duration_ms=80,
+                                   width=10, height=10, file_size=100))
         export(engine, cache, "current", output)
         assert json.loads(output.read_text("utf8")) == {"2": [1]}
         export(engine, cache, "missing", output)
