@@ -253,7 +253,7 @@ def test_full_restore_sequence_metadata_merge_and_likes(project, local_postgres)
     source.dispose()
 
 
-@pytest.mark.parametrize("local_postgres", ["pg_0011", "pg_0017", "pg_0018", "pg_0019"], indirect=True)
+@pytest.mark.parametrize("local_postgres", ["pg_0011", "pg_0017", "pg_0018", "pg_0019", "pg_0020"], indirect=True)
 def test_full_restore_accounts(project, local_postgres):
     raw = sample((90, 40))
     original = project / "media/original/1.png"
@@ -264,7 +264,7 @@ def test_full_restore_accounts(project, local_postgres):
         db.execute(text("INSERT INTO memes (width, height, file_size, extension, sha256) "
                         "VALUES (90, 40, :size, 'png', :digest)"),
                    {"size": len(raw), "digest": sha256(raw).hexdigest()})
-        if revision in ("pg_0018", "pg_0019"):
+        if revision in ("pg_0018", "pg_0019", "pg_0020"):
             db.exec_driver_sql("UPDATE memes SET deleted_at=now(), review_pending=true")
         db.exec_driver_sql("INSERT INTO users (username, password_hash, custom_avatar) "
                            "VALUES ('private', 'private', repeat('a', 32))")
@@ -299,13 +299,13 @@ def test_full_restore_accounts(project, local_postgres):
             if revision != "pg_0011":
                 db.exec_driver_sql("UPDATE comment_votes SET choice='down'")
                 db.exec_driver_sql("SELECT setval('notifications_id_seq', 1, false)")
-            if revision in ("pg_0018", "pg_0019"):
+            if revision in ("pg_0018", "pg_0019", "pg_0020"):
                 db.exec_driver_sql("UPDATE memes SET review_pending=false")
         errors = drill.run(folder, TARGET, restore=False)["errors"]
         assert "fingerprints.users" in errors
         if revision != "pg_0011":
             assert {"sequence.notifications", "fingerprints.comment_votes"} <= set(errors)
-        if revision in ("pg_0018", "pg_0019"):
+        if revision in ("pg_0018", "pg_0019", "pg_0020"):
             assert "fingerprints.memes" in errors
     finally:
         target.dispose()
@@ -315,7 +315,7 @@ def test_full_restore_accounts(project, local_postgres):
         db.exec_driver_sql("CREATE DATABASE naiwa_restore_missing_avatar")
     report = drill.run(missing, "naiwa_restore_missing_avatar", restore=True, trusted=True)
     assert report["status"] == "blocked" and "missing_avatar" in report["errors"]
-    edit_manifest(folder, lambda info: info.update(revision="pg_0020"))
+    edit_manifest(folder, lambda info: info.update(revision="pg_0021"))
     with pytest.raises(ValueError, match="Full Restore"):
         drill.run(folder, TARGET + "_future", restore=True, trusted=True)
 

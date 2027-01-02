@@ -9,6 +9,7 @@ import { PressButton } from '../components/PressButton';
 import type { Action, OfficialAvatar, User } from '../data/api';
 import { api, avatarOf } from '../data/api';
 import { AvatarDialog } from '../features/users/AvatarDialog';
+import { AccountPanel, restrictionText } from '../features/users/AccountPanel';
 import { UserDetails } from '../features/users/UserDetails';
 import { count, dateOf, recentTime } from '../format';
 import { useTitle } from '../hooks';
@@ -33,7 +34,10 @@ interface UsersProps {
 }
 
 function Users({ users: initial, firstAvatars }: UsersProps) {
-  const users = initial;
+  const [users, setUsers] = useState(initial);
+  function update(next: User) {
+    setUsers((rows) => rows.map((row) => row.id === next.id ? next : row));
+  }
   const isAvatars = useParams().tab === 'avatars';
   const listRef = useCollectionMotion(isAvatars ? '.avatar-card' : '.user-row');
   const navigate = useNavigate();
@@ -83,7 +87,7 @@ function Users({ users: initial, firstAvatars }: UsersProps) {
       {isAvatars ? (
         <Avatars avatars={avatars} query={avatarQuery.trim().toLowerCase()} reload={reloadAvatars} onAdd={() => setIsAdding(true)} />
       ) : (
-        <UserTable users={users} words={words.trim().toLowerCase()} />
+        <UserTable users={users} update={update} words={words.trim().toLowerCase()} />
       )}
 
       {isAdding && <AvatarDialog reload={reloadAvatars} onClosed={() => setIsAdding(false)} />}
@@ -92,15 +96,16 @@ function Users({ users: initial, firstAvatars }: UsersProps) {
 }
 
 interface UserTableProps {
+  readonly update: (next: User) => void;
   readonly users: readonly User[];
   readonly words: string;
 }
 
-function UserTable({ users, words }: UserTableProps) {
+function UserTable({ users, update, words }: UserTableProps) {
   const [chosen, setChosen] = useState<number>();
   const details = useRef<HTMLDivElement>(null);
   const [activity, setActivity] = useState<readonly Action[]>();
-  const needsLegacyActivity = users.length > 0;
+  const needsLegacyActivity = users.length > 0 && !users[0]?.restrictions;
   useEffect(() => {
     if (!needsLegacyActivity) return;
     let active = true;
@@ -146,6 +151,7 @@ function UserTable({ users, words }: UserTableProps) {
               <Avatar user={user} />
               <span className="identity-name">
                 <span><b>{user.username}</b> <span className="muted">#{user.id}</span></span>
+                {restrictionText(user) && <small className="problem">{restrictionText(user)}</small>}
               </span>
             </span>
             <span className="user-likes" aria-label={`${user.likes} 个赞`}>
@@ -162,7 +168,9 @@ function UserTable({ users, words }: UserTableProps) {
         ))}
       </section>
       <div ref={details} tabIndex={-1} className="user-details">
-        <UserDetails key={current.id} user={current} activity={activity} />
+        {current.restrictions
+          ? <AccountPanel key={current.id} user={current} update={update} />
+          : <UserDetails key={current.id} user={current} activity={activity} />}
       </div>
     </div>
   );

@@ -200,7 +200,7 @@ class TestUsers(_AdminCase):
             user_id = user.id
 
         if self.engine.dialect.name == "sqlite":
-            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at"}
+            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at", "restrictions", "custom_avatar"}
 
             def authorize(action, table, column, database, source):
                 if action == sqlite3.SQLITE_READ and table == "users" and column not in allowed:
@@ -216,7 +216,7 @@ class TestUsers(_AdminCase):
             assert datetime.fromisoformat(listed.pop("created_at")) == created
             assert listed == {
                 "id": user_id, "username": "小蛙", "avatar_id": None, "likes": 0,
-                "last_login_at": None,
+                "last_login_at": None, "restrictions": [], "has_custom_avatar": False,
             }
         with self.subTest("用户点赞"):
             assert (await self.admin.get(f"/users/{user_id}/likes")).json() == []

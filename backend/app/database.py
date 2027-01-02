@@ -87,6 +87,9 @@ def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None
         columns["comments"] = {"reason"}
         columns["notifications"] = {"liker_id", "liked_meme_id", "liked_comment_id",
                                     "review_comment_id", "review_submission_id"}
+    if restore_revision in (None, "pg_0020"):
+        columns["users"].add("restrictions")
+        columns["submissions"] = {"activity_hidden"}
     if not required.issubset(inspector.get_table_names()) or any(
         not fields <= {c["name"] for c in inspector.get_columns(table)} for table, fields in columns.items()
     ):

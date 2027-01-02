@@ -113,13 +113,13 @@ await api.login(username, password)
 2. 打开 [Swagger UI](http://127.0.0.1:8000/docs)。GET /avatars 选一张头像。POST /auth/register 输入 username、password 和 avatar_id。保存返回的 ID、Code。GET /me 应显示相同 ID。
 3. 点赞两次同一张图片，POST /auth/logout 后 GET /me/likes 应返回 401。用另一个浏览器登录同一 ID，检查已点赞。再注册同名同头像的新用户，检查两个 ID 和列表独立。
 4. 用一次 Recovery Code 重置密码，检查旧 Code 失效、旧 Session 失效，使用新密码重新登录。仅在 Mock 测试注销。也可以在项目根目录运行 `node frontend/smoke.mjs` 对 Mock 自动验收。
-5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0019。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
+5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0020。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
 
 ## 在 Windows 本机验证 HTTPS
 
 本机入口只监听 `https://127.0.0.1:8443`，网站和 API 共用端口，连接真实 PostgreSQL。注册和点赞会永久保存。管理端、Swagger 和 OpenAPI 不在这个入口开放。启动命令只在当前进程中设置 HTTPS 来源和安全 Cookie，不修改根目录的 `.env`。
 
-启动前确认数据库已迁移到 `pg_0019`。在 `%LOCALAPPDATA%\NaiwaArchive\https-8443` 准备 PEM 格式的服务器证书 `site.pem` 和对应的 ECDSA 私钥 `site.key`。证书的 IP 地址须包含 `127.0.0.1`。限制私钥的读取权限，不把它复制到仓库或网站目录。
+启动前确认数据库已迁移到 `pg_0020`。在 `%LOCALAPPDATA%\NaiwaArchive\https-8443` 准备 PEM 格式的服务器证书 `site.pem` 和对应的 ECDSA 私钥 `site.key`。证书的 IP 地址须包含 `127.0.0.1`。限制私钥的读取权限，不把它复制到仓库或网站目录。
 
 在项目根目录的 PowerShell 运行以下命令。
 
@@ -143,7 +143,7 @@ curl.exe --cacert "$env:LOCALAPPDATA\NaiwaArchive\https-8443\site.pem" "https://
 
 公开部署时另行申请与正式域名匹配的受信任证书。本机证书仅供回环地址使用。上线前按以下步骤配置。
 
-1. 备份数据库并迁移到 `pg_0019`。`users.login_name` 有唯一约束。`auth_throttles` 让连接同一数据库的进程共享限流计数。所有实例同步系统时间。
+1. 备份数据库并迁移到 `pg_0020`。`users.login_name` 有唯一约束。`auth_throttles` 让连接同一数据库的进程共享限流计数。所有实例同步系统时间。
 2. 把 `NAIWA_ORIGINS` 设为正式前端来源，例如 `https://gallery.example.com`，不带路径和末尾斜杠。只填 HTTPS 来源，不能混入本机 HTTP。重启服务。所有写请求都要携带列表内的单个 `Origin`，脚本也一样。
 3. 在入口终止 TLS，禁止从公网直连后端。代理应覆盖客户端提供的转发头，传递真实客户端 IP 和协议。仅信任指定代理地址。核对 API 识别到 HTTPS，否则会返回 403。前后端优先同源，透传 Cookie、Set-Cookie 和请求体，禁用共享缓存。
 4. 验证登录、刷新、退出及跨设备改密。会话有效期为 30 天，Cookie 使用 HttpOnly、SameSite=Lax，正式环境强制 Secure。数据库只保存令牌摘要。参见 [OWASP 会话管理指南](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。

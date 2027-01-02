@@ -59,6 +59,18 @@ class AccountError(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+Feature = Literal["ban", "comment", "submit", "like", "save", "name", "avatar"]
+FEATURES = {"comment": "评论", "submit": "投稿", "like": "点赞", "save": "收藏",
+            "name": "修改昵称", "avatar": "更换头像"}
+
+
+def require_feature(user: User, feature: Feature):
+    if "ban" in user.restrictions:
+        raise AccountError(403, "FORBIDDEN", "账号已封禁")
+    if feature in user.restrictions:
+        raise AccountError(403, "FORBIDDEN", f"该账号暂时不能{FEATURES[feature]}")
+
+
 def digest(secret: str) -> str:
     return sha256(secret.encode()).hexdigest()
 
@@ -254,12 +266,12 @@ def current(db: Session, request: Request, *, write: bool = False, required: boo
             UserSession.token_hash == digest(token), UserSession.expires_at > func.now())
         if not write:
             user = db.scalar(select(User).where(User.id == stmt.scalar_subquery(), User.deleted_at.is_(None)))
-            if user is not None:
+            if user is not None and "ban" not in user.restrictions:
                 return user
         elif (owner := db.scalar(stmt)) is not None:
             user = get_user(db, owner)
             # 等待用户行锁期间，密码可能已重置，或会话已退出。
-            if user is not None and db.scalar(stmt) == owner:
+            if user is not None and "ban" not in user.restrictions and db.scalar(stmt) == owner:
                 return user
     if required:
         raise auth_required()
@@ -278,6 +290,7 @@ def _cookie_path(request: Request) -> str:
 
 
 def issue_session(db: Session, user: User, request: Request, response: Response):
+    require_feature(user, "ban")
     now = datetime.now(timezone.utc)
     user.last_login_at = now
     old = request.cookies.get(request.app.state.session_cookie)
@@ -325,6 +338,7 @@ def remove_account(db: Session, user: User):
     db.execute(delete(CommentVote).where(CommentVote.user_id == user.id))
     db.execute(delete(Comment).where(Comment.user_id == user.id))
     revoke_all(db, user)
+    user.restrictions = []
     user.username = "已注销"
     user.bio = ""
     user.profile_public = user.likes_public = False

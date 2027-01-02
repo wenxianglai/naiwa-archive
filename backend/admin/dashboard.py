@@ -119,12 +119,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
             )
             rows = db.execute(
                 select(User.id, User.username, User.avatar_id, User.created_at, User.last_login_at,
+                       User.restrictions, User.custom_avatar,
                        func.coalesce(shown_likes.c.likes, 0).label("likes"))
                 .outerjoin(shown_likes, shown_likes.c.user_id == User.id)
                 .where(User.deleted_at.is_(None))
                 .order_by(User.created_at.desc(), User.id.desc())
             ).all()
             return [{"id": user.id, "username": user.username, "avatar_id": user.avatar_id, "likes": user.likes,
+                     "restrictions": user.restrictions, "has_custom_avatar": bool(user.custom_avatar),
                      "created_at": to_iso(user.created_at),
                      "last_login_at": to_iso(user.last_login_at) if user.last_login_at else None}
                     for user in rows]

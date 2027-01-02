@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from admin import restore
 from admin.manage import Command, to_iso
 from app.database import begin_request
 from app.models import ArchiveItem, Notification, Submission, User
@@ -21,7 +22,7 @@ class Review(Command):
     reason: str | None = Field(default=None, max_length=120)
 
 
-def routes(root: Path, engine: Engine):
+def routes(root: Path, engine: Engine, *, cloud: bool = False):
     router = APIRouter(prefix="/submissions")
     pending = Submission.status == "pending"
 
@@ -32,7 +33,7 @@ def routes(root: Path, engine: Engine):
             count = db.scalar(select(func.count()).select_from(Submission).where(pending))
             rows = db.execute(select(Submission, User.username).join(User, User.id == Submission.user_id)
                               .where(pending, User.deleted_at.is_(None)).order_by(Submission.id).limit(100))
-            return {"count": count, "items": [
+            return {"manual": cloud, "count": count, "items": [
                 {"id": row.id, "user_id": row.user_id, "username": nickname, "digest": row.digest,
                  "width": row.width, "height": row.height, "created_at": to_iso(row.created_at)}
                 for row, nickname in rows
@@ -46,6 +47,17 @@ def routes(root: Path, engine: Engine):
             if raw is None:
                 raise HTTPException(404, "投稿已处理或不存在")
             return Response(raw, media_type="image/png" if raw.startswith(b"\x89PNG") else "image/jpeg")
+
+    @router.post("/{id}/scan")
+    def scan(digest: str, id: int = PathParam(gt=0, le=2**63 - 1)):
+        if cloud:
+            raise HTTPException(403, "云端未启用本机检测模型")
+        with Session(engine) as db:
+            raw = db.scalar(select(Submission.payload).where(Submission.id == id, pending, Submission.digest == digest))
+        if not raw or sha256(raw).hexdigest() != digest:
+            raise HTTPException(409, "投稿已改变，请刷新队列")
+        result = restore.preview(root, raw, scan_only=True)
+        return {"issues": result.issues}
 
     @router.post("/{id}/review")
     def review(change: Review, id: int = PathParam(gt=0, le=2**63 - 1)):
@@ -66,6 +78,8 @@ def routes(root: Path, engine: Engine):
                 raw = row.payload
                 if not raw or sha256(raw).hexdigest() != row.digest:
                     raise HTTPException(409, "暂存图片校验失败，请退回重投")
+                if not cloud:
+                    restore.require_scan(root, row.digest)
                 item, files = prepare(raw, row.digest)
                 item.contributor_id = row.user_id
                 register_item(db, item, change.metadata)

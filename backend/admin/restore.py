@@ -191,12 +191,24 @@ def _worker(command: list[str], env: dict[str, str]):
             raise RuntimeError("模型进程异常退出")
 
 
-def preview(root: Path, raw: bytes) -> Preview:
+def require_scan(root: Path, digest: str) -> None:
+    file = _target(root, digest, light_models()).with_suffix(".json")
+    report = _current(file, _reviews(root / ".restore").get(digest))
+    if report is None:
+        raise HTTPException(409, "请先完成水印检测，再审核通过")
+    if "watermark" in report.issues:
+        raise HTTPException(409, "疑似有水印，不能收录")
+
+
+def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
     digest = sha256(raw).hexdigest()
     light = light_models()
     target = _target(root, digest, light)
     review_dir = root.resolve() / ".restore"
-    if cached := _cached(target, review_dir):
+    if scan_only:
+        if report := _current(target.with_suffix(".json"), _reviews(review_dir).get(digest)):
+            return report
+    elif cached := _cached(target, review_dir):
         return cached[0]
     command, env = _command(light)
     if not _running.acquire(blocking=False):
@@ -211,10 +223,18 @@ def preview(root: Path, raw: bytes) -> Preview:
             snapshot.write_bytes(raw)
             out = Path(folder) / "out"
             out.mkdir()
+            if scan_only:
+                command.append("--scan-only")
             _run_preview([*command, "--source", str(snapshot), "--out", str(out),
                           "--review-dir", str(review_dir)], env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
+            if scan_only:
+                scan = _current(report, _reviews(review_dir).get(digest))
+                if scan is None:
+                    raise ValueError("水印检测未完成")
+                report.replace(target.with_suffix(".json"))
+                return scan
             generated = _cached(png, review_dir)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")

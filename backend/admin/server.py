@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import category_merge, checks, comments, dashboard, duplicates, merges, restore, search_debug, submissions
+from admin import account_controls, category_merge, checks, comments, dashboard, duplicates, merges, restore, search_debug, submissions
 from admin import inbox as inbox_routes
 from admin.analysis import Analyzer
 from admin.auto_review import AutoReview
@@ -115,7 +115,8 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(duplicates.routes(duplicate_jobs))
     review = inbox_routes.ReviewState(inbox)
     app.include_router(manage_routes(root, engine, replacing=review.replacing))
-    app.include_router(submissions.routes(root, engine))
+    app.include_router(account_controls.routes(root, engine))
+    app.include_router(submissions.routes(root, engine, cloud=cloud))
     app.include_router(comments.routes(engine))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))

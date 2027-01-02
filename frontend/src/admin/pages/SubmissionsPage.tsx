@@ -1,5 +1,5 @@
 import { EmptyPanel } from '../components/EmptyPanel';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { useAuthorAvatars } from '../features/review/useAuthorAvatars';
 import { QueueLabels, QueueSteps, revealSelection } from '../features/review/QueueControls';
@@ -7,7 +7,7 @@ import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { api, submissionImageOf, type PendingSubmission } from '../data/api';
 import { pendingSubmissions } from '../data/status';
-import { codeOf, timeOf } from '../format';
+import { codeOf, count, timeOf } from '../format';
 import { useTitle } from '../hooks';
 import { formOf, labelsIn } from '../labels';
 import { say } from '../messages';
@@ -25,6 +25,8 @@ export function SubmissionsPage() {
 }
 
 type Data = Awaited<ReturnType<typeof load>>;
+type Scan = 'manual' | 'idle' | 'checking' | 'clear' | 'flagged';
+const scanText = { manual: '云端请人工核对水印', idle: '还没检测水印', checking: '检测中…', clear: '未发现水印', flagged: '疑似有水印，不能收录' };
 const scanKey = (row: PendingSubmission) => row.id + '/' + row.digest;
 
 function Queue({ initial }: { initial: Data }) {
@@ -32,6 +34,39 @@ function Queue({ initial }: { initial: Data }) {
   const [selected, select] = useState<number>();
   const [busy, setBusy] = useState(false);
   const avatars = useAuthorAvatars(!!data.items.length);
+  const [scans, setScans] = useState<Record<string, Scan>>({});
+  const [progress, setProgress] = useState('');
+  const stopped = useRef(false);
+  useEffect(() => () => { stopped.current = true; }, []);
+
+  async function check(row: PendingSubmission) {
+    const key = scanKey(row);
+    setScans((old) => ({ ...old, [key]: 'checking' }));
+    try {
+      const { issues } = await api.scanSubmission(row);
+      setScans((old) => ({ ...old, [key]: issues.includes('watermark') ? 'flagged' : 'clear' }));
+    } catch (error) {
+      setScans((old) => ({ ...old, [key]: 'idle' }));
+      throw error;
+    }
+  }
+
+  async function scanRows(rows: PendingSubmission[]) {
+    if (busy) return;
+    stopped.current = false;
+    setBusy(true);
+    try {
+      for (const [i, row] of rows.entries()) {
+        if (stopped.current) break;
+        if (rows.length > 1) setProgress(`${i + 1} / ${rows.length}`);
+        await check(row);
+      }
+    } finally {
+      setProgress('');
+      setBusy(false);
+    }
+  }
+  const unchecked = data.items.filter((item) => !scans[scanKey(item)] || scans[scanKey(item)] === 'idle');
   const index = Math.max(0, data.items.findIndex((item) => item.id === selected));
   const current = data.items[index];
 
@@ -84,14 +119,28 @@ function Queue({ initial }: { initial: Data }) {
                   onClick={() => select(row.id)}>
                   <img src={submissionImageOf(row.id, true)} loading="lazy" alt="" />
                   <span>投稿 #{row.id}<small>{row.username} #{row.user_id}</small></span>
+                  {scans[scanKey(row)] === 'flagged' && <i data-kind="danger" aria-label="疑似有水印">!</i>}
+                  {scans[scanKey(row)] === 'clear' && <i aria-label="未发现水印">✓</i>}
                 </button>
               ))}
               {data.count > data.items.length && <p className="muted">先显示最早的 100 张，处理后自动补入。</p>}
             </nav>
+            {data.manual ? null : progress ? (
+              <button type="button" className="button button-quiet button-small" onClick={() => { stopped.current = true; }}>
+                停止检测 · {progress}
+              </button>
+            ) : (
+              <PressButton className="button button-quiet button-small" disabled={busy || !unchecked.length}
+                onPress={() => scanRows(unchecked)}>
+                {!unchecked.length ? '本页已检测完毕' : data.count > data.items.length
+                  ? `检测本页水印（${count(unchecked.length)} 张）` : '一次检测全部水印'}
+              </PressButton>
+            )}
           </div>
           <div className="review-focus">
             <Review key={scanKey(current)} row={current}
-              avatar={avatars.get(current.user_id) ?? null} names={data.names} busy={busy} decide={decide}
+              avatar={avatars.get(current.user_id) ?? null} scan={data.manual ? 'manual' : scans[scanKey(current)] ?? 'idle'}
+              checkWatermark={() => scanRows([current])} names={data.names} busy={busy} decide={decide}
               index={index} total={data.items.length} move={move} />
           </div>
         </div>
@@ -103,6 +152,8 @@ function Queue({ initial }: { initial: Data }) {
 interface Props {
   row: PendingSubmission;
   avatar: number | null;
+  scan: Scan;
+  checkWatermark: () => Promise<void>;
   names: Data['names'];
   busy: boolean;
   index: number;
@@ -111,7 +162,7 @@ interface Props {
   decide: (decision: Parameters<typeof api.reviewSubmission>[1]) => Promise<void>;
 }
 
-function Review({ row, avatar, names, busy, decide, index, total, move }: Props) {
+function Review({ row, avatar, scan, checkWatermark, names, busy, decide, index, total, move }: Props) {
   const [form, setForm] = useState(() => formOf({ name: null, tag: [], series: null }));
   const [reason, setReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
@@ -125,7 +176,7 @@ function Review({ row, avatar, names, busy, decide, index, total, move }: Props)
             onLoad={() => setReady(true)} onError={() => setFailed(true)} />
         </a>
         <figcaption>
-          {failed && <b role="status">图片不可用，请刷新队列</b>}
+          <b role="status" data-scan={scan}>{failed ? '图片不可用，请刷新队列' : scanText[scan]}</b>
           <div className="submission-caption">
             <Avatar user={{ username: row.username, avatar_id: avatar }} />
             <strong>{row.username}#{row.user_id}</strong>
@@ -151,11 +202,16 @@ function Review({ row, avatar, names, busy, decide, index, total, move }: Props)
         ) : (
           <>
             <QueueLabels names={names} form={form} disabled={busy} onChange={setForm} />
-            <p className="muted">通过后图片将公开收录，自动关联此账号。投稿人公开主页后才显示署名。</p>
+            {(scan === 'manual' || scan === 'clear') && <p className="muted">通过后图片将公开收录，自动关联此账号。投稿人公开主页后才显示署名。</p>}
             <div className="button-pair">
               <button className="button button-quiet" disabled={busy} aria-keyshortcuts="r" onClick={() => setRejecting(true)}>退回</button>
-              <PressButton className="button" disabled={busy || !ready || failed} aria-keyshortcuts="a"
-                onPress={() => decide({ metadata: labelsIn(form) })}>通过并收录</PressButton>
+              {(scan === 'manual' || scan === 'clear') ? (
+                <PressButton key="approve" className="button" disabled={busy || !ready || failed} aria-keyshortcuts="a"
+                  onPress={() => decide({ metadata: labelsIn(form) })}>通过并收录</PressButton>
+              ) : (
+                <PressButton key="scan" className="button" disabled={busy || !ready || failed || scan === 'checking'}
+                  onPress={checkWatermark}>{scan === 'flagged' ? '重新检测' : scan === 'checking' ? '检测中…' : '检测水印'}</PressButton>
+              )}
             </div>
           </>
         )}

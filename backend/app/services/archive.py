@@ -9,8 +9,9 @@ from pathlib import Path
 from sqlalchemy import SQLColumnExpression, Select, and_, case, delete, false, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
-from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Notification, Series, SimilarMeme, Tag, UserLike
+from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Notification, Series, SimilarMeme, Tag, User, UserLike
 from app.services import search as search_engine
+from app.services.accounts import require_feature
 from app.schemas.archive import (
     Categories, Category, Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -324,6 +325,10 @@ class Archive:
             self.db.execute(delete(Notification).where(
                 Notification.liked_meme_id == item_id, Notification.liker_id == self.user_id))
         if liked and link is None:
+            # 图片点赞同时加入“我的喜欢”，评论点赞则不涉及收藏。
+            user = self.db.get_one(User, self.user_id)
+            require_feature(user, "like")
+            require_feature(user, "save")
             self.db.add(UserLike(user_id=self.user_id, meme_id=item_id, created_at=datetime.now(timezone.utc)))
             if item.contributor_id and item.contributor_id != self.user_id:
                 self.db.add(Notification(user_id=item.contributor_id, liked_meme_id=item_id, liker_id=self.user_id))

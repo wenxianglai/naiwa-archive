@@ -92,7 +92,7 @@ cd ..
 
 ### 升级已有图库
 
-从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0019` 后重启服务。
+从 Phase 3.2 或后续版本升级时，先停止 API 和后台，在项目根目录按顺序执行以下命令。沿用原来的 `.venv`。备份成功后再迁移，确认版本为 `pg_0020` 后重启服务。
 
 ```sh
 uv pip install --python .venv -r backend/requirements-dev.txt

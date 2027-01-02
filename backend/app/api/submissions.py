@@ -79,13 +79,17 @@ def sanitize(raw: bytes):
 })
 def submit(request: Request, raw: bytes = Body(media_type="application/octet-stream")) -> Receipt:
     with auth.transaction(request, write=False) as db:
-        owner = auth.current(db, request).id
+        user = auth.current(db, request)
+        auth.require_feature(user, "submit")
+        owner = user.id
     check_throttle(request, PUBLISH, target_id=owner)
     clean, small, (width, height) = sanitize(raw)
     source, digest = sha256(raw).hexdigest(), sha256(clean).hexdigest()
     with Session(request.app.state.engine) as db, db.begin():
         lock_writes(db, api=True)
-        if auth.current(db, request, write=True).id != owner:
+        user = auth.current(db, request, write=True)
+        auth.require_feature(user, "submit")
+        if user.id != owner:
             raise auth.AccountError(401, "AUTH_REQUIRED", "请重新登录")
         pending = Submission.status == "pending"
         if (db.scalar(select(ArchiveItem.id).where(matches_image(digest, source)).limit(1)) or

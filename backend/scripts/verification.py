@@ -10,7 +10,7 @@ from admin.inbox import PICTURE_SUFFIXES, REASONS, REJECTED
 from app.services.ingest import reserved_media
 
 # New revisions must first exercise the full round trip with their own schema.
-INTERACTION_REVISIONS = ("pg_0017", "pg_0018", "pg_0019")
+INTERACTION_REVISIONS = ("pg_0017", "pg_0018", "pg_0019", "pg_0020")
 AVATAR_REVISIONS = ("pg_0011", *INTERACTION_REVISIONS)
 ACCOUNT_REVISIONS = ("pg_0009", *AVATAR_REVISIONS)
 SUPPORTED_REVISIONS = ("pg_0008", *ACCOUNT_REVISIONS)

@@ -145,6 +145,7 @@ def send(id: Record, message: Message, request: Request) -> CommentView:
         owner = auth.current(db, request).id
     check_throttle(request, PUBLISH, target_id=owner)
     with writing(request) as (db, user):
+        auth.require_feature(user, "comment")
         Archive(db, request.app.state.root, user.id).get(id)
         parent = None
         if message.reply_to_id is not None:
@@ -185,6 +186,8 @@ def react(id: Record, body: Reaction, request: Request) -> ReactionResult:
             raise missing()
         vote = db.get(CommentVote, (id, user.id))
         was_up = vote is not None and vote.choice == "up"
+        if body.choice == "up" and not was_up:
+            auth.require_feature(user, "like")
         if author != user.id and not was_up and body.choice == "up":
             db.add(Notification(user_id=author, liked_comment_id=id, liker_id=user.id))
         elif was_up and body.choice != "up":

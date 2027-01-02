@@ -219,7 +219,20 @@ export interface Overview {
   }[];
 }
 
+export type AccountFeature = 'comment' | 'submit' | 'like' | 'save' | 'name' | 'avatar' | 'ban';
+
+export interface AccountEvent {
+  readonly kind: 'comment' | 'like' | 'submit';
+  readonly id: number;
+  readonly picture: number | null;
+  readonly at: string;
+  readonly title: string | null;
+  readonly status: 'pending' | 'approved' | 'accepted' | 'rejected' | null;
+}
+
 export interface User {
+  readonly restrictions: readonly AccountFeature[];
+  readonly has_custom_avatar: boolean;
   readonly id: number;
   readonly username: string;
   readonly avatar_id: number | null;
@@ -491,7 +504,7 @@ export const api = {
       'inbox?' + params, { signal },
     );
   },
-  submissions: () => request<{ count: number; items: PendingSubmission[] }>('submissions'),
+  submissions: () => request<{ manual: boolean; count: number; items: PendingSubmission[] }>('submissions'),
   comments(status: CommentStatus, picture?: number, before?: number) {
     const params = new URLSearchParams({ status });
     if (picture) params.set('picture', String(picture));
@@ -502,6 +515,10 @@ export const api = {
     request<{ count: number }>(`comments/${row.id}/review`, json('POST', {
       action, previous: row.status, replies: row.replies, reason,
     })),
+  scanSubmission: (row: PendingSubmission) =>
+    request<{ issues: readonly RestoreIssue[] }>(
+      `submissions/${row.id}/scan?digest=${encodeURIComponent(row.digest)}`, { method: 'POST' },
+    ),
   reviewSubmission: (row: PendingSubmission, decision: { metadata: Labels } | { reason: string }) =>
     request<{ status: 'accepted' | 'rejected'; meme_id: number | null }>(
       `submissions/${row.id}/review`, json('POST', { digest: row.digest, ...decision }),
@@ -573,6 +590,15 @@ export const api = {
   deleteName: (kind: Kind, name: string) => request<unknown>('vocabulary', json('POST', { kind, action: 'delete', name })),
 
   users: () => request<readonly User[]>('users'),
+  accountEvents: (id: number, kind: AccountEvent['kind'] | 'all') =>
+    request<readonly AccountEvent[]>(`users/${id}/activity?kind=${kind}`),
+  restrict: (user: User, feature: AccountFeature, disabled: boolean) =>
+    request<readonly AccountFeature[]>(`users/${user.id}/restrictions`,
+      json('POST', { feature, disabled, previous: user.restrictions })),
+  removeEvents: (id: number, rows: readonly AccountEvent[]) =>
+    request<{ count: number }>(`users/${id}/activity/remove`, json('POST', {
+      rows: rows.map(({ kind, id, at, status }) => ({ kind, id, at, status })),
+    })),
   /** 这个用户最近点赞的三张图片的编号 */
   likedBy: (user: User) => request<readonly number[]>(`users/${user.id}/likes`),
   /** 近 12 周所有用户做的事，新的在最后 */
@@ -606,4 +632,5 @@ export const submissionImageOf = (id: number, thumbnail = false) =>
   `submissions/${id}/image${thumbnail ? '?thumbnail=true' : ''}`;
 export const crawlThumbnail = (token: string) => `inbox/download/${token}/thumbnail`;
 export const restoredImageOf = (digest: string, restored: string) => `restored/${digest}/${restored}`;
+export const userAvatarOf = (id: number) => `users/${id}/avatar`;
 export const avatarOf = (id: number) => `avatars/${id}/image`;

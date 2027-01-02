@@ -1,4 +1,5 @@
 import asyncio
+import json
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ from app.main import create_app
 from app.models import Submission
 from app.services.ingest import ingest, Metadata
 from tests.auth_helpers import PASSWORD, signup
-from tests.stores import store
+from tests.stores import record_scan, store
 
 
 def png(color="red"):
@@ -46,6 +47,59 @@ class TestSubmissions(IsolatedAsyncioTestCase):
     async def queue(self):
         return (await self.admin.get("/submissions")).json()["items"]
 
+    async def test_scan_is_bound_to_pending_content_and_rechecked_on_approval(self):
+        await self.send()
+        row, = await self.queue()
+        digest = row["digest"]
+        url = "/submissions/1/scan"
+        review = "/submissions/1/review"
+        body = {"digest": digest, "metadata": {}}
+        assert (await self.admin.post(url, params={"digest": "stale"})).status_code == 409
+        assert (await self.admin.post(review, json=body)).status_code == 409
+
+        def run(command, env):
+            from scripts.restore_images import REPORT_VERSION
+            assert "--scan-only" in command
+            out = Path(command[command.index("--out") + 1])
+            (out / f"{digest}.json").write_text(json.dumps({"version": REPORT_VERSION, "issues": ["watermark"]}))
+
+        with patch("admin.restore._command", return_value=(["worker"], {})), patch(
+                "admin.restore._run_preview", side_effect=run) as worker:
+            for _ in range(2):
+                result = await self.admin.post(url, params={"digest": digest})
+                assert result.json() == {"issues": ["watermark"]}
+            worker.assert_called_once()
+        assert (await self.admin.post(review, json=body)).status_code == 409
+        assert await self.queue() == [row]
+        record_scan(self.root, digest, ["unclear"])
+        assert (await self.admin.post(review, json=body)).is_success
+        assert (await self.admin.post(url, params={"digest": digest})).status_code == 409
+
+    async def test_outdated_scan_and_unavailable_model_still_allow_rejection(self):
+        await self.send()
+        row, = await self.queue()
+        digest = row["digest"]
+        record_scan(self.root, digest)
+        (self.root / ".restore" / f"{digest}.json").write_text('{"version": -1, "issues": []}')
+        with patch("admin.restore.check_models", side_effect=FileNotFoundError):
+            result = await self.admin.post("/submissions/1/scan", params={"digest": digest})
+            assert result.status_code == 503
+        url = "/submissions/1/review"
+        assert (await self.admin.post(url, json={"digest": digest, "metadata": {}})).status_code == 409
+        assert (await self.admin.post(url, json={"digest": digest, "reason": "请换一张"})).is_success
+
+    async def test_cloud_review_is_explicitly_manual(self):
+        await self.send()
+        app = admin(self.root, engine=self.engine, inbox=self.root / "inbox", cloud=True)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost",
+                               headers={"X-Naiwa-Admin": "1"}) as client:
+            queue = (await client.get("/submissions")).json()
+            assert queue["manual"] is True
+            digest = queue["items"][0]["digest"]
+            assert (await client.post("/submissions/1/scan", params={"digest": digest})).status_code == 403
+            result = await client.post("/submissions/1/review", json={"digest": digest, "metadata": {}})
+            assert result.is_success
+
     async def test_approve_and_public_profile(self):
         receipt = (await self.send()).json()
         assert receipt["status"] == "pending" and receipt["meme_id"] is None
@@ -61,6 +115,7 @@ class TestSubmissions(IsolatedAsyncioTestCase):
         assert (await self.admin.get("/status")).json()["submissions"] == 1
         assert b"GPS-hidden" not in (await self.admin.get("/submissions/1/image")).content
         body = {"digest": row["digest"], "metadata": {"name": "苹果", "tag": ["红色"]}}
+        record_scan(self.root, row["digest"])
         path = "/submissions/1/review"
         assert (await self.admin.post(path, json={**body, "user_id": 2})).status_code == 422
         assert (await self.admin.post(path, json={**body, "digest": "stale"})).status_code == 409
@@ -108,6 +163,7 @@ class TestSubmissions(IsolatedAsyncioTestCase):
         await self.send()
         row, = await self.queue()
         body = {"digest": row["digest"], "metadata": {}}
+        record_scan(self.root, row["digest"])
         with patch("admin.submissions.publish", side_effect=OSError("disk full")), self.assertRaises(OSError):
             await self.admin.post("/submissions/1/review", json=body)
         assert (await self.b.get("memes")).json()["total"] == 0
@@ -122,6 +178,7 @@ class TestSubmissions(IsolatedAsyncioTestCase):
                 assert (await self.send(png((0, 0, i)))).is_success
             assert (await self.send(png("yellow"))).status_code == 429
         first = (await self.queue())[0]
+        record_scan(self.root, first["digest"])
         results = await asyncio.gather(*[
             self.admin.post("/submissions/1/review", json={"digest": first["digest"], "metadata": {}})
             for _ in range(2)
