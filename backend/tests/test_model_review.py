@@ -233,24 +233,41 @@ def test_unreadable_accepted_copy_does_not_block_other_pictures(client, tmp_path
 
 @pytest.mark.parametrize("cold", [True, False], ids=["scan", "verify"])
 def test_unreadable_queue_head_is_skipped_but_stays_queued(client, tmp_path, monkeypatch, cold):
+    monkeypatch.setattr(inbox, "_BATCH_SIZE", 1)
     first, second = upload(client, photo()), upload(client, photo("blue"))
     poll(client)
     assert start(client, first, second).json() == {"queued": 2}
+    if cold:
+        for path in (tmp_path / "inbox").glob("*.png"):
+            inbox._forget(path)
     with monkeypatch.context() as failure:
-        block_read(failure, tmp_path / "inbox/test.png", cold=cold)
+        block_read(failure, tmp_path / "inbox/test.png", cold=False)
         assert finish(client, second, claim(client, second)).status_code == 204
         assert poll(client).status_code == 503
         assert client.get(API).json()["jobs"] == {first: "queued"}
-    claim(client, first)
+    lease = claim(client, first)
+    with monkeypatch.context() as failure:
+        block_read(failure, tmp_path / "inbox/test.png", cold=cold)
+        assert finish(client, first, lease).status_code == 503
+        assert client.get(API).json()["jobs"] == {first: "running"}
+    assert finish(client, first, lease).status_code == 204
+    assert client.post(f"/inbox/{first}/accept", json={}).status_code == 200
+    assert start(client, first).status_code == 409
 
 
-@pytest.mark.parametrize("fault", ["directory", "file"])
+@pytest.mark.parametrize("fault", ["directory", "entry", "stat", "file"])
 def test_incomplete_scan_does_not_partially_enqueue(client, tmp_path, monkeypatch, fault):
     first, second = upload(client, photo()), upload(client, photo("blue"))
     poll(client)
     with monkeypatch.context() as failure:
         if fault == "directory":
             failure.setattr(os, "scandir", Mock(side_effect=PermissionError))
+        elif fault == "entry":
+            failure.setattr(inbox, "_is_picture", Mock(side_effect=PermissionError))
+        elif fault == "stat":
+            entries = inbox._listing(tmp_path / "inbox")
+            entries[0] = Mock(path=entries[0].path, stat=Mock(side_effect=PermissionError))
+            failure.setattr(inbox, "_listing", Mock(return_value=entries))
         else:
             block_read(failure, tmp_path / "inbox/test.png")
         assert start(client, second, first).status_code == 503

@@ -8,18 +8,21 @@ import hashlib
 import json
 import os
 import re
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from io import BytesIO
+from itertools import islice
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal, TypeVar, get_args
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
@@ -53,10 +56,16 @@ FORBIDDEN = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')  # in a file name on Windows
 
 Fingerprint = tuple[str, int | None, int, int]
 T = TypeVar("T")
-_CACHE: dict[tuple[str, int, int], Fingerprint | Future[Fingerprint]] = {}
+_BATCH_SIZE = 64
+_CACHE_LIMIT = 32768
+_FileKey = tuple[str, int, int]
+_CACHE: OrderedDict[_FileKey, Fingerprint] = OrderedDict()
+# 正在执行的任务、当前批次和候选区持有强引用。调用方提前结束时不再保留整批 Future。
+_READS: WeakValueDictionary[_FileKey, Future[Fingerprint]] = WeakValueDictionary()
 _CACHE_LOCK = Lock()
-_PICTURES: dict[str, Fingerprint] = {}
-_DECODERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="inbox")
+_PICTURES: OrderedDict[str, Fingerprint] = OrderedDict()
+_DECODERS = ThreadPoolExecutor(max_workers=2 if os.getenv("NAIWA_PRODUCTION") == "1" else 8,
+                              thread_name_prefix="inbox")
 _LOCKS = [Lock() for _ in range(64)]
 
 
@@ -128,13 +137,14 @@ def _listing(folder: Path, *, report: _ScanReport | None = None) -> list[os.DirE
     return sorted(pictures, key=lambda entry: natural_key(Path(entry.name)))
 
 
-def _candidates(folder: Path, *, pending_only: bool, report: _ScanReport | None) -> list[tuple[os.DirEntry, str | None]]:
-    found: list[tuple[os.DirEntry, str | None]] = [(entry, None) for entry in _listing(folder, report=report)]
-    if pending_only:
-        return found
-    for reason in REASONS:
-        found += [(entry, reason) for entry in _listing(folder / REJECTED / reason)]
-    return found
+def _candidates(folder: Path, *, pending_only: bool,
+                report: _ScanReport | None) -> Iterator[tuple[os.DirEntry, str | None]]:
+    for entry in _listing(folder, report=report):
+        yield entry, None
+    if not pending_only:
+        for reason in REASONS:
+            for entry in _listing(folder / REJECTED / reason):
+                yield entry, reason
 
 
 def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
@@ -160,40 +170,80 @@ def _fingerprint(path: Path) -> Fingerprint:
     digest = hashlib.sha256(raw).hexdigest()
     # 同一张图可能同时出现在待审、退回和图库中。只复用解码结果，每个文件仍独立核对内容。
     with _LOCKS[hash(digest) % len(_LOCKS)]:
-        value = _PICTURES.get(digest)
+        with _CACHE_LOCK:
+            value = _PICTURES.get(digest)
         if value is None:
-            value = _PICTURES[digest] = (digest, *inspect_picture(raw))
+            value = (digest, *inspect_picture(raw))
+            with _CACHE_LOCK:
+                _PICTURES[digest] = value
+                if len(_PICTURES) > _CACHE_LIMIT:
+                    _PICTURES.popitem(last=False)
     return value
 
 
-def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
+def _fingerprints(files: Iterable[tuple[Path, os.stat_result, T]], *,
                   skip_unreadable: bool = True,
                   report: _ScanReport | None = None) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
+    # 缓存已满时暂存一批新结果，等遍历结束再替换最久未用的记录。
+    # 否则顺序扫描比容量多一张图的目录时，每次未命中都会淘汰下一张图。
+    deferred: OrderedDict[_FileKey, Future[Fingerprint]] = OrderedDict()
+    remaining = iter(files)
+    while batch := list(islice(remaining, _BATCH_SIZE)):
+        yield from _read_batch(batch, deferred, skip_unreadable, report)
+
+    with _CACHE_LOCK:
+        for key, read in deferred.items():
+            if _READS.get(key) is read:
+                del _READS[key]
+                _CACHE[key] = read.result()
+                if len(_CACHE) > _CACHE_LIMIT:
+                    _CACHE.popitem(last=False)
+
+
+def _cached_or_submit(path: Path, key: _FileKey) -> Fingerprint | Future[Fingerprint]:
+    with _CACHE_LOCK:
+        value = _CACHE.get(key)
+        if value is not None:
+            _CACHE.move_to_end(key)
+            return value
+        read = _READS.get(key)
+        # 查重遇错会提前退出，可能还有本批次未消费的失败任务。恢复后要重新读取。
+        if read is None or read.cancelled() or (read.done() and read.exception() is not None):
+            read = _READS[key] = _DECODERS.submit(_fingerprint, path)
+        return read
+
+
+def _read_batch(
+    files: list[tuple[Path, os.stat_result, T]], deferred: OrderedDict[_FileKey, Future[Fingerprint]],
+    skip_unreadable: bool, report: _ScanReport | None,
+) -> Iterator[tuple[Path, os.stat_result, T, Fingerprint]]:
     # 状态栏和审核页会同时扫描。共享进行中的读取，按原顺序返回以保留审核优先级。
     pending = []
     for path, stat, label in files:
         key = (str(path), stat.st_size, stat.st_mtime_ns)
-        with _CACHE_LOCK:
-            result = _CACHE.get(key)
-            if result is None:
-                result = _CACHE[key] = _DECODERS.submit(_fingerprint, path)
-        pending.append((key, result))
-    for (path, stat, label), (key, result) in zip(files, pending, strict=True):
+        pending.append((path, stat, label, key, _cached_or_submit(path, key)))
+    for path, stat, label, key, result in pending:
         if isinstance(result, Future):
             try:
                 value = result.result()
             except OSError:
                 with _CACHE_LOCK:
-                    if _CACHE.get(key) is result:
-                        del _CACHE[key]
+                    if _READS.get(key) is result:
+                        del _READS[key]
                 if not skip_unreadable:
                     raise
                 if report is not None:
                     report.incomplete = True
                 continue
             with _CACHE_LOCK:
-                if _CACHE.get(key) is result:
-                    _CACHE[key] = value
+                if _READS.get(key) is result:
+                    if len(_CACHE) < _CACHE_LIMIT:
+                        del _READS[key]
+                        _CACHE[key] = value
+                    else:
+                        deferred[key] = result
+                        if len(deferred) > _BATCH_SIZE:
+                            deferred.popitem(last=False)
         else:
             value = result
         yield path, stat, label, value
@@ -201,20 +251,21 @@ def _fingerprints(files: list[tuple[Path, os.stat_result, T]], *,
 
 def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
     # 采集和入队查重需要完整的原图清单，读取失败时不能当作没有重复图。
-    files = [(path, path.stat(), None) for path in paths]
+    files = ((path, path.stat(), None) for path in paths)
     for path, _, _, picture in _fingerprints(files, skip_unreadable=False):
         yield path, picture[0]
 
 
 def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | None = None) -> Iterator[Entry]:
-    files = []
-    for dir_entry, reason in _candidates(folder, pending_only=pending_only, report=report):
-        try:
-            files.append((Path(dir_entry.path), dir_entry.stat(), reason))
-        except OSError:
-            if report is not None:
-                report.incomplete = True
-    for path, stat, reason, picture in _fingerprints(files, report=report):
+    def files() -> Iterator[tuple[Path, os.stat_result, str | None]]:
+        for dir_entry, reason in _candidates(folder, pending_only=pending_only, report=report):
+            try:
+                yield Path(dir_entry.path), dir_entry.stat(), reason
+            except OSError:
+                if report is not None:
+                    report.incomplete = True
+
+    for path, stat, reason, picture in _fingerprints(files(), report=report):
         digest, dhash, width, height = picture
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
                     width, height, getattr(stat, "st_birthtime", stat.st_mtime))
@@ -232,12 +283,14 @@ def _scan(folder: Path) -> dict[str, Entry]:
 
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
     """(id, dhash) for every shown library picture whose original file can still be read."""
-    files = []
-    for item in db.scalars(select(Item).where(Item.visible()).options(raiseload("*"))):
-        path = root / item.media_key("original")
-        with suppress(OSError):
-            files.append((path, path.stat(), item.id))
-    return [(item_id, picture[1]) for _, _, item_id, picture in _fingerprints(files) if picture[1] is not None]
+    def files() -> Iterator[tuple[Path, os.stat_result, int]]:
+        stmt = select(Item).where(Item.visible()).options(raiseload("*")).execution_options(yield_per=500)
+        for item in db.scalars(stmt):
+            path = root / item.media_key("original")
+            with suppress(OSError):
+                yield path, path.stat(), item.id
+
+    return [(item_id, picture[1]) for _, _, item_id, picture in _fingerprints(files()) if picture[1] is not None]
 
 
 def _library(db: Session, root: Path) -> dict[str, Row]:
@@ -269,8 +322,14 @@ def _library(db: Session, root: Path) -> dict[str, Row]:
 def _similar(dhash: int | None, shown: list[tuple[int, int]]) -> int | None:
     if dhash is None or not shown:
         return None
-    distance, item_id = min(((dhash ^ item_hash).bit_count(), item_id) for item_id, item_hash in shown)
-    return item_id if distance <= 6 else None
+    # Most pairs are outside the threshold. Avoid a tuple allocation per pair.
+    best_distance = 6
+    best_id = None
+    for item_id, item_hash in shown:
+        distance = (dhash ^ item_hash).bit_count()
+        if distance < best_distance or (distance == best_distance and (best_id is None or item_id < best_id)):
+            best_distance, best_id = distance, item_id
+    return best_id
 
 
 def _view(entry: Entry, meme: Row | None, shown: list[tuple[int, int]]) -> dict:
@@ -411,8 +470,10 @@ def _write(raw: bytes, target: Path, digest: str, source: Candidate | None = Non
 def _forget(path: Path):
     # 外部工具替换图片时可能保留大小和修改时间，下一次刷新必须重新读。
     stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
     with _CACHE_LOCK:
-        _CACHE.pop((str(path), stat.st_size, stat.st_mtime_ns), None)
+        _CACHE.pop(key, None)
+        _READS.pop(key, None)
 
 
 def _verified(entry: Entry, *, strict: bool = False) -> bytes | None:
