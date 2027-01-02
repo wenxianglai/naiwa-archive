@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.database import begin_request
 from app.models import ArchiveItem, MemeMerge, RestoreSource
-from app.services.gif import decode_gif, is_gif
+from app.services.gif import decode_gif, is_gif, preview_dimensions
 from app.services.labels import set_labels
 from app.services.media import DecodedImage
 from app.schemas.archive import Label, Size
@@ -53,9 +53,9 @@ def decode(raw: bytes) -> tuple[Literal["jpg", "png"], Image.Image]:
             source.verify()
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
             ext: Literal["jpg", "png"] = "jpg" if source.format == "JPEG" else "png"
-            image = ImageOps.exif_transpose(source)
-            image.load()
-            return ext, image
+            source.load()
+            ImageOps.exif_transpose(source, in_place=True)
+            return ext, source
 
 
 def decode_archive(raw: bytes) -> DecodedImage:
@@ -66,10 +66,10 @@ def decode_archive(raw: bytes) -> DecodedImage:
 
 
 def preview(image: Image.Image, ext: str, limit: int) -> bytes:
-    # Convert palette transparency before resizing to avoid jagged alpha edges.
-    alpha = "A" in image.getbands() or "transparency" in image.info
-    with image.convert("RGBA" if alpha and ext == "png" else "RGB") as thumb:
-        thumb.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    # Match Pillow thumbnail's aspect-ratio rounding without copying the full
+    # image for each size. Both previews are sampled directly from the original.
+    size = preview_dimensions(image.width, image.height, limit)
+    with image.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.0) as thumb:
         thumb.info.clear()
         output = BytesIO()
         if ext == "jpg":
@@ -86,10 +86,15 @@ def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
                            height=image.height, sha256=digest, frame_count=decoded.frame_count,
                            duration_ms=decoded.duration_ms)
         files: dict[Size, bytes] = {"original": raw}
-        for size in PREVIEW_SIZES:
-            media = item.media_file(size)
-            if media.size != "original":
-                files[size] = preview(image, media.extension, int(size))
+        covers = [item.media_file(size) for size in PREVIEW_SIZES]
+        covers = [media for media in covers if media.size != "original"]
+        if covers:
+            # Convert palette transparency once, before resampling.
+            alpha = "A" in image.getbands() or "transparency" in image.info
+            mode = "RGBA" if alpha and covers[0].extension == "png" else "RGB"
+            with image if image.mode == mode else image.convert(mode) as pixels:
+                for media in covers:
+                    files[media.size] = preview(pixels, media.extension, int(media.size))
     return item, files
 
 

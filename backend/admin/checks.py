@@ -24,13 +24,10 @@ from sqlalchemy.orm import Session
 
 from admin.health import Check, admin_commit, database_checks, local_checks
 from app.production import SITE
-from app.api.accounts import router as account_routes
-from app.api.routes import router as archive_routes
 from app.database import begin_request, fixture_database
 from app.models import ArchiveItem as Item, Base, SimilarMeme
 from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
-from app.services.accounts import get_user, remove_account
 from app.services.images import placeholder
 from admin.uploads import read_picture
 from app.services.ingest import Metadata, decode_archive as decode, ingest, lock_writes, prepare, publish
@@ -44,7 +41,6 @@ READ_PATH = re.compile(
     r"(?:\?[A-Za-z0-9%+_.~=&*-]*)?"
 )
 PATIENCE = 10  # seconds without an answer
-CONTRACT = [*archive_routes.routes, *account_routes.routes]
 STEPS = ("hash", "lookup", "decode", "previews", "lock", "labels", "files", "commit")
 
 
@@ -67,8 +63,12 @@ def as_json(content: bytes) -> JsonValue:
 
 def keeps_contract(method: str, path: str, kind: str, content: bytes) -> bool:
     """Whether a 200 brought what this address promises: a picture, or JSON with the right fields."""
+    # Load the public API and password hasher only when running diagnostics.
+    from app.api.accounts import router as account_routes
+    from app.api.routes import router as archive_routes
+
     address = f"/api/v1{path}".partition("?")[0]
-    for route in CONTRACT:
+    for route in (*archive_routes.routes, *account_routes.routes):
         if isinstance(route, APIRoute) and method in (route.methods or ()) and route.path_regex.match(address):
             if route.response_model is None:
                 return kind.startswith("image/")
@@ -396,6 +396,8 @@ def routes(root: Path, engine: Engine, inbox: Path, model_root: Path, *, cloud: 
 
     def forget(user_id: int):
         """Deletes the test account if the website didn't, for example because it let nobody log in any more."""
+        from app.services.accounts import get_user, remove_account
+
         with Session(engine) as db, db.begin():
             begin_request(db, write=True)
             if user := get_user(db, user_id):

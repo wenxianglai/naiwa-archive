@@ -27,6 +27,49 @@ def test_watermark_needs_visible_change_inside_the_mask():
     assert not restore_images.has_watermark(image, image + specks, specks)
 
 
+def test_verification_detects_broken_strokes_without_widening_the_erase_mask():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    mask = np.zeros((512, 512), np.float32)
+    mask[-18:-8, 304:312] = 1
+    mask[-28:-18, 408:416] = 1
+    preview = np.indices(mask.shape)[1][..., None] % 2
+    assert not restore_images.visible_strokes(mask, mask * .5)
+    assert restore_images.visible_strokes(mask, mask * (2 / 255), preview=preview)
+    assert not restore_images.visible_strokes(mask, mask / 255, preview=preview)
+    middle = np.roll(mask, 256, axis=0)
+    assert not restore_images.visible_strokes(middle, middle * .1, preview=preview)
+    assert restore_images.visible_strokes(middle, middle * .5, preview=preview)
+
+
+def test_saved_preview_rechecks_fragments_that_would_not_trigger_erasure(tmp_path, monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    for name in restore_images.LIGHT_FILES:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+
+    def predict(pixels):
+        mask = np.zeros(pixels.shape[:2], np.float32)
+        mask[-15:-7, 60:67] = 1
+        mask[-15:-7, 91:98] = 1
+        return pixels - mask[..., None] * .03, mask
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, "student_restore", SimpleNamespace(
+        Restore=lambda library: SimpleNamespace(erase=predict),
+        to_array=lambda image: np.asarray(image, np.float32) / 255, to_image=Image.fromarray))
+    erase, _ = restore_images.load_light(tmp_path)
+    path = tmp_path / "preview.png"
+    image = Image.new("RGB", (320, 320), "#999999")
+    image.save(path)
+    assert not restore_images.residual_watermark(path, erase)
+    ImageDraw.Draw(image).line((61, 305, 61, 312), fill="#bbbbbb")
+    image.save(path)
+    assert erase(image) is None
+    assert restore_images.residual_watermark(path, erase)
+
+
 @pytest.mark.parametrize(("row", "color", "marked"), [
     (0, 254, False),
     (0, 240, True),
@@ -69,8 +112,13 @@ def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch,
     assert report["version"] == 4
     assert report["issues"] == (["watermark", "unclear"] if marked else ["unclear"])
     with Image.open(out / f"{digest}.png") as result:
-        assert result.size == (384, 256)
-        assert result.getpixel((0, 0)) == (color if marked else 255,) * 3 + (123,)
+        # 这条掩膜没有足够的字形证据。保留原图，复检必须再次提示。
+        assert result.size == ((96, 64) if marked else (384, 256))
+        assert result.getpixel((0, row)) == (255, 255, 255, 123)
+        assert result.getpixel((result.width - 1, result.height - 1)) == (255, 255, 255, 123)
+    assert report["residual_watermark"] is marked
+    assert run(source, *args, "--scan-only") == 0
+    assert json.loads((out / f"{digest}.json").read_bytes()) == report
     (out / "scenes.json").write_text(json.dumps({digest: {"scene": "erase"}}))
     assert run(source, *args) == 0
     with Image.open(out / f"{digest}.png") as result:
@@ -79,7 +127,7 @@ def test_light_checks_visible_strokes_and_preserves_alpha(tmp_path, monkeypatch,
     assert sha256(source.read_bytes()).hexdigest() == digest
 
 
-@pytest.mark.parametrize("output", [".restore", ".restore/light"])
+@pytest.mark.parametrize("output", [".restore", ".restore/light", ".restore/light-v7", ".restore/light-v8", ".restore/light-v9", ".restore/light-v10"])
 @pytest.mark.parametrize(("scene", "issues"), [("keep", []), ("enhance", ["unclear"])])
 def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, scene, issues):
     source = tmp_path / "待审.png"
@@ -96,15 +144,16 @@ def test_light_offline_scan_uses_shared_reviews(tmp_path, monkeypatch, output, s
 
     monkeypatch.setattr(restore_images, "load_light", lambda _: (unexpected_erase, None))
     assert restore_images.main() == 0
-    report = json.loads((folder / "light" / f"{digest}.json").read_bytes())
+    report = json.loads((folder / "light-v10" / f"{digest}.json").read_bytes())
     assert report == {"version": 4, "review": review, "issues": issues}
     assert not list(folder.rglob("*.png"))
 
 
-def test_legacy_scan_cannot_write_light_report(tmp_path, monkeypatch):
+@pytest.mark.parametrize("output", [".restore/light", ".restore/light-v7", ".restore/light-v8", ".restore/light-v9", ".restore/light-v10"])
+def test_legacy_scan_cannot_write_light_report(tmp_path, monkeypatch, output):
     source = tmp_path / "待审.png"
     picture(source)
-    out = tmp_path / ".restore/light"
+    out = tmp_path / output
     monkeypatch.setattr(sys, "argv", ["restore_images.py", "--source", str(source), "--out", str(out)])
     with pytest.raises(SystemExit):
         restore_images.main()

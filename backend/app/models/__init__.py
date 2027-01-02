@@ -93,8 +93,11 @@ class ArchiveItem(Created, Base):
     def series(self) -> str | None:
         return self.collection.name if self.collection else None
 
-    def as_meme(self) -> Meme:
-        return Meme.model_validate(self, from_attributes=True)
+    def as_meme(self, tags: list[str] | None = None) -> Meme:
+        return Meme(id=self.id, tag=self.tag if tags is None else tags, series=self.series, likes=self.likes,
+                    name=self.name, width=self.width, height=self.height, created_at=self.created_at,
+                    media_type=self.media_type, animated=self.animated,
+                    frame_count=self.frame_count, duration_ms=self.duration_ms)
 
     @classmethod
     def visible(cls, media_type: MediaType | None = None):

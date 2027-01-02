@@ -1,0 +1,49 @@
+/* 独立加载，不依赖 CSS 嵌套、flex gap 或 aspect-ratio。 */
+body {
+  margin: 0 auto;
+  max-width: 640px;
+  padding: 16px;
+  color: #1d1d1f;
+  font: 16px/1.5 -apple-system, sans-serif;
+  word-wrap: break-word;
+}
+
+h1 { margin: 0; font-size: 24px; }
+h1 img { vertical-align: middle; margin-right: 8px; }
+a, button, input {
+  box-sizing: border-box;
+  display: inline-block;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 12px;
+  color: inherit;
+  background: #f2f2f7;
+  text-decoration: none;
+  font: inherit;
+}
+
+nav, form { display: flex; margin-top: 12px; }
+nav a, form input { flex: 1; min-width: 0; margin-right: 6px; }
+nav a { text-align: center; }
+nav a:last-child { margin-right: 0; }
+button, .next { color: white; background: #1d1d1f; }
+p, footer { font-size: 14px; color: #626268; }
+section a { margin: 0 6px 6px 0; }
+section:not(.grid) a:first-child img { max-height: 60vh; }
+section img {
+  display: block;
+  width: 100%;
+  object-fit: contain;
+  margin-bottom: 6px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: 10px;
+}
+
+.grid a { margin: 0; padding: 10px; font-size: 14px; text-align: center; }
+.grid img { height: 36vw; max-height: 240px; }
+.next { grid-column: 1 / -1; }
+footer { margin: 24px 0; text-align: center; }

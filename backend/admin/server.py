@@ -25,6 +25,7 @@ from admin.light_review import LightReview
 from admin.manage import describe, routes as manage_routes
 from admin.uploads import archive_upload
 from app.light_models import light_models
+from app.services.archive import ordered_tags
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
@@ -128,14 +129,15 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         data: Library
         with Session(engine) as db:
             begin_request(db, write=False)
-            rows = db.scalars(
-                select(ArchiveItem).options(joinedload(ArchiveItem.collection), joinedload(ArchiveItem.labels))
+            rows = db.execute(
+                select(ArchiveItem, ordered_tags(db)).options(joinedload(ArchiveItem.collection), raiseload("*"))
                 .where(ArchiveItem.merged_into_id.is_(None), ArchiveItem.review_pending.is_(False))
                 .order_by(ArchiveItem.id.desc())
-            ).unique()
+                .execution_options(yield_per=500)
+            )
             data = {"items": [], "trash": []}
-            for row in rows:
-                data["trash" if row.deleted_at else "items"].append(describe(row))
+            for row, tags in rows:
+                data["trash" if row.deleted_at else "items"].append(describe(row, tags or []))
             return data
 
     previews = PreviewBatch(_admin_images)

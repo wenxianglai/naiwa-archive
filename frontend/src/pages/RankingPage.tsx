@@ -57,7 +57,7 @@ export function RankingPage() {
         ),
       );
     }
-    const last = animations.at(-1);
+    const last = animations[animations.length - 1];
     if (!last) return;
     const stop = () => {
       motion.removeEventListener('change', stop);

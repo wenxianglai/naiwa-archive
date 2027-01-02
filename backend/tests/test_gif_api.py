@@ -135,13 +135,22 @@ class GifAPI(IsolatedAsyncioTestCase):
 
         @event.listens_for(self.engine, "before_cursor_execute")
         def record(conn, cursor, statement, parameters, context, executemany):
-            if statement.startswith("SELECT"):
+            # Count search CTEs as well as plain SELECTs. PostgreSQL separately records rate limits.
+            if statement.lstrip().upper().startswith(("SELECT", "WITH")) and "auth_throttles" not in statement:
                 reads.append(statement)
 
-        for path in ("memes", "memes?media_type=gif", "memes?media_type=static", "categories"):
+        for path in ("memes", "memes?media_type=gif", "memes?media_type=static", "memes?q=跳舞&mode=text",
+                     "categories"):
             reads.clear()
-            assert (await self.api.get(path)).status_code == 200
+            response = await self.api.get(path)
+            assert response.status_code == 200
             assert len(reads) == 1, path
+            if path == "categories":
+                continue
+            records = response.json()["data"]
+            gifs = {row["id"]: (row["animated"], row["frame_count"], row["duration_ms"]) for row in records
+                    if row.get("media_type") == "gif"}
+            assert gifs == ({} if "media_type=static" in path else {2: (True, 2, 160), 4: (False, 1, 80)})
 
     async def test_no_public_upload_and_no_gif_avatar(self):
         await signup(self.api)

@@ -132,7 +132,8 @@ export function useSectionScroll(isPhone: boolean) {
       const { index, tops } = look();
       if (tops[0] >= -1) albumRef.current?.reset();
       const free = !reduced.matches && view.scale <= 1.01 && tops[1] >= -1;
-      stage.classList.toggle('free-scroll', free);
+      // WebKit 在首次布局时就会吸附。先量出开场的位置，再按需启用，避免直接跳到合影。
+      stage.classList.toggle('snap-scroll', !free);
       if (reduced.matches || view.scale > 1.01) {
         tourTransition.clear();
         lineupTransition.clear();
@@ -193,7 +194,7 @@ export function useSectionScroll(isPhone: boolean) {
       if (event.touches.length !== 1) return finishSwipe();
       if (event.defaultPrevented) return;
       touching = true;
-      if (stage.classList.contains('free-scroll') && albums.getBoundingClientRect().top > 1) {
+      if (!stage.classList.contains('snap-scroll') && albums.getBoundingClientRect().top > 1) {
         stage.classList.add('swiping-intro');
       }
     }
@@ -427,7 +428,7 @@ export function useSectionScroll(isPhone: boolean) {
       tourTransition.clear();
       lineupTransition.clear();
       reduced.removeEventListener('change', onScroll);
-      stage.classList.remove('free-scroll', 'swiping-intro', 'past-hero', 'paging-scroll');
+      stage.classList.remove('snap-scroll', 'swiping-intro', 'past-hero', 'paging-scroll');
     };
   }, [navigate, finishFold, atAlbumEdge]);
 

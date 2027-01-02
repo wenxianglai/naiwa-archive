@@ -47,6 +47,16 @@ const adminRules: Plugin = {
   },
 };
 
+// Cloudflare 静态资源和 SPA 回退页面共用。Turnstile 需要脚本和子框架。
+const browserHeaders = `/*
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000
+`;
+
 // 按实际文件名生成规则，避免旧地址回退到的首页也被缓存。首页插图没有哈希，只缓存五分钟。
 const landingImage = /^(?:logo\.svg|signin-flag\.webp|poster-(?:phone|desktop)\.webp|(?:float|lineup|ring-(?:classic|meme|scene|variant|fanart))-[1-9]\d*\.webp)$/;
 const bundleCache: Plugin = {
@@ -65,11 +75,13 @@ const bundleCache: Plugin = {
       .sort()
       .map(name => `/images/${name}\n  Cache-Control: public, max-age=300, must-revalidate\n`)
       .join('');
-    this.emitFile({ type: 'asset', fileName: '_headers', source: bundles + images });
+    this.emitFile({ type: 'asset', fileName: '_headers', source: browserHeaders + bundles + images });
   },
 };
 
 export default defineConfig({
+  // 入口和轻量图库必须能由 iPhone 6 上的 Safari 12 解析。
+  build: { target: 'safari12' },
   plugins: [react(), adminRules, bundleCache],
   server: { host: '127.0.0.1', port: 5173, proxy },
   preview: { host: '127.0.0.1', port: 5173, proxy },

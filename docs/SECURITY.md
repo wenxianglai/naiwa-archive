@@ -67,7 +67,11 @@
 - Browser 会自动发送 Origin。Frontend 沿用 `credentials: 'include'` 和现有 TypeScript client。除自定义头像外，账号和点赞的非空 Body 使用 `application/json`，支持 charset 参数。无 Body 的退出和点赞可省略 Content-Type。格式不支持时返回 415。客户端可以读取 Retry-After 和 Content-Disposition。CORS 限制浏览器读取响应，服务器在执行写操作前另行校验 Origin。账号权限仍由 Session 判断。参见 [FastAPI CORS](https://fastapi.tiangolo.com/tutorial/cors/) 和 [OWASP CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
 - 优先通过同一网站代理 API。代理应保留浏览器原始 Origin、Cookie 和 Set-Cookie，按外部实际路径设置 ASGI root_path。例如外部前缀为 `/archive` 时，登录与退出都使用 `Path=/archive/api/v1`。保持 HttpOnly、SameSite=Lax。Origin 放行不会使浏览器自动携带跨站 Cookie。
 - 上线前确认 TLS 终止点、到应用的可信网络路径、scheme 和客户端 IP。由入口覆盖来自客户端的转发头，在 Uvicorn 只信任实际代理，不使用全局通配。不能确认 HTTPS 时应停止上线。参见 [Uvicorn 设置](https://uvicorn.dev/settings/#http)。
-- API 返回 private, no-store、nosniff、禁止嵌入、no-referrer 和 Permissions-Policy。JSON、图片和错误响应使用严格 CSP。本机 Swagger UI 保留脚本加载能力。页面由 Frontend 独立托管时需另行设置页面响应头。参见 [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)。
+- API 返回 private, no-store、nosniff、禁止嵌入、no-referrer 和 Permissions-Policy。JSON、图片和错误响应使用严格 CSP。本机 Swagger UI 保留脚本加载能力。Cloudflare Worker 对自行生成的错误和图片也设置相同的浏览器防护。参见 [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)。
+
+前端生产构建在 `frontend/dist/_headers` 中生成适用于所有静态路径的规则。页面禁止被嵌入，脚本只允许本站和 Cloudflare Turnstile，样式和字体允许 Google Fonts。页面布局仍需要内联样式。导览视频读取失败时会下载整段再播放，因此 `media-src` 允许本站和 `blob:`。首页在 `head` 中同步加载 `frontend/public/preload.js`，以便在首次布局前判断是否恢复滚动位置。该文件直接复制到产物，需兼容 Safari 12。其他托管平台如果不读取 `_headers`，请在网关配置等效响应头。
+
+发布后在浏览器网络面板核对首页和直接打开的 `/explore` 均有 Content-Security-Policy、X-Frame-Options 和 Strict-Transport-Security。确认字体、缩略图和登录验证正常，控制台没有策略拦截提示。Vite 本机预览不会自动应用 Cloudflare 规则。
 
 在 VS Code Terminal 里从项目根目录运行下列隔离测试，使用临时图片和账号。HTTPS、非本机来源和代理前缀由 ASGI 模拟。上线前仍需经真实网关检查 HTTPS、登录、刷新、点赞、退出和 Cookie 清除。
 

@@ -169,3 +169,20 @@ def test_job_obsolete_before_upload_skips_r2(tmp_path, publisher, staged):
     assert publish(engine, client, "test-bucket", None if staged else tmp_path, 1) == 0
     client.get_object.assert_not_called()
     client.put_object.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", [False, True])
+def test_empty_queue_does_not_create_storage_client(tmp_path, monkeypatch, stage):
+    engine = fixture_database(tmp_path)
+    factory = Mock(side_effect=AssertionError("no R2 client needed"))
+    monkeypatch.setattr("scripts.publish_r2.storage_client", factory)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("ATTACH DATABASE ':memory:' AS naiwa_ops")
+            conn.exec_driver_sql("CREATE TABLE naiwa_ops.publish (meme_id INTEGER, digest TEXT, staged BOOLEAN)")
+            # Jobs for the other half of the pipeline must not wake this one.
+            conn.exec_driver_sql("INSERT INTO naiwa_ops.publish VALUES (1, 'pending', ?)", (stage,))
+        assert publish(engine, None, "test-bucket", tmp_path if stage else None, 100) == 0
+        factory.assert_not_called()
+    finally:
+        engine.dispose()

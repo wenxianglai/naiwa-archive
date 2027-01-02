@@ -63,7 +63,7 @@ function alignmentTail(previous: readonly SpacingItem[], ranges: readonly Vertic
   if (!Number.isInteger(columns.gap)) return { items: previous, ranges, bottoms };
   const tops: number[][] = Array.from({ length: columns.count }, () => []);
   for (const { column, top } of ranges) tops[column].push(top);
-  const firstTop = Math.min(...tops.map(col => col.at(-TAIL_CARDS) ?? 0));
+  const firstTop = Math.min(...tops.map(col => col[col.length - TAIL_CARDS] ?? 0));
   let start = 0;
   while (start < ranges.length && ranges[start].bottom < firstTop) {
     const { column, bottom } = ranges[start++];
