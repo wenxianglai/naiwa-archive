@@ -1,12 +1,27 @@
 // 和后端的唯一连接。所有页面共用这一个客户端，点赞、改资料这些写入才会排队，一个做完再做下一个。
 // 地址是 /api/v1。开发时 Vite 把它转给 127.0.0.1:8000，见 vite.config.ts
-import { ApiError, createNaiwa } from '../../naiwa';
+import { ApiError, createNaiwa, type Size } from '../../naiwa';
 
 const siteKey = import.meta.env.SSR ? undefined : import.meta.env.VITE_TURNSTILE_SITE_KEY;
-export const api = createNaiwa('/api/v1', siteKey ? async action => {
+const client = createNaiwa('/api/v1', siteKey ? async action => {
   const { verify } = await import('./turnstile');
   return verify(siteKey, action);
 } : undefined);
+
+// 浏览器可能在同一文档里复用已解码的图片。仅对发现换图的编号更新显示地址。
+const replacements = new Map<number, number>();
+export function markReplaced(id: number, since: number) {
+  replacements.set(id, since);
+}
+
+export const api = {
+  ...client,
+  image(id: number, size: Size = 'original', download = false) {
+    const url = client.image(id, size, download);
+    const version = replacements.get(id);
+    return version && !download ? url + '&v=' + version : url;
+  },
+};
 
 export function isError(error: unknown, code: string): boolean {
   return error instanceof ApiError && error.code === code;

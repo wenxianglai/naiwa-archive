@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
 import type { MemeResponse, Page, Pagination, Search } from '../../naiwa';
 import { asMember, askToLogIn, getAccount, onAccountSwitch } from './account';
-import { api, isError } from './api';
+import { api, isError, markReplaced } from './api';
 import { codeOf } from './pictureCode';
 import { createStore, keepOverReload } from './store';
 
@@ -136,10 +136,10 @@ interface Archive {
 
 const archive = createStore<Archive>({ pictures: new Map(), lists: new Map() });
 
-function putPictures(changed: readonly PictureItem[]): void {
+function putPictures(changed: readonly PictureItem[], lists = archive.get().lists): void {
   const pictures = new Map(archive.get().pictures);
   for (const picture of changed) pictures.set(picture.id, picture);
-  archive.set({ ...archive.get(), pictures });
+  archive.set({ pictures, lists });
 }
 
 function putList(key: string, changes: Partial<PictureList>): void {
@@ -230,7 +230,7 @@ function invalidateFormats(fresh?: string) {
     latestRequests.delete(key);
     lists.set(key, { ...list, status: 'loading', turn: -1, total: 0, cursor: null });
   }
-  archive.set({ ...archive.get(), lists });
+  return lists;
 }
 
 /** 记下接口给的图片。since 是什么时候要的：那以后访客又点了赞，就以访客点的为准 */
@@ -247,6 +247,7 @@ function keepPage(page: Page, since: number, firstPage?: string): number[] {
       continue;
     }
     lastRead.set(meme.id, since);
+    if (known && !sameMedia(known.record, meme)) markReplaced(meme.id, since);
     if (switched) formatChanged = true;
     const isOutdated = known && (likesChangedAt.get(meme.id) ?? 0) > since;
     const record = isOutdated ? { ...meme, likes: known.likes } : meme;
@@ -255,8 +256,9 @@ function keepPage(page: Page, since: number, firstPage?: string): number[] {
     if (known && known.liked === liked && known.likeNote === note && sameRecord(known.record, record)) continue;
     changed.push(describePicture(record, liked, note));
   }
-  if (formatChanged || staleFormat) invalidateFormats(staleFormat ? undefined : firstPage);
-  if (changed.length) putPictures(changed);
+  // 格式、图片地址和分页一起更新，避免用旧格式显示新地址的原图。
+  const lists = formatChanged || staleFormat ? invalidateFormats(staleFormat ? undefined : firstPage) : undefined;
+  if (changed.length || lists) putPictures(changed, lists);
   return page.data.map((meme) => meme.id);
 }
 

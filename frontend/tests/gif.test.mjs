@@ -42,15 +42,24 @@ test('切换格式和搜索都从接口筛选，回到已取过的格式时从�
 test('详情刷新时同一编号和尺寸的静态图、单帧 GIF 和动图不能共用旧标识', async (t) => {
   const page = await openPage(t);
   const { usePicture } = await page.load('data/pictures.ts');
+  const { api } = await page.load('data/api.ts');
   let media = {};
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     data: { ...detail.data, id: 1, ...media }, liked_ids: [],
   }));
   const shown = await page.show(() => usePicture(1));
+  const urls = () => [320, 640, 'original'].map(size => api.image(1, size));
+  let before = urls();
+  assert.deepEqual(before, [320, 640, 'original'].map(size => '/api/v1/memes/1/image?size=' + size));
   for (media of [{ ...gif, animated: false, frame_count: 1, duration_ms: 0 }, gif, { ...gif, duration_ms: 180 }]) {
     await act(() => shown().retry());
     assert.deepEqual(shown().picture.record, { ...detail.data, id: 1, ...media });
     assert.match(shown().picture.label, /GIF/);
+    assert.ok(urls().every((url, index) => url !== before[index]));
+    assert.equal(api.image(1, 'original', true), '/api/v1/memes/1/image?size=original&download=true');
+    before = urls();
+    await act(() => shown().retry());
+    assert.deepEqual(urls(), before);
   }
 });
 

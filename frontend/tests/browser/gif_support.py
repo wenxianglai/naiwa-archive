@@ -6,6 +6,7 @@ Playwright 拦截页面请求。Chromium 的下载另走 localhost，仅提供�
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from time import monotonic
 from io import BytesIO
 import json
 import os
@@ -264,6 +265,14 @@ def decoded(page, selector):
     return image
 
 
+def corner_alpha(image):
+    return image.evaluate("""img => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, 1, 1).data[3];
+    }""")
+
+
 @pytest.mark.parametrize("visit", ["desktop", "mobile", "reduced"], indirect=True)
 def test_flow(visit):
     page, archive, mode = visit
@@ -301,13 +310,15 @@ def test_flow(visit):
     original = decoded(page, playing).element_handle()
     screenshot(page, mode + "-playing")
     # 读取 Chromium 实际绘制的两帧，合成样本的色块在绿和橙之间交替。
+    # 忙时截图耗时可能接近 160 ms 的整轮时长，错开采样时刻。
     colors = set()
-    for delay in (0, 50, 90, 140, 20, 100, 30, 80):
+    deadline = monotonic() + 5
+    for delay in (0, 50, 90, 140, 20, 100, 30, 80) * 3:
         page.wait_for_timeout(delay)
         with Image.open(BytesIO(page.locator(playing).screenshot())) as frame:
             red, green, *_ = frame.getpixel((frame.width * 3 // 8, frame.height * 3 // 8))
             colors.add(red > green)
-        if len(colors) == 2:
+        if len(colors) == 2 or monotonic() >= deadline:
             break
     assert len(colors) == 2
     assert len(archive.originals()) == 1
@@ -524,6 +535,54 @@ def test_review_folder_failures(visit, tmp_path):
     screenshot(page, "admin-failures")
     notice.get_by_role("button", name="知道了").click()
     expect(notice).to_have_count(0)
+
+
+def test_replaced_gallery_cover(visit):
+    page, archive, _ = visit
+    images = []
+    page.on("response", lambda r: images.append((r.url, r.headers["content-type"]))
+            if "/memes/2/image" in r.url else None)
+    page.goto(BASE + "/explore")
+    target = '[data-code="NW-000002"]'
+
+    assert corner_alpha(decoded(page, target + " img")) == 255
+    # 新搜索仍包括同编号的卡片。封面像素要和 GIF 标识一起刷新。
+    archive.replaced = 2
+    page.locator('input[type="search"]').fill("色块")
+    expect(page.locator(target + " .gif-badge")).to_be_visible()
+    assert corner_alpha(decoded(page, target + " img")) == 0
+    archive.replaced = None
+    page.locator('input[type="search"]').fill("色块 2")
+    expect(page.locator(target + " .gif-badge")).to_have_count(0)
+    assert corner_alpha(decoded(page, target + " img")) == 255
+    assert [mime for _, mime in images] == ["image/jpeg", "image/png", "image/jpeg"]
+    assert len({url for url, _ in images}) == 3
+    assert all("size=640" in url for url, _ in images)
+    assert not archive.originals()
+
+
+def test_replaced_original_after_playback(visit):
+    page, archive, _ = visit
+    originals = []
+    page.on("response", lambda r: originals.append((r.url, r.headers["content-type"]))
+            if "/memes/1/image?size=original" in r.url else None)
+    page.goto(BASE + "/explore")
+    card = page.locator('[data-code="NW-000001"]')
+    card.click()
+    page.locator(".action-open").click()
+    playing = '.picture-stage img[src*="size=original"]:visible'
+    decoded(page, playing)
+    page.locator(".picture-back").click()
+    page.emulate_media(reduced_motion="reduce")
+    archive.replaced = 1
+    card.click()
+    page.locator(".action-open").click()
+    static = decoded(page, playing)
+    expect(page.locator(".gif-toggle")).to_have_count(0)
+    assert corner_alpha(static) == 255
+    assert [mime for _, mime in originals] == ["image/gif", "image/jpeg"]
+    assert originals[0][0] != originals[1][0]
+    assert len(archive.originals()) == 1
 
 
 def test_replaced_static_cache(visit):
