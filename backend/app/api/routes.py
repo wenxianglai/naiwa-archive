@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Path, Query, Request, Response
+from fastapi import APIRouter, Header, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -11,7 +11,7 @@ from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
 from app.services.accounts import current, transaction
 from app.schemas.archive import (
-    Categories, Detail, ExploreNeighbors, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery,
+    Categories, Detail, ExploreNeighbors, Facets, Failure, LikeResult, MediaRevision, MemePage, MergeFailure, PageQuery, SearchQuery,
     Size, Suggestions, SuggestQuery,
 )
 from app.services.archive import Archive, require_media
@@ -40,12 +40,15 @@ VOTE: Responses = {
     409: {"description": "已合并，请刷新并重新确认", "model": MergeFailure},
 }
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
+Revisions = Annotated[Literal["1"] | None, Header(
+    alias="X-Naiwa-Media-Revision", description="传 1 时附带当前文件版本，用于图片请求的 revision 参数",
+)]
 
 
 # Open and close in the same sync worker. A queued request must not hold
 # a connection or SQLite write lock while waiting for another worker.
 @contextmanager
-def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
+def archive(request: Request, *, required: bool = False, revisions: bool = False) -> Iterator[Archive]:
     write = request.method in {"PUT", "DELETE"}
     if write:
         check_throttle(request, VOTES, operation="votes")
@@ -55,11 +58,11 @@ def archive(request: Request, *, required: bool = False) -> Iterator[Archive]:
         if write:
             coordinate_votes(db)
         user = current(db, request, write=write, required=required)
-        yield Archive(db, state.root, user.id if user else None)
+        yield Archive(db, state.root, user.id if user else None, revisions=revisions)
 
 
 @router.get("/memes", summary="浏览、搜索、筛选和排行", tags=["档案"], responses=RATE_LIMIT)
-def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> MemePage:
+def list_memes(query: Annotated[SearchQuery, Query()], request: Request, revisions: Revisions = None) -> MemePage:
     if query.q or query.ask:
         check_throttle(request, SEARCH)
     # Preserve the v1 OpenAPI default and distinguish an explicit newest from omission.
@@ -68,7 +71,7 @@ def list_memes(query: Annotated[SearchQuery, Query()], request: Request) -> Meme
     # Ask before opening the transaction, so that a slow model never holds a connection.
     prompt = model_input(query)
     found = request.app.state.finder(prompt) if prompt else []
-    with archive(request) as store:
+    with archive(request, revisions=bool(revisions)) as store:
         return store.search(query, found)
 
 
@@ -83,8 +86,8 @@ def explore_neighbors(request: Request) -> ExploreNeighbors:
 
 
 @router.get("/memes/{id}", summary="单张奶蛙", tags=["档案"], responses=READ)
-def get_meme(id: ItemId, request: Request) -> Detail:
-    with archive(request) as store:
+def get_meme(id: ItemId, request: Request, revisions: Revisions = None) -> Detail:
+    with archive(request, revisions=bool(revisions)) as store:
         return store.detail(id)
 
 
@@ -93,28 +96,30 @@ binary = {"schema": {"type": "string", "format": "binary"}}
 
 @router.get("/memes/{id}/image", summary="图片文件", tags=["档案"], response_class=Response, responses={
     **READ, **RATE_LIMIT,
+    409: {"model": Failure, "description": "指定的媒体版本已变，请重新读取详情"},
     200: {"description": "GIF 预览始终为静态 PNG，静态小图可复用原件",
           "content": {"image/png": binary, "image/jpeg": binary, "image/gif": binary},
           "headers": {"Content-Disposition": {"schema": {"type": "string"}}}},
 })
-async def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False) -> Response:
+async def get_image(id: ItemId, request: Request, size: Size = "original", download: bool = False,
+                    revision: MediaRevision | None = None) -> Response:
     state = request.app.state
     if getattr(state, "r2", False) and size != "original" and not download:
-        item = require_media(await state.previews.get(state.engine, id))
+        item = require_media(await state.previews.get(state.engine, id), revision)
         return Response(headers={"X-Naiwa-Media": item.r2_key(size), "Content-Disposition": "inline"})
-    return await run_in_threadpool(_single_image, id, request, size, download)
+    return await run_in_threadpool(_single_image, id, request, size, download, revision)
 
 
-def _single_image(id: int, request: Request, size: Size, download: bool) -> Response:
+def _single_image(id: int, request: Request, size: Size, download: bool, revision: str | None) -> Response:
     if size == "original" or download:
         check_throttle(request, ORIGINAL)
     with transaction(request, write=False) as db:
         store = Archive(db, request.app.state.root, user_id=None)
         if getattr(request.app.state, "r2", False):
-            item = store.media(id)
+            item = store.media(id, revision)
             return Response(headers={"X-Naiwa-Media": item.r2_key(size),
                                      "Content-Disposition": "attachment" if download else "inline"})
-        path, ext = store.image(id, size)
+        path, ext = store.image(id, size, revision)
     mime = MIME[ext]
     disposition = "attachment" if download else "inline"
     return FileResponse(path, media_type=mime, headers={
@@ -123,16 +128,16 @@ def _single_image(id: int, request: Request, size: Size, download: bool) -> Resp
 
 
 @router.get("/memes/{id}/related", summary="相关奶蛙", tags=["档案"], responses=READ)
-def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request) -> MemePage:
-    with archive(request) as store:
+def related(id: ItemId, query: Annotated[PageQuery, Query()], request: Request, revisions: Revisions = None) -> MemePage:
+    with archive(request, revisions=bool(revisions)) as store:
         return store.related(id, query)
 
 
 @contextmanager
-def public_metadata(request: Request) -> Iterator[Archive]:
+def public_metadata(request: Request, *, revisions: bool = False) -> Iterator[Archive]:
     # 分类和搜索提示不含个人点赞状态，登录后也不必查会话。
     with transaction(request, write=False) as db:
-        yield Archive(db, request.app.state.root, user_id=None)
+        yield Archive(db, request.app.state.root, user_id=None, revisions=revisions)
 
 
 @router.get("/suggestions", summary="边打字边猜搜索词", tags=["档案"], responses=RATE_LIMIT)
@@ -158,14 +163,14 @@ def series(request: Request) -> Facets:
 
 
 @router.get("/categories", summary="标签和系列的馆藏数与封面", tags=["分类"])
-def categories(request: Request) -> Categories:
-    with public_metadata(request) as store:
+def categories(request: Request, revisions: Revisions = None) -> Categories:
+    with public_metadata(request, revisions=bool(revisions)) as store:
         return store.categories()
 
 
 @router.get("/me/likes", summary="当前用户已点赞的奶蛙", tags=["点赞"], responses=PRIVATE)
-def favorites(query: Annotated[PageQuery, Query()], request: Request) -> MemePage:
-    with archive(request, required=True) as store:
+def favorites(query: Annotated[PageQuery, Query()], request: Request, revisions: Revisions = None) -> MemePage:
+    with archive(request, required=True, revisions=bool(revisions)) as store:
         return store.favorites(query)
 
 

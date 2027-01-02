@@ -1,6 +1,7 @@
 const SITE = 'https://naiwa-archive.com'
 const PREFIX = '/api/v1/'
 const revision = 'x-naiwa-revision'
+const mediaRevision = 'x-naiwa-media-revision'
 const media = 'x-naiwa-media'
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10]
 const actions = new Map(['register', 'login', 'reset-password'].map(name => [PREFIX + 'auth/' + name, name]))
@@ -24,7 +25,7 @@ function anonymous(request) {
     .some(name => request.headers.has(name))
 }
 
-function policy(url) {
+function policy(url, withMediaRevision) {
   const path = url.pathname.slice(PREFIX.length)
   const query = url.searchParams
   const fields = ['limit', 'cursor']
@@ -47,7 +48,9 @@ function policy(url) {
   }
   // 同名标签保持原顺序，回源和缓存使用同一份查询。
   query.sort()
-  return { key: new Request(SITE + '/_edge/v1/' + path + url.search), ttl }
+  // The same database revision can describe two different response shapes.
+  const space = withMediaRevision ? '/_edge/v1-media/' : '/_edge/v1/'
+  return { key: new Request(SITE + space + path + url.search), ttl }
 }
 
 async function challenge(request, env, action, ip) {
@@ -171,7 +174,9 @@ async function handle(request, env, ctx) {
     if (!await challenge(request, env, action, ip)) return fail(403, 'CHALLENGE_FAILED', '验证失败，请重试')
     headers.set('X-Naiwa-Verified', '1')
   }
-  const rule = anonymous(request) && policy(url)
+  const withMediaRevision = request.method === 'GET' && request.headers.get(mediaRevision) === '1'
+  if (withMediaRevision) headers.set(mediaRevision, '1')
+  const rule = anonymous(request) && policy(url, withMediaRevision)
   const cached = rule && await caches.default.match(rule.key)
   if (rule) {
     headers.set('X-Naiwa-Public', '1')

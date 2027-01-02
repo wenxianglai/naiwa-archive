@@ -31,6 +31,10 @@ class MissingMeme(Exception):
     pass
 
 
+class MediaChanged(Exception):
+    pass
+
+
 MAX_ID = 2**63 - 1
 SUGGESTED = 8
 MOST_TOPICS = 40
@@ -89,19 +93,22 @@ def media_rows(db: Session, ids: Collection[int]) -> dict[int, Item]:
     return {row.id: row for row in rows}
 
 
-def require_media(row: Item | None) -> Item:
+def require_media(row: Item | None, revision: str | None = None) -> Item:
     if row is None:
         raise MissingMeme
     if row.merged_into_id is not None:
         raise MergedMeme(row.merged_into_id)
+    if revision is not None and revision != row.media_revision:
+        raise MediaChanged
     return row
 
 
 class Archive:
-    def __init__(self, db: Session, root: Path, user_id: int | None):
+    def __init__(self, db: Session, root: Path, user_id: int | None, *, revisions: bool = False):
         self.db = db
         self.root = root
         self.user_id = user_id
+        self.revisions = revisions
 
     def _liked(self) -> SQLColumnExpression[bool]:
         if self.user_id is None:
@@ -132,7 +139,7 @@ class Archive:
 
     def detail(self, item_id: int) -> Detail:
         item, liked = self._read(item_id, with_like=True)
-        return Detail(data=item.as_meme(), liked_ids=[item_id] if liked else [])
+        return Detail(data=item.as_meme(revisions=self.revisions), liked_ids=[item_id] if liked else [])
 
     def page(self, matches: Select[tuple[Item]], query: PageQuery, scope: str,
              *rank: SQLColumnExpression, oldest: bool = False, favorites: bool = False) -> MemePage:
@@ -156,10 +163,11 @@ class Archive:
             stmt = stmt.where(Item.id > item_id if oldest and not rank else tuple_(*keys) < tuple_(*anchor[1:]))
 
         order = [Item.id.asc()] if oldest and not rank else [column.desc() for column in keys]
+        revision_fields = (Item.media_owner_id, Item.media_version, Item.sha256) if self.revisions else ()
         stmt = stmt.order_by(*order).limit(query.limit + 1).options(
             joinedload(Item.collection), raiseload(Item.labels),
             load_only(Item.id, Item.name, Item.likes, Item.width, Item.height, Item.created_at, Item.series_id,
-                      Item.extension, Item.frame_count, Item.duration_ms, raiseload=True),
+                      Item.extension, Item.frame_count, Item.duration_ms, *revision_fields, raiseload=True),
         )
         liked = literal(True) if favorites else self._liked()
         counts = () if query.cursor else (count,)
@@ -169,7 +177,7 @@ class Archive:
         more = len(rows) > query.limit
         batch = rows[:query.limit]
         return MemePage(
-            data=[row[0].as_meme(row[2] or []) for row in batch],
+            data=[row[0].as_meme(row[2] or [], revisions=self.revisions) for row in batch],
             liked_ids=[row[0].id for row in batch if row[1]], total=total,
             next_cursor=token(key, batch[-1][0].id) if more else None,
         )
@@ -298,11 +306,28 @@ class Archive:
             ranked.position <= candidate_limit
         )
 
-    def categories(self) -> Categories:
+    def _cover_rows(self):
         rows = self._cover_candidates(series=False).union_all(self._cover_candidates(series=True))
+        if not self.revisions:
+            for row in self.db.execute(rows.order_by("position")):
+                yield (*row, None)
+            return
+
+        # Join after ranking so the window functions need not sort every file digest.
+        ranked = rows.subquery()
+        query = select(ranked, Item).join(Item, Item.id == ranked.c.id).order_by(ranked.c.position).options(
+            load_only(Item.id, Item.extension, Item.media_owner_id, Item.media_version, Item.sha256, raiseload=True),
+            raiseload("*"),
+        )
+        yield from self.db.execute(query)
+
+    def categories(self) -> Categories:
         candidates: dict[tuple[bool, str, int], list[int]] = {}
         gif_ids: set[int] = set()
-        for series, label, count, item_id, _, ext in self.db.execute(rows.order_by("position")):
+        revisions: dict[int, str] = {}
+        for series, label, count, item_id, _, ext, item in self._cover_rows():
+            if item is not None and item_id not in revisions:
+                revisions[item_id] = item.media_revision
             if ext == "gif":
                 gif_ids.add(item_id)
             candidates.setdefault((series, label, count), []).append(item_id)
@@ -317,6 +342,7 @@ class Archive:
                 covers = [cover]
             group = result.series if series else result.tags
             group.append(Category(name=label, count=count, covers=covers,
+                                  cover_revisions={i: revisions[i] for i in covers} if self.revisions else {},
                                   gif_ids=[i for i in covers if i in gif_ids]))
         return result
 
@@ -348,13 +374,13 @@ class Archive:
             item.likes -= 1
         return LikeResult(data=LikeState(id=item_id, likes=item.likes, liked=liked))
 
-    def media(self, item_id: int) -> Item:
+    def media(self, item_id: int, revision: str | None = None) -> Item:
         if item_id > MAX_ID:
             raise MissingMeme
-        return require_media(media_rows(self.db, [item_id]).get(item_id))
+        return require_media(media_rows(self.db, [item_id]).get(item_id), revision)
 
-    def image(self, item_id: int, size: Size) -> tuple[Path, str]:
-        row = self.media(item_id)
+    def image(self, item_id: int, size: Size, revision: str | None = None) -> tuple[Path, str]:
+        row = self.media(item_id, revision)
         path = self.root / row.media_key(size)
         if not path.is_file() or not path.resolve().is_relative_to(self.root):
             raise MissingMeme

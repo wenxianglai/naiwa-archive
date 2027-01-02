@@ -71,6 +71,43 @@ test('带凭据、跨域、带参数或其他方法的账号请求仍回源', as
   assert.equal(entries.size, 0)
 })
 
+test('媒体版本按需回源，新旧响应不能共用同一份 304 缓存', async t => {
+  const {call, entries, requests} = setup(t, req => {
+    if (req.headers.get('x-naiwa-revision') === key) return new Response(null, {status: 304})
+    const versioned = req.headers.get('x-naiwa-media-revision') === '1'
+    return Response.json({versioned}, {headers: {'X-Naiwa-Revision': key}})
+  })
+  const headers = {'X-Naiwa-Media-Revision': '1'}
+  for (const path of ['memes', 'memes/7', 'memes/7/related', 'categories']) {
+    const url = '/api/v1/' + path
+    for (const versioned of [false, true, false, true]) {
+      assert.deepEqual(await (await call(url, versioned ? headers : {})).json(), {versioned})
+    }
+    assert.deepEqual(requests.slice(-4).map(r => r.headers.get('x-naiwa-revision')), [null, null, key, key])
+  }
+  assert.deepEqual(await (await call('/api/v1/me/likes', {...headers, cookie: 'test'})).json(), {versioned: true})
+  assert.deepEqual(await (await call('/api/v1/memes?q=9', headers)).json(), {versioned: true})
+  assert.equal(entries.size, 8)
+})
+
+test('已缓存原图仍核对版本，旧版本 409 不读对象也不返回缓存字节', async t => {
+  const path = '/api/v1/memes/7/image?size=original&revision=' + key
+  let changed = false
+  const {call, env, requests} = setup(t, () => changed
+    ? Response.json({error: {code: 'MEDIA_CHANGED'}}, {status: 409})
+    : new Response(null, {headers: {'X-Naiwa-Media': 'archive/' + key.repeat(2) + '/original.jpg'}}))
+  let reads = 0
+  env.MEDIA.get = async () => { reads++; return {body: 'jpeg'} }
+  assert.equal(await (await call(path)).text(), 'jpeg')
+  changed = true
+  const stale = await call(path)
+  assert.equal(stale.status, 409)
+  assert.equal((await stale.json()).error.code, 'MEDIA_CHANGED')
+  assert.match(stale.headers.get('cache-control'), /no-store/)
+  assert.equal(reads, 1)
+  assert.deepEqual(requests.map(r => r.url), [origin + path, origin + path])
+})
+
 test('排行按规范化查询缓存，数据库版本变化或服务不可用时不发旧数据', async t => {
   let version = key
   const {call, entries, requests} = setup(t, req => {

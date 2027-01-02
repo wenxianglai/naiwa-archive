@@ -26,6 +26,8 @@ from tests.test_find_similar import expected, library as library
 from tests.test_ingest import sample
 from tests.test_live_api import client
 
+REVISIONS = {"X-Naiwa-Media-Revision": "1"}
+
 
 class GifAPI(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -63,6 +65,63 @@ class GifAPI(IsolatedAsyncioTestCase):
         assert [tag["covers"] for tag in categories["tags"]] == [[2], [4]]
         assert [tag["gif_ids"] for tag in categories["tags"]] == [[2], [4]]
         assert categories["series"] == [{"name": "测试", "count": 4, "covers": [2, 4, 3], "gif_ids": [2, 4]}]
+
+    async def test_revision_opt_in_covers_all_read_paths_without_changing_old_pages(self):
+        old = (await self.api.get("memes?limit=2")).json()
+        assert all("media_revision" not in m for m in old["data"])
+        first = (await self.api.get("memes?limit=2", headers=REVISIONS)).json()
+        assert first["next_cursor"] == old["next_cursor"]
+        result = (await self.api.get("memes", headers=REVISIONS)).json()
+        versions = {m["id"]: m["media_revision"] for m in result["data"]}
+        assert len(set(versions.values())) == 4
+        for i, version in versions.items():
+            assert len(version) == 32 and version not in sha256(self.media[i - 1]).hexdigest()
+            assert (await self.api.get(f"memes/{i}", headers=REVISIONS)).json()["data"]["media_revision"] == version
+        await signup(self.api)
+        await self.api.put("memes/2/like")
+        for path in ("me/likes", "memes/1/related", "memes?mode=text&q=跳舞", "memes?media_type=gif"):
+            items = (await self.api.get(path, headers=REVISIONS)).json()["data"]
+            assert items and all(m["media_revision"] == versions[m["id"]] for m in items)
+        groups = (await self.api.get("categories", headers=REVISIONS)).json()
+        for group in groups["series"] + groups["tags"]:
+            assert group["cover_revisions"] == {str(i): versions[i] for i in group["covers"]}
+
+    async def test_stale_revision_never_delivers_a_replacement_or_an_object_key(self):
+        url = "memes/1/image"
+
+        async def revision():
+            return (await self.api.get("memes/1", headers=REVISIONS)).json()["data"]["media_revision"]
+
+        old = await revision()
+        assert (await self.api.get(url, params={"revision": old})).content == self.media[0]
+        for token in ("", "wrong", "a" * 33, old + "&revision=" + old):
+            assert (await self.api.get(url + "?revision=" + token)).status_code == 422
+        # An unversioned legacy file can lose ownership without changing the logical ID.
+        with self.engine.begin() as db:
+            db.execute(update(Item).where(Item.id == 1).values(media_owner_id=3))
+        moved = await revision()
+        assert moved != old
+        for change in (dict(media_version="a" * 32), dict(sha256="b" * 64)):
+            with self.engine.begin() as db:
+                db.execute(update(Item).where(Item.id == 1).values(**change))
+            new = await revision()
+            assert new not in (old, moved)
+            moved = new
+        for r2 in (False, True):
+            self.app.state.r2 = r2
+            for query in ("size=320", "size=640", "size=original", "download=true"):
+                stale = await self.api.get(f"{url}?{query}&revision={old}")
+                assert stale.status_code == 409 and stale.json()["error"]["code"] == "MEDIA_CHANGED"
+                assert "x-naiwa-media" not in stale.headers and "no-store" in stale.headers["cache-control"]
+                if r2:
+                    current = await self.api.get(f"{url}?{query}&revision={moved}")
+                    assert current.headers["x-naiwa-media"] == "archive/" + "b" * 64 + "/original.jpg"
+        with self.engine.begin() as db:
+            db.execute(update(Item).where(Item.id == 1).values(deleted_at=datetime.now(timezone.utc)))
+        for r2 in (False, True):
+            self.app.state.r2 = r2
+            for size in ("original", "320"):
+                assert (await self.api.get(f"{url}?size={size}&revision={old}")).status_code == 404
 
     async def test_filters_before_count_cursor_and_fallback(self):
         await signup(self.api)
@@ -137,6 +196,10 @@ class GifAPI(IsolatedAsyncioTestCase):
                 assert hidden.status_code == 404 and "x-naiwa-media" not in hidden.headers
 
     async def test_mixed_pages_and_categories_use_one_query_each(self):
+        await self._check_page_reads({})
+        await self._check_page_reads(REVISIONS)
+
+    async def _check_page_reads(self, headers):
         reads = []
 
         @event.listens_for(self.engine, "before_cursor_execute")
@@ -148,7 +211,7 @@ class GifAPI(IsolatedAsyncioTestCase):
         for path in ("memes", "memes?media_type=gif", "memes?media_type=static", "memes?q=跳舞&mode=text",
                      "categories"):
             reads.clear()
-            response = await self.api.get(path)
+            response = await self.api.get(path, headers=headers)
             assert response.status_code == 200
             assert len(reads) == 1, path
             if path == "categories":

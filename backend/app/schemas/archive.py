@@ -20,6 +20,7 @@ SearchText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
                        AfterValidator(valid_text)]
 Size = Literal["320", "640", "original"]
 MediaType = Literal["static", "gif"]
+MediaRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
 
 class Contract(BaseModel):
@@ -40,6 +41,9 @@ class Meme(Contract):
     animated: bool = Field(False, description="仅多帧 GIF 为 true")
     frame_count: int = Field(1, ge=1, le=300)
     duration_ms: int | None = Field(None, ge=0, le=30000, description="GIF 单轮声明时长，不乘循环次数")
+    media_revision: MediaRevision | None = Field(
+        None, exclude_if=lambda value: value is None, description="请求媒体版本时返回。仅用于核对当前文件，不是历史文件地址",
+    )
 
     @model_validator(mode="after")
     def media_facts(self):
@@ -145,6 +149,8 @@ class Facets(Contract):
 
 class Category(Facet):
     gif_ids: list[Id] = Field(default_factory=list, exclude_if=lambda ids: not ids, description="封面中的 GIF 编号")
+    cover_revisions: dict[Id, MediaRevision] = Field(default_factory=dict, exclude_if=lambda values: not values,
+                                                     description="请求媒体版本时返回的封面编号与版本")
     covers: list[Id] = Field(min_length=1, max_length=3, description="封面图片编号，标签一张，系列最多三张")
 
 
@@ -176,7 +182,7 @@ class LikeResult(Contract):
 
 ErrorCode = Literal["NOT_FOUND", "INVALID_ARGUMENT", "INVALID_CURSOR", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR",
                     "AUTH_REQUIRED", "INVALID_CREDENTIALS", "INVALID_RECOVERY", "INVALID_AVATAR",
-                    "FORBIDDEN", "RATE_LIMITED", "LOGIN_NAME_TAKEN", "WEAK_PASSWORD"]
+                    "FORBIDDEN", "RATE_LIMITED", "LOGIN_NAME_TAKEN", "WEAK_PASSWORD", "MEDIA_CHANGED"]
 
 
 class Error(Contract):

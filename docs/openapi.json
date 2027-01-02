@@ -292,6 +292,25 @@
               "title": "Added Before"
             },
             "description": "收录截止日，含当日，北京时间 YYYY-MM-DD"
+          },
+          {
+            "name": "X-Naiwa-Media-Revision",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数",
+              "title": "X-Naiwa-Media-Revision"
+            },
+            "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数"
           }
         ],
         "responses": {
@@ -427,6 +446,25 @@
               "title": "Id"
             },
             "description": "收录编号"
+          },
+          {
+            "name": "X-Naiwa-Media-Revision",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数",
+              "title": "X-Naiwa-Media-Revision"
+            },
+            "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数"
           }
         ],
         "responses": {
@@ -537,6 +575,23 @@
               "default": false,
               "title": "Download"
             }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
           }
         ],
         "responses": {
@@ -638,6 +693,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "指定的媒体版本已变，请重新读取详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         }
       }
@@ -695,6 +760,25 @@
               "title": "Cursor"
             },
             "description": "上一页的 next_cursor，首页省略"
+          },
+          {
+            "name": "X-Naiwa-Media-Revision",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数",
+              "title": "X-Naiwa-Media-Revision"
+            },
+            "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数"
           }
         ],
         "responses": {
@@ -955,6 +1039,27 @@
         ],
         "summary": "标签和系列的馆藏数与封面",
         "operationId": "categories_api_v1_categories_get",
+        "parameters": [
+          {
+            "name": "X-Naiwa-Media-Revision",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数",
+              "title": "X-Naiwa-Media-Revision"
+            },
+            "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1040,6 +1145,25 @@
               "title": "Cursor"
             },
             "description": "上一页的 next_cursor，首页省略"
+          },
+          {
+            "name": "X-Naiwa-Media-Revision",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数",
+              "title": "X-Naiwa-Media-Revision"
+            },
+            "description": "传 1 时附带当前文件版本，用于图片请求的 revision 参数"
           }
         ],
         "responses": {
@@ -2852,6 +2976,15 @@
             "title": "Gif Ids",
             "description": "封面中的 GIF 编号"
           },
+          "cover_revisions": {
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "type": "object",
+            "title": "Cover Revisions",
+            "description": "请求媒体版本时返回的封面编号与版本"
+          },
           "covers": {
             "items": {
               "type": "integer",
@@ -3004,7 +3137,8 @@
               "FORBIDDEN",
               "RATE_LIMITED",
               "LOGIN_NAME_TAKEN",
-              "WEAK_PASSWORD"
+              "WEAK_PASSWORD",
+              "MEDIA_CHANGED"
             ],
             "title": "Code"
           },
@@ -3325,6 +3459,19 @@
             ],
             "title": "Duration Ms",
             "description": "GIF 单轮声明时长，不乘循环次数"
+          },
+          "media_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Revision",
+            "description": "请求媒体版本时返回。仅用于核对当前文件，不是历史文件地址"
           }
         },
         "additionalProperties": false,

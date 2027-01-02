@@ -74,6 +74,9 @@ async def artifacts() -> dict[str, bytes]:
             files[f"mock/images/{item['id']}.{ext}"] = image.content
         add_gif_fixture(app)
         await sample("gif", "memes?media_type=gif")
+        api.headers["X-Naiwa-Media-Revision"] = "1"
+        # The synthetic GIF has stable bytes. The PNG encoder can vary across platforms.
+        await sample("media-revision", "memes?media_type=gif")
     return files
 
 

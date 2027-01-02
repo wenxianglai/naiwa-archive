@@ -1,5 +1,6 @@
 """Relational storage for the archive and accounts."""
 from datetime import datetime
+from hashlib import sha256
 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, UniqueConstraint, false, func, text
@@ -93,10 +94,19 @@ class ArchiveItem(Created, Base):
     def series(self) -> str | None:
         return self.collection.name if self.collection else None
 
-    def as_meme(self, tags: list[str] | None = None) -> Meme:
+    @property
+    def media_revision(self) -> str:
+        # Old imports can lack media_version. Bind the logical ID, local owner/version
+        # and content-addressed object to one token, independent of likes or edits.
+        original = media_name(self.media_owner_id or self.id, self.media_version, self.extension)
+        identity = f"{self.id}:{original}:{self.sha256}"
+        return sha256(identity.encode()).hexdigest()[:32]
+
+    def as_meme(self, tags: list[str] | None = None, *, revisions: bool = False) -> Meme:
         return Meme(id=self.id, tag=self.tag if tags is None else tags, series=self.series, likes=self.likes,
                     name=self.name, width=self.width, height=self.height, created_at=self.created_at,
                     media_type=self.media_type, animated=self.animated,
+                    media_revision=self.media_revision if revisions else None,
                     frame_count=self.frame_count, duration_ms=self.duration_ms)
 
     @classmethod
