@@ -145,7 +145,7 @@ def serve(models: Path, folder: Path, pipe: Connection) -> None:
                 with warnings.catch_warnings():
                     warnings.simplefilter("error", Image.DecompressionBombWarning)
                     with Image.open(path, formats=[kind]) as image:
-                        if getattr(image, "is_animated", False):
+                        if getattr(image, "is_animated", False) or image.get_format_mimetype() == "image/apng":
                             raise ValueError
                         image.verify()
                 result = suggestion(predict(path), version)

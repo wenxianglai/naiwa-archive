@@ -73,12 +73,27 @@ def serve_light(models: Path, inbox: Path) -> int:
     return 0
 
 
+def static_for_model(stream: BinaryIO) -> bool:
+    # This script also runs in a separate ML environment, without the admin package.
+    header = stream.read(8)
+    if header.startswith((b"GIF87a", b"GIF89a")):
+        return False
+    if header != b"\x89PNG\r\n\x1a\n":
+        return True
+    from PIL import Image
+    stream.seek(0)
+    try:
+        with Image.open(stream, formats=["PNG"]) as image:
+            return image.get_format_mimetype() == "image/png" and not getattr(image, "is_animated", False)
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        return False
+
+
 def digest_of(path: Path) -> str | None:
     """None when nobody can read the file, for example because it was just moved."""
     try:
-        # This script runs in a separate ML environment. A renamed GIF must not reach it.
         with path.open("rb") as stream:
-            if stream.read(6) in (b"GIF87a", b"GIF89a"):
+            if not static_for_model(stream):
                 return None
             stream.seek(0)
             return file_digest(stream, "sha256").hexdigest()

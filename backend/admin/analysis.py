@@ -3,6 +3,7 @@ import json
 import logging
 import os
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
 import subprocess
@@ -13,8 +14,7 @@ from admin.opinions import Opinion, current_review_version
 from admin.review_head import ReviewHead
 from admin.uploads import read_picture
 from app.database import PROJECT, setting
-from app.services.gif import is_gif
-from scripts.ask_model import MODELS
+from scripts.ask_model import MODELS, static_for_model
 from scripts.naiwa_vision import Classifier, load_filter
 
 SCRIPT = PROJECT / "backend/scripts/ask_model.py"
@@ -114,7 +114,7 @@ class Analyzer:
             if not S_ISREG(path.lstat().st_mode):
                 raise ValueError("审核图片必须是普通文件")
             raw = read_picture(path)
-            if is_gif(raw) or sha256(raw).hexdigest() != answer["digest"]:
+            if not static_for_model(BytesIO(raw)) or sha256(raw).hexdigest() != answer["digest"]:
                 raise ValueError("推理期间图片已改变")
             decision, score = self.review_head.classify(raw, answer["score"], answer["model"])
             if current_review_version(self.root) != version:
@@ -144,7 +144,7 @@ class Analyzer:
                 return
         try:
             raw = read_picture(path)
-            if is_gif(raw) or ("digest" in answer and sha256(raw).hexdigest() != answer["digest"]):
+            if not static_for_model(BytesIO(raw)) or ("digest" in answer and sha256(raw).hexdigest() != answer["digest"]):
                 return
             score = self.vision(raw)
         except Exception:

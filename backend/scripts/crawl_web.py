@@ -205,7 +205,7 @@ def discover(db, feeds, budget, progress, excluded=frozenset()):
 
 
 def library(root, inbox):
-    files = {d: entry.path for d, entry in _scan(inbox).items() if entry.media_type == "static"}
+    files = {d: entry.path for d, entry in _scan(inbox).items() if entry.can_analyze}
     originals = (path for path in (root / "original").glob("*")
                  if path.suffix.lower() in STATIC_SUFFIXES and not path.is_symlink() and path.is_file())
     for path, digest in file_digests(originals):

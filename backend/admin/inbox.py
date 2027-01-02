@@ -73,6 +73,7 @@ class Fingerprint(NamedTuple):
     height: int
     media_type: MediaType
     timing: GifTiming | None = None
+    apng: bool = False
 
 
 class _FileKey(NamedTuple):
@@ -134,6 +135,11 @@ class Entry:
     timing: GifTiming | None = None
     other_reasons: tuple[str, ...] = ()
     source_title: str | None = None
+    apng: bool = False
+
+    @property
+    def can_analyze(self) -> bool:
+        return self.media_type == "static" and not self.apng
 
     @property
     def can_reupload(self) -> bool:
@@ -186,12 +192,20 @@ def _inspect_gif(raw: bytes) -> tuple[int, int, GifTiming]:
         return first.width, first.height, GifTiming(decoded.frame_count, decoded.duration_ms)
 
 
-def inspect_picture(raw: bytes) -> tuple[int | None, int, int]:
+class _UnsupportedAnimation(Exception):
+    pass
+
+
+def inspect_picture(raw: bytes, *, report_animation: bool = False) -> tuple[int | None, int, int]:
     try:
         if is_gif(raw):
             width, height, _ = _inspect_gif(raw)
             return None, width, height
         with Image.open(BytesIO(raw), formats=["JPEG", "PNG"]) as source:
+            if source.get_format_mimetype() == "image/apng" or getattr(source, "is_animated", False):
+                if report_animation:
+                    raise _UnsupportedAnimation
+                return None, 0, 0
             width, height = source.size
             source.draft("L", (128, 128))
             frame = source.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
@@ -217,7 +231,10 @@ def _picture(raw: bytes, digest: str) -> Fingerprint:
                 width, height, timing = _inspect_gif(raw)
                 value = Fingerprint(digest, None, width, height, "gif", timing)
             else:
-                value = Fingerprint(digest, *inspect_picture(raw), "static")
+                try:
+                    value = Fingerprint(digest, *inspect_picture(raw, report_animation=True), "static")
+                except _UnsupportedAnimation:
+                    value = Fingerprint(digest, None, 0, 0, "static", apng=True)
             with _CACHE_LOCK:
                 _PICTURES[digest] = value
                 if len(_PICTURES) > _CACHE_LIMIT:
@@ -317,7 +334,7 @@ def file_digests(paths: Iterable[Path]) -> Iterator[tuple[Path, str]]:
     # 采集和入队查重需要完整的原图清单，读取失败时不能当作没有重复图。
     files = ((path, path.stat(), None) for path in paths)
     for path, _, _, picture in _fingerprints(files, skip_unreadable=False):
-        if picture.media_type == "static":
+        if picture.media_type == "static" and not picture.apng:
             yield path, picture.digest
 
 
@@ -331,12 +348,12 @@ def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | No
                     report.incomplete = True
 
     for path, stat, reason, picture in _fingerprints(files(), inbox=True, report=report):
-        digest, dhash, width, height, kind, timing = picture
+        digest, dhash, width, height, kind, timing, apng = picture
         if (kind == "gif") != (path.suffix.lower() == ".gif"):
             # A mismatched file placed directly in inbox can still be rejected by hand.
             kind, dhash, width, height, timing = "gif", None, 0, 0, None
         yield Entry(digest, path, path.name, stat.st_size, reason, dhash,
-                    width, height, getattr(stat, "st_birthtime", stat.st_mtime), kind, timing)
+                    width, height, getattr(stat, "st_birthtime", stat.st_mtime), kind, timing, apng=apng)
 
 
 def _group(copies: Iterable[Entry]) -> dict[str, Entry]:
@@ -559,8 +576,10 @@ def _forget(path: Path):
 
 
 def _review_bytes(entry: Entry) -> bytes | None:
-    if entry.media_type == "gif" and not entry.width:
-        raise HTTPException(422, "GIF 损坏、超限或扩展名与内容不符")
+    if not entry.width:
+        if entry.media_type == "gif":
+            raise HTTPException(422, "GIF 损坏、超限或扩展名与内容不符")
+        raise HTTPException(422, "请选择完整的静态 JPEG 或 PNG")
     return _verified(entry)
 
 
@@ -704,7 +723,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             begin_request(db, write=False)
             entries = sorted(refresh().values(), key=lambda e: natural_key(e.path))
             library = _library(db, root) if entries else {}
-            waiting = any(entry.media_type == "static" and entry.reason is None and entry.digest not in library
+            waiting = any(entry.can_analyze and entry.reason is None and entry.digest not in library
                           for entry in entries)
             shown = _shown_hashes(db, root) if waiting else []
             pictures = [_view(entry, library.get(entry.digest), shown) for entry in entries]
@@ -741,7 +760,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             entries = _scan(inbox)
             library = _library(db, root)
             if source and source.asset and digest not in entries and digest not in library:
-                files = {d: e.path for d, e in entries.items() if e.media_type == "static"}
+                files = {d: e.path for d, e in entries.items() if e.can_analyze}
                 for path, key in file_digests(Path(entry.path) for entry in _listing(root / "original")
                                               if Path(entry.name).suffix.lower() in STATIC_SUFFIXES):
                     if key in library:
@@ -862,9 +881,9 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
         with changing(), Session(engine) as db:
             selected = set(selection.digests) - _library(db, root).keys()
             waiting = [entry for digest, entry in _scan(inbox).items() if digest in selected and entry.reason is None]
-            files = {e.digest: e.path.absolute() for e in waiting if e.media_type == "static"}
+            files = {e.digest: e.path.absolute() for e in waiting if e.can_analyze}
             if waiting and not files:
-                raise HTTPException(422, "GIF 不支持自动修复，请直接人工审核")
+                raise HTTPException(422, "自动修复只支持完整的静态 JPEG 或 PNG，GIF 请直接人工审核")
             return jobs.start(files)
 
     router.get("/inbox/restore-jobs")(jobs.status)
@@ -906,7 +925,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             library = _library(db, root)
             if digest in library:
                 raise HTTPException(409, conflict)
-            if expected is not None and entry.media_type == "gif":
+            if expected is not None and not entry.can_analyze:
                 if expected != (None, None, False):
                     raise HTTPException(409, "重复提示已变化，请重新预览")
             elif expected is not None:
@@ -917,7 +936,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                 view = _view(entry, None, shown)
                 waiting = [view if item.digest == digest else dict(digest=item.digest, state="waiting", similar=None)
                            for item in sorted(entries.values(), key=lambda e: natural_key(e.path))
-                           if not item.reason and item.digest not in library and item.media_type == "static"]
+                           if not item.reason and item.digest not in library and item.can_analyze]
                 add_opinions(waiting, inbox, originals, root=root, models=light)
                 if (view["similar"], view["twin"], view.get("indexing", False)) != expected:
                     raise HTTPException(409, "重复提示已变化，请重新预览")
@@ -955,7 +974,8 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             entries = refresh()
             current = entries.get(digest)
             library = _library(db, root)
-            if not current or current.reason or digest in library or _verified(current) is None:
+            if (not current or current.reason or not current.can_analyze
+                    or digest in library or _verified(current) is None):
                 raise HTTPException(409, conflict)
             answer = result["row"]
             copy = answer.get("copy_of")

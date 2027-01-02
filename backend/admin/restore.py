@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from admin.manage import validated_image
+from admin.opinions import supports_model
 from app.database import PROJECT, setting
 from app.light_models import light_models, light_python
 from app.services.gif import is_gif
@@ -67,7 +68,7 @@ def _current(file: Path, review: dict | None) -> Preview | None:
 
 
 def add_reports(root: Path, pictures: list[dict]) -> None:
-    waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting" and p.get("media_type") != "gif"}
+    waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting" and supports_model(p)}
     if not waiting:
         return
     try:
