@@ -145,8 +145,10 @@ def test_read_limit_from_content_or_known_gif(monkeypatch):
     assert gif.read_media(ShortReads(b"abc")) == b"abc"
     other = b"\xff\xd8" + raw * 2
     assert gif.read_media(ShortReads(other)) == other
+    with pytest.raises(gif.GifTooLarge, match="MiB"):
+        gif.decode_gif(raw + b";")
     for stream, known in [(ShortReads(raw * 2), False), (BytesIO(other), True)]:
-        with pytest.raises(ValueError, match="MiB"):
+        with pytest.raises(gif.GifTooLarge, match="MiB"):
             gif.read_media(stream, gif=known)
         assert stream.tell() == len(raw) + 1
 

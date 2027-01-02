@@ -24,6 +24,10 @@ _BAD_COVER = "GIF 封面必须是尺寸正确的完整静态 PNG"
 _COVER_ERRORS = (OSError, SyntaxError, StructError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning)
 
 
+class GifTooLarge(ValueError):
+    """The byte limit was exceeded before decoding, including during a bounded read."""
+
+
 def is_gif(raw: bytes) -> bool:
     return raw.startswith((b"GIF87a", b"GIF89a"))
 
@@ -98,7 +102,7 @@ def read_media(stream: BinaryIO, *, gif: bool = False) -> bytes:
         if not chunk:
             return data.getvalue()
         data.write(chunk)
-    raise ValueError(_TOO_LARGE)
+    raise GifTooLarge(_TOO_LARGE)
 
 
 def _blocks(stream: BytesIO) -> Iterator[bytes]:
@@ -252,7 +256,7 @@ def _decode(raw: bytes) -> DecodedImage:
 def decode_gif(raw: bytes) -> DecodedImage:
     """Validate all frames. The caller owns the returned RGBA image and the original bytes."""
     if len(raw) > GIF_MAX_BYTES:
-        raise ValueError(_TOO_LARGE)
+        raise GifTooLarge(_TOO_LARGE)
     if not is_gif(raw):
         raise ValueError(_INVALID)
     with _DECODERS:
