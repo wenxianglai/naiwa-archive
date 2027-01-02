@@ -153,10 +153,14 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         return FileResponse(path, media_type=row.media_file(size).mime)
 
     @app.get("/library/{item_id}/image")
-    async def image(item_id: int, size: Size = "original"):
+    async def image(item_id: int, size: Size = "original", v: str | None = None):
         row = await previews.get(engine, item_id)
         if row is None:
             raise HTTPException(404, "找不到这条档案")
+        # Admin already sends the file digest. Do not serve a replacement under
+        # the previous file's URL while a review or repair preview is open.
+        if v is not None and v != row.sha256:
+            raise HTTPException(409, "图片已更换，请刷新后重试")
         async with image_slots:
             return await run_in_threadpool(read_image, row, size)
 

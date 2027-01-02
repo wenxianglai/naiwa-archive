@@ -94,6 +94,24 @@ def test_edit_visibility_and_replace_both_directions(tmp_path):
         assert not retained["added"] and retained["state"] == "accepted"
 
 
+def test_admin_cover_and_original_reject_the_digest_from_before_replacement(tmp_path):
+    jpeg = sample((200, 200), mode="RGB", codec="JPEG")
+    gif = gif_bytes()
+    with site(tmp_path) as client:
+        ingest(jpeg, Metadata(), tmp_path, client.app.state.engine)
+        stale = sha256(jpeg).hexdigest()
+        url = "/library/1/image"
+        assert client.get(url, params={"v": stale}).content == jpeg
+        current = replacement(client, jpeg, gif, name="new.gif")["digest"]
+        for size in ("320", "640", "original"):
+            reply = client.get(url, params={"v": stale, "size": size})
+            assert reply.status_code == 409
+            assert reply.headers["content-type"] == "application/json"
+            result = client.get(url, params={"v": current, "size": size})
+            assert result.content == client.get(url, params={"size": size}).content
+            assert result.headers["content-type"] == ("image/gif" if size == "original" else "image/png")
+
+
 def test_batch_undo_checks_explicit_previous_name_under_lock_and_accepts_legacy_rows(tmp_path):
     with site(tmp_path) as client:
         engine = client.app.state.engine
