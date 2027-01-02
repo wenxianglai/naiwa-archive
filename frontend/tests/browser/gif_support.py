@@ -344,6 +344,7 @@ def test_flow(visit):
     if mode == "reduced":
         expect(toggle).to_have_text("播放 GIF")
         assert not any(row["phase"] == "switch" for row in archive.originals())
+        archive.phase = "manual-switch"
         toggle.click()
     decoded(page, playing)
     assert before.evaluate("img => !img.isConnected && !img.hasAttribute('src')")
@@ -569,13 +570,16 @@ def test_replaced_original_after_playback(visit):
     page.goto(BASE + "/explore")
     card = page.locator('[data-code="NW-000001"]')
     card.click()
+    archive.phase = "detail"
     page.locator(".action-open").click()
     playing = '.picture-stage img[src*="size=original"]:visible'
     decoded(page, playing)
+    archive.phase = "list"
     page.locator(".picture-back").click()
     page.emulate_media(reduced_motion="reduce")
     archive.replaced = 1
     card.click()
+    archive.phase = "replaced"
     page.locator(".action-open").click()
     static = decoded(page, playing)
     expect(page.locator(".gif-toggle")).to_have_count(0)
@@ -612,6 +616,7 @@ def test_replaced_static_cache(visit):
     expect(toggle).to_have_text("播放 GIF")
     expect(page.locator('.picture-stage img[src*="size=original"]')).to_have_count(0)
     assert not archive.originals()
+    archive.phase = "manual"
     toggle.click()
     decoded(page, '.picture-stage img[src*="size=original"]:visible')
     assert len(archive.originals()) == 1
@@ -632,6 +637,7 @@ def test_replaced_filtered_list(visit, media, picture, count):
     target.click()
     # 分页已完成，管理员换图。返回时暂扣重新取的第一页，核对旧卡片立即消失。
     archive.replaced = picture
+    archive.phase = "replaced"
     page.locator(".action-open").click()
     if media == "static":
         expect(page.locator(".gif-toggle")).to_have_text("播放 GIF")
@@ -639,6 +645,7 @@ def test_replaced_filtered_list(visit, media, picture, count):
         decoded(page, '.picture-stage img[src*="size=original"]:visible')
     waiting = []
     page.route(re.compile(r"/api/v1/memes\?.*media_type=" + media), lambda route: waiting.append(route), times=1)
+    archive.phase = "list"
     page.locator(".picture-back").click()
     expect(page).to_have_url(url)
     expect(target).to_have_count(0)
@@ -659,11 +666,13 @@ def test_cached_gif_waits_for_detail_and_can_retry(visit):
     page.locator('[data-code="NW-000001"]').click()
     waiting = []
     page.route(BASE + "/api/v1/memes/1", lambda route: waiting.append(route), times=1)
+    archive.phase = "detail"
     page.locator(".action-open").click()
     decoded(page, '.picture-stage img[src*="size=640"]:visible')
     expect(page.locator(".gif-toggle")).to_have_count(0)
     assert not archive.originals()
     waiting[0].fulfill(status=503, json={"detail": "暂时无法确认格式"})
+    archive.phase = "retry"
     page.get_by_role("button", name="再试一次", exact=True).click()
     decoded(page, '.picture-stage img[src*="size=original"]:visible')
     assert len(archive.originals()) == 1
