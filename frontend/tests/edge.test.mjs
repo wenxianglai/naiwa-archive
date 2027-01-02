@@ -5,6 +5,7 @@ import worker from '../../edge/worker.mjs'
 const site = 'https://naiwa-archive.com'
 const origin = 'https://demo.up.railway.app'
 const key = 'a'.repeat(32)
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQ2MLwHwADwAHcSTTuEgAAAABJRU5ErkJggg==', 'base64')
 
 function setup(t, server) {
   const entries = new Map()
@@ -19,6 +20,7 @@ function setup(t, server) {
   globalThis.caches = { default: {
     match: async req => entries.get(req.url)?.clone(),
     put: async (req, res) => entries.set(req.url, res),
+    delete: async req => entries.delete(req.url),
   } }
   t.after(() => { globalThis.caches = previous })
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -225,13 +227,13 @@ test('GIF 原件与两份 PNG 分开缓存，下载保留字节，换图和下�
   const reads = []
   env.MEDIA.get = async name => {
     reads.push(name)
-    return name.endsWith('.gif') ? {body: gif, httpMetadata: {contentType: 'image/gif'}} : {body: name}
+    return name.endsWith('.gif') ? {body: gif, httpMetadata: {contentType: 'image/gif'}} : {body: png}
   }
   for (const size of ['320', '640']) {
     const cover = await call(path + '?size=' + size)
     assert.equal(cover.headers.get('content-type'), 'image/png')
     assert.equal(cover.headers.get('content-disposition'), 'inline; filename="naiwa-3001.png"')
-    assert.equal(await cover.text(), folder + size + '.png')
+    assert.deepEqual(Buffer.from(await cover.arrayBuffer()), png)
   }
   assert.deepEqual(reads, [folder + '320.png', folder + '640.png'])
   for (const [query, disposition] of [['?size=original', 'inline'], ['?download=true', 'attachment'], ['', 'inline']]) {
@@ -251,7 +253,8 @@ test('GIF 原件与两份 PNG 分开缓存，下载保留字节，换图和下�
   assert.equal((await call(path, {cookie: 'test'})).status, 200)
   assert.equal(reads.length, 4)
   folder = 'archive/' + 'b'.repeat(64) + '/'
-  assert.equal(await (await call(path + '?size=320')).text(), folder + '320.png')
+  assert.deepEqual(Buffer.from(await (await call(path + '?size=320')).arrayBuffer()), png)
+  assert.equal(reads.at(-1), folder + '320.png')
   assert.equal((await call(path)).status, 200)
   assert.equal(reads.at(-1), folder + 'original.gif')
   folder = ''
@@ -285,12 +288,92 @@ test('Worker 拒绝非法对象和以动图代替封面，缺图不回退，重�
   env.MEDIA.get = async () => ({body: 'wrong', httpMetadata: {contentType: 'image/gif'}})
   assert.equal((await call(path + '?size=320')).status, 502)
   assert.equal(entries.size, 0)
-  env.MEDIA.get = async name => ({body: name})
+  env.MEDIA.get = async name => ({body: name.endsWith('.png') ? png : name})
   entries.set(site + '/_edge/' + folder + file, new Response('wrong', {headers: {'Content-Type': 'image/gif'}}))
-  assert.equal(await (await call(path + '?size=320')).text(), folder + file)
-  for (file of ['original.jpg', 'original.png']) {
-    assert.equal(await (await call(path + '?size=640')).text(), folder + file)
+  assert.deepEqual(Buffer.from(await (await call(path + '?size=320')).arrayBuffer()), png)
+  file = 'original.jpg'
+  assert.equal(await (await call(path + '?size=640')).text(), folder + file)
+  file = 'original.png'
+  assert.deepEqual(Buffer.from(await (await call(path + '?size=640')).arrayBuffer()), png)
+})
+
+test('PNG 封面拒绝无类型或伪装成 PNG 的 GIF 和短签名，修复后即能缓存', async t => {
+  let file
+  const folder = 'archive/' + 'a'.repeat(64) + '/'
+  const {call, env, entries} = setup(t, () => new Response(null, {headers: {'X-Naiwa-Media': folder + file}}))
+  for (file of ['320.png', '640.png', 'original.png']) {
+    const path = '/api/v1/memes/5/image?size=' + (file === '640.png' ? '640' : '320')
+    const cacheKey = site + '/_edge/' + folder + file
+    for (const bad of [
+      {body: 'GIF89a...'},
+      {body: 'GIF87a...', httpMetadata: {contentType: 'image/png'}},
+      {body: png.subarray(0, 7)},
+      {body: new Uint8Array([...png.subarray(0, 7), 0])},
+    ]) {
+      env.MEDIA.get = async () => bad
+      const result = await call(path)
+      assert.equal(result.status, 502)
+      assert.equal(result.headers.get('cache-control'), 'private, no-store')
+      assert.equal(entries.has(cacheKey), false)
+    }
+    let reads = 0
+    env.MEDIA.get = async () => {
+      reads++
+      return {body: new ReadableStream({ start(controller) {
+        controller.enqueue(png.subarray(0, 3))
+        controller.enqueue(png.subarray(3, 7))
+        controller.enqueue(png.subarray(7))
+        controller.close()
+      } })}
+    }
+    for (let i = 0; i < 2; i++) {
+      const valid = await call(path)
+      assert.equal(valid.headers.get('content-type'), 'image/png')
+      assert.deepEqual(Buffer.from(await valid.arrayBuffer()), png)
+    }
+    assert.equal(reads, 1)
+    assert.ok(entries.has(cacheKey))
   }
+})
+
+test('已缓存的错误 PNG 封面重新读取私有对象，带凭据、Range 和 HEAD 请求绕过缓存仍检查签名', async t => {
+  const path = '/api/v1/memes/5/image?size=320'
+  const name = 'archive/' + 'a'.repeat(64) + '/320.png'
+  const cacheKey = site + '/_edge/' + name
+  const {call, env, entries} = setup(t, () => new Response(null, {headers: {'X-Naiwa-Media': name}}))
+  entries.set(cacheKey, new Response('GIF89a...', {headers: {'Content-Type': 'image/png'}}))
+  let reads = 0
+  env.MEDIA.get = async () => {
+    reads++
+    return {body: png}
+  }
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(Buffer.from(await (await call(path)).arrayBuffer()), png)
+  }
+  assert.equal(reads, 1)
+  env.MEDIA.get = async () => ({body: 'GIF89a...'})
+  assert.equal((await call(path, {cookie: 'test'})).status, 502)
+  assert.equal((await call(path, {range: 'bytes=0-1'})).status, 502)
+  assert.equal((await call(path, {}, 'HEAD')).status, 502)
+  assert.deepEqual(Buffer.from(await (await call(path)).arrayBuffer()), png)
+})
+
+test('缓存和 R2 签名都错误时清理缓存，并在开头就停止读取对象', async t => {
+  const name = 'archive/' + 'a'.repeat(64) + '/640.png'
+  const {call, env, entries} = setup(t, () => new Response(null, {headers: {'X-Naiwa-Media': name}}))
+  entries.set(site + '/_edge/' + name, new Response('GIF89a...', {headers: {'Content-Type': 'image/png'}}))
+  let chunks = 0
+  let cancelled = false
+  env.MEDIA.get = async () => ({body: new ReadableStream({
+    pull(controller) {
+      controller.enqueue(Buffer.from('GIF89a...'))
+      if (++chunks === 100) controller.close()
+    },
+    cancel() { cancelled = true },
+  })})
+  assert.equal((await call('/api/v1/memes/5/image?size=640')).status, 502)
+  assert.equal(entries.size, 0)
+  assert.ok(cancelled && chunks < 100)
 })
 
 test('边缘生成的错误、回源结果和图片均使用 API 浏览器安全策略', async t => {
