@@ -146,7 +146,7 @@ function Review() {
 function Submissions() {
   return (
     <>
-      <div className="tools"><Bone width={80} /><h1 className="title-large">用户投稿</h1><Bone width={92} height={44} /></div>
+      <div className="submissions-heading"><h1 className="title-large">用户投稿</h1><Bone width={72} height={36} /></div>
       <div className="submission-desk">
         <nav><Thumbnails /></nav>
         <ReviewFocusSkeleton />
@@ -192,7 +192,11 @@ function BatchReview() {
         </div>
         <div className="queue-scroll"><div className="queue batch-grid"><Thumbnails /></div></div>
       </div>
-      <ReviewFocusSkeleton />
+      <div className="batch-focus">
+        <div className="sk-stage" />
+        <Bone height={48} radius={16} />
+        <div className="batch-actions"><Bone width={80} /><div className="batch-buttons"><Bone width={140} height={48} /></div></div>
+      </div>
     </div>
   );
 }
@@ -208,7 +212,7 @@ function Pictures() {
       <Chips />
       <div className="picture-browser">
         <div className="picture-wall">
-          <div className="wall-bar"><Bone width={64} /><Bone width={92} /></div>
+          <div className="wall-bar"><Bone width={92} /></div>
           <ul><ImageGrid /></ul>
         </div>
         <div className="edit-layout">

@@ -3,6 +3,15 @@ import type { ReactNode } from 'react';
 const sidebarFrame = <rect x="3" y="4" width="18" height="16" rx="3" />;
 
 const paths = {
+  add: <path d="M5 12h14M12 5v14" />,
+  remove: <path d="M5 12h14" />,
+  replace: <path d="M4 8h16l-4-4M20 16H4l4 4" />,
+  refresh: (
+    <>
+      <path d="M19 7.5v5h-5" />
+      <path d="M18.7 12.5a6.8 6.8 0 1 0-1.6 4.4" />
+    </>
+  ),
   models: <><rect x="4" y="4" width="16" height="16" rx="3" /><rect x="9" y="9" width="6" height="6" /><path d="M9 1v3m6-3v3M9 20v3m6-3v3M1 9h3m-3 6h3m16-6h3m-3 6h3" /></>,
   search: (
     <>

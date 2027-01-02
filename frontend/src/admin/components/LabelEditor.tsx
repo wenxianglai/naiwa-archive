@@ -119,6 +119,7 @@ export function SeriesPicker({ names, choice: { chosen, text }, hideLabel, extra
 interface TagPickerProps {
   readonly names: Names;
   readonly choice: TagChoice;
+  readonly placeholder?: string;
   readonly label?: string;
   readonly hideLabel?: boolean;
   readonly autoFocus?: boolean;
@@ -126,7 +127,7 @@ interface TagPickerProps {
 }
 
 /** 选几个标签，或者写新的，一次可以写几个，用逗号分开。选好的都在下面的一排里，再按一下去掉 */
-export function TagPicker({ names, choice, label = '标签', hideLabel, autoFocus, onChange }: TagPickerProps) {
+export function TagPicker({ names, choice, label = '标签', placeholder = '加一个标签', hideLabel, autoFocus, onChange }: TagPickerProps) {
   const { chosen, text } = choice;
   // 初始选中项靠前。滚动点选时保持按钮位置，图库、草稿和新输入的标签按名称去重。
   const [written, setWritten] = useState<readonly string[]>(chosen);
@@ -153,7 +154,7 @@ export function TagPicker({ names, choice, label = '标签', hideLabel, autoFocu
   return (
     <Group label={label} hideLabel={hideLabel}>
       <NameInput
-        placeholder="加一个标签"
+        placeholder={placeholder}
         autoFocus={autoFocus}
         value={text}
         onText={(next) => onChange({ chosen, text: next })}

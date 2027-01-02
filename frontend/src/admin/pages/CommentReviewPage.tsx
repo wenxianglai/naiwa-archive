@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bone, LoadingStatus } from '../../components/Skeleton';
 import { Icon } from '../../components/Icon';
+import { NavIcon } from '../components/NavIcon';
 import { QueueSteps, revealSelection } from '../features/review/QueueControls';
 import { PressButton } from '../components/PressButton';
 import { api, imageOf, type CommentDecision, type CommentQueue, type CommentStatus, type ReviewComment } from '../data/api';
@@ -47,10 +48,18 @@ export function CommentReviewPage() {
             </button>
           ))}
         </div>
-        <button type="button" aria-expanded={filterOpen} aria-controls="picture-filter"
-          className="filter-toggle" onClick={() => setFilterOpen(!filterOpen)}>
-          <Icon name="search" />{picture ? codeOf(picture) : '筛选图片'}
-        </button>
+        <div className="intake-buttons comment-tools-actions" role="group" aria-label="评论审核工具">
+          <button type="button" aria-expanded={filterOpen} aria-controls="picture-filter"
+            className="intake-action filter-toggle" onClick={() => setFilterOpen(!filterOpen)}>
+            <span className="intake-icon"><NavIcon name="search" /></span>
+            <span>{picture ? codeOf(picture) : '筛选图片'}</span>
+            <Icon name="chevron-down" />
+          </button>
+          <button className="intake-action" data-primary type="button" onClick={() => reload(round + 1)}>
+            <span className="intake-icon"><NavIcon name="refresh" /></span>
+            <span>刷新列表</span>
+          </button>
+        </div>
         <form id="picture-filter" hidden={!filterOpen} onSubmit={(event) => {
           event.preventDefault();
           if (!invalid) show(status, number || undefined);
@@ -60,9 +69,6 @@ export function CommentReviewPage() {
           <button type="submit" className="text-button" disabled={invalid}>筛选</button>
           {!!picture && <button className="text-button" type="button" onClick={() => show(status)}>清除</button>}
         </form>
-        <button className="refresh-comments" type="button" onClick={() => reload(round + 1)}>
-          刷新列表
-        </button>
       </div>
       <Queue key={`${status}-${picture}-${round}`} status={status} picture={picture} />
     </main>

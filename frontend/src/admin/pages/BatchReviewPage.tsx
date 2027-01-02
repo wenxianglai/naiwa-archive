@@ -1,3 +1,6 @@
+import { NavIcon } from '../components/NavIcon';
+import { useQueueResize } from '../features/review/useQueueResize';
+import { useConfirmation } from '../components/useConfirmation';
 // 标签页。预览当前图片，批量修改只作用于勾选项。
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -24,9 +27,14 @@ import type { SeriesChoice, TagChoice } from '../labels';
 import { isEnter, LONGEST_NAME, seriesIn, tagsIn } from '../labels';
 import { say, tell } from '../messages';
 
-const MODES = { add: '追加', remove: '移除', replace: '替换全部' } as const;
+const MODES = {
+  add: { label: '添加标签', hint: '保留原有标签，再加上你选的标签。', placeholder: '输入要添加的标签' },
+  remove: { label: '移除标签', hint: '只移除你选的标签，其他标签保持不变。', placeholder: '输入要移除的标签' },
+  replace: { label: '替换全部标签', hint: '每张图片都将只保留这次选中的标签。', placeholder: '输入替换后的完整标签列表' },
+} as const;
 const NO_SERIES: SeriesChoice = { chosen: undefined, text: '' };
 const NO_TAGS: TagChoice = { chosen: [], text: '' };
+const batchQueueWidth = () => window.matchMedia('(max-width: 1180px)').matches ? 240 : 272;
 
 export function BatchReviewPage() {
   useTitle('标签');
@@ -34,6 +42,7 @@ export function BatchReviewPage() {
 }
 
 function BatchReview() {
+  const { ask, confirmation } = useConfirmation();
   const [dialog, setDialog] = useState<Preview | null>(null);
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -53,6 +62,9 @@ function BatchReview() {
   const [editing, setEditing] = useState<'series' | 'tags' | null>(null);
   const [showTop, setShowTop] = useState(false);
   const queueRef = useRef<HTMLDivElement>(null);
+  const { deskRef, style: queueStyle, divider } = useQueueResize(
+    queueRef, 'batch-queue', '调整待标注图片队列宽度', undefined, batchQueueWidth,
+  );
   const waiting = useMemo(() => filterEntries(pending, filters, query), [pending, filters, query, version]);
   const [mode, setMode] = useState<TagMode>('add');
   const [series, setSeries] = useState(NO_SERIES);
@@ -171,7 +183,10 @@ function BatchReview() {
   }
 
   async function revert() {
-    if (!undo || !window.confirm(`要${undo.text} ${count(undo.count)} 张吗？已改变的图片会跳过。`)) return;
+    if (!undo || !await ask({
+      icon: 'tags', title: undo.text, action: undo.text,
+      message: `要${undo.text} ${count(undo.count)} 张吗？已改变的图片会跳过。`,
+    })) return;
     setSaving(true);
     try {
       const done = await undo.run();
@@ -208,7 +223,8 @@ function BatchReview() {
 
   return (
     <main className="page page-batch-review" aria-label="标签">
-      <div className="batch-workspace page-review">
+      {confirmation}
+      <div className="batch-workspace page-review" ref={deskRef} style={queueStyle}>
         <aside className="queue-column" aria-label="待审图片队列">
           <div className="batch-options">
             <div className="queue-filters">
@@ -234,7 +250,7 @@ function BatchReview() {
                 <button type="button" className="text-button" disabled={saving} onClick={() => selectAll(false)}>
                   清空选择
                 </button>
-              ) : <span className="muted">Shift 连选</span>}
+              ) : null}
             </div>
           </div>
           <div className="queue-scroll">
@@ -255,6 +271,7 @@ function BatchReview() {
             }}><Icon name="chevron-down" />跳转上方</button>}
           </div>
         </aside>
+        {current && divider}
         <section className="batch-focus" aria-label="图片预览与批量编辑">
           {current ? (
             <>
@@ -268,7 +285,7 @@ function BatchReview() {
                   合集<span>{collection === null ? '清空合集' : collection || currentLabels?.series || '选择合集'}</span>
                 </button>
                 <button type="button" aria-expanded={editing === 'tags'} onClick={() => edit('tags')}>
-                  标签<span>{edits.length ? MODES[mode] + ' · ' + edits.join('、') : currentLabels?.tag.join('、') || '选择标签'}</span>
+                  标签<span>{edits.length ? MODES[mode].label + ' · ' + edits.join('、') : currentLabels?.tag.join('、') || '选择标签'}</span>
                 </button>
                 {editing === 'series' && <SeriesPicker names={allNames} choice={series} onChange={setSeries}
                   extra={[['不变', undefined], ['清空', null]]} />}
@@ -276,10 +293,13 @@ function BatchReview() {
                   <div className="tabs" role="group" aria-label="标签操作">
                     {(Object.keys(MODES) as TagMode[]).map((key) => (
                       <button type="button" key={key} aria-pressed={key === mode}
-                        onClick={() => setMode(key)}>{MODES[key]}</button>
+                        onClick={() => setMode(key)}>
+                        <NavIcon name={key} />{MODES[key].label}
+                      </button>
                     ))}
                   </div>
-                  <TagPicker names={allNames} choice={tags} onChange={setTags} />
+                  <p className="tag-mode-hint muted" aria-live="polite">{MODES[mode].hint}</p>
+                  <TagPicker names={allNames} choice={tags} onChange={setTags} hideLabel placeholder={MODES[mode].placeholder} />
                 </div>}
               </fieldset>
             </>

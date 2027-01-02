@@ -1,5 +1,5 @@
 import type { ChangeEvent } from 'react';
-import { useLayoutEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
@@ -33,7 +33,6 @@ export function PictureWall({ current, rows, sort, selected, onSort, onSelect, o
   return (
     <section className="picture-wall" id="found" aria-label="图片列表">
       <div className="wall-bar">
-        <PickAll ids={ids} selected={selected} onSelect={onSelect} />
         <select
           aria-label="图片排序"
           value={SORTS.findIndex(({ key, direction }) => key === sort.key && direction === sort.direction)}
@@ -86,34 +85,3 @@ const SORTS: readonly (Sort & { label: string })[] = [
   { label: '最早收录', key: 'date', direction: 1 },
   { label: '按名称', key: 'name', direction: 1 },
 ];
-
-interface PickAllProps {
-  readonly ids: readonly number[];
-  readonly selected: ReadonlySet<number>;
-  readonly onSelect: (ids: readonly number[], isSelected: boolean) => void;
-}
-
-/** 只看画面上的这几行 */
-function PickAll({ ids, selected, onSelect }: PickAllProps) {
-  const boxRef = useRef<HTMLInputElement>(null);
-  const number = ids.filter((id) => selected.has(id)).length;
-  const isPartial = number > 0 && number < ids.length;
-
-  useLayoutEffect(() => {
-    boxRef.current!.indeterminate = isPartial;
-  }, [isPartial]);
-
-  return (
-    <label className="hit">
-      <input
-        ref={boxRef}
-        type="checkbox"
-        id="pick-all"
-        aria-label="全选"
-        checked={number > 0 && number === ids.length}
-        onChange={(event) => onSelect(ids, event.target.checked)}
-      />
-      全选
-    </label>
-  );
-}

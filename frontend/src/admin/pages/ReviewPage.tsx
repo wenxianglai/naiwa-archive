@@ -1,6 +1,5 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { Dialog, DialogHeader, DialogOption } from '../components/Dialog';
@@ -40,7 +39,7 @@ import { useInboxScan } from '../features/review/useInboxScan';
 import { useSuggestions } from '../features/review/useSuggestions';
 import { canRestore } from '../data/status';
 import { observeThumbnail } from '../features/review/thumbnail';
-import { rememberQueuePosition } from '../features/review/queuePosition';
+import { useQueueResize } from '../features/review/useQueueResize';
 import { ReviewForm, ReviewRestore } from '../features/review/ReviewForm';
 import { count, weightOf } from '../format';
 import { useDrop, useTitle } from '../hooks';
@@ -52,11 +51,6 @@ const TABS: readonly (readonly [EntryState, string])[] = [
   ['accepted', '已通过'],
   ['rejected', '已退回'],
 ];
-
-const MIN_QUEUE_WIDTH = 208;
-const MIN_PREVIEW_WIDTH = 320;
-const DIVIDER_WIDTH = 24;
-const RESIZE_STEP = 24;
 
 const pickFiles = async () => takeFiles(await chooseFiles());
 const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
@@ -86,17 +80,9 @@ function ReviewDesk() {
   const hasQueue = !pageProblem && list.length > 0;
   const [showBackTop, setShowBackTop] = useState(false);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
-  const deskRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{
-    x: number; width: number; next: number; frame: number; restore: () => void;
-  } | null>(null);
-  const [deskWidth, setDeskWidth] = useState(0);
-  const [preferredQueueWidth, setPreferredQueueWidth] = useState<number>();
-  const maxQueueWidth = Math.max(MIN_QUEUE_WIDTH, Math.min(
-    Math.floor(deskWidth * 0.6), deskWidth - MIN_PREVIEW_WIDTH - DIVIDER_WIDTH,
-  ));
-  const defaultQueueWidth = deskWidth <= 1116 ? 232 : 272;
-  const queueWidth = Math.min(preferredQueueWidth ?? defaultQueueWidth, maxQueueWidth);
+  const { deskRef, style: queueStyle, divider } = useQueueResize(
+    queueRef, 'review-queue', '调整审核队列宽度', hasQueue ? tab : undefined,
+  );
   const navigate = useNavigate();
   const digest = shown?.digest;
   const intake = useRef<HTMLDialogElement>(null);
@@ -109,16 +95,6 @@ function ReviewDesk() {
     return takeFiles(selection);
   });
   useEffect(() => cancelHistory, []);
-
-  useLayoutEffect(() => {
-    const deskElement = deskRef.current;
-    if (!deskElement) return;
-    const measure = () => setDeskWidth(deskElement.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(deskElement);
-    return () => observer.disconnect();
-  }, []);
 
   useLayoutEffect(() => {
     const queue = queueRef.current;
@@ -136,74 +112,6 @@ function ReviewDesk() {
     }
     return () => observer.disconnect();
   }, [hasQueue, tab]);
-
-  useLayoutEffect(() => () => {
-    if (!drag.current) return;
-    cancelAnimationFrame(drag.current.frame);
-    deskRef.current?.style.setProperty('--review-queue-width', `${drag.current.width}px`);
-    drag.current = null;
-  }, [tab, hasQueue]);
-
-  function clampWidth(width: number) {
-    return Math.min(maxQueueWidth, Math.max(MIN_QUEUE_WIDTH, width));
-  }
-
-  function startResize(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || !event.isPrimary || drag.current || !queueRef.current) return;
-    event.preventDefault();
-    event.currentTarget.focus({ preventScroll: true });
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = {
-      x: event.clientX, width: queueWidth, next: queueWidth, frame: 0,
-      restore: rememberQueuePosition(queueRef.current),
-    };
-  }
-
-  // 每帧只应用最后一次移动，松手时才提交宽度，避免反复渲染审核表单。
-  function paintWidth() {
-    const active = drag.current;
-    if (!active || !deskRef.current) return;
-    active.frame = 0;
-    deskRef.current.style.setProperty('--review-queue-width', `${active.next}px`);
-    active.restore();
-  }
-
-  function moveDivider(event: PointerEvent<HTMLDivElement>) {
-    const active = drag.current;
-    if (!active || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    const next = clampWidth(active.width + event.clientX - active.x);
-    if (next === active.next) return;
-    active.next = next;
-    if (!active.frame) active.frame = requestAnimationFrame(paintWidth);
-  }
-
-  function finishResize() {
-    const active = drag.current;
-    if (!active) return;
-    if (active.frame) {
-      cancelAnimationFrame(active.frame);
-      paintWidth();
-    }
-    drag.current = null;
-    if (active.next !== active.width) setPreferredQueueWidth(active.next);
-  }
-
-  function resizeWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
-    if (drag.current || !queueRef.current || !deskRef.current) return;
-    let next: number;
-    switch (event.key) {
-      case 'ArrowLeft': next = clampWidth(queueWidth - RESIZE_STEP); break;
-      case 'ArrowRight': next = clampWidth(queueWidth + RESIZE_STEP); break;
-      case 'Home': next = MIN_QUEUE_WIDTH; break;
-      case 'End': next = maxQueueWidth; break;
-      default: return;
-    }
-    event.preventDefault();
-    const restore = rememberQueuePosition(queueRef.current);
-    deskRef.current.style.setProperty('--review-queue-width', `${next}px`);
-    restore();
-    setPreferredQueueWidth(next);
-  }
 
   useEffect(() => {
     navigate(digest ? `/review/${digest}` : '/review', {
@@ -326,7 +234,7 @@ function ReviewDesk() {
       )}
       {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
       <div className="desk" id="desk" ref={deskRef} aria-busy={loadingPage}
-        style={{ '--review-queue-width': `${queueWidth}px`, '--review-divider-width': `${DIVIDER_WIDTH}px` } as CSSProperties}>
+        style={queueStyle}>
         <div className="queue-column" id="review-queue">
           <div id="queue-options" ref={queueOptionsRef}>
             {tab === 'waiting' && <Groups batch={batch} showStatus={!restoreOpen} />}
@@ -370,22 +278,7 @@ function ReviewDesk() {
         ) : (
           shown && images && (
             <>
-              <div
-                className="review-divider"
-                role="separator"
-                tabIndex={0}
-                aria-orientation="vertical"
-                aria-label="调整审核队列宽度"
-                aria-controls="review-queue"
-                aria-valuemin={MIN_QUEUE_WIDTH}
-                aria-valuemax={maxQueueWidth}
-                aria-valuenow={queueWidth}
-                aria-valuetext={`${queueWidth} 像素`}
-                onPointerDown={startResize}
-                onPointerMove={moveDivider}
-                onLostPointerCapture={finishResize}
-                onKeyDown={resizeWithKeyboard}
-              />
+              {divider}
               <section
                 className="review-focus"
                 id="review-panel"

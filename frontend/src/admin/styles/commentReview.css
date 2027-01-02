@@ -11,13 +11,12 @@
   .tools { justify-content: start; }
   .tabs [aria-pressed=true] { background: var(--panel); color: var(--ink); }
   .tabs [aria-pressed=true] .badge { background: var(--page); }
-  .tools > button { display: flex; gap: 4px; align-items: center; min-height: 40px; color: var(--muted); }
-  .filter-toggle { margin-left: auto; }
-  .filter-toggle .icon { width: 16px; height: 16px; }
+  .comment-tools-actions { margin-inline-start: auto; }
+  .filter-toggle[aria-expanded='true'] > .icon { rotate: 180deg; }
   form { order: 1; width: 100%; }
   form[hidden] { display: none; }
   @media (max-width: 640px) {
-    .filter-toggle { margin-left: 0; }
+    .comment-tools-actions { margin-inline-start: 0; }
   }
 
   form input {

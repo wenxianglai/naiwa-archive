@@ -518,33 +518,25 @@ html[data-over] .page::after {
 @media (min-width: 1080px) and (pointer: fine) {
   [data-letter-keys] main button[aria-keyshortcuts]::after {
     content: attr(aria-keyshortcuts);
-    margin-left: 6px;
-    padding: 2px 5px;
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--tag-ink);
-    font: 500 12px/16px var(--latin);
+    margin-inline-start: 4px;
     text-transform: uppercase;
   }
 }
 
-.nav-palette .palette-enter kbd,
-[data-letter-keys] .page-review #decide button[aria-keyshortcuts]::after {
+kbd,
+[data-letter-keys] main button[aria-keyshortcuts]::after {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 30px;
-  height: 26px;
-  padding: 0;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 4px;
   border: 1px solid var(--hairline);
   border-radius: 6px;
   background: var(--page);
-}
-
-[data-letter-keys] .page-review #decide button[aria-keyshortcuts]::after {
-  width: 26px;
-  height: 22px;
-  margin-left: 4px;
+  color: var(--tag-ink);
+  font: 500 12px/16px var(--latin);
+  white-space: nowrap;
 }
 
 /* 并排的两个按钮，一样宽 */

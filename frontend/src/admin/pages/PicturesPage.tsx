@@ -1,3 +1,4 @@
+import { NavIcon } from '../components/NavIcon';
 // 图片：图片墙，筛选、排序、选中很多张一起改，和上传。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -13,7 +14,7 @@ import { BatchDialog } from '../features/pictures/BatchDialog';
 import { ContributorDialog } from '../features/pictures/ContributorDialog';
 import type { Filter, Sort } from '../features/pictures/filter';
 import { isFound, NO_FILTER, readFilter, sortPictures, writeFilter } from '../features/pictures/filter';
-import { SeriesChips, StatusFilter } from '../features/pictures/FilterBar';
+import { SeriesChips, StatusFilter, StatusTabs } from '../features/pictures/FilterBar';
 import { PictureEditor, type EditorHandle } from '../features/pictures/PictureEditor';
 import { PictureWall } from '../features/pictures/PictureWall';
 import { startUpload } from '../features/pictures/uploads';
@@ -168,6 +169,7 @@ function Library() {
         <h1 className="title-large">图片</h1>
         {all.length > 0 && (
           <div className="picture-tools">
+            <StatusTabs status={filter.status} onChange={(status) => changeFilter({ status })} />
             <label className="search">
               <Icon name="search" />
               <input
@@ -179,10 +181,14 @@ function Library() {
                 onChange={(event) => changeFilter({ q: event.target.value.trim() }, event.target.value)}
               />
             </label>
-            <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
-            <button className="button button-small" type="button" id="open-upload" onClick={() => startUpload()}>
-              <Icon name="upload" /> 上传图片
-            </button>
+            <div className="intake-buttons" role="group" aria-label="图片工具">
+              <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
+              <button className="intake-action" data-primary type="button" id="open-upload" onClick={() => startUpload()}>
+                <span className="intake-icon"><NavIcon name="submissions" /></span>
+                上传图片
+                <Icon name="chevron-right" />
+              </button>
+            </div>
           </div>
         )}
       </header>
