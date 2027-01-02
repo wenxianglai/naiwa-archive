@@ -88,9 +88,17 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 
 探索、分类、排行将格式写入网址，搜索和翻页都带上 `media_type=gif` 或 `media_type=static`，全部格式省略该参数。个人主页沿用已点赞列表的全量搜索。单帧 GIF 也有 GIF 标识，老响应没有格式字段时按静态图浏览。
 
-图墙和相关推荐只取 320 或 640 的封面。打开详情默认播放原件，系统开启减少动态效果时先显示封面。停止播放会回到封面。复制或分享使用封面 PNG，保存原图下载 GIF。后台支持文件、拖放和文件夹导入，点播放查看动画，GIF 仅供人工审核。详见 [GIF 媒体约定](../docs/GIF.md)。
+图墙和相关推荐只取 320 或 640 的封面。探索页排版时跳过涉及 GIF 的相似关系。详情先显示封面，确认格式后才载入原件。GIF 默认播放，系统开启“减少动态效果”时需手动播放。停止播放回到封面。复制或分享使用封面 PNG，保存原图下载 GIF。
 
-在干净的 checkout 和隔离 Python 环境中，从仓库根目录打开 VS Code 终端运行以下命令。第一组使用合成响应和本机 5361 下载端口。第二组在随机回环端口启动真实的 Admin 和公开 API，用临时 SQLite 检查文件夹混合上传、审核、下载、下架及原静态图。两组均使用合成媒体。
+同一编号的列表与详情请求按发出顺序更新缓存，迟到的旧响应不能覆盖新格式。发现静态图与 GIF 互换时，两种格式的总数和游标同时失效。返回列表先隐藏不符合筛选条件的卡片，再从第一页补取到原来的浏览深度。
+
+后台支持选文件、拖放和文件夹导入。GIF 仅供人工审核，点播放查看动画。待审文件后缀有误时，补交同一内容且后缀正确的文件后，审核页会重读预览并保留手写标注。详见 [GIF 媒体约定](../docs/GIF.md)。
+
+在干净的 checkout 和隔离 Python 环境中，从仓库根目录打开 VS Code 终端运行以下命令。浏览器测试只使用合成媒体，并从构建目录读取 `preload.js`。
+
+- `gif_support.py` 使用合成响应，检查桌面、手机、减少动态效果、延迟列表响应、双向换图和审核预览。
+- `gif_roundtrip.py` 在随机回环端口启动本机 Admin 和公开 API，用临时 SQLite 检查文件夹混合上传、审核、下载、下架及原静态图。
+- `gif_lite.py` 在 Chromium 模拟 Safari 12 缺少的浏览器能力，检查轻量版筛选、分页、详情、手动播放、失败重试和偏好变化。
 
 ```bash
 npm --prefix frontend ci
@@ -99,10 +107,10 @@ npm --prefix frontend run build
 npm --prefix frontend run build:admin
 python -m pip install -r backend/requirements-dev.txt playwright==1.56.0
 python -m playwright install chromium
-python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py
+python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py frontend/tests/browser/gif_lite.py
 ```
 
-可将 `GIF_UI_PROOF` 指向临时目录保留截图和请求记录，`GIF_UI_PORT` 可改用其他空闲端口。已安装 Chromium 时可通过 `CHROMIUM` 指定可执行文件，省略浏览器安装步骤。
+可将 `GIF_UI_PROOF` 指向临时目录保留截图和请求记录。合成响应测试使用本机 5361 端口提供下载，可通过 `GIF_UI_PORT` 改用其他空闲端口。已安装 Chromium 时可通过 `CHROMIUM` 指定可执行文件，省略浏览器安装步骤。
 
 ## 目录结构
 
