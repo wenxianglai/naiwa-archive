@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
+import { Icon } from '../../../components/Icon';
 import type { Entry } from '../../data/api';
 import { useDraftVersion } from '../../data/drafts';
 import { names } from '../../data/library';
 import { count } from '../../format';
-import { orders, progress, reviewDefaults, reviewNames, states, type Filters } from './filters';
+import { reviewDefaults, orders, progress, reviewNames, states, type Filters } from './filters';
+import { QueueDropdown } from './QueueDropdown';
 
 export function useReviewOptions(entries: readonly Entry[]) {
   const version = useDraftVersion();
@@ -24,6 +26,15 @@ interface Props {
   compact?: boolean;
 }
 
+const orderChoices = (Object.keys(orders) as Filters['order'][]).map((value) => ({ value, label: orders[value] }));
+
+export function ReviewOrder({ value, change, disabled }: Pick<Props, 'value' | 'change' | 'disabled'>) {
+  return (
+    <QueueDropdown name="待审排序" prefix={<Icon name="sort" />}
+      choices={orderChoices} value={value.order} change={(order) => change({ ...value, order })} disabled={disabled} />
+  );
+}
+
 export function ReviewFilters({ options, visible, value, initial = reviewDefaults, change, disabled, compact }: Props) {
   const { stats, choices, total } = options;
   const percent = total ? Math.floor(stats.tagged * 100 / total) : 0;
@@ -34,7 +45,7 @@ export function ReviewFilters({ options, visible, value, initial = reviewDefault
     const labels = choices[field].map(({ name }) => name);
     // 当前筛选的最后一张图片改名后，保留选项，避免误显示成“全部”。
     if (current && !labels.includes(current)) labels.push(current);
-    return (
+    if (!compact) return (
       <select aria-label={label + '筛选'} value={current}
         onChange={(e) => change({ ...value, [field]: e.target.value })}>
         <option value="">全部{label}</option>
@@ -42,6 +53,13 @@ export function ReviewFilters({ options, visible, value, initial = reviewDefault
           <option key={name} value={name}>{name}{!used.has(name) && '（0）'}</option>
         ))}
       </select>
+    );
+    return (
+      <QueueDropdown name={label + '筛选'} prefix={<span className="queue-filter-label">{label}</span>}
+        choices={[{ value: '', label: '全部' }, ...labels.map((name) => ({
+          value: name, label: used.has(name) ? name : name + '（0）',
+        }))]}
+        value={current} change={(next) => change({ ...value, [field]: next })} disabled={disabled} />
     );
   }
   return (
@@ -64,14 +82,14 @@ export function ReviewFilters({ options, visible, value, initial = reviewDefault
       )}
       {menu('tag', '标签')}
       {menu('series', '合集')}
-      <select aria-label="待审排序" value={value.order}
+      {!compact && (<select aria-label="待审排序" value={value.order}
         onChange={(e) => change({ ...value, order: e.target.value as Filters['order'] })}>
         {Object.entries(orders).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-      </select>
+      </select>)}
       {value.order === 'random' && <button type="button" className="text-button"
         onClick={() => change({ ...value, seed: value.seed + 1 })}>重新打乱</button>}
       {active && <button type="button" className="text-button" onClick={() => change(initial)}>重置筛选</button>}
-      <span className="muted">当前 {count(visible)} 张</span>
+      {!compact && <span className="muted">当前 {count(visible)} 张</span>}
     </fieldset>
   );
 }

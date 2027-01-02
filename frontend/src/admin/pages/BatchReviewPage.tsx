@@ -1,5 +1,6 @@
-// 待审网格。整理草稿和正式审核是独立操作。
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+// 标签页。预览当前图片，批量修改只作用于勾选项。
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { SeriesPicker, TagPicker } from '../components/LabelEditor';
 import { PageData } from '../components/PageData';
@@ -9,9 +10,13 @@ import { waitingImageOf } from '../data/api';
 import { decidePlan, preview, renamePlan, savePlan, type Plan, type TagMode, type Undo } from '../features/review/batch';
 import { BatchPreview, type Preview } from '../features/review/BatchPreview';
 import { defaults, filterEntries } from '../features/review/filters';
-import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
-import { readInbox, useReviewRefresh } from '../features/review/desk';
-import { numberedSize, useEntryLabels } from '../features/review/opinion';
+import { QueueSteps } from '../features/review/QueueControls';
+import { QueueDropdown } from '../features/review/QueueDropdown';
+import { ReviewStage } from '../features/review/ReviewStage';
+import { ReviewFilters, ReviewOrder, useReviewOptions } from '../features/review/ReviewFilters';
+import { useReviewRefresh, loadPreviewPair, readInbox, type StageImages } from '../features/review/desk';
+import { observeThumbnail } from '../features/review/thumbnail';
+import { labelsFor, numberedSize, useEntryLabels } from '../features/review/opinion';
 import { useSuggestions } from '../features/review/useSuggestions';
 import { count, weightOf } from '../format';
 import { useTitle } from '../hooks';
@@ -19,7 +24,7 @@ import type { SeriesChoice, TagChoice } from '../labels';
 import { isEnter, LONGEST_NAME, seriesIn, tagsIn } from '../labels';
 import { say, tell } from '../messages';
 
-const MODES = { add: '追加', remove: '移除', replace: '替换' } as const;
+const MODES = { add: '追加', remove: '移除', replace: '替换全部' } as const;
 const NO_SERIES: SeriesChoice = { chosen: undefined, text: '' };
 const NO_TAGS: TagChoice = { chosen: [], text: '' };
 
@@ -34,6 +39,7 @@ function BatchReview() {
   const [renaming, setRenaming] = useState(false);
   const queue = useReviewRefresh(!saving && !dialog && !renaming, 'batch');
   const { entries, accepting } = queue.state;
+  useSuggestions(queue);
   const pending = useMemo(
     () => entries.filter(({ digest, state }) => state === 'waiting' && !accepting.has(digest)),
     [entries, accepting],
@@ -43,17 +49,24 @@ function BatchReview() {
   const [query, setQuery] = useState('');
   const [undo, setUndo] = useState<{ run: Undo; count: number; text: string } | null>(null);
   const [filters, setFilters] = useState(defaults);
+  const [focused, setFocused] = useState<string>();
+  const [editing, setEditing] = useState<'series' | 'tags' | null>(null);
+  const [showTop, setShowTop] = useState(false);
+  const queueRef = useRef<HTMLDivElement>(null);
   const waiting = useMemo(() => filterEntries(pending, filters, query), [pending, filters, query, version]);
   const [mode, setMode] = useState<TagMode>('add');
   const [series, setSeries] = useState(NO_SERIES);
   const [tags, setTags] = useState(NO_TAGS);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<string | null>(null);
-  useSuggestions(queue);
   const chosen = waiting.filter((entry) => selected.has(entry.digest));
+  const index = Math.max(0, waiting.findIndex((entry) => entry.digest === focused));
+  const current = waiting[index];
+  const currentLabels = current && (!chosen.length || (chosen.length === 1 && selected.has(current.digest)))
+    ? labelsFor(current) : null;
   const edits = tagsIn(tags);
-  const flagged = chosen.filter((entry) => entry.restore_issues?.length).length;
   const collection = seriesIn(series);
+  const flagged = chosen.filter((entry) => entry.restore_issues?.length).length;
   const unsaved = !!edits.length || collection !== undefined;
   const { tagged, grouped, duplicates } = options.stats;
   const tabs = [
@@ -68,6 +81,7 @@ function BatchReview() {
     setTags(NO_TAGS);
     setSeries(NO_SERIES);
     setMode('add');
+    setEditing(null);
   }
 
   const toggle = useCallback((digest: string, checked: boolean, shift: boolean) => {
@@ -77,6 +91,7 @@ function BatchReview() {
       ? [digest]
       : waiting.slice(Math.min(start, end), Math.max(start, end) + 1).map((entry) => entry.digest);
     anchor.current = digest;
+    setFocused(digest);
     setSelected((before) => {
       const next = new Set(before);
       for (const id of range) {
@@ -89,7 +104,16 @@ function BatchReview() {
 
   function selectAll(all: boolean) {
     anchor.current = null;
+    if (!all) setEditing(null);
     setSelected(new Set(all ? waiting.map((entry) => entry.digest) : []));
+  }
+
+  function filter(next: typeof filters, text = query) {
+    selectAll(false);
+    setFocused(undefined);
+    queueRef.current?.scrollTo({ top: 0 });
+    setFilters(next);
+    setQuery(text);
   }
 
   async function perform({ kind, plan }: Preview, reason: string | null) {
@@ -159,156 +183,219 @@ function BatchReview() {
     }
   }
 
+  function move(step: -1 | 1) {
+    const next = waiting[index + step];
+    if (!next || saving) return;
+    setFocused(next.digest);
+    const queue = queueRef.current;
+    const tile = queue?.children[index + step] as HTMLElement | undefined;
+    if (!tile || !queue) return;
+    if (queue.contains(document.activeElement)) {
+      tile.querySelector('input')?.focus({ preventScroll: true });
+    }
+    const top = tile.offsetTop - queue.offsetTop;
+    if (top < queue.scrollTop) queue.scrollTop = top;
+    else if (top + tile.offsetHeight > queue.scrollTop + queue.clientHeight) {
+      queue.scrollTop = top + tile.offsetHeight - queue.clientHeight;
+    }
+  }
+
+  function edit(field: 'series' | 'tags') {
+    if (!current) return;
+    if (editing !== field && !chosen.length) toggle(current.digest, true, false);
+    setEditing(editing === field ? null : field);
+  }
+
   return (
-    <main className="page page-batch-review">
-      <div className="tools">
-        <h1 className="title-large">标签</h1>
-        <div className="tabs" role="group" aria-label="整理状态">
-          {tabs.map(([state, label, total]) => (
-            <button type="button" key={state} disabled={saving} aria-pressed={filters.state === state}
-              onClick={() => { selectAll(false); setFilters({ ...filters, state }); }}>
-              {label}<span className="badge">{count(total)}</span>
-            </button>
-          ))}
-        </div>
-        {undo && <PressButton className="text-button" disabled={saving} onPress={revert}>
-          撤销上次操作 · {undo.text} {count(undo.count)} 张
-        </PressButton>}
-      </div>
-      {pending.length === 0 ? (
-        <section className="empty"><h2 className="title-large">没有待审核的图片</h2></section>
-      ) : (
-        <>
-          <div className="batch-mode">
-            <label>
-              <input type="checkbox" checked={!!waiting.length && chosen.length === waiting.length}
-                disabled={saving || !waiting.length} onChange={(event) => selectAll(event.target.checked)} />
-              全选
-            </label>
+    <main className="page page-batch-review" aria-label="标签">
+      <div className="batch-workspace page-review">
+        <aside className="queue-column" aria-label="待审图片队列">
+          <div className="batch-options">
+            <div className="queue-filters">
+              <QueueDropdown name="整理状态" prefix={<span className="queue-filter-label">状态</span>}
+                choices={tabs.map(([value, text, total]) => ({ value, label: text + ' ' + count(total) }))}
+                value={filters.state} change={(state) => filter({ ...filters, state })} disabled={saving} />
+              <ReviewOrder value={filters} change={filter} disabled={saving} />
+            </div>
             <label className="search"><Icon name="search" />
               <input type="search" placeholder="搜索待审图片" aria-label="搜索待审图片" value={query}
-                disabled={saving} onChange={(e) => { selectAll(false); setQuery(e.target.value); }} />
+                disabled={saving} onChange={(e) => filter(filters, e.target.value)} />
             </label>
             <ReviewFilters initial={defaults} options={options} visible={waiting.length} value={filters} disabled={saving} compact
-              change={(next) => { selectAll(false); setFilters(next); }} />
-          </div>
-          <div className="batch-workspace">
-            <div className="batch-grid" role="group" aria-label="待审核图片" inert={saving}>
-              {waiting.length === 0 && <p className="muted">没有符合条件的待审图片，请调整筛选或搜索。</p>}
-              {waiting.map((entry) => (
-                <Tile key={entry.digest} entry={entry} checked={selected.has(entry.digest)} onToggle={toggle} onRename={rename} onEditing={setRenaming} />
-              ))}
+              change={filter} />
+            <div className="batch-selection">
+              <label>
+                <input type="checkbox" checked={!!waiting.length && chosen.length === waiting.length}
+                  ref={(box) => { if (box) box.indeterminate = !!chosen.length && chosen.length < waiting.length; }}
+                  disabled={saving || !waiting.length} onChange={(event) => selectAll(event.target.checked)} />
+                全选 {count(waiting.length)} 张
+              </label>
+              {chosen.length ? (
+                <button type="button" className="text-button" disabled={saving} onClick={() => selectAll(false)}>
+                  清空选择
+                </button>
+              ) : <span className="muted">Shift 连选</span>}
             </div>
-            <aside className="batch-controls">
-              {!chosen.length && !unsaved ? (
-                <p className="batch-hint"><b>点图片来选择</b>按住 Shift 可以连着选</p>
-              ) : (
-                <>
-                  <div className="selection-count" aria-live="polite">
-                    <b>{count(chosen.length)}</b> 张已选
-                    <button className="text-button" type="button" disabled={saving || !chosen.length}
-                      onClick={() => selectAll(false)}>清空选择</button>
-                  </div>
-                  <fieldset className="label-editor" disabled={saving}>
-                    <div className="tabs" role="group" aria-label="标签操作">
-                      {(Object.keys(MODES) as TagMode[]).map((key) => (
-                        <button type="button" key={key} aria-pressed={key === mode}
-                          onClick={() => setMode(key)}>{MODES[key]}</button>
-                      ))}
-                    </div>
-                    <TagPicker names={allNames} choice={tags} onChange={setTags} />
-                    <SeriesPicker names={allNames} choice={series} onChange={setSeries}
-                      extra={[['不变', undefined], ['清空', null]]} />
-                  </fieldset>
-                  <button className="button" type="button" disabled={saving || !chosen.length || !unsaved} onClick={apply}>
-                    预览修改 · {count(chosen.length)} 张
-                  </button>
-                  {unsaved && <button type="button" className="text-button" disabled={saving} onClick={clearEdits}>
-                    清空编辑内容
-                  </button>}
-                  {flagged > 0 && (
-                    <p className="muted" role="status">
-                      已选图片中有 {count(flagged)} 张疑似有水印或清晰度问题。批量通过将收录原图。
-                    </p>
-                  )}
-                  <div className="button-pair">
-                    <button className="button button-small button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
-                      onClick={() => setDialog({ title: '退回', plan: preview(chosen), kind: 'reject' })}>批量退回</button>
-                    <button className="button button-small button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
-                      onClick={() => setDialog({ title: '通过', plan: preview(chosen), kind: 'accept' })}>批量通过</button>
-                  </div>
-                </>
-              )}
-            </aside>
           </div>
-        </>
-      )}
+          <div className="queue-scroll">
+            <div className="queue batch-grid" id="batch-queue" role="group" aria-label="待审核图片"
+              ref={queueRef} tabIndex={-1} inert={saving}
+              onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                event.preventDefault();
+                move(event.key === 'ArrowLeft' ? -1 : 1);
+              }}
+              onScroll={(event) => setShowTop(event.currentTarget.scrollTop >= 400)}>
+              <BatchTiles entries={waiting} current={current?.digest} selected={selected} toggle={toggle} />
+            </div>
+            {showTop && <button className="queue-back-top" type="button" aria-controls="batch-queue" onClick={() => {
+              queueRef.current?.focus({ preventScroll: true });
+              queueRef.current?.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+            }}><Icon name="chevron-down" />跳转上方</button>}
+          </div>
+        </aside>
+        <section className="batch-focus" aria-label="图片预览与批量编辑">
+          {current ? (
+            <>
+              <div className="review-stage">
+                <BatchStage key={current.digest} entry={current} />
+                <QueueSteps index={index} total={waiting.length} move={move} disabled={saving || !!dialog} />
+              </div>
+              <fieldset className="label-editor queue-labels" disabled={saving}>
+                <BatchName key={current.digest} entry={current} onRename={rename} onEditing={setRenaming} />
+                <button type="button" aria-expanded={editing === 'series'} onClick={() => edit('series')}>
+                  合集<span>{collection === null ? '清空合集' : collection || currentLabels?.series || '选择合集'}</span>
+                </button>
+                <button type="button" aria-expanded={editing === 'tags'} onClick={() => edit('tags')}>
+                  标签<span>{edits.length ? MODES[mode] + ' · ' + edits.join('、') : currentLabels?.tag.join('、') || '选择标签'}</span>
+                </button>
+                {editing === 'series' && <SeriesPicker names={allNames} choice={series} onChange={setSeries}
+                  extra={[['不变', undefined], ['清空', null]]} />}
+                {editing === 'tags' && <div role="group" className="batch-tags" aria-label="编辑标签">
+                  <div className="tabs" role="group" aria-label="标签操作">
+                    {(Object.keys(MODES) as TagMode[]).map((key) => (
+                      <button type="button" key={key} aria-pressed={key === mode}
+                        onClick={() => setMode(key)}>{MODES[key]}</button>
+                    ))}
+                  </div>
+                  <TagPicker names={allNames} choice={tags} onChange={setTags} />
+                </div>}
+              </fieldset>
+            </>
+          ) : <div className="empty"><h2 className="title-large">
+            {pending.length ? '没有符合条件的待审图片' : '没有待审核的图片'}
+          </h2></div>}
+          <div className="batch-actions">
+            {undo && <PressButton className="text-button" disabled={saving} onPress={revert}>
+              撤销上次操作 · {undo.text} {count(undo.count)} 张
+            </PressButton>}
+            {current && <>
+              <div className="batch-count" aria-live="polite">
+                <span>已选 {count(chosen.length)} 张</span>
+                {!!current.restore_issues?.length && <span className="muted">待修复</span>}
+              </div>
+              {flagged > 0 && <div className="batch-warning" role="status">
+                已选 {count(flagged)} 张疑似有水印或清晰度问题，批量通过将收录原图。
+              </div>}
+              <div className="batch-buttons">
+                {unsaved && <button type="button" className="text-button" disabled={saving} onClick={clearEdits}>
+                  清空编辑内容
+                </button>}
+                <button className="button" type="button" disabled={saving || !chosen.length || !unsaved} onClick={apply}>
+                  预览修改
+                </button>
+                <button className="button button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
+                  onClick={() => setDialog({ title: '退回', plan: preview(chosen), kind: 'reject' })}>批量退回</button>
+                <button className="button button-quiet" type="button" disabled={saving || !chosen.length || unsaved}
+                  onClick={() => setDialog({ title: '通过', plan: preview(chosen), kind: 'accept' })}>批量通过</button>
+              </div>
+            </>}
+          </div>
+        </section>
+      </div>
       {dialog && <BatchPreview preview={dialog} close={() => setDialog(null)} confirm={(reason) => perform(dialog, reason)} />}
     </main>
   );
 }
 
-interface TileProps {
-  readonly entry: Entry;
-  readonly checked: boolean;
-  readonly onRename: (row: Plan) => Promise<void>;
-  readonly onEditing: (editing: boolean) => void;
-  readonly onToggle: (digest: string, checked: boolean, shift: boolean) => void;
+function BatchStage({ entry }: { entry: Entry }) {
+  const [images, setImages] = useState<StageImages>();
+  useEffect(() => {
+    let active = true;
+    const pair = loadPreviewPair(entry);
+    Promise.allSettled([pair.original.decode(), pair.restored?.decode()]).then(() => {
+      if (active) setImages(pair);
+    });
+    return () => { active = false; };
+  }, [entry]);
+  if (!images) return <div className="batch-loading" role="status" aria-label="正在加载预览" />;
+  return (
+    <ReviewStage entry={entry} images={images} restoreControl={
+      <Link className="button button-small stage-restore-button" to={'/review/' + entry.digest} target="_blank"
+        rel="noopener" title="在新标签页中单独审核">单独审核</Link>
+    } />
+  );
 }
 
-const Tile = memo(function Tile({ entry, checked, onToggle, onRename, onEditing }: TileProps) {
-  const labels = useEntryLabels(entry);
-  const { name, tag, series } = labels;
-  const [editing, setEditing] = useState<Pick<Plan, 'entry' | 'before'> | null>(null);
-  const changed = useRef(false);
-  const id = 'choose-' + entry.digest;
-  const fileInfo = numberedSize(entry);
+type Toggle = (digest: string, checked: boolean, shift: boolean) => void;
+
+const BatchTiles = memo(function BatchTiles({ entries, current, selected, toggle }: {
+  entries: readonly Entry[];
+  current?: string;
+  selected: ReadonlySet<string>;
+  toggle: Toggle;
+}) {
+  return entries.map((entry) => (
+    <Tile key={entry.digest} entry={entry} active={entry.digest === current}
+      checked={selected.has(entry.digest)} onToggle={toggle} />
+  ));
+});
+
+const Tile = memo(function Tile({ entry, active, checked, onToggle }: {
+  entry: Entry;
+  active: boolean;
+  checked: boolean;
+  onToggle: Toggle;
+}) {
+  const { name, tag, series } = useEntryLabels(entry);
   const details = [series, tag.join('、')].filter(Boolean).join(' · ');
+  const scan = entry.restore_issues?.length ? '待修复' : '';
   return (
-    <div className="batch-tile" title={[entry.name, fileInfo || weightOf(entry.bytes), details].filter(Boolean).join('\n')}>
-      <label htmlFor={id}>
-        <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" decoding="async" />
-      </label>
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        aria-label={entry.name}
+    <label className="batch-tile queue-tile" aria-current={active || undefined}
+      title={[name || entry.name, numberedSize(entry) || weightOf(entry.bytes), details, scan].filter(Boolean).join('\n')}>
+      <img ref={observeThumbnail} data-src={waitingImageOf(entry.digest)} alt="" decoding="async" />
+      <input type="checkbox" checked={checked} tabIndex={active ? 0 : -1} aria-label={name || entry.name}
         onChange={({ target, nativeEvent }) =>
-          onToggle(entry.digest, target.checked, nativeEvent instanceof MouseEvent && nativeEvent.shiftKey)}
-      />
-      <div className="tile-name">
-        {editing ? (
-          <input type="text" autoFocus autoComplete="off" aria-label="图片名称" placeholder="未命名"
-            defaultValue={editing.before.name ?? ''} maxLength={LONGEST_NAME}
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={() => { changed.current = true; }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === 'Escape') changed.current = false;
-              else if (!isEnter(event)) return;
-              event.preventDefault();
-              event.currentTarget.blur();
-            }}
-            onBlur={(event) => {
-              onEditing(false);
-              setEditing(null);
-              if (changed.current) void onRename(renamePlan(editing.entry, editing.before, event.currentTarget.value));
-            }}
-          />
-        ) : (
-          <>
-            <label htmlFor={id} title={name ?? '未命名'}><b>{name ?? '未命名'}</b></label>
-            <button type="button" title="修改名称" aria-label={`修改名称，${name ?? entry.name}`}
-              onClick={() => { changed.current = false; onEditing(true); setEditing({ entry, before: labels }); }}>
-              <Icon name="pencil" />
-            </button>
-          </>
-        )}
-      </div>
-      <label htmlFor={id}>
-        <span className="tile-tags">{[series, ...tag].map((label, i) => label && <small key={i}>{label}</small>)}</span>
-      </label>
-    </div>
+          onToggle(entry.digest, target.checked, nativeEvent instanceof MouseEvent && nativeEvent.shiftKey)} />
+    </label>
   );
 });
+
+function BatchName({ entry, onRename, onEditing }: { entry: Entry; onEditing: (value: boolean) => void; onRename: (row: Plan) => Promise<void> }) {
+  const labels = useEntryLabels(entry);
+  const before = useRef(labels);
+  const [value, setValue] = useState<string>();
+  return (
+    <label title="仅修改当前预览图片的名称">
+      名称
+      <input id="picture-name" placeholder="未命名" autoComplete="off" maxLength={LONGEST_NAME}
+        aria-label="图片名称" value={value ?? labels.name ?? ''}
+        onFocus={() => { onEditing(true); before.current = labels; }}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === 'Escape') { setValue(undefined); return; }
+          if (!isEnter(event)) return;
+          event.preventDefault();
+          event.currentTarget.blur();
+        }}
+        onBlur={(event) => {
+          onEditing(false);
+          const text = event.currentTarget.value;
+          setValue(undefined);
+          if (value !== undefined) void onRename(renamePlan(entry, before.current, text));
+        }} />
+    </label>
+  );
+}

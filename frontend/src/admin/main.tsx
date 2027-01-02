@@ -8,6 +8,7 @@ import '../styles/loading.css';
 import '../styles/notices.css';
 import './styles/overview.css';
 import './styles/review.css';
+import './styles/batchReview.css';
 import './styles/pictures.css';
 import './styles/upload.css';
 import './styles/categories.css';

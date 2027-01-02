@@ -166,17 +166,18 @@ function ImageGrid() {
 
 function BatchReview() {
   return (
-    <>
-      <div className="tools">
-        <h1 className="title-large">标签</h1>
-        <SkeletonTabs labels={['全部', '未标', '已标', '未设合集', '疑似重复']} counts />
+    <div className="batch-workspace page-review">
+      <div className="queue-column">
+        <div className="batch-options">
+          <Bone width="100%" height={32} />
+          <Bone width="100%" height={40} />
+          <Bone width="100%" height={32} />
+          <Bone width={90} height={24} />
+        </div>
+        <div className="queue-scroll"><div className="queue batch-grid"><Thumbnails /></div></div>
       </div>
-      <div className="batch-mode"><Bone width={64} /><Bone width={320} height={44} /></div>
-      <div className="batch-workspace">
-        <ul className="batch-grid"><ImageGrid /></ul>
-        <Bone height={88} radius={20} />
-      </div>
-    </>
+      <ReviewFocusSkeleton />
+    </div>
   );
 }
 

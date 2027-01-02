@@ -341,16 +341,21 @@ function imageAt(address: string, name: string): HTMLImageElement {
 }
 
 /** 开始读大图、修复后预览（若有）和跟它很像的那张。返回它们的 <img>，读过的不会再读一遍 */
-function loadImages({ digest, name, state, restored, similar, twin }: Entry): StageImages {
+export function loadPreviewPair({ digest, name, state, restored }: Entry): StageImages {
   const original = imageAt(waitingImageOf(digest), name);
   const restoredImage =
     state === 'waiting' && restored ? imageAt(restoredImageOf(digest, restored), '修复后') : undefined;
+  return { original, restored: restoredImage };
+}
+
+function loadImages(entry: Entry): StageImages {
+  const { similar, twin } = entry;
   const other = similar
     ? imageAt(imageOf(similar, 640), codeOf(similar))
     : twin
       ? imageAt(waitingImageOf(twin), entryWith(twin)?.name ?? '另一张')
       : undefined;
-  return { original, restored: restoredImage, other };
+  return { ...loadPreviewPair(entry), other };
 }
 
 /** 打开一张图片。读好以后，队列、大图、表单和地址才一起换，所以它们说的总是同一张。队列是空的时候，没有 entry */
