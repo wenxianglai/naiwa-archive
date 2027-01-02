@@ -70,6 +70,8 @@ const bundleCache: Plugin = {
 };
 
 export default defineConfig({
+  // 入口和轻量图库必须能由 iPhone 6 上的 Safari 12 解析。
+  build: { target: 'safari12' },
   plugins: [react(), adminRules, bundleCache],
   server: { host: '127.0.0.1', port: 5173, proxy },
   preview: { host: '127.0.0.1', port: 5173, proxy },

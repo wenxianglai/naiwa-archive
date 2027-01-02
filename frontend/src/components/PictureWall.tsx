@@ -65,6 +65,8 @@ type WallGridProps = Omit<PictureWallProps, 'list'> & Omit<PictureWallProps['lis
 const WallGrid = memo(function WallGrid({
   pictures: input, status, sourceKey, first, hasMore, neighbors, label, children, navigation,
 }: WallGridProps) {
+  // 小屏两列图墙优先使用 320 缩略图。旋转屏幕时不重新请求整页图片。
+  const [thumbnailSize] = useState<320 | 640>(() => window.innerWidth <= 480 && window.devicePixelRatio <= 2 ? 320 : 640);
   const wallRef = useRef<HTMLElement | null>(null);
   const columns = useColumns(wallRef);
   const placedRef = useRef<WallPlaced>({ count: 0, ids: [], columns: [] });
@@ -124,7 +126,7 @@ const WallGrid = memo(function WallGrid({
         <span key={number} className="placeholder loading-shape" aria-hidden="true" />
       ))}
       {wall?.places.map((place, index) => (
-        <WallTile key={pictures[index].id} picture={pictures[index]} {...place}>
+        <WallTile key={pictures[index].id} picture={pictures[index]} thumbnailSize={thumbnailSize} {...place}>
           {children}
         </WallTile>
       ))}
@@ -133,14 +135,15 @@ const WallGrid = memo(function WallGrid({
 });
 
 interface WallTileProps extends WallPlace {
+  readonly thumbnailSize: 320 | 640;
   readonly picture: PictureItem;
   readonly children: PictureWallProps['children'];
 }
 
-const WallTile = memo(function WallTile({ picture, column, top, height, children }: WallTileProps) {
+const WallTile = memo(function WallTile({ picture, thumbnailSize, column, top, height, children }: WallTileProps) {
   return (
     <article style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
-      {children(picture, <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />)}
+      {children(picture, <Thumbnail loading="lazy" src={api.image(picture.id, thumbnailSize)} alt={picture.title} />)}
       {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
     </article>
   );
