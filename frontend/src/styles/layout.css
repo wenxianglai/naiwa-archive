@@ -412,6 +412,59 @@ html:has(.content textarea:focus) {
   text-wrap: balance;
 }
 
+.media-filter {
+  display: inline-flex;
+  width: fit-content;
+  padding: 4px;
+  border-radius: 9999px;
+  background-color: var(--panel);
+}
+
+:is(.page-explore, .page-profile) .media-filter {
+  margin-bottom: 16px;
+}
+
+.media-filter button {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+}
+
+.media-filter [aria-pressed="true"] {
+  background-color: var(--ink);
+  color: #FFFFFF;
+}
+
+@media (max-width: 767px) {
+  .media-filter button {
+    min-height: 44px;
+    padding: 0 12px;
+  }
+}
+
+.gif-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background-color: rgba(29, 29, 31, .82);
+  color: #FFFFFF;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.collection-cover {
+  position: relative;
+  min-width: 0;
+}
+
+:is(.gallery, .collection-cover, .podium-image, .thumb) .gif-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+}
+
 /* 图片墙。每列至少 240px 宽，屏幕越宽列数越多 */
 .gallery {
   position: relative;

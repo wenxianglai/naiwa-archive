@@ -9,6 +9,7 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem
+from app.services import explore_neighbors
 from app.services.explore_neighbors import ExploreIndex
 from tests.stores import store
 
@@ -119,6 +120,50 @@ def test_only_current_visible_pictures_even_when_ids_are_reused(tmp_path):
         assert index.get(engine, tmp_path) == ({}, 2, 1)
 
 
+def test_replacing_static_images_with_gifs_drops_stale_pairs_and_skips_empty_cache(tmp_path, monkeypatch):
+    cache, recovery = tmp_path / "features.db", tmp_path / "backup.db"
+    unit = pack("ff", 1, 0)
+    populate(cache, [(str(i), "v1", unit) for i in range(1, 5)])
+    index = ExploreIndex(cache, recovery)
+    with store(tmp_path) as engine:
+        gallery(engine, 4)
+        assert index.get(engine, tmp_path)[1:] == (4, 4)
+        recovery.unlink()
+        with Session(engine) as db, db.begin():
+            # Even a cache entry for the exact digest must not let a GIF participate.
+            for i, frames in ((3, 1), (4, 2)):
+                item = db.get_one(ArchiveItem, i)
+                item.extension, item.frame_count, item.duration_ms = "gif", frames, 80
+        assert index.get(engine, tmp_path) == ({2: [1]}, 2, 2)
+        with closing(sqlite3.connect(recovery)) as saved:
+            assert set(saved.execute("SELECT name FROM pictures")) == {("1",), ("2",)}
+        cache.unlink()
+        assert index.get(engine, tmp_path) == ({2: [1]}, 2, 2)
+
+        with Session(engine) as db, db.begin():
+            for i in (1, 2):
+                db.get_one(ArchiveItem, i).deleted_at = datetime.now(timezone.utc)
+        monkeypatch.setattr(explore_neighbors, "_features", lambda *_: pytest.fail("no static pictures"))
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == (({}, 0, 0), None)
+
+
+def test_newest_gif_is_skipped_in_progress_and_preview_fallback(tmp_path, monkeypatch):
+    recovery = tmp_path / "recovery.db"
+    index = ExploreIndex(tmp_path / "cache.db", recovery)
+    opened = []
+    monkeypatch.setattr(explore_neighbors, "_preview", lambda path: opened.append(path.name))
+    with store(tmp_path) as engine:
+        gallery(engine, 4)
+        with Session(engine) as db, db.begin():
+            for i in (2, 4):
+                item = db.get_one(ArchiveItem, i)
+                item.extension, item.duration_ms = "gif", 80
+        assert index.snapshot(engine, tmp_path) == (({}, 2, 0), None)
+        assert sorted(opened) == ["1.png", "3.png"]
+        populate(recovery.with_suffix(".building.db"), [(str(i), "v1", pack("ff", 1, 0)) for i in (2, 3, 4)])
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == (({}, 2, 1), [3])
+
+
 def test_pair_threshold_includes_boundary_across_batches(tmp_path):
     cache = tmp_path / "features.db"
     rows = [(str(i), "v1", pack("fff", 0, 0, 1)) for i in range(2, 257)]
@@ -165,6 +210,12 @@ def test_previews_only_supplement_incomparable_features(tmp_path):
         populate(cache, [("1", "a", pack("ff", 1, 0)), ("2", "a", pack("ff", 0, 1)),
                          ("3", "b", pack("ff", 1, 0)), ("4", "a", pack("ff", 1, 0))])
         assert index.get(engine, tmp_path) == ({3: [2], 4: [1]}, 6, 4)
+
+
+def test_mislabeled_gif_preview_is_never_compared(tmp_path):
+    with Image.new("RGB", (16, 16), "red") as sample:
+        sample.save(tmp_path / "1.png", format="GIF")
+    assert explore_neighbors._preview(tmp_path / "1.png") is None
 
 
 def test_new_embeddings_in_wal_invalidate_cached_result(tmp_path):

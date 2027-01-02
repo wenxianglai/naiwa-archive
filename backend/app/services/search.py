@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.selectable import Subquery
 
 from app.models import ArchiveItem as Item, MemeTag, Series, Tag
-from app.schemas.archive import SearchQuery
+from app.schemas.archive import MediaType, SearchQuery
 from app.services import vocabulary
 
 # A fixed UTC+8 calendar makes today's collection independent of the server's timezone.
@@ -69,6 +69,8 @@ def parse(text: str | None) -> Words:
 
 
 def model_input(query: SearchQuery) -> str | None:
+    if query.media_type == "gif":
+        return None  # GIFs are never indexed by the image model.
     if not query.advanced:
         return query.ask
     words = parse(query.q or query.ask)
@@ -85,7 +87,7 @@ def midnight(day: date) -> datetime:
 
 def filtered(query: SearchQuery):
     """Exact filters apply to both retrieval paths in advanced search."""
-    stmt = select(Item).where(Item.visible())
+    stmt = select(Item).where(Item.visible(query.media_type))
     if query.series:
         stmt = stmt.where(Item.collection.has(Series.name == query.series))
     if query.tag and query.tag_mode == "any":
@@ -134,7 +136,7 @@ class Match:
     strategy: str
 
 
-def alternatives(db: Session, words: Words):
+def alternatives(db: Session, words: Words, media_type: MediaType | None):
     """Lazily load vocabulary only if the preceding text strategies missed."""
     shorter = words.fallback()
     generic = bool(shorter) and shorter != words.terms
@@ -148,7 +150,7 @@ def alternatives(db: Session, words: Words):
         if not any(vocabulary.eligible(key) for key in keys):
             continue
         if names is None:
-            names = {suggestion_key(value) for value in vocabulary.visible_names(db)}
+            names = {suggestion_key(value) for value in vocabulary.visible_names(db, media_type)}
         parts: list[str] = []
         for term, key in zip(terms, keys):
             pieces = vocabulary.split(key, names)
@@ -221,13 +223,13 @@ class Ranking:
     relevance: SQLColumnExpression
 
 
-def ranked(db: Session, stmt, words: Words, model_ids: list[int]) -> Ranking:
+def ranked(db: Session, stmt, words: Words, model_ids: list[int], media_type: MediaType | None) -> Ranking:
     """Only consider a broader reading if there is no text match inside the requested filters."""
     match = Match(words.terms, words.phrase, "direct")
     scores, count, hits = text_scores(db, match)
     # Ordinary short queries need no extra SQL. Defer reading the vocabulary until after a miss.
     if words.fallback() != words.terms or any(vocabulary.eligible(compact(term)) for term in words.terms):
-        options = alternatives(db, words)
+        options = alternatives(db, words, media_type)
         while db.scalar(stmt.join(scores, scores.c.id == Item.id).with_only_columns(Item.id).limit(1)) is None:
             alternative = next(options, None)
             if alternative is None:

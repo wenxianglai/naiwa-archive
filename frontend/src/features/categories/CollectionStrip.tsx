@@ -55,31 +55,29 @@ export function CollectionStrip({ collections, chosen, onChoose }: CollectionStr
         <Icon name="chevron-left" />
       </button>
       <div ref={stripRef} className="strip">
-        {collections.map(({ name, count, covers }) => (
+        {collections.map((collection) => (
           <button
-            key={name}
+            key={collection.name}
             className="collection"
             type="button"
-            aria-pressed={name === chosen}
-            onClick={(event) => onChoose(name, event)}
+            aria-pressed={collection.name === chosen}
+            onClick={(event) => onChoose(collection.name, event)}
           >
             <span className="collection-pictures">
               {/* 不够三张，或者还没有取到时，留空的位置 */}
               {[0, 1, 2].map((index) => (
-                <img
-                  key={index}
-                  loading="lazy"
-                  src={covers[index] ? api.image(covers[index], 320) : undefined}
-                  alt=""
-                />
+                <span key={index} className="collection-cover">
+                  <img loading="lazy" src={api.cover(collection, index)} alt="" />
+                  {collection.gif_ids?.includes(collection.covers[index]) && <span className="gif-badge">GIF</span>}
+                </span>
               ))}
             </span>
             <span className="collection-text">
-              <span className="collection-name">{name}</span>
+              <span className="collection-name">{collection.name}</span>
               <span className="collection-about label-md">
                 @naiwa_archive
                 <Icon name="verified" />
-                <span>{count} 项</span>
+                <span>{collection.count} 项</span>
               </span>
             </span>
           </button>

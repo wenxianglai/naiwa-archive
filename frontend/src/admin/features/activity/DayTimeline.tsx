@@ -1,7 +1,8 @@
 // 这一天：一个人在这一天的 24 小时里做的每一件事。
+import { LibraryCover } from '../../components/LibraryCover';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
-import { nameWith, thumbOf } from '../../data/library';
+import { nameWith } from '../../data/library';
 import { codeOf } from '../../format';
 import type { ActionKind, DayAction } from './activity';
 import { clock, longDate, placesOf } from './activity';
@@ -59,7 +60,7 @@ export function DayTimeline({ actions, kinds, days, day, onShow }: DayTimelinePr
                 const text = `${clock(minute)} ${nameWith(picture)}`;
                 return (
                   <Link key={index} to={`/pictures/${codeOf(picture)}`} title={text} style={{ left: `${places[index]}%` }}>
-                    <img src={thumbOf(picture)} alt={text} />
+                    <LibraryCover picture={picture} alt={text} />
                   </Link>
                 );
               })}

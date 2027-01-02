@@ -32,6 +32,7 @@ def test_failed_collection_supersedes_last_complete_backup(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("missing", [False, True])
 def test_collect_checks_original_and_selects_snapshot_tag(tmp_path, monkeypatch, missing):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "backend"))
     for name in ("NAIWA_BACKUP_HOME", "NAIWA_STORAGE", "NAIWA_PG_BIN"):
         monkeypatch.setenv(name, str(tmp_path))
     from deploy.cloud.admin import cloud_backup as b
@@ -48,7 +49,7 @@ def test_collect_checks_original_and_selects_snapshot_tag(tmp_path, monkeypatch,
 
     def fake(stage):
         (stage / "archive.dump").write_bytes(b"snapshot")
-        return {"public.memes": 1}, [(42, None, "png", hashlib.sha256(b"example").hexdigest())], [avatar]
+        return {"public.memes": 1}, [(42, None, "png", hashlib.sha256(b"example").hexdigest())], [avatar], []
 
     def fetch(name):
         if missing and name == avatar:
@@ -201,3 +202,53 @@ else:
     else:
         assert copied.read_text() == "b" * 64
     assert (result.returncode == 0) == (scenario == "verified"), result.stderr
+
+
+def test_collect_retains_replaced_gif_active_merge_and_restore_sources(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "backend"))
+    for name in ("NAIWA_BACKUP_HOME", "NAIWA_STORAGE", "NAIWA_PG_BIN"):
+        monkeypatch.setenv(name, str(tmp_path))
+    from deploy.cloud.admin import cloud_backup as b
+    from tests.gif_samples import gif_bytes
+    from tests.test_ingest import sample
+
+    monkeypatch.setitem(sys.modules, "avatar_transfer", avatar_transfer)
+    monkeypatch.setattr(avatar_transfer, "fetch", lambda name: None)
+    monkeypatch.setattr(b, "MEDIA", tmp_path / "original")
+    monkeypatch.setattr(b, "LOG", tmp_path / "test.log")
+    b.MEDIA.mkdir()
+    rejected = tmp_path / "inbox/退回/不合适"
+    rejected.mkdir(parents=True)
+    version, older = "a" * 32, "b" * 32
+    pending = gif_bytes(marker=6)
+    marker = hashlib.sha256(pending).hexdigest()
+    files = {
+        "original/1.gif": gif_bytes(),
+        f"original/1-{version}.png": sample(),
+        f"original/2-{older}.gif": gif_bytes(frames=3),
+        "original/3.jpg": sample((55, 40), "RGB", "JPEG"),
+        f"original/3-{older}.png": sample((33, 20)),
+        "inbox/退回/不合适/retired.GIF": pending,
+        "inbox/waiting.gif": gif_bytes(marker=4),
+        ".inbox-seeded": marker.encode(),
+    }
+    for key, data in files.items():
+        (tmp_path / key).write_bytes(data)
+    (b.MEDIA / "999.gif").write_bytes(gif_bytes(marker=12))
+    items = [(1, version, "png", b.sha(b.MEDIA / f"1-{version}.png")),
+             (2, older, "gif", b.sha(b.MEDIA / f"2-{older}.gif")),
+             (3, None, "jpg", b.sha(b.MEDIA / "3.jpg"))]
+    history = [(3, b.sha(b.MEDIA / f"3-{older}.png"))]
+    monkeypatch.setattr(b, "database", lambda stage: ({}, items, [], history))
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    assert b.collect(stage) == []
+    manifest = json.loads((stage / "manifest.json").read_text())
+    assert manifest["hashes"] == {k: hashlib.sha256(raw).hexdigest() for k, raw in files.items()}
+    for key, data in files.items():
+        assert (stage / key).read_bytes() == data
+    (b.MEDIA / f"3-{older}.png").unlink()
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    with pytest.raises(RuntimeError, match="missing restore source"):
+        b.collect(broken)

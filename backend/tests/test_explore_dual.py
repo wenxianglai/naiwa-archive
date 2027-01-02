@@ -1,6 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
 from subprocess import CalledProcessError
+import sys
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -19,6 +20,7 @@ from app.services.explore_features import (
 from app.services.explore_neighbors import Result
 from app.services.ingest import Metadata, ingest, lock_writes
 from scripts import precompute_explore
+from tests.gif_samples import gif_bytes
 from tests.stores import store
 from tests.test_ingest import sample
 
@@ -81,6 +83,36 @@ def test_union_and_replacement_are_keyed_by_digest(tmp_path):
             db.get_one(ArchiveItem, 4).sha256 = key(5)
         assert index.snapshot(engine, tmp_path) == (({2: [1], 3: [2]}, 4, 4), None)
         worker.assert_not_called()
+
+
+def test_dual_progress_skips_newest_and_cached_gifs_even_after_replacement(tmp_path):
+    directory = tmp_path / "features"
+    bind_version(directory, VERSION)
+    # Number 9 has no feature. Number 7 still has stale features for its exact digest.
+    for i in range(2, 9):
+        save_features(directory, VERSION, key(i), features(0, 0))
+    with store(tmp_path) as engine:
+        gallery(engine, 9)
+        with Session(engine) as db, db.begin():
+            for i, frames in ((7, 1), (9, 2)):
+                item = db.get_one(ArchiveItem, i)
+                item.extension, item.frame_count, item.duration_ms = "gif", frames, 80
+        index = DualExploreIndex(directory)
+        with patch.object(index, "_repair_missing") as repair:
+            (pairs, total, matched), ready = index.snapshot(engine, tmp_path)
+            assert (total, matched, ready) == (7, 6, [8, 6, 5, 4, 3, 2])
+            assert pairs[8] == [2, 3, 4, 5, 6] and 7 not in pairs
+            repair.assert_called_once()
+            save_features(directory, VERSION, key(1), features(1, 1))
+            assert index.snapshot(engine, tmp_path) == ((pairs, 7, 7), None)
+            with Session(engine) as db, db.begin():
+                for i in (1, 2, 3, 4, 5, 6, 8):
+                    item = db.get_one(ArchiveItem, i)
+                    item.extension, item.duration_ms = "gif", 80
+            with patch("app.services.explore_dual.read_version") as read:
+                assert index.snapshot(engine, tmp_path) == (({}, 0, 0), None)
+                read.assert_not_called()
+            repair.assert_called_once()
 
 
 @pytest.mark.parametrize(("missing", "ready"), [(1, 0), (8, 6), (21, 16), (42, 40)])
@@ -146,6 +178,37 @@ def library(tmp_path, monkeypatch):
         app = create_admin(tmp_path, engine=engine, inbox=tmp_path / "inbox", cloud=True)
         with TestClient(app, base_url="http://localhost", headers={"X-Naiwa-Admin": "1"}) as client:
             yield engine, client
+
+
+def test_dual_backfill_skips_gifs_in_visible_hidden_and_reserved_media(tmp_path, library):
+    engine, admin = library
+    static, gif, new = sample((11, 11)), gif_bytes(), sample((12, 12))
+    for raw in (static, gif, gif_bytes(frames=1), gif_bytes(marker=1)):
+        ingest(raw, Metadata(), tmp_path, engine)
+    merge = {"ids": [1, 2], "target_id": 1, "media_id": 2}
+    revision = admin.post("/merges/preview", json=merge).json()["revision"]
+    assert admin.post("/merges", json={**merge, "revision": revision, "operation_id": "gif"}).is_success
+    headers = {"Content-Type": "application/octet-stream", "X-Previous-Digest": sha256(gif).hexdigest()}
+    assert admin.put("/library/1/image", headers=headers, content=new).is_success
+    rows = [{"id": 4, "digest": sha256(gif_bytes(marker=1)).hexdigest(), "previous": {}}]
+    assert admin.post("/batch", json={"action": "trash", "rows": rows}).is_success
+    assert [d for d, _ in precompute_explore.gallery(visible_only=True)] == [sha256(new).hexdigest()]
+    assert [d for d, _ in precompute_explore.gallery()] == [sha256(raw).hexdigest() for raw in (new, static)]
+
+
+def test_dual_backfill_and_direct_image_skip_gifs_without_loading_models(tmp_path, monkeypatch, library):
+    engine, _ = library
+    for frames in (1, 2):
+        ingest(gif_bytes(frames=frames), Metadata(), tmp_path, engine)
+    directory = tmp_path / "features"
+    monkeypatch.setenv("NAIWA_EXPLORE_DUAL_DIR", str(directory))
+    monkeypatch.setattr(precompute_explore, "model_directory", lambda: pytest.fail("no static pictures"))
+    disguised = tmp_path / "disguised.png"
+    disguised.write_bytes(gif_bytes(frames=1))
+    for args in ([], ["--visible-only"], ["--image", str(disguised)], ["--image", str(tmp_path / "original/2.gif")]):
+        monkeypatch.setattr(sys, "argv", ["precompute_explore.py", *args])
+        precompute_explore.main()
+    assert not directory.exists()
 
 
 def test_failed_approval_keeps_picture_in_review_queue(tmp_path, monkeypatch, library):

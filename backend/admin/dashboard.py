@@ -87,18 +87,19 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
             ).unique().all()
 
             added = db.execute(
-                select(Item.created_at, Item.id, Item.name).where(Item.merged_into_id.is_(None))
+                select(Item.created_at, Item.id, Item.name, Item.extension).where(Item.merged_into_id.is_(None))
                 .order_by(Item.created_at.desc()).limit(5)
             ).all()
             removed = db.execute(
-                select(Item.deleted_at, Item.id, Item.name).where(Item.deleted_at.is_not(None))
+                select(Item.deleted_at, Item.id, Item.name, Item.extension).where(Item.deleted_at.is_not(None))
                 .order_by(Item.deleted_at.desc()).limit(5)
             ).all()
-            merged = ([(r.created_at, r.id, r.name, "added") for r in added]
-                     + [(r.deleted_at, r.id, r.name, "removed") for r in removed if r.deleted_at is not None])
+            merged = ([(r.created_at, r.id, r.name, r.extension, "added") for r in added]
+                     + [(r.deleted_at, r.id, r.name, r.extension, "removed") for r in removed if r.deleted_at is not None])
             merged.sort(key=lambda row: row[0], reverse=True)
-            changes = [{"id": item_id, "name": name, "action": action, "at": to_iso(at)}
-                      for at, item_id, name, action in merged[:5]]
+            changes = [{"id": item_id, "name": name, "action": action, "at": to_iso(at),
+                        "media_type": "gif" if extension == "gif" else "static"}
+                       for at, item_id, name, extension, action in merged[:5]]
 
             return {"days": series, "totals": totals, "users_this_month": users_this_month,
                     "popular": [describe(row) for row in popular], "changes": changes}
@@ -127,18 +128,22 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
                     for user in rows]
 
     @router.get("/users/{user_id}/likes")
-    def user_likes(user_id: int):
+    def user_likes(user_id: int, include_media: bool = False):
         with Session(engine) as db:
             begin_request(db, write=False)
             active_id = db.scalar(select(User.id).where(User.id == user_id, User.deleted_at.is_(None)))
             if active_id is None:
                 raise HTTPException(404, "找不到这个用户")
-            return db.scalars(
-                select(UserLike.meme_id).join(Item, Item.id == UserLike.meme_id)
+            rows = db.execute(
+                select(UserLike.meme_id, Item.extension).join(Item, Item.id == UserLike.meme_id)
                 .where(UserLike.user_id == user_id, Item.visible())
                 .order_by(UserLike.created_at.desc(), UserLike.meme_id.desc())
                 .limit(3)
             ).all()
+            if include_media:
+                return [{"id": item_id, "media_type": "gif" if extension == "gif" else "static"}
+                        for item_id, extension in rows]
+            return [item_id for item_id, _ in rows]
 
     @router.get("/activity")
     def activity():

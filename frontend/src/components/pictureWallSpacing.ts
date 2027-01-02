@@ -1,7 +1,9 @@
+import type { MediaInfo } from '../../naiwa';
 import { arrangeWall, shortestColumn, TAIL_CARDS, type WallColumns, type WallItem } from './pictureWallLayout.ts';
 
 export interface SpacingItem extends WallItem {
   readonly near: ReadonlySet<number>;
+  readonly gif?: boolean;
 }
 
 interface IndexedItem extends SpacingItem {
@@ -20,7 +22,7 @@ const noMatches = new Set<number>();
 
 /** 保留已排好的整页。刷新时即使接口合并请求，也按相同的分页边界恢复。 */
 export function spaceWall(
-  pictures: readonly WallItem[],
+  pictures: readonly (WallItem & { readonly record?: MediaInfo })[],
   columns: WallColumns,
   pairs: ReadonlyMap<number, ReadonlySet<number>>,
   pageSize: number,
@@ -28,9 +30,9 @@ export function spaceWall(
   last?: WallOrder,
 ): WallOrder {
   const reusable = last && last.columns === columns && last.pairs === pairs && last.pageSize === pageSize &&
-    last.items.length <= pictures.length && last.items.every(({ index, id, width, height }) => {
+    last.items.length <= pictures.length && last.items.every(({ index, id, width, height, gif }) => {
       const item = pictures[index];
-      return item.id === id && item.width === width && item.height === height;
+      return item.id === id && item.width === width && item.height === height && (item.record?.media_type === 'gif') === gif;
     });
   if (reusable && last.items.length === pictures.length && last.end === end) return last;
 
@@ -38,9 +40,10 @@ export function spaceWall(
   const keep = Math.floor(Math.max(0, reusableCount) / pageSize) * pageSize;
   const items: IndexedItem[] = keep > 0 && last ? last.items.slice(0, keep) : [];
   for (let start = items.length; start < pictures.length; start += pageSize) {
-    const page = pictures.slice(start, start + pageSize).map(({ id, width, height }, offset) => ({
-      id, width, height, index: start + offset, near: pairs.get(id) ?? noMatches,
-    }));
+    const page = pictures.slice(start, start + pageSize).map(({ id, width, height, record }, offset) => {
+      const gif = record?.media_type === 'gif';
+      return { id, width, height, gif, index: start + offset, near: gif ? noMatches : pairs.get(id) ?? noMatches };
+    });
     // 冷启动首屏还没凑齐一页时，无解就等下一批，不能按原序展示冲突。
     const partial = !end && start === 0 && page.length < pageSize;
     items.push(...spacePage(items, page, columns, end && start + pageSize >= pictures.length, partial ? [] : page));
@@ -49,7 +52,8 @@ export function spaceWall(
 }
 
 function similar(a: SpacingItem, b: SpacingItem) {
-  return a.near.has(b.id) || b.near.has(a.id);
+  // 编号表可能早于换图生成，另一端的静态图也可能保留了指向 GIF 的关系。
+  return !a.gif && !b.gif && (a.near.has(b.id) || b.near.has(a.id));
 }
 
 interface VerticalRange {

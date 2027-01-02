@@ -129,6 +129,32 @@ test('从详情返回多页时按实际编号等待整页，不跳过缺失图�
   assert.equal(readyPages(list), list)
 })
 
+test('GIF 无需索引，首批可先显示开头的 GIF，后续按混合列表的分页边界追加', async t => {
+  const page = await openPage(t)
+  const { readyPages } = await page.load('data/exploreNeighbors.ts')
+  const pictures = [6, 5, 4, 3, 2, 1].map(id => ({
+    id, record: id % 2 ? {} : { media_type: 'gif', animated: id !== 4 },
+  }))
+  const list = { pictures, source: { first: 4 }, status: 'ready', hasMore: false }
+  const shown = (...ids) => readyPages(list, new Set(ids)).pictures.map(item => item.id)
+  assert.deepEqual(shown(), [6])
+  assert.deepEqual(shown(5), [6, 5, 4])
+  assert.deepEqual(shown(6, 5, 2), [6, 5, 4]) // 旧索引仍含已换成 GIF 的 6 和 2
+  assert.deepEqual(shown(5, 3), [6, 5, 4, 3])
+  assert.equal(readyPages(list, new Set([5, 3, 1])), list)
+})
+
+test('无需为了 GIF 持续轮询静态图索引', async t => {
+  const page = await openPage(t)
+  const { useExploreNeighbors } = await page.load('data/exploreNeighbors.ts')
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ pairs: {}, total: 4, matched: 1, ready_ids: [2] }))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await page.show(() => useExploreNeighbors(true, [{ id: 3, record: { media_type: 'gif' } }, { id: 2 }], 2))
+  await act(async () => t.mock.timers.tick(9000))
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
 test('尚未翻到下一页时暂停下载相似表，翻页后继续', async t => {
   const page = await openPage(t)
   const { useExploreNeighbors } = await page.load('data/exploreNeighbors.ts')

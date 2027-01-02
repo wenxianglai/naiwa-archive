@@ -4,7 +4,7 @@ import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
 import { readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
-import { isPicture, NO_FILES, sortFiles } from '../../data/files';
+import { archiveFormat, NO_FILES, sortFiles } from '../../data/files';
 import { names } from '../../data/library';
 import { notifyInboxChange } from '../../data/status';
 import { count, someOf } from '../../format';
@@ -21,7 +21,8 @@ export interface UploadRow {
   readonly operationId: string;
   readonly staged?: ReturnType<typeof stageManifest>;
   readonly file: File;
-  readonly url: string;
+  readonly preview?: Blob;
+  readonly gif?: boolean;
   readonly manifest?: Draft;
   /** manifest.json 或者草稿里的名称、合集和标签 */
   readonly labels: Draft;
@@ -98,7 +99,6 @@ const newRow = (file: File, manifest?: Draft): UploadRow => ({
   key: nextKey++,
   operationId: crypto.randomUUID(),
   file,
-  url: URL.createObjectURL(file), // 它只指向磁盘上的文件，不占内存，所以不用 revoke
   manifest,
   ...withLabels(manifest ?? { tag: [], series: null }),
   newSeries: null,
@@ -108,6 +108,23 @@ const newRow = (file: File, manifest?: Draft): UploadRow => ({
   problem: '',
   known: null,
 });
+
+// 后台已校验完整文件后，只取本地 GIF 的第一帧。浏览器不支持时保留文件名和 GIF 标识。
+async function firstFrame(file: File): Promise<Blob | undefined> {
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 112 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob ?? undefined)));
+  } finally {
+    image.close();
+  }
+}
 
 function createUpload() {
   const state = createStore<UploadState>({
@@ -153,8 +170,10 @@ function createUpload() {
   /** 问后台能不能收这个文件。连不上后台时，这一行什么也不改 */
   async function check({ key, file }: UploadRow): Promise<void> {
     try {
-      if (!(await isPicture(file))) throw new Error('只收 JPG 和 PNG');
+      const gif = (await archiveFormat(file)) === 'gif';
+      change(key, { gif, preview: gif ? undefined : file });
       const { digest, existing } = await api.inspect(file);
+      if (gif && find(key)) change(key, { preview: await firstFrame(file).catch(() => undefined) });
       if (existing) {
         change(key, { state: 'locked', known: existing });
         return;

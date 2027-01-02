@@ -8,7 +8,7 @@
 """预计算待收录原图或补齐在架和可恢复图片的双模型探索特征。只读图库。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -24,6 +24,7 @@ from app.database import begin_api_request, check_schema, database, setting, sto
 from app.models import ArchiveItem
 from app.services.explore_features import bind_version, feature_directory, read_features, save_features
 from app.services.explore_rebuild import model_directory
+from scripts.ask_model import static_for_model
 
 
 def gallery(*, visible_only: bool = False) -> list[tuple[str, Path]]:
@@ -35,7 +36,8 @@ def gallery(*, visible_only: bool = False) -> list[tuple[str, Path]]:
             begin_api_request(db, write=False)
             visible = ArchiveItem.visible()
             items = db.scalars(select(ArchiveItem).options(raiseload("*"))
-                               .where(visible if visible_only else ArchiveItem.review_pending.is_(False))
+                               .where(ArchiveItem.extension != "gif",
+                                      visible if visible_only else ArchiveItem.review_pending.is_(False))
                                .order_by(visible.desc(), ArchiveItem.id.desc()))
             pictures = {item.sha256: root / item.media_key("original") for item in items}
             if not visible_only:
@@ -43,13 +45,26 @@ def gallery(*, visible_only: bool = False) -> list[tuple[str, Path]]:
                 from admin.merge_state import reserved_files
 
                 for item in reserved_files(db):
-                    pictures.setdefault(item.sha256, root / item.media_key("original"))
+                    if item.extension != "gif":
+                        pictures.setdefault(item.sha256, root / item.media_key("original"))
             return list(pictures.items())
     finally:
         engine.dispose()
 
 
+def static_digest(path: Path) -> str | None:
+    if path.suffix.lower() == ".gif":
+        return None
+    with path.open("rb") as stream:
+        if not static_for_model(stream):
+            return None
+        stream.seek(0)
+        return file_digest(stream, "sha256").hexdigest()
+
+
 def extract(directory: Path, pictures: list[tuple[str, Path]]) -> int:
+    if not pictures:
+        return 0
     os.environ["YOLO_OFFLINE"] = "true"
     models = model_directory()
     light = PROJECT / setting("NAIWA_EXPLORE_LIGHT_MODELS", ".naiwa-light")
@@ -74,7 +89,7 @@ def extract(directory: Path, pictures: list[tuple[str, Path]]) -> int:
         for digest, path in pictures:
             if read_features(directory, version, digest) is not None:
                 continue
-            if sha256(path.read_bytes()).hexdigest() != digest:
+            if static_digest(path) != digest:
                 raise ValueError("原图与图库摘要不符")
             pending = pool.submit(detector.check, path)
             first, second = original.checker.check(path), pending.result()
@@ -100,8 +115,11 @@ def main() -> None:
     directory = feature_directory()
     if directory is None:
         parser.error("请指定 NAIWA_EXPLORE_DUAL_DIR")
-    pictures = ([(sha256(args.image.read_bytes()).hexdigest(), args.image)] if args.image
-                else gallery(visible_only=args.visible_only))
+    if args.image:
+        digest = static_digest(args.image)
+        pictures = [(digest, args.image)] if digest else []
+    else:
+        pictures = gallery(visible_only=args.visible_only)
     count = extract(directory, pictures)
     print(f"共 {len(pictures)} 张，新提取 {count} 张")
 

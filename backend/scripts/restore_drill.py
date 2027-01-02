@@ -10,11 +10,14 @@ import subprocess
 import sys
 from typing import Iterator
 
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import PROJECT, database_url, setting
+from app.services.gif import is_gif
+from app.services.ingest import decode
 from scripts import backup, backup_bundle as bundle, storage_check, verification
 
 
@@ -106,27 +109,73 @@ def check_drafts(data: Path, states: dict[str, str]) -> dict:
     return json.loads(result.stdout)
 
 
+def check_inbox_copies(paths: list[Path]) -> None:
+    """Checksums already match. Pick the copy whose suffix matches the shared content."""
+    gif = next((p for p in paths if p.suffix.lower() == ".gif"), None)
+    static = next((p for p in paths if p.suffix.lower() != ".gif"), None)
+    if static is None:
+        storage_check.verify_gif(paths[0])
+        return
+    with static.open("rb") as stream:
+        header = stream.read(6)
+    if is_gif(header):
+        storage_check.verify_gif(gif or static)
+    elif gif is not None:
+        # A second name alone must not disguise a damaged GIF as a static image.
+        if not header.startswith((b"\x89PNG\r\n", b"\xff\xd8\xff")):
+            raise ValueError("图片格式不符")
+        raw = static.read_bytes()
+        try:
+            _, image = decode(raw)
+            image.close()
+        except (OSError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+            raise ValueError("静态图片损坏") from exc
+
+
 def inspect_target(data: Path, sums: dict[str, str], info: dict, engine: Engine | None) -> dict:
     warnings: list[str] = []
     errors: list[str] = []
     report: dict = {"kind": info["kind"], "revision": info.get("revision"), "files": info["files"],
                     "errors": errors, "warnings": warnings, "drafts": None}
+    expected = info.get("verification")
     if engine is not None:
+        gifs = info["revision"] in verification.GIF_REVISIONS
         with engine.connect().execution_options(isolation_level="REPEATABLE READ") as db:
             db.exec_driver_sql("SET TRANSACTION READ ONLY")
             errors.extend(verification.check_database(db, info["revision"]))
             actual = verification.capture(db, sums, info["revision"])
-            states = verification.queue(sums, db)
+            states = verification.queue(sums, db, gifs=gifs)
         media = storage_check.scan(data / "media", engine, restore_revision=info["revision"])
         report["media"] = {"originals": media.originals, "previews": media.previews,
                            "avatars": media.avatars, "history": media.history}
         errors.extend(sorted({issue.code for issue in media.errors}))
         warnings.extend(sorted({issue.code for issue in media.warnings}))
     else:
-        actual = verification.capture(None, sums)
-        states = verification.queue(sums, None)
+        gifs = isinstance(expected, dict) and expected.get("version") == 3
+        actual = verification.capture(None, sums, legacy_inbox=not gifs)
+        states = verification.queue(sums, None, gifs=gifs)
+    # Backups predating GIF support can contain unrelated, previously ignored files.
+    if gifs:
+        groups: dict[str, list[Path]] = {}
+        for path, digest, state in verification.inbox_files(sums):
+            # Accepted media was checked by storage_check. Never let a rejected
+            # copy stand in for a waiting one, even when their hashes match.
+            if states[digest] == state:
+                groups.setdefault(digest, []).append(data / path)
+        for digest, paths in groups.items():
+            try:
+                check_inbox_copies(paths)
+            except ValueError:
+                if states[digest] == "rejected":
+                    if "corrupt_rejected_inbox_gif" not in warnings:
+                        warnings.append("corrupt_rejected_inbox_gif")
+                    continue
+                errors.append("corrupt_inbox_gif")
+                break
+            except OSError:
+                errors.append("unreadable_inbox_file")
+                break
     report["counts"] = actual["counts"]
-    expected = info.get("verification")
     if expected is None:
         warnings.append("缺少同批次统计，只能检查恢复后的内部一致性")
     else:

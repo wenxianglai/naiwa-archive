@@ -15,7 +15,7 @@ export function Compare({ pair }: { pair: Selection }) {
             <img src={imageOf(pic.id, 640, pic.digest)} alt={nameOf(pic)} />
           </a>
           <figcaption>
-            <h3 className="title-small">{nameOf(pic)}</h3>
+            <h3 className="title-small">{pic.media_type === 'gif' && <span className="gif-badge">GIF</span>}{nameOf(pic)}</h3>
             <p className="muted number">
               {pic.name && <span className="picture-code">{codeOf(pic.id)}</span>}
               <span>{pic.width}×{pic.height} · {weightOf(pic.bytes)}</span>
@@ -68,7 +68,7 @@ export function ManualPicker({ close, choose }: PickerProps) {
                   <button key={pic.id} className="row-button" aria-pressed={picked.includes(pic)}
                     disabled={picked.length === 2 && !picked.includes(pic)} onClick={() => toggle(pic)}>
                     <img src={imageOf(pic.id, 320, pic.digest)} loading="lazy" alt="" />
-                    <span><b>{nameOf(pic)}</b><small>{codeOf(pic.id)} · {pic.width}×{pic.height}</small></span>
+                    <span><b>{pic.media_type === 'gif' && <span className="gif-badge">GIF</span>}{nameOf(pic)}</b><small>{codeOf(pic.id)} · {pic.width}×{pic.height}</small></span>
                   </button>
                 ))}
               </div>

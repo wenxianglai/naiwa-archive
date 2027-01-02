@@ -1,8 +1,8 @@
 """Shared ingestion path for maintainers and, later, approved submissions."""
 import hashlib
-import math
 import os
 import warnings
+from contextlib import suppress
 from uuid import uuid4
 from io import BytesIO
 from pathlib import Path
@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 from app.database import begin_request
 from app.models import ArchiveItem, MemeMerge, RestoreSource
 from app.services.explore_features import precompute
+from app.services.gif import decode_gif, is_gif, preview_dimensions
 from app.services.labels import set_labels
+from app.services.media import DecodedImage
 from app.schemas.archive import Label, Size
 
 PREVIEW_SIZES: tuple[Size, ...] = ("320", "640")
@@ -41,35 +43,33 @@ class Result(BaseModel):
     message: str | None = None
 
 
-def decode(raw: bytes) -> tuple[str, Image.Image]:
+def decode(raw: bytes) -> tuple[Literal["jpg", "png"], Image.Image]:
+    """Static-only decoder shared with avatars, crawlers and restoration."""
     # Validate the actual stream, including PNG checksums, then force pixel decoding.
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
-            if getattr(source, "is_animated", False):
+            if getattr(source, "is_animated", False) or source.get_format_mimetype() == "image/apng":
                 raise ValueError("暂不支持动画")
             source.verify()
         with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as source:
-            ext = "jpg" if source.format == "JPEG" else "png"
+            ext: Literal["jpg", "png"] = "jpg" if source.format == "JPEG" else "png"
             source.load()
             ImageOps.exif_transpose(source, in_place=True)
             return ext, source
 
 
+def decode_archive(raw: bytes) -> DecodedImage:
+    """Use only for the archive and its admin review queue."""
+    if is_gif(raw):
+        return decode_gif(raw)
+    return DecodedImage(*decode(raw))
+
+
 def preview(image: Image.Image, ext: str, limit: int) -> bytes:
     # Match Pillow thumbnail's aspect-ratio rounding without copying the full
     # image for each size. Both previews are sampled directly from the original.
-    aspect = image.width / image.height
-    if aspect <= 1:
-        width = limit * aspect
-        candidates = (math.floor(width), math.ceil(width))
-        best = min(candidates, key=lambda w: abs(aspect - w / limit))
-        size = (max(1, best), limit)
-    else:
-        height = limit / aspect
-        candidates = (math.floor(height), math.ceil(height))
-        best = min(candidates, key=lambda h: abs(aspect - limit / h) if h else 0)
-        size = (limit, max(1, best))
+    size = preview_dimensions(image.width, image.height, limit)
     with image.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.0) as thumb:
         thumb.info.clear()
         output = BytesIO()
@@ -81,19 +81,21 @@ def preview(image: Image.Image, ext: str, limit: int) -> bytes:
 
 
 def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
-    ext, image = decode(raw)
-    with image:
-        item = ArchiveItem(file_size=len(raw), extension=ext, width=image.width,
-                           height=image.height, sha256=digest)
+    decoded = decode_archive(raw)
+    with decoded.image as image:
+        item = ArchiveItem(file_size=len(raw), extension=decoded.extension, width=image.width,
+                           height=image.height, sha256=digest, frame_count=decoded.frame_count,
+                           duration_ms=decoded.duration_ms)
         files: dict[Size, bytes] = {"original": raw}
-        sizes = [size for size in PREVIEW_SIZES if max(image.size) > int(size)]
-        if sizes:
+        covers = [item.media_file(size) for size in PREVIEW_SIZES]
+        covers = [media for media in covers if media.size != "original"]
+        if covers:
             # Convert palette transparency once, before resampling.
             alpha = "A" in image.getbands() or "transparency" in image.info
-            mode = "RGBA" if alpha and ext == "png" else "RGB"
+            mode = "RGBA" if alpha and covers[0].extension == "png" else "RGB"
             with image if image.mode == mode else image.convert(mode) as pixels:
-                for size in sizes:
-                    files[size] = preview(pixels, ext, int(size))
+                for media in covers:
+                    files[media.size] = preview(pixels, media.extension, int(media.size))
     return item, files
 
 
@@ -117,14 +119,16 @@ def publish(root: Path, item: ArchiveItem, files: dict[Size, bytes],
         for path, contents in targets.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
-                created.append(path)
+                created.append((path, os.fstat(output.fileno())))
                 output.write(contents)
                 output.flush()
                 os.fsync(output.fileno())
     except BaseException:
         # No COMMIT has been attempted yet. Only remove files we created.
-        for path in reversed(created):
-            path.unlink(missing_ok=True)
+        for path, owned in reversed(created):
+            with suppress(OSError):
+                if os.path.samestat(owned, path.lstat()):
+                    path.unlink()
         raise
     # Never unlink after this point. If COMMIT is interrupted its outcome may
     # be unknown. A later retry can reuse the row or publish to a fresh path.
@@ -149,6 +153,8 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
     source_digest = None
     history = None
     if previous is not None:
+        if is_gif(previous) or is_gif(raw):
+            raise ValueError("GIF 不支持自动修复，请直接审核原图")
         extension, source = decode(previous)
         source.close()
         history = (extension, previous)
@@ -162,7 +168,7 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
     item, files = prepare(raw, digest)
     if dry_run:
         return Result(status="ready")
-    if engine.dialect.name == "postgresql":
+    if item.extension != "gif" and engine.dialect.name == "postgresql":
         precompute(raw, digest, item.extension)
     with Session(engine, expire_on_commit=False) as db, db.begin():
         lock_writes(db)

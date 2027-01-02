@@ -1,6 +1,7 @@
 // 图片详情里的图片本身。总是看得到整张，不裁切，样式在 styles/picture.css 里
 import type { CSSProperties, RefObject } from 'react';
 import { useState } from 'react';
+import { GifPlayer } from '../../components/GifPlayer';
 import { api } from '../../data/api';
 import type { PictureItem } from '../../data/pictures';
 
@@ -10,14 +11,38 @@ interface PictureStageProps {
   readonly id: number;
   /** 接口还没有回答以前是 undefined */
   readonly picture: PictureItem | undefined;
+  readonly confirmed: boolean;
+  readonly recheckMedia: (manual?: boolean) => void;
   /** 名字，或者编号 */
   readonly title: string;
-  /** 原图 */
+  /** 复制或分享使用的静态图片 */
   readonly imageRef: RefObject<HTMLImageElement | null>;
 }
 
-export function PictureStage({ id, picture, title, imageRef }: PictureStageProps) {
-  const [hasLoaded, setHasLoaded] = useState(false);
+export function PictureStage({ id, picture, title, imageRef, confirmed, recheckMedia }: PictureStageProps) {
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [coverFailed, setCoverFailed] = useState(false);
+  const media = picture?.record ?? id;
+  const cover = api.image(media, 640);
+  const original = api.image(media);
+  const gif = confirmed && picture?.record.media_type === 'gif';
+
+  function preview(loaded: boolean) {
+    if (!picture) return <span className="loading-shape" aria-hidden="true" />;
+    if (coverFailed) return !loaded && (
+      <button type="button" className="button label-lg" onClick={() => {
+        recheckMedia(true);
+        setCoverFailed(false);
+      }}>封面加载失败，重试</button>
+    );
+    return (
+      <img ref={gif ? imageRef : undefined} src={cover} alt={title} hidden={loaded}
+        onError={() => {
+          setCoverFailed(true);
+          recheckMedia();
+        }} />
+    );
+  }
 
   return (
     <div
@@ -29,16 +54,36 @@ export function PictureStage({ id, picture, title, imageRef }: PictureStageProps
         } as CSSProperties
       }
     >
-      {/* 原图来到以前先看预览图。原图没有载入的话，就一直看它 */}
-      {!hasLoaded && <img src={api.image(id, 640)} alt={title} />}
-      <img
-        ref={imageRef}
-        src={api.image(id, 'original')}
-        alt={title}
-        hidden={!hasLoaded}
-        decoding="sync" // 换上原图的时候不会闪一下
-        onLoad={() => setHasLoaded(true)}
-      />
+      {/* 同一编号的格式可能已改变，等待详情确认时只读封面。 */}
+      {gif ? (
+        <GifPlayer key={original} original={original} alt={title} animated={picture.record.animated} autoPlay
+          recheckMedia={recheckMedia}>
+          {(image, loaded) => <>{preview(loaded)}{image}</>}
+        </GifPlayer>
+      ) : (
+        <>
+          {(!confirmed || state !== 'ready') && preview(false)}
+          {picture && confirmed && (state === 'failed' ? (
+            <button type="button" className="button label-lg" onClick={() => {
+              recheckMedia(true);
+              setState('loading');
+            }}>原图加载失败，重试</button>
+          ) : (
+            <img
+              ref={imageRef}
+              src={original}
+              alt={title}
+              hidden={state !== 'ready'}
+              decoding="sync"
+              onLoad={() => setState('ready')}
+              onError={() => {
+                setState('failed');
+                recheckMedia();
+              }}
+            />
+          ))}
+        </>
+      )}
     </div>
   );
 }

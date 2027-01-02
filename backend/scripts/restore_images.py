@@ -10,7 +10,6 @@ import sys
 from contextlib import suppress
 from hashlib import sha256
 from io import BytesIO
-from itertools import islice
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import TemporaryDirectory
@@ -397,8 +396,8 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
             *, light: bool = False) -> str:
     digest = sha256(raw).hexdigest()
     with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as source:
-        if (getattr(source, "is_animated", False) or min(source.size) < 32 or max(source.size) > 4096
-                or source.width * source.height > 8_000_000):
+        if (getattr(source, "is_animated", False) or source.get_format_mimetype() == "image/apng"
+                or min(source.size) < 32 or max(source.size) > 4096 or source.width * source.height > 8_000_000):
             raise ValueError("仅支持边长 32 到 4096 像素、总计不超过 800 万像素的静图")
         image = ImageOps.exif_transpose(source)
 
@@ -459,6 +458,17 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
     return scene
 
 
+def static_source(path: Path) -> bytes | None:
+    # The standalone worker has no app dependencies. Skip GIFs before reading their bodies.
+    if path.suffix.lower() == ".gif":
+        return None
+    with path.open("rb") as stream:
+        header = stream.read(6)
+        if header in (b"GIF87a", b"GIF89a"):
+            return None
+        return header + stream.read()
+
+
 def worker(out: Path, erase, enlarge, reviews, *, light: bool = False) -> None:
     for line in sys.stdin:
         path, expected = json.loads(line)
@@ -466,8 +476,8 @@ def worker(out: Path, erase, enlarge, reviews, *, light: bool = False) -> None:
         try:
             if source.is_symlink() or not source.is_file() or source.parent.resolve() == out:
                 raise ValueError("原图路径已改变")
-            raw = source.read_bytes()
-            if sha256(raw).hexdigest() != expected:
+            raw = static_source(source)
+            if raw is None or sha256(raw).hexdigest() != expected:
                 raise ValueError("原图已改变")
             scene = process(raw, out, erase, enlarge, False, reviews, light=light)
         except IMAGE_ERRORS as error:
@@ -529,19 +539,30 @@ def main() -> int:
     if out == (source if source.is_dir() else source.parent):
         parser.error("结果目录不能与原图目录相同")
     out.mkdir(parents=True, exist_ok=True)
-    try:
-        erase, enlarge = load_model(models.resolve())
-    except (OSError, ImportError, RuntimeError, SyntaxError, ValueError) as error:
-        print(f"无法加载 Restore：{error}", file=sys.stderr)
-        return 1
+    model = None
     status = 0
-    for path in islice(files, args.limit):
+    checked = 0
+    for path in files:
+        if args.limit is not None and checked >= args.limit:
+            break
         try:
-            scene = process(path.read_bytes(), out, erase, enlarge, args.scan_only, reviews, light=args.light)
+            raw = static_source(path)
+            if raw is None:
+                print(path.name, "GIF 不支持自动修复，已跳过")
+                continue
+            if model is None:
+                try:
+                    model = load_model(models.resolve())
+                except (OSError, ImportError, RuntimeError, SyntaxError, ValueError) as error:
+                    print(f"无法加载 Restore：{error}", file=sys.stderr)
+                    return 1
+            erase, enlarge = model
+            scene = process(raw, out, erase, enlarge, args.scan_only, reviews, light=args.light)
             print(path.name, scene, flush=True)
         except IMAGE_ERRORS as error:
             print(f"{path.name} 无法修复：{error}", file=sys.stderr)
             status = 1
+        checked += 1
     return status
 
 

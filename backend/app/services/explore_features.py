@@ -8,6 +8,7 @@ import numpy as np
 
 from app.database import PROJECT, setting
 from app.services.explore_rebuild import run_model
+from app.services.gif import GifTooLarge, is_gif, read_media
 
 WIDTH = 512
 
@@ -30,12 +31,14 @@ def read_version(directory: Path) -> bytes:
 
 
 def precompute(raw: bytes | Path, digest: str, extension: str, *, directory: Path | None = None) -> None:
+    if extension.lower() == "gif":
+        return
     directory = directory or feature_directory()
     if directory is None:
         return
     try:
         _prepare(directory, raw, digest, extension)
-    except (OSError, SubprocessError) as error:
+    except (OSError, SubprocessError, GifTooLarge) as error:
         raise PrecomputeError("探索页特征生成失败，请检查模型和目录权限") from error
 
 
@@ -45,9 +48,12 @@ def _prepare(directory: Path, raw: bytes | Path, digest: str, extension: str) ->
         return
     # 恢复上架只在缺少特征时读取原图。模型只接收已核验的临时副本。
     if isinstance(raw, Path):
-        raw = raw.read_bytes()
+        with raw.open("rb") as stream:
+            raw = read_media(stream)
         if sha256(raw).hexdigest() != digest:
             raise OSError("原图与图库摘要不符")
+    if is_gif(raw):
+        raise OSError("静态原图的格式与图库记录不符")
     with TemporaryDirectory() as folder:
         path = Path(folder) / f"original.{extension}"
         path.write_bytes(raw)

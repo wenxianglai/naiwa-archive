@@ -84,6 +84,38 @@ npm run preview   # 看打包好的网站，也在 5173 端口
 - **搜索看编号、名字、标签和系列。** 访客会写“第 15 号”或“圣诞节快乐”，所以 `src/data/search.ts` 先换成接口找得到的。页面不知道所有图片的名字，所以先找访客写的整句话。一张也没有时再放宽：先去掉“奶蛙”“表情包”这样的词。剩下几个词，就找每个词都符合的。只剩一个词，还找不到时从末尾去掉几个字。原话也一起给接口，后端开着[搜索模型](../docs/SEARCH.md)时，图里看得出这个意思的图片排在最前面。个人主页的搜索只在自己点过赞的图片里找，不用模型。
 - **打字时会猜访客想搜什么。** 输入时只查询联想词和文字匹配结果。配置[本地混合搜索](../docs/SEARCH.md)后，示例图库里输入“haol”或“hl”可以选“好累”。按回车、选中提示、点击“搜索相关图片”或打开带搜索词的链接后，先查预先算好的结果，未收录的词再交给模型。未配置索引或模型时，只提示标签和系列。
 
+## GIF 预览与本地验证
+
+探索、分类、排行将格式写入网址，搜索和翻页都带上 `media_type=gif` 或 `media_type=static`，全部格式省略该参数。个人主页沿用已点赞列表的全量搜索。单帧 GIF 也有 GIF 标识，老响应没有格式字段时按静态图浏览。
+
+图墙和相关推荐只取 320 或 640 的封面。探索页的 GIF 不参与相似关系排版，也无需等待静态图索引。详情先显示封面，确认格式后才载入原件。GIF 默认播放，系统开启“减少动态效果”时需手动播放。停止播放回到封面。复制或分享使用封面 PNG，保存原图下载 GIF。
+
+完整版和轻量版读取图片信息时发送 `X-Naiwa-Media-Revision: 1`。显示图片用 `api.image(record, size)`，保存用 `api.image(record, 'original', true)`。封面、原图和下载地址中的 `revision` 来自该条记录的 `media_revision`。分类封面使用同次响应的 `cover_revisions`，返回分类页时按后续列表或详情同步更新版本和 GIF 标识。即使尺寸和动画参数完全相同，换图后也会更新地址。
+
+只传编号或旧服务未提供版本时仍可使用原地址。完整版在发现媒体属性变化后沿用 `v` 参数刷新显示。跨域开发时若旧服务的 CORS 预检拒绝新请求头，可用 `createNaiwa(base, undefined, { mediaRevisions: false })` 关闭该请求头。缺少版本时无法核验读取图片期间的换图。
+
+详情页的版本化图片加载失败时，保留可用封面并复查一次详情，持续失败时可手动重试。静态图换成 GIF 后按当前动态效果偏好决定是否播放。同一编号的列表与详情请求按发出顺序更新缓存，迟到的旧响应不能覆盖新媒体。发现静态图与 GIF 互换时，两种格式的总数和游标同时失效。返回列表先隐藏不符合筛选条件的卡片，再从第一页补取到原来的浏览深度。
+
+后台支持选文件、拖放和文件夹导入。GIF 仅供人工审核，点播放查看动画。待审文件后缀有误时，补交同一内容且后缀正确的文件后，审核页会重读预览并保留手写标注。详见 [GIF 媒体约定](../docs/GIF.md)。
+
+在干净的 checkout 和隔离 Python 环境中，从仓库根目录打开 VS Code 终端运行以下命令。浏览器测试只使用合成媒体，并从构建目录读取 `preload.js`。
+
+- `gif_support.py` 使用合成响应，检查桌面、手机、减少动态效果、延迟列表响应、双向换图和审核预览。
+- `gif_roundtrip.py` 在随机回环端口启动本机 Admin 和公开 API，用临时 SQLite 检查文件夹混合上传、审核、下载、下架及原静态图。
+- `gif_lite.py` 在 Chromium 模拟 Safari 12 缺少的浏览器能力，检查轻量版筛选、分页、详情、手动播放、失败重试和偏好变化。
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+npm --prefix frontend run build:admin
+python -m pip install -r backend/requirements-dev.txt playwright==1.56.0
+python -m playwright install chromium
+python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py frontend/tests/browser/gif_lite.py
+```
+
+可将 `GIF_UI_PROOF` 指向临时目录保留截图和请求记录。合成响应测试使用本机 5361 端口提供下载，可通过 `GIF_UI_PORT` 改用其他空闲端口。已安装 Chromium 时可通过 `CHROMIUM` 指定可执行文件，省略浏览器安装步骤。
+
 ## 目录结构
 
 ```text

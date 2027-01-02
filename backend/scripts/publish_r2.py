@@ -21,29 +21,39 @@ if TYPE_CHECKING:
 
 
 def upload(client, bucket: str, root: Path | None, item: ArchiveItem) -> None:
+    from app.services.gif import decode_gif, is_gif, read_media
+
     if root is not None:
         source = (root / item.media_key("original")).resolve()
         if not source.is_relative_to(root.resolve()):
             raise ValueError("原图路径越界")
-        raw = source.read_bytes()
+        with source.open("rb") as stream:
+            raw = read_media(stream, gif=item.extension == "gif")
     else:
         obj = client.get_object(Bucket=bucket, Key=item.r2_key("original"))
         with obj["Body"] as stream:
-            raw = stream.read()
+            raw = read_media(stream, gif=item.extension == "gif")
     if sha256(raw).hexdigest() != item.sha256:
         raise ValueError(f"编号 {item.id} 的原图摘要不一致")
+    expected = item.extension, item.width, item.height, item.frame_count, item.duration_ms
     if root is not None:
+        # Validate before staging even if the local file and row share a bad digest.
+        if item.extension == "gif" or is_gif(raw):
+            decoded = decode_gif(raw)
+            with decoded.image as image:
+                if (decoded.extension, *image.size, decoded.frame_count, decoded.duration_ms) != expected:
+                    raise ValueError(f"编号 {item.id} 的图片属性不一致")
         files: dict[Size, bytes] = {"original": raw}
     else:
         from app.services.ingest import prepare
 
         media, files = prepare(raw, item.sha256)
-        if (media.width, media.height, media.extension) != (item.width, item.height, item.extension):
+        if (media.extension, media.width, media.height, media.frame_count, media.duration_ms) != expected:
             raise ValueError(f"编号 {item.id} 的图片属性不一致")
         del files["original"]
     for size, data in files.items():
         client.put_object(Bucket=bucket, Key=item.r2_key(size), Body=data,
-                          ContentType="image/jpeg" if item.extension == "jpg" else "image/png",
+                          ContentType=item.media_file(size).mime,
                           ContentMD5=b64encode(md5(data, usedforsecurity=False).digest()).decode())
 
 

@@ -2,7 +2,7 @@
 
 ## 日常开发
 
-在 VS Code 打开项目根目录。本机账号和端口不变。当前分支使用 `pg_0019`，真实图库须先[备份并升级](POSTGRES.md#phase-41c-升级)，再启动 `bun run dev:all`。隔离测试无需启动日常开发服务。
+在 VS Code 打开项目根目录。本机账号和端口不变。当前分支使用 `pg_0020`，真实图库须先[备份并升级](POSTGRES.md#phase-41c-升级)，再启动 `bun run dev:all`。隔离测试无需启动日常开发服务。
 
 在 VS Code 的 **Terminal → New Terminal** 中运行以下命令即可检查本机的 Python 和 Frontend 规则。示例使用 macOS。
 
@@ -87,7 +87,7 @@
 
 ## 可选的独立部署配置
 
-下列脚本为全新专用 PostgreSQL 环境提供 `pg_0019` 权限模板。它们不在应用启动或 Migration 中自动执行。角色名在整个 PostgreSQL 实例内共享。已有同名角色或已由其他账号建表的数据库需先核对对象所有权，避免混用。云服务提供的授权范围在部署阶段单独确认。
+下列脚本为全新专用 PostgreSQL 环境提供 `pg_0020` 权限模板。它们不在应用启动或 Migration 中自动执行。角色名在整个 PostgreSQL 实例内共享。已有同名角色或已由其他账号建表的数据库需先核对对象所有权，避免混用。云服务提供的授权范围在部署阶段单独确认。
 
 1. 在全新的专用测试库，用有建角色及 Schema 授权权限的维护账号执行 [01_roles.sql](../backend/sql/01_roles.sql)。脚本创建两个无预设密码的登录角色，并收回 PUBLIC 在 public Schema 上的建表权限。用受保护的方式分别设置密码，不提交到仓库。若数据库默认禁止 CONNECT，由数据库管理员单独授予这两个角色连接此库的权限。
 2. 在独立的 Migration 环境为 `NAIWA_DB_USER` 和 `NAIWA_DB_PASSWORD` 设置 `naiwa_migration` 及其凭据，运行 `bun run db:migrate`。再以建表账号执行 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。后续 Schema 变化要单独复查权限。

@@ -12,6 +12,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -28,8 +29,10 @@ from app.database import begin_request, fixture_database
 from app.models import ArchiveItem as Item, Base, SimilarMeme
 from app.schemas.accounts import WithRecovery
 from app.schemas.archive import Failure
+from app.services.gif import is_gif
 from app.services.images import placeholder
-from app.services.ingest import Metadata, decode, ingest, lock_writes, prepare, publish
+from admin.uploads import read_picture
+from app.services.ingest import Metadata, decode_archive as decode, ingest, lock_writes, prepare, publish
 from app.services.labels import set_labels
 
 WEBSITE = "127.0.0.1:8000"
@@ -80,6 +83,16 @@ def keeps_contract(method: str, path: str, kind: str, content: bytes) -> bool:
     return False
 
 
+def _valid_image(path: str, kind: str, header: bytes) -> bool:
+    if kind == "image/gif":
+        route, _, query = path.partition("?")
+        sizes = parse_qs(query, keep_blank_values=True).get("size", ["original"])
+        return (is_gif(header) and re.fullmatch(r"/memes/[1-9][0-9]*/image", route) is not None
+                and sizes == ["original"])
+    return ((kind == "image/jpeg" and header.startswith(b"\xff\xd8\xff"))
+            or (kind == "image/png" and header.startswith(b"\x89PNG\r\n\x1a\n")))
+
+
 class Visitor:
     """Sends requests to the website's API as one browser does, with cookies of its own."""
 
@@ -113,7 +126,7 @@ class Visitor:
             kind = response.headers.get_content_type()
             if kind.startswith("image/"):
                 content = response.read(16)
-                if cloud and response.status == 200 and not content.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+                if cloud and response.status == 200 and not _valid_image(path, kind, content):
                     return Answer(code=502, ms=milliseconds(start, perf_counter()))
             else:
                 content = response.read(2_000_001)
@@ -227,8 +240,8 @@ def can_write(folder: Path) -> bool:
 def read_original(root: Path, item: Item) -> bytes | None:
     """None when the file is gone, or isn't the one that was imported."""
     try:
-        raw = (root / item.media_key("original")).read_bytes()
-    except OSError:
+        raw = read_picture(root / item.media_key("original"))
+    except (OSError, ValueError):
         return None
     return raw if sha256(raw).hexdigest() == item.sha256 else None
 
@@ -272,7 +285,7 @@ def time_import(raw: bytes, root: Path, engine: Engine) -> list[float]:
     with Session(engine) as db:
         db.scalar(known)
     done()
-    decode(raw)[1].close()
+    decode(raw).image.close()
     done()
     item, files = prepare(raw, digest)  # this decodes the picture again
     done()
@@ -390,7 +403,10 @@ def routes(root: Path, engine: Engine, inbox: Path, model_root: Path, *, cloud: 
     @router.get("/similar")
     def similar(picture: int):
         with Session(engine) as db:
-            return db.scalars(select(SimilarMeme.similar_id).where(SimilarMeme.meme_id == picture)
+            static = select(Item.id).where(Item.extension != "gif")
+            return db.scalars(select(SimilarMeme.similar_id)
+                              .where(SimilarMeme.meme_id == picture, SimilarMeme.meme_id.in_(static),
+                                     SimilarMeme.similar_id.in_(static))
                               .order_by(SimilarMeme.position)).all()
 
     def forget(user_id: int):

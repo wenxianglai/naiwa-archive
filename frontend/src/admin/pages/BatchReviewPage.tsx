@@ -6,7 +6,7 @@ import { SeriesPicker, TagPicker } from '../components/LabelEditor';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Entry } from '../data/api';
-import { waitingImageOf } from '../data/api';
+import { waitingThumbnailOf } from '../data/api';
 import { decidePlan, preview, renamePlan, savePlan, type Plan, type TagMode, type Undo } from '../features/review/batch';
 import { BatchPreview, type Preview } from '../features/review/BatchPreview';
 import { defaults, filterEntries } from '../features/review/filters';
@@ -277,7 +277,7 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename, onEditing 
   return (
     <div className="batch-tile" title={[entry.name, details].filter(Boolean).join('\n')}>
       <label htmlFor={id}>
-        <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" decoding="async" />
+        <img key={entry.name} src={waitingThumbnailOf(entry)} alt="" loading="lazy" decoding="async" />
       </label>
       <input
         id={id}
@@ -317,7 +317,7 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename, onEditing 
         )}
       </div>
       <label htmlFor={id}>
-        <small>{fileInfo || weightOf(entry.bytes)}{entry.width ? ` · ${entry.width}×${entry.height}` : ''}</small>
+        <small>{entry.media_type === 'gif' && 'GIF · '}{fileInfo || weightOf(entry.bytes)}{entry.width ? ` · ${entry.width}×${entry.height}` : ''}</small>
         <small>{details || '暂无标签和合集'}</small>
       </label>
     </div>

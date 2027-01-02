@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
+import { MediaFilter, mediaTypeOf } from '../components/MediaFilter';
 import { Thumbnail } from '../components/Thumbnail';
 import { api } from '../data/api';
 import { allPictures, usePictures } from '../data/pictures';
@@ -26,7 +27,9 @@ export function RankingPage() {
   }, []);
 
   // 名次是接口排好的。访客点赞以后只变数字，图片不会在手指下面换位置，下次来再重新排
-  const list = usePictures(allPictures({ sort: 'likes' }, showAll ? undefined : SHOWN_AT_FIRST));
+  const list = usePictures(allPictures(
+    { sort: 'likes', media_type: mediaTypeOf(searchParams) }, showAll ? undefined : SHOWN_AT_FIRST,
+  ));
   const rows = list.pictures.slice(STEPS.length, showAll ? undefined : SHOWN_AT_FIRST);
   const remaining = list.total - SHOWN_AT_FIRST;
   const hasMoreButton = !showAll && remaining > 0 && list.status !== 'failed';
@@ -94,6 +97,7 @@ export function RankingPage() {
           <h1 ref={headingRef} className="headline-lg" tabIndex={-1}>
             排行榜
           </h1>
+          <MediaFilter />
         </header>
 
         <section className="podium" aria-label="前三名领奖台" aria-busy={list.waitingForFirstPage}>
@@ -135,7 +139,7 @@ export function RankingPage() {
                       aria-hidden="true"
                     >
                       <span className="podium-image">
-                        <Thumbnail key={picture.id} src={api.image(picture.id, 640)} alt="" />
+                        <Thumbnail key={picture.id} src={api.image(picture.record, 640)} alt="" gif={picture.record.media_type === 'gif'} />
                       </span>
                     </Link>
                   </div>
@@ -146,7 +150,7 @@ export function RankingPage() {
                     </span>
                     <div className="block-text">
                       <h2>
-                        <Link to={picture.href}>{picture.title}</Link>
+                        <Link to={picture.href} aria-label={picture.label}>{picture.title}</Link>
                       </h2>
                       {picture.tags.length > 0 && (
                         <span className="block-tag">
@@ -186,7 +190,7 @@ export function RankingPage() {
             {rows.map((picture, index) => (
               <article key={picture.id} className="row">
                 <div className="thumb">
-                  <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt="" />
+                  <Thumbnail loading="lazy" src={api.image(picture.record, 640)} alt="" gif={picture.record.media_type === 'gif'} />
                   <span className="rank number" role="img" aria-label={`第 ${index + 4} 名`}>
                     {index + 4}
                   </span>

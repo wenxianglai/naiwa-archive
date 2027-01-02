@@ -2,7 +2,7 @@
 import { Link } from 'react-router-dom';
 import { PageData } from '../components/PageData';
 import type { Entry, Overview } from '../data/api';
-import { api, imageOf, waitingImageOf } from '../data/api';
+import { api, imageOf, waitingThumbnailOf } from '../data/api';
 import { DayChart } from '../features/overview/DayChart';
 import { codeOf, count, nameOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
@@ -21,10 +21,10 @@ export function OverviewPage() {
               <Link className="button button-small" to="/pictures">管理图片</Link>
             </div>
             <div className="gallery-preview">
-              {overview.popular.map(({ id, name, digest }) => (
+              {overview.popular.map(({ id, name, digest, media_type }) => (
                 <Link key={id} to={`/pictures/${codeOf(id)}`}>
                   <img src={imageOf(id, 320, digest)} alt="" />
-                  <span>{nameOf({ id, name })}</span>
+                  <span>{media_type === 'gif' && 'GIF · '}{nameOf({ id, name })}</span>
                 </Link>
               ))}
             </div>
@@ -71,7 +71,8 @@ function Waiting({ entries }: { entries: readonly Entry[] }) {
             to={`/review/${entry.digest}`}
             aria-label={`审核 ${entry.name}${entry.similar ? '，可能重复' : ''}`}
           >
-            <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" />
+            <img src={waitingThumbnailOf(entry)} alt="" loading="lazy" />
+            {entry.media_type === 'gif' && <span className="badge-overlay">GIF</span>}
             {entry.similar !== null && <span className="badge-overlay">可能重复</span>}
           </Link>
         ))}
@@ -118,13 +119,13 @@ function Popular({ pictures }: { pictures: Overview['popular'] }) {
         <p className="muted">还没有图片</p>
       ) : (
         <ol className="top-list" id="popular">
-          {pictures.map(({ id, name, digest, likes }, index) => (
+          {pictures.map(({ id, name, digest, likes, media_type }, index) => (
             <li key={id}>
               <Link className="top-row" to={`/pictures/${codeOf(id)}`}>
                 <span className="top-rank number">{index + 1}</span>
                 <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
                 <span className="top-text">
-                  <b>{nameOf({ id, name })}</b>
+                  <b>{media_type === 'gif' && 'GIF · '}{nameOf({ id, name })}</b>
                 </span>
                 <span className="number muted">{count(likes)} 点赞</span>
               </Link>
@@ -144,12 +145,12 @@ function Changes({ changes }: { changes: Overview['changes'] }) {
         <p className="muted">还没有变动</p>
       ) : (
         <ul className="top-list" id="changes">
-          {changes.map(({ id, name, action, at }) => (
+          {changes.map(({ id, name, action, at, media_type }) => (
             <li key={`${id} ${action}`}>
               <Link className="top-row" to={`/pictures/${codeOf(id)}`}>
                 <img src={imageOf(id)} alt="" loading="lazy" />
                 <span className="top-text">
-                  <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{nameOf({ id, name })}</b>
+                  <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{media_type === 'gif' && 'GIF · '}{nameOf({ id, name })}</b>
                 </span>
                 <span className="number muted">{timeOf(at)}</span>
               </Link>

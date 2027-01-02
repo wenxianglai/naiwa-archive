@@ -1,12 +1,32 @@
 // 和后端的唯一连接。所有页面共用这一个客户端，点赞、改资料这些写入才会排队，一个做完再做下一个。
 // 地址是 /api/v1。开发时 Vite 把它转给 127.0.0.1:8000，见 vite.config.ts
-import { ApiError, createNaiwa } from '../../naiwa';
+import { ApiError, createNaiwa, type Category, type MediaRef, type Size } from '../../naiwa';
 
 const siteKey = import.meta.env.SSR ? undefined : import.meta.env.VITE_TURNSTILE_SITE_KEY;
-export const api = createNaiwa('/api/v1', siteKey ? async action => {
+const client = createNaiwa('/api/v1', siteKey ? async action => {
   const { verify } = await import('./turnstile');
   return verify(siteKey, action);
 } : undefined);
+
+// 旧服务没有媒体版本。发现换图后，避免浏览器在同一文档里复用已解码的图片。
+const replacements = new Map<number, number>();
+export function markReplaced(id: number, since: number) {
+  replacements.set(id, since);
+}
+
+export const api = {
+  ...client,
+  image(item: number | MediaRef, size: Size = 'original', download = false) {
+    const url = client.image(item, size, download);
+    if (download || (typeof item !== 'number' && item.media_revision)) return url;
+    const version = replacements.get(typeof item === 'number' ? item : item.id);
+    return version ? url + '&v=' + version : url;
+  },
+  cover(category: Category, index: number) {
+    const id = category.covers[index];
+    if (id) return api.image({ id, media_revision: category.cover_revisions?.[id] }, 320);
+  },
+};
 
 export function isError(error: unknown, code: string): boolean {
   return error instanceof ApiError && error.code === code;

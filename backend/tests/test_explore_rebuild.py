@@ -5,8 +5,10 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from app.main import create_app
+from app.models import ArchiveItem
 from app.services import explore_rebuild
 from app.services.explore_neighbors import ExploreIndex
 from app.services.explore_rebuild import ExploreRebuild
@@ -37,6 +39,27 @@ def test_real_app_only_enables_automatic_index_for_real_gallery(tmp_path):
     assert create_app(demo=True).state.explore_rebuild is None
     with store(tmp_path) as engine:
         assert create_app(engine=engine).state.explore_rebuild is None
+
+
+def test_gif_only_startup_does_not_launch_or_delay_the_first_static_rebuild(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    cache, recovery = tmp_path / "primary.db", tmp_path / "recovery.db"
+    task = ExploreRebuild(cache, recovery)
+    with store(tmp_path) as engine, patch.object(explore_rebuild, "Thread") as worker:
+        assert not task.ensure(tmp_path, engine=engine)
+        with Session(engine) as db, db.begin():
+            db.add(ArchiveItem(id=2, sha256="2", extension="gif", duration_ms=80,
+                               width=200, height=200, file_size=100))
+        assert not task.ensure(tmp_path, engine=engine)
+        worker.assert_not_called()
+        gallery(engine, 1)
+        assert task.ensure(tmp_path, engine=engine)
+        worker.assert_called_once()
+        with patch.object(explore_rebuild, "Session") as session:
+            assert task.ensure(tmp_path, engine=engine)
+            recovery.touch()
+            assert not task.ensure(tmp_path, engine=engine)
+            session.assert_not_called()
 
 
 def test_only_launch_once_when_both_files_are_missing(tmp_path, monkeypatch):

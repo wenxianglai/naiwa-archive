@@ -2,7 +2,7 @@
 import type { Ref } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Picture } from '../../data/api';
-import { imageOf } from '../../data/api';
+import { LibraryCover } from '../../components/LibraryCover';
 import { names, pictures } from '../../data/library';
 import { count } from '../../format';
 import { useMenu } from '../../hooks';
@@ -59,16 +59,15 @@ export function SeriesChips({ series, onChange, firstRef }: SeriesChipsProps) {
 }
 
 /** 点赞最多的那张图片，当筛选的图标用 */
-function coverOf(matches: readonly Picture[]): string | null {
+function coverOf(matches: readonly Picture[]): Picture | null {
   if (matches.length === 0) return null;
-  const best = matches.reduce((most, picture) => (picture.likes > most.likes ? picture : most));
-  return imageOf(best.id, 320, best.digest);
+  return matches.reduce((most, picture) => (picture.likes > most.likes ? picture : most));
 }
 
 interface ChipProps {
   readonly ref?: Ref<HTMLButtonElement>;
   readonly name: string;
-  readonly cover: string | null;
+  readonly cover: string | Picture | null;
   readonly total: number;
   readonly isChosen: boolean;
   readonly onClick: () => void;
@@ -77,7 +76,7 @@ interface ChipProps {
 function Chip({ ref, name, cover, total, isChosen, onClick }: ChipProps) {
   return (
     <button className="chip" type="button" ref={ref} aria-pressed={isChosen} onClick={onClick}>
-      {cover && <img src={cover} alt="" />}
+      {typeof cover === 'string' ? <img src={cover} alt="" /> : cover && <LibraryCover picture={cover} alt="" />}
       <span>{name}</span>
       <small>{count(total)}</small>
     </button>

@@ -16,8 +16,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from admin.manage import validated_image
+from admin.opinions import supports_model
 from app.database import PROJECT, setting
 from app.light_models import light_models, light_python
+from app.services.gif import is_gif
 from app.services.ingest import decode
 from scripts.restore_images import LIGHT_CACHE, REPORT_VERSION, SCENE_ISSUES, check_models, read_reviews
 
@@ -66,7 +68,7 @@ def _current(file: Path, review: dict | None) -> Preview | None:
 
 
 def add_reports(root: Path, pictures: list[dict]) -> None:
-    waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting"}
+    waiting = {p["digest"]: p for p in pictures if p["state"] == "waiting" and supports_model(p)}
     if not waiting:
         return
     try:
@@ -221,6 +223,8 @@ def _worker(command: list[str], env: dict[str, str]):
 
 
 def preview(root: Path, raw: bytes) -> Preview:
+    if is_gif(raw):
+        raise HTTPException(422, "GIF 不支持自动修复，请直接人工审核")
     digest = sha256(raw).hexdigest()
     light = light_models()
     target = _target(root, digest, light)

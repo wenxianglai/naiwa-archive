@@ -431,6 +431,7 @@ def test_admin_health_column_grants_and_rls(local_postgres):
     grant = Path(__file__).resolve().parents[2] / "deploy/database/03_admin_health.sql"
     with engine.begin() as conn:
         conn.exec_driver_sql("CREATE ROLE naiwa_admin LOGIN")
+        conn.exec_driver_sql("CREATE ROLE naiwa_publisher NOLOGIN")
         conn.exec_driver_sql("CREATE SCHEMA naiwa_ops")
         conn.exec_driver_sql("CREATE TABLE naiwa_ops.publish (queued_at timestamptz)")
         conn.exec_driver_sql("ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY")
@@ -440,12 +441,22 @@ def test_admin_health_column_grants_and_rls(local_postgres):
         assert audit.capture(admin).revision_status == "denied"  # no policy
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.exec_driver_sql(grant.read_text(encoding="utf-8"))
+            # A role with no previous grants gains only the two media columns.
+            assert conn.exec_driver_sql("""
+                SELECT attname FROM pg_attribute
+                WHERE attrelid = 'public.memes'::regclass AND attnum > 0 AND NOT attisdropped
+                  AND has_column_privilege('naiwa_publisher', attrelid, attnum, 'SELECT')
+                ORDER BY attname
+            """).scalars().all() == ["duration_ms", "frame_count"]
+            assert not conn.exec_driver_sql("""
+                SELECT has_any_column_privilege('naiwa_publisher', 'public.memes', 'INSERT, UPDATE')
+            """).scalar_one()
         with admin.connect() as conn:
             assert not conn.exec_driver_sql(
                 "SELECT has_table_privilege('public.alembic_version','SELECT')"
             ).scalar_one()
         snapshot = audit.capture(admin)
-        assert snapshot.aligned and snapshot.revisions == ["pg_0019"]
+        assert snapshot.aligned and snapshot.revisions == ["pg_0020"]
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE public.private_gate (enabled boolean)")
             conn.exec_driver_sql("ALTER POLICY naiwa_admin_health ON public.alembic_version "

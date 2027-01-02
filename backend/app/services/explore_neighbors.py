@@ -101,6 +101,8 @@ def _covers_newest(vectors: Vectors, visible: Gallery) -> bool:
 def _preview(path: Path) -> np.ndarray | None:
     try:
         with Image.open(path) as image:
+            if image.format not in ("JPEG", "PNG") or image.get_format_mimetype() == "image/apng":
+                return None
             image.draft("RGB", (16, 16))
             ImageOps.exif_transpose(image, in_place=True)
             if image.has_transparency_data:
@@ -168,8 +170,13 @@ class ExploreIndex:
         with self._lock:
             with Session(engine) as db:
                 begin_api_request(db, write=False)
-                items = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*")))
+                items = db.scalars(select(ArchiveItem).where(ArchiveItem.visible("static")).options(raiseload("*")))
                 visible = {item.sha256: (item.id, root / item.media_key("320")) for item in items}
+            if not visible:
+                self._key = self._ready = None
+                self._previews.clear()
+                self._result = ({}, 0, 0)
+                return self._result, None
 
             backup = _stamp(self.recovery) if self.recovery else None
             primary = _stamp(self.cache)

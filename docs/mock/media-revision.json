@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "id": 25,
+      "tag": [
+        "示例",
+        "经典"
+      ],
+      "series": "动图",
+      "likes": 0,
+      "name": "透明动图示例",
+      "width": 200,
+      "height": 200,
+      "created_at": "2026-01-02T00:00:00Z",
+      "media_type": "gif",
+      "animated": true,
+      "frame_count": 2,
+      "duration_ms": 360,
+      "media_revision": "34e1588ff791d9f8bdc85c4ce167a81e"
+    }
+  ],
+  "liked_ids": [],
+  "total": 1,
+  "next_cursor": null
+}

@@ -1,5 +1,5 @@
 // 把模型看得清楚的图片一起通过。这里不管画面怎么显示。
-import type { Entry } from '../../data/api';
+import type { Entry, Labels } from '../../data/api';
 import { api, NoConnection } from '../../data/api';
 import { dropDraft } from '../../data/drafts';
 import { count, someOf } from '../../format';
@@ -10,8 +10,8 @@ import { isIn, labelsFor } from './opinion';
 export interface Round {
   /** 还没有通过的 */
   readonly left: Entry[];
-  /** 通过了的，是它们的编号 */
-  readonly accepted: number[];
+  /** 撤销时只下架本轮通过、且原件和标注都没有变化的图片。 */
+  readonly accepted: (Labels & { readonly id: number; readonly digest: string })[];
   readonly refused: { readonly name: string; readonly reason: string }[];
 }
 
@@ -23,9 +23,10 @@ export async function acceptRound(round: Round, isWaiting: (entry: Entry) => boo
   await doEach([...round.left], '正在通过', async (entry) => {
     try {
       if (isIn('clear', entry) && isWaiting(entry)) {
-        const { status, id } = await api.accept(entry, labelsFor(entry), 'bulk');
+        const labels = labelsFor(entry);
+        const { status, id } = await api.accept(entry, labels, 'bulk');
         dropDraft(entry.digest);
-        if (status === 'imported') round.accepted.push(id);
+        if (status === 'imported') round.accepted.push({ ...labels, id, digest: entry.digest });
       }
     } catch (error) {
       if (error instanceof NoConnection) throw error;

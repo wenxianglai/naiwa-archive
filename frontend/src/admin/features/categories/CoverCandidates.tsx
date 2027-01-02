@@ -1,6 +1,6 @@
 // 新建合集或标签时，在表单下面选封面。
 import type { Kind, Picture } from '../../data/api';
-import { imageOf } from '../../data/api';
+import { LibraryCover } from '../../components/LibraryCover';
 import { COVER_COUNT } from '../../data/covers';
 import { nameOf } from '../../format';
 
@@ -30,7 +30,7 @@ export function CoverCandidates({ kind, pictures, chosen, onChoose }: CoverCandi
         </h2>
       </div>
       <div className="gallery-grid">
-        {pictures.map(({ id, digest, name }) => (
+        {pictures.map(({ id, digest, name, media_type }) => (
           <button
             className="gallery-card gallery-pick"
             key={id}
@@ -38,7 +38,7 @@ export function CoverCandidates({ kind, pictures, chosen, onChoose }: CoverCandi
             aria-pressed={chosen.includes(id)}
             onClick={() => toggle(id)}
           >
-            <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
+            <LibraryCover picture={{ id, digest, media_type }} size={640} alt={nameOf({ id, name })} loading="lazy" />
           </button>
         ))}
       </div>

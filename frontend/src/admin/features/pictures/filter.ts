@@ -1,5 +1,6 @@
 // 图片页的筛选。它写在地址里，例如 #/pictures?series=经典&state=down，所以刷新以后还在。
 import type { Picture } from '../../data/api';
+import { mediaTypeOf } from '../../../components/MediaFilter';
 import { codeOf } from '../../format';
 
 export interface Status {
@@ -19,6 +20,7 @@ export const STATUSES: readonly Status[] = [
 ];
 
 export interface Filter {
+  readonly format?: Picture['media_type'];
   readonly q: string;
   readonly tag: string;
   /** '' 是全部，null 是没有合集的 */
@@ -26,17 +28,19 @@ export interface Filter {
   readonly status: Status;
 }
 
-export const NO_FILTER: Filter = { q: '', tag: '', series: '', status: ANY_STATUS };
+export const NO_FILTER: Filter = { q: '', tag: '', series: '', status: ANY_STATUS, format: undefined };
 
 export const readFilter = (params: URLSearchParams): Filter => ({
+  format: mediaTypeOf(params),
   q: params.get('q') ?? '',
   tag: params.get('tag') ?? '',
   series: params.has('series') ? params.get('series') || null : '',
   status: STATUSES.find(({ value }) => value === params.get('state')) ?? ANY_STATUS,
 });
 
-export function writeFilter({ q, tag, series, status }: Filter): URLSearchParams {
+export function writeFilter({ q, tag, series, status, format }: Filter): URLSearchParams {
   const params = new URLSearchParams();
+  if (format) params.set('media_type', format);
   if (q) params.set('q', q);
   if (tag) params.set('tag', tag);
   if (series !== '') params.set('series', series ?? '');
@@ -44,7 +48,8 @@ export function writeFilter({ q, tag, series, status }: Filter): URLSearchParams
   return params;
 }
 
-export function isFound(picture: Picture, { q, tag, series, status }: Filter): boolean {
+export function isFound(picture: Picture, { q, tag, series, status, format }: Filter): boolean {
+  if (format && (picture.media_type ?? 'static') !== format) return false;
   const text = `${picture.name ?? ''} ${codeOf(picture.id)} ${picture.tag.join(' ')} ${picture.series ?? ''}`.toLowerCase();
   return (
     (series === '' || picture.series === series) &&

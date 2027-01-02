@@ -105,7 +105,7 @@ def routes(engine: Engine) -> APIRouter:
                 "revision": version,
                 "overlap": sum(change.target in row.tag for row in rows) if change.kind == "tag" else 0,
                 "items": [dict(id=row.id, name=row.name, deleted=row.deleted_at is not None,
-                               merged=row.merged_into_id is not None) for row in rows],
+                               merged=row.merged_into_id is not None, media_type=row.media_type) for row in rows],
             }
 
     @router.post("")

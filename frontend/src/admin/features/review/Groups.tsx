@@ -16,11 +16,11 @@ export function Groups() {
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // 不小心关掉弹窗，再打开时还是留下的
   const list = batchEntries(state);
   const entries = entriesIn('waiting');
-  const unseen = entries.filter(({ model, suggestion }) => !model && !suggestion).length;
+  const eligible = entries.filter((entry) => entry.media_type !== 'gif');
   const clear = list.filter((entry) => isIn('clear', entry)); // 正在搜索时，只有找到的
   const hasRestore = entries.some((entry) => isIn('restore', entry));
   if (!entries.length) return <RestoreBatch {...batch} />;
-  const scanned = entries.length - unseen;
+  const scanned = eligible.filter(({ model, suggestion }) => model || suggestion).length;
   const doubtful = entries.filter((entry) => (entry.suggestion ?? entry.model)?.answer === 'no').length;
   const unsure = entries.filter((entry) => (entry.suggestion ?? entry.model)?.answer === 'unsure').length;
 
@@ -28,8 +28,9 @@ export function Groups() {
     <div className="groups">
       <RestoreBatch {...batch} />
       <div className="review-progress">
-        <b>模型已扫描 {count(scanned)} / {count(entries.length)}</b>
-        <progress aria-label="待审核图片扫描进度" value={scanned} max={entries.length} />
+        <b>模型已扫描 {count(scanned)} / {count(eligible.length)}</b>
+        {eligible.length > 0 && <progress aria-label="待审核图片扫描进度" value={scanned} max={eligible.length} />}
+        {entries.length > eligible.length && <span>GIF 仅人工审核 {count(entries.length - eligible.length)} 张</span>}
         <span>可能不是奶蛙 {count(doubtful)}</span>
         <span>存疑 {count(unsure)}</span>
         <span className="muted">无需等待模型，随时可以人工通过或退回。</span>

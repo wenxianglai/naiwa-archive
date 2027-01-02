@@ -80,7 +80,7 @@ def check_cancel(stop: Event | None) -> None:
 
 def pictures_in(engine: Engine, root: Path, stop: Event | None = None) -> list[Picture]:
     with Session(engine) as db:
-        query = select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))
+        query = select(ArchiveItem).where(ArchiveItem.visible(), ArchiveItem.extension != "gif").options(raiseload("*"))
         rows = db.scalars(query.order_by(ArchiveItem.id)).all()
     pictures = []
     for item in rows:
@@ -165,7 +165,7 @@ def snapshot_ids(keys: list[tuple[int, str]]) -> str:
 
 
 def active_images(db: Session) -> list[tuple[int, str]]:
-    query = select(ArchiveItem.id, ArchiveItem.sha256).where(ArchiveItem.visible())
+    query = select(ArchiveItem.id, ArchiveItem.sha256).where(ArchiveItem.visible(), ArchiveItem.extension != "gif")
     return [(item_id, digest) for item_id, digest in db.execute(query.order_by(ArchiveItem.id))]
 
 

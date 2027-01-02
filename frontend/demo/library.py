@@ -38,7 +38,7 @@ from admin.manage import to_iso
 from admin.server import create_app as create_admin
 from app.database import fixture_database
 from app.main import create_app
-from app.mock import configured_account
+from app.mock import configured_account, create_gif_mock_app
 from app.models import ArchiveItem, Avatar, Base, User, UserLike
 from app.services.accounts import hash_password
 from app.services.ingest import prepare
@@ -50,7 +50,7 @@ def picture_file(number: int) -> Path:
 
 
 def as_jpeg(number: int) -> bytes:
-    """图库只收 JPEG 和 PNG，页面的图片是 WebP。"""
+    """保留原有 Demo 的 WebP 转静态 JPEG 流程。"""
     output = BytesIO()
     with Image.open(picture_file(number)) as image:
         image.convert("RGB").save(output, "JPEG", quality=90)
@@ -175,4 +175,15 @@ def create_demo_app() -> FastAPI:
         user = User(username=username, avatar_id=account["avatar"], password_hash=hash_password(password))
         others = add_people(db, root, user)
     connect_admin(app, root, others)
+    return app
+
+
+def create_gif_demo_app() -> FastAPI:
+    """Synthetic-only GIF demo. Never copy files from the developer's Inbox."""
+    app = create_gif_mock_app()
+    root = app.state.root
+    inbox = root / "inbox"
+    inbox.mkdir()
+    app.mount("/admin", create_admin(root, engine=app.state.engine, inbox=inbox,
+                                     duplicate_review=False, cloud=True, demo=True))
     return app

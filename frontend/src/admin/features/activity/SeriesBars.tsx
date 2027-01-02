@@ -1,5 +1,6 @@
 // 喜欢的合集：点赞、评论、收藏和投稿最多的六个合集。图片是合集里最受欢迎的那一张。
-import { pictures, thumbOf } from '../../data/library';
+import { LibraryCover } from '../../components/LibraryCover';
+import { pictures } from '../../data/library';
 import { count } from '../../format';
 import type { DayAction } from './activity';
 
@@ -27,7 +28,7 @@ export function SeriesBars({ actions }: { actions: readonly DayAction[] }) {
       <ul className="series">
         {rows.map(({ name, favourite, total }) => (
           <li key={name}>
-            <img src={thumbOf(favourite)} alt="" />
+            <LibraryCover picture={favourite} alt="" />
             <span className="series-name">{name}</span>
             <span className="series-bar">
               <i style={{ width: `${(total / rows[0].total) * 84}%` }} />

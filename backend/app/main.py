@@ -16,7 +16,7 @@ from app.services.accounts import AccountError, retry_avatar_cleanup
 from app.api.routes import router
 from app.database import check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
-from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
+from app.services.archive import InvalidCursor, MediaChanged, MergedMeme, MissingMeme
 from app.services.explore_neighbors import ExploreIndex, explore_paths
 from app.services.explore_dual import DualExploreIndex
 from app.services.explore_features import feature_directory
@@ -47,7 +47,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
             if require_role == "1":
                 check_runtime_role(app.state.engine)
             if app.state.explore_rebuild is not None:
-                app.state.explore_rebuild.ensure(app.state.root)
+                app.state.explore_rebuild.ensure(app.state.root, engine=app.state.engine)
             stop = asyncio.Event()
             worker = asyncio.create_task(maintain_avatars(app.state.root, app.state.engine, stop))
             try:
@@ -90,7 +90,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(origins), allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
-        allow_headers=["Content-Type"], expose_headers=["Content-Disposition", "Retry-After"],
+        allow_headers=["Content-Type", "X-Naiwa-Media-Revision"], expose_headers=["Content-Disposition", "Retry-After"],
     )
 
     @app.middleware("http")
@@ -143,6 +143,10 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     @app.exception_handler(MissingMeme)
     async def missing(request, exc):
         return failure(404, "NOT_FOUND", "找不到该奶蛙")
+
+    @app.exception_handler(MediaChanged)
+    async def changed(request, exc):
+        return failure(409, "MEDIA_CHANGED", "图片已更换，请刷新详情")
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):

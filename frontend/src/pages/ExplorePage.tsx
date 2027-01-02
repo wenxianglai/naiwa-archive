@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { ListEnd } from '../components/ListEnd';
+import { MediaFilter, mediaTypeOf } from '../components/MediaFilter';
 import { PictureWall } from '../components/PictureWall';
 import { useNames } from '../data/categories';
 import { readyPages, useExploreNeighbors } from '../data/exploreNeighbors';
@@ -145,6 +146,7 @@ function ExploreCard({ picture, image, onPick, putAway }: ExploreCardProps) {
 export function ExplorePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawQuery = searchParams.get('q') ?? '';
+  const mediaType = mediaTypeOf(searchParams);
 
   const pickedRef = useRef<PickedCard | null>(null);
   const putAway = useCallback((restoreFocus = false) => {
@@ -167,7 +169,9 @@ export function ExplorePage() {
   const text = submitted ? rawQuery.trim() : preview;
   const names = useNames(rawQuery !== '');
   const list = usePictures(
-    ...planSearch(text, names, submitted).map(({ search, word }): FoundPictures => ({ ...allPictures(search), text, word })),
+    ...planSearch(text, names, submitted).map(({ search, word }): FoundPictures => ({
+      ...allPictures({ ...search, media_type: mediaType }), text, word,
+    })),
   );
 
   useEffect(() => {
@@ -201,10 +205,15 @@ export function ExplorePage() {
     putAway();
     setSubmittedQuery(submit ? value : undefined);
     if (value === rawQuery) return;
-    setSearchParams(value ? { q: value } : {}, { replace: true });
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set('q', value);
+    else next.delete('q');
+    setSearchParams(next, { replace: true });
   }
 
-  const neighbors = useExploreNeighbors(list.source.text === '', list.pictures, list.source.first);
+  const neighbors = useExploreNeighbors(
+    list.source.text === '' && list.source.mediaType !== 'gif', list.pictures, list.source.first,
+  );
   const shown = readyPages(list, neighbors?.ready);
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
   const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()
@@ -220,8 +229,8 @@ export function ExplorePage() {
     >
       <h1 className="unseen" tabIndex={-1}>探索奶蛙</h1>
 
-      {/* 一行字和图片放在同一个 div 里，没有字的时候，图片上面才不会空出一截 */}
       <div>
+        <MediaFilter />
         <div role="status">{result && <p className="search-status title-md">{result}</p>}</div>
 
         <PictureWall list={shown} neighbors={neighbors === null ? null : neighbors?.pairs} label="奶蛙画廊">
@@ -243,7 +252,7 @@ export function ExplorePage() {
             </button>
           ))}
           <button className="button label-lg" type="button" onClick={() => handleSearchChange('')}>
-            看全部奶蛙
+            {mediaType ? '清除搜索词' : '看全部奶蛙'}
           </button>
         </section>
       )}
@@ -253,7 +262,7 @@ export function ExplorePage() {
       ) : (
         <ListEnd list={list}>
           {text === '' && isNothing && (
-            <p className="gallery-end body-md">档案馆里还没有图片</p>
+            <p className="gallery-end body-md">{mediaType ? '没有这个格式的图片' : '档案馆里还没有图片'}</p>
           )}
         </ListEnd>
       )}

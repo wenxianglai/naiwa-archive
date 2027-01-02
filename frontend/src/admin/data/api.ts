@@ -1,5 +1,6 @@
 // 后台的所有请求都在这里。接口在 backend/admin/ 的 server.py、manage.py、dashboard.py、inbox.py 和 checks.py。
 // 地址都是相对的，因为后台有时在 / 下面，有时在 /admin/ 下面。
+import type { MediaInfo } from '../../../naiwa';
 
 export interface Labels {
   /** null 是没有名称 */
@@ -9,7 +10,7 @@ export interface Labels {
   readonly series: string | null;
 }
 
-export interface Picture extends Labels {
+export interface Picture extends Labels, MediaInfo {
   readonly id: number;
   readonly likes: number;
   readonly width: number;
@@ -42,7 +43,7 @@ export interface CategoryMerge {
 export interface MergePreview {
   revision: string;
   overlap: number;
-  items: { id: number; name: string | null; deleted: boolean; merged: boolean }[];
+  items: (MediaInfo & { id: number; name: string | null; deleted: boolean; merged: boolean })[];
 }
 
 export type EntryState = 'waiting' | 'accepted' | 'rejected';
@@ -105,7 +106,7 @@ export interface ModelReview {
 }
 
 /** inbox/ 里的一张图片 */
-export interface Entry {
+export interface Entry extends MediaInfo {
   readonly digest: string;
   readonly name: string;
   readonly source_title?: string;
@@ -195,12 +196,12 @@ export interface Overview {
   readonly totals: { readonly pictures: number; readonly likes: number; readonly users: number };
   readonly users_this_month: number;
   readonly popular: readonly Picture[];
-  readonly changes: readonly {
+  readonly changes: readonly (MediaInfo & {
     readonly id: number;
     readonly name: string | null;
     readonly action: 'added' | 'removed';
     readonly at: string;
-  }[];
+  })[];
 }
 
 export interface User {
@@ -325,6 +326,15 @@ const raw = (method: string, file: Blob, headers?: Record<string, string>): Requ
   headers: { 'Content-Type': 'application/octet-stream', ...headers },
 });
 
+// 后台按原始字节验证图库格式。保留浏览器声明的 MIME，冲突时由同一校验入口拒绝。
+const archiveBody = (method: string, file: Blob, headers?: Record<string, string>) =>
+  raw(method, file, { 'Content-Type': file.type || 'application/octet-stream', ...headers });
+
+function queryOf(params: URLSearchParams): string {
+  const query = params.toString();
+  return query ? '?' + query : '';
+}
+
 export const labelsOf = ({ name, tag, series }: Labels): Labels => ({ name, tag, series });
 
 type Old = Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>;
@@ -376,18 +386,23 @@ export const api = {
     ),
   restored: async (picture: Picture, restored: string) => (await send(restoredImageOf(picture.digest, restored))).blob(),
   /** 换掉原图，别的都不变。返回换好的图片 */
-  replaceOriginal: (picture: Picture, file: Blob, restored?: string) =>
-    request<Picture>(
-      `library/${picture.id}/image${restored ? `?restored=${restored}` : ''}`,
-      raw('PUT', file, { 'X-Previous-Digest': picture.digest }),
-    ),
+  replaceOriginal: (picture: Picture, file: Blob, restored?: string) => {
+    const params = new URLSearchParams();
+    if (restored) params.set('restored', restored);
+    if (file instanceof File) params.set('name', file.name);
+    return request<Picture>(
+      `library/${picture.id}/image${queryOf(params)}`,
+      archiveBody('PUT', file, { 'X-Previous-Digest': picture.digest }),
+    );
+  },
 
   modelReview: (signal: AbortSignal) => request<ModelReview>('model-review', { signal, cache: 'no-store' }),
   startModelReview: (digests: readonly string[]) =>
-    request<{ queued: number }>('model-review/start', json('POST', { digests })),
+    request<{ queued: number; skipped?: number }>('model-review/start', json('POST', { digests })),
 
   /** 检查一个文件能不能收录。馆里已经有的，返回的 existing 是那张图片 */
-  inspect: (file: File) => request<{ digest: string; existing?: Picture }>('inspect', raw('POST', file)),
+  inspect: (file: File) =>
+    request<{ digest: string; existing?: Picture }>(`inspect?${new URLSearchParams({ name: file.name })}`, archiveBody('POST', file)),
 
   analyze: (digest: string, signal: AbortSignal) =>
     request<Analysis>(`inbox/${digest}/analyze`, { method: 'POST', signal }),
@@ -402,7 +417,7 @@ export const api = {
   async addToInbox(file: File, operationId: string, expectedDigest?: string): Promise<AddedEntry> {
     const params = new URLSearchParams({ name: file.name, operation_id: operationId });
     if (expectedDigest) params.set('expected_digest', expectedDigest);
-    const response = await send(`inbox?${params}`, raw('POST', file));
+    const response = await send(`inbox?${params}`, archiveBody('POST', file));
     // 收到成功状态后连接仍可能中断。保留操作标识和清单，重试可取回撤销凭据。
     return response.json().catch(() => {
       throw new NoConnection('未收到完整的送审结果，请检查网络或重新登录后重试');
@@ -433,8 +448,7 @@ export const api = {
       if (entry.similar != null) params.set('expected_similar', String(entry.similar));
       if (entry.twin) params.set('expected_twin', entry.twin);
     } else if (review.restored) params.set('restored', review.restored);
-    const query = params.size ? '?' + params : '';
-    return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${query}`, json('POST', labels));
+    return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${queryOf(params)}`, json('POST', labels));
   },
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
   rejectWaiting: (entry: Entry, reason: string) =>
@@ -456,8 +470,9 @@ export const api = {
   deleteName: (kind: Kind, name: string) => request<unknown>('vocabulary', json('POST', { kind, action: 'delete', name })),
 
   users: () => request<readonly User[]>('users'),
-  /** 这个用户最近点赞的三张图片的编号 */
-  likedBy: (user: User) => request<readonly number[]>(`users/${user.id}/likes`),
+  /** 这个用户最近点赞的三张图片。旧版只返回编号。 */
+  likedBy: (user: User) =>
+    request<readonly (number | Pick<Picture, 'id' | 'media_type'>)[]>(`users/${user.id}/likes?include_media=true`),
   /** 近 12 周所有用户做的事，新的在最后 */
   activity: () => request<readonly Action[]>('activity'),
 
@@ -485,6 +500,9 @@ export const api = {
 export const imageOf = (id: number, size: 320 | 640 | 'original' = 320, digest = '') =>
   `library/${id}/image?size=${size}${digest && `&v=${digest}`}`;
 export const waitingImageOf = (digest: string) => `inbox/${digest}/image`;
+// 旧版待审响应只有静态图，没有媒体标记。复用原来的地址和浏览器缓存。
+export const waitingThumbnailOf = ({ digest, media_type }: Pick<Entry, 'digest' | 'media_type'>) =>
+  waitingImageOf(digest) + (media_type ? '?thumbnail=true' : '');
 export const crawlThumbnail = (token: string) => `inbox/download/${token}/thumbnail`;
 export const restoredImageOf = (digest: string, restored: string) => `restored/${digest}/${restored}`;
 export const avatarOf = (id: number) => `avatars/${id}/image`;

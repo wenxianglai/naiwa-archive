@@ -26,9 +26,10 @@ nav, form { display: flex; margin-top: 12px; }
 nav a, form input { flex: 1; min-width: 0; margin-right: 6px; }
 nav a { text-align: center; }
 nav a:last-child { margin-right: 0; }
-button, .next { color: white; background: #1d1d1f; }
+button, .next, nav [aria-current] { color: white; background: #1d1d1f; }
 p, footer { font-size: 14px; color: #626268; }
-section a { margin: 0 6px 6px 0; }
+section a, section button { margin: 0 6px 6px 0; }
+section strong { margin-right: 6px; font-size: 13px; }
 section:not(.grid) a:first-child img { max-height: 60vh; }
 section img {
   display: block;

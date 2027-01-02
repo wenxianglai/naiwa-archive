@@ -4,7 +4,7 @@ SET LOCAL lock_timeout = '3s';
 SET LOCAL search_path = pg_catalog;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR NOT EXISTS (SELECT FROM pg_class WHERE oid='public.visitor_likes'::regclass
                       AND relowner='naiwa_migrate'::regrole AND relrowsecurity)
        OR NOT has_column_privilege('naiwa_admin','public.alembic_version','version_num','SELECT')

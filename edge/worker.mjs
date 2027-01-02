@@ -1,7 +1,9 @@
 const SITE = 'https://naiwa-archive.com'
 const PREFIX = '/api/v1/'
 const revision = 'x-naiwa-revision'
+const mediaRevision = 'x-naiwa-media-revision'
 const media = 'x-naiwa-media'
+const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10]
 const actions = new Map(['register', 'login', 'reset-password'].map(name => [PREFIX + 'auth/' + name, name]))
 const privateHeaders = {
   'Cache-Control': 'private, no-store',
@@ -23,14 +25,14 @@ function anonymous(request) {
     .some(name => request.headers.has(name))
 }
 
-function policy(url) {
+function policy(url, withMediaRevision) {
   const path = url.pathname.slice(PREFIX.length)
   const query = url.searchParams
   const fields = ['limit', 'cursor']
   let ttl
   if (path === 'memes') {
     ttl = query.get('sort') === 'likes' ? 30 : 60
-    fields.push('tag', 'series', 'sort', 'tag_mode', 'mode', 'exclude_tag', 'min_likes', 'max_likes', 'added_before', 'added_after')
+    fields.push('tag', 'series', 'sort', 'media_type', 'tag_mode', 'mode', 'exclude_tag', 'min_likes', 'max_likes', 'added_before', 'added_after')
   } else if (/^users\/[1-9]\d*$/.test(path)) {
     fields.push('tab', 'include_comments')
     ttl = 30
@@ -46,7 +48,9 @@ function policy(url) {
   }
   // 同名标签保持原顺序，回源和缓存使用同一份查询。
   query.sort()
-  return { key: new Request(SITE + '/_edge/v1/' + path + url.search), ttl }
+  // The same database revision can describe two different response shapes.
+  const space = withMediaRevision ? '/_edge/v1-media/' : '/_edge/v1/'
+  return { key: new Request(SITE + space + path + url.search), ttl }
 }
 
 async function challenge(request, env, action, ip) {
@@ -76,21 +80,65 @@ function deliver(response) {
   return new Response(response.body, {status: response.status, headers})
 }
 
+async function hasPngSignature(response) {
+  if (!response.body) return false
+  // 只从流的副本检查签名，不缓冲整份对象，分块可以切在签名中间。
+  const reader = response.clone().body.getReader()
+  let offset = 0
+  try {
+    while (true) {
+      const {value, done} = await reader.read()
+      if (done) return false
+      for (const byte of value) {
+        if (byte !== pngSignature[offset++]) return false
+        if (offset === pngSignature.length) return true
+      }
+    }
+  } catch {
+    return false
+  } finally {
+    // 两个分支共用底层流，等待副本取消会阻塞原响应的消费。
+    reader.cancel().catch(() => {})
+  }
+}
+
 async function image(request, env, ctx, origin, id) {
   const name = origin.headers.get(media)
-  if (!/^archive\/[a-f0-9]{64}\/(original|320|640)\.(jpg|png)$/.test(name)) return fail(502)
+  const match = /^archive\/[a-f0-9]{64}\/(original|320|640)\.(jpg|png|gif)$/.exec(name)
+  if (!match) return fail(502)
+  const [, size, extension] = match
+  const sizes = new URL(request.url).searchParams.getAll('size')
+  if (sizes.length > 1) return fail(422, 'INVALID_ARGUMENT', '请求参数不合法')
+  const requested = sizes[0] ?? 'original'
+  // 仅静态小图可复用原件，封面请求永远不能命中 GIF。
+  if (size !== 'original' && size !== requested) return fail(502)
+  if (extension === 'gif' && (size !== 'original' || requested !== 'original')) return fail(502)
+  const type = {jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif'}[extension]
   const key = new Request(SITE + '/_edge/' + name)
   const share = anonymous(request)
+  const checkPng = extension === 'png' && requested !== 'original'
   let response = share && await caches.default.match(key)
+  if (response && (response.status !== 200 || response.headers.get('Content-Type') !== type
+      || (checkPng && !await hasPngSignature(response)))) {
+    response.body?.cancel().catch(() => {})
+    await caches.default.delete(key).catch(() => console.warn('缓存清除失败'))
+    response = null
+  }
   if (!response) {
     const object = await env.MEDIA.get(name)
     if (!object) return fail(503, 'INTERNAL_ERROR', '图片正在同步，请稍后再试')
-    response = new Response(object.body, {headers: {'Content-Type': name.endsWith('.jpg') ? 'image/jpeg' : 'image/png'}})
+    const stored = object.httpMetadata?.contentType?.split(';', 1)[0].trim().toLowerCase()
+    const gifMismatch = stored && stored !== type && (stored === 'image/gif' || type === 'image/gif')
+    response = new Response(object.body, {headers: {'Content-Type': type}})
+    if (gifMismatch || (checkPng && !await hasPngSignature(response))) {
+      response.body?.cancel().catch(() => {})
+      return fail(502)
+    }
     if (share) save(ctx, key, response, 86400)
   }
   const result = deliver(response)
   const disposition = origin.headers.get('Content-Disposition') === 'attachment' ? 'attachment' : 'inline'
-  result.headers.set('Content-Disposition', disposition + '; filename="naiwa-' + id + '.' + name.slice(-3) + '"')
+  result.headers.set('Content-Disposition', disposition + '; filename="naiwa-' + id + '.' + extension + '"')
   return result
 }
 
@@ -126,7 +174,9 @@ async function handle(request, env, ctx) {
     if (!await challenge(request, env, action, ip)) return fail(403, 'CHALLENGE_FAILED', '验证失败，请重试')
     headers.set('X-Naiwa-Verified', '1')
   }
-  const rule = anonymous(request) && policy(url)
+  const withMediaRevision = request.method === 'GET' && request.headers.get(mediaRevision) === '1'
+  if (withMediaRevision) headers.set(mediaRevision, '1')
+  const rule = anonymous(request) && policy(url, withMediaRevision)
   const cached = rule && await caches.default.match(rule.key)
   if (rule) {
     headers.set('X-Naiwa-Public', '1')

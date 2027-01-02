@@ -6,7 +6,12 @@ import subprocess
 from threading import Lock, Thread
 from time import monotonic
 
-from app.database import PROJECT, setting
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from app.database import PROJECT, begin_api_request, setting
+from app.models import ArchiveItem
 
 log = logging.getLogger(__name__)
 RETRY_SECONDS = 300
@@ -40,7 +45,7 @@ class ExploreRebuild:
         self._waiting_for_peer = False
         self._retry_at = 0.0
 
-    def ensure(self, root: Path) -> bool:
+    def ensure(self, root: Path, *, engine: Engine | None = None) -> bool:
         with self._lock:
             if self.cache.exists() or self.recovery.exists():
                 return False
@@ -48,6 +53,12 @@ class ExploreRebuild:
                 return True
             if monotonic() < self._retry_at:
                 return self._waiting_for_peer
+            # 空库和纯 GIF 图库没有待建特征。首次收录静态图后再启动，无需等重试计时。
+            if engine is not None:
+                with Session(engine) as db:
+                    begin_api_request(db, write=False)
+                    if db.scalar(select(ArchiveItem.id).where(ArchiveItem.visible("static")).limit(1)) is None:
+                        return False
             # 缺模型时继续返回缩略图结果。不要在每次重试时短暂发布空进度。
             try:
                 models = model_directory()

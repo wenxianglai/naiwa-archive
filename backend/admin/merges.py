@@ -125,7 +125,8 @@ def merge(root: Path, engine: Engine, change: Options, candidate_id: int | None 
         else:
             raise HTTPException(409, "请先确认有效的重复图片对")
         rows = load_pair(db, ids, write=isinstance(change, Write))
-        if candidate and (rows[candidate.a_id].sha256 != candidate.a_digest
+        if candidate and (any(row.extension == "gif" for row in rows.values())
+                          or rows[candidate.a_id].sha256 != candidate.a_digest
                           or rows[candidate.b_id].sha256 != candidate.b_digest):
             raise HTTPException(409, "候选图片已替换，请重新扫描")
         if any(row.merged_into_id is not None for row in rows.values()):
@@ -177,7 +178,8 @@ def merge(root: Path, engine: Engine, change: Options, candidate_id: int | None 
 
 def revert_metadata(current: dict, snapshot: dict, change: Undo) -> tuple[dict, list[str]]:
     before, after = snapshot["target"], snapshot["after"]
-    proposed = before.copy()
+    proposed = {**before, "media": changes.media_facts(before["media"])}
+    after = {**after, "media": changes.media_facts(after["media"])}
     conflicts = []
     for key in ("name", "series", "tag", "media"):
         if current[key] == after[key]:
@@ -207,6 +209,7 @@ def plan_undo(
     a, conflicts = revert_metadata(current, row.snapshot, change)
     # Hidden labels stay linked to vocabulary renames.
     b = {**row.snapshot["source"], "tag": hidden["tag"], "series": hidden["series"]}
+    b["media"] = changes.media_facts(b["media"])
     votes = changes.votes(db, target)
     va, vb = changes.split(db, merge_id, votes)
     a["likes"], b["likes"] = a["legacy_likes"] + len(va), b["legacy_likes"] + len(vb)

@@ -1,5 +1,6 @@
 """Compare logical archive state within one Postgres snapshot. No account data in reports."""
 from collections import Counter
+from collections.abc import Iterator
 from hashlib import sha256
 from pathlib import PurePosixPath
 import re
@@ -10,7 +11,8 @@ from admin.inbox import PICTURE_SUFFIXES, REASONS, REJECTED
 from app.services.ingest import reserved_media
 
 # New revisions must first exercise the full round trip with their own schema.
-INTERACTION_REVISIONS = ("pg_0017", "pg_0018", "pg_0019")
+GIF_REVISIONS = ("pg_0020",)
+INTERACTION_REVISIONS = ("pg_0017", "pg_0018", "pg_0019", *GIF_REVISIONS)
 AVATAR_REVISIONS = ("pg_0011", *INTERACTION_REVISIONS)
 ACCOUNT_REVISIONS = ("pg_0009", *AVATAR_REVISIONS)
 SUPPORTED_REVISIONS = ("pg_0008", *ACCOUNT_REVISIONS)
@@ -33,7 +35,23 @@ ORDER_0017 = {
 }
 
 
-def queue(sums: dict[str, str], db: Connection | None) -> dict[str, str]:
+def inbox_files(sums: dict[str, str], *, gifs: bool = True) -> Iterator[tuple[PurePosixPath, str, str]]:
+    """Only physical copies that participate in the admin queue for this revision."""
+    for key, digest in sums.items():
+        if not key.startswith("inbox/"):
+            continue
+        path = PurePosixPath(key)
+        if path.name.startswith(".") or path.suffix.lower() not in PICTURE_SUFFIXES:
+            continue
+        if not gifs and path.suffix.lower() == ".gif":
+            continue
+        if len(path.parts) == 2:
+            yield path, digest, "waiting"
+        elif len(path.parts) == 4 and path.parts[1] == REJECTED and path.parts[2] in REASONS:
+            yield path, digest, "rejected"
+
+
+def queue(sums: dict[str, str], db: Connection | None, *, gifs: bool = True) -> dict[str, str]:
     """Same precedence as Local Admin, based on verified bytes. Count physical copies separately."""
     accepted: set[str] = set()
     if db is not None:
@@ -45,32 +63,30 @@ def queue(sums: dict[str, str], db: Connection | None) -> dict[str, str]:
             UNION (SELECT id FROM public.memes EXCEPT SELECT coalesce(media_owner_id, id) FROM public.memes)
         """).scalars())
         for key, digest in sums.items():
-            match = re.fullmatch(r"media/original/([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", key)
-            if match and int(match[1]) in replaced:
+            match = re.fullmatch(r"media/original/([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png|gif)", key)
+            if match and int(match[1]) in replaced and (gifs or not key.endswith(".gif")):
                 accepted.add(digest)
 
     entries: dict[str, str] = {}
-    for key, digest in sums.items():
-        if not key.startswith("inbox/"):
-            continue
-        path = PurePosixPath(key)
-        if path.name.startswith(".") or path.suffix.lower() not in PICTURE_SUFFIXES:
-            continue
-        if len(path.parts) == 2:
-            entries[digest] = "waiting"
-        elif len(path.parts) == 4 and path.parts[1] == REJECTED and path.parts[2] in REASONS:
-            entries.setdefault(digest, "rejected")
+    for _, digest, state in inbox_files(sums, gifs=gifs):
+        if state == "waiting" or digest not in entries:
+            entries[digest] = state
     for digest in accepted.intersection(entries):
         entries[digest] = "accepted"
     return entries
 
 
-def capture(db: Connection | None, sums: dict[str, str], revision: str | None = None) -> dict:
+def capture(db: Connection | None, sums: dict[str, str], revision: str | None = None,
+            *, legacy_inbox: bool = False) -> dict:
     """Build the same comparison fields at backup time and inside the isolated target."""
-    states = Counter(queue(sums, db).values())
+    # Old Inbox-only bundles have no schema revision. Their v1 baseline ignored .gif.
+    gifs = not legacy_inbox if db is None else revision in GIF_REVISIONS
+    states = Counter(queue(sums, db, gifs=gifs).values())
     counts = {state: states[state] for state in ("waiting", "rejected", "accepted")}
     result: dict = {"version": 1, "counts": counts}
     if db is None:
+        if gifs:
+            result["version"] = 3
         return result
 
     db.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")

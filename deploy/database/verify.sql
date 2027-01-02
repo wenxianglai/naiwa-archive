@@ -2,10 +2,16 @@
 BEGIN READ ONLY;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR (SELECT count(*) FROM naiwa_ops.revision WHERE singleton) <> 1 THEN
         RAISE EXCEPTION '版本或缓存标识不符';
     END IF;
+    IF (SELECT count(*) FROM pg_constraint
+        WHERE conrelid = 'public.memes'::regclass AND convalidated
+        AND conname IN ('ck_extension', 'ck_media_frames')) <> 2
+        OR NOT has_column_privilege('naiwa_publisher', 'public.memes', 'frame_count', 'SELECT')
+        OR NOT has_column_privilege('naiwa_publisher', 'public.memes', 'duration_ms', 'SELECT')
+    THEN RAISE EXCEPTION '请检查 GIF 媒体约束与发布器只读授权'; END IF;
     IF EXISTS (
         SELECT FROM pg_class t
         WHERE t.relnamespace = 'public'::regnamespace AND t.relkind IN ('r', 'p') AND (
@@ -50,7 +56,7 @@ END $$;
 SET LOCAL ROLE naiwa_admin;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR row_security_active('naiwa_ops.publish') THEN
         RAISE EXCEPTION '后台无法读取迁移版本或完整的发布队列';
     END IF;

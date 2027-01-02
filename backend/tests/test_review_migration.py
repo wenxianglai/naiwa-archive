@@ -25,7 +25,7 @@ def test_review_upgrade_keeps_existing_images_and_requires_hiding(tmp_path):
             check_schema(engine, restore_revision="pg_0017")
             config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
             config.attributes["connection"] = db
-            command.upgrade(config, "pg_0019")
+            command.upgrade(config, "pg_0020")
             check_schema(engine)
 
         with db.begin():

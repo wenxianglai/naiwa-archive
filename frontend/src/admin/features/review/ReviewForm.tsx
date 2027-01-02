@@ -80,6 +80,7 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
 
   return (
     <div className="form" data-state="waiting">
+      {entry.media_type === 'gif' && <p className="muted">GIF 仅人工审核，不支持模型建议和自动修复。</p>}
       {doubt && (
         <p className="warn" id="warning">
           <Icon name="info" />
@@ -117,13 +118,13 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
         <dd id="fact-name">{entry.name}</dd>
         <dt>尺寸</dt>
         <dd className="number" id="fact-size">
-          {sizeOf(images[0])}
+          {entry.media_type === 'gif' && entry.width && entry.height ? `${entry.width}×${entry.height}` : sizeOf(images[0])}
         </dd>
         <dt>大小</dt>
         <dd className="number" id="fact-bytes">
           {numberedSize(entry) ?? weightOf(entry.bytes)}
         </dd>
-        {!isAsking && restoreEnabled && (
+        {!isAsking && restoreEnabled && entry.media_type !== 'gif' && (
           <>
             <dt>修复</dt>
             <dd>

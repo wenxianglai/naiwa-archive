@@ -44,8 +44,8 @@ function RelatedPictures({ id }: { id: number }) {
 /** 每张图片用一个新的（见下面的 key），所以图片有没有载入和正在回复的评论不会带到下一张 */
 function OpenPicture({ code }: { code: string }) {
   const id = pictureIdFrom(code);
-  const { picture, isMissing, hasFailed, retry } = usePicture(id);
-  // 有了网址里的编号，就可以先显示图片，不用等接口回答。没有这张图片时，接口会说
+  const { picture, confirmed, isMissing, hasFailed, retry, recheckMedia } = usePicture(id);
+  // 有缓存记录时先显示它的封面。直接打开网址时，等接口确认版本再取图。
   const isThere = id !== null && !isMissing && !hasFailed;
   const name = picture?.name;
   const title = picture?.title ?? code;
@@ -116,10 +116,11 @@ function OpenPicture({ code }: { code: string }) {
 
       {isThere && (
         <div className="picture-top">
-          <PictureStage id={id} picture={picture} title={title} imageRef={imageRef} />
+          <PictureStage key={picture?.record.media_revision} id={id} picture={picture} title={title}
+            imageRef={imageRef} confirmed={confirmed} recheckMedia={recheckMedia} />
           <aside className="picture-panel" aria-label="图片信息">
             <PictureInfo code={code} picture={picture} headingRef={headingRef} />
-            <PictureButtons id={id} code={code} imageRef={imageRef} />
+            <PictureButtons media={picture?.record} code={code} imageRef={imageRef} />
           </aside>
         </div>
       )}

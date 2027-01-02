@@ -1,5 +1,5 @@
 // 搜索：每加一个条件还剩几张，下面是最新的 60 张，不符合条件的变淡。
-import { thumbOf } from '../../data/library';
+import { LibraryCover } from '../../components/LibraryCover';
 import { count, nameOf } from '../../format';
 import type { Filter, Searched } from './algorithms';
 
@@ -83,9 +83,9 @@ export function SearchFunnel({ searched: { online, steps, matching } }: { search
       </ul>
       <div className="wall">
         {online.slice(0, 60).map((picture) => (
-          <img
+          <LibraryCover
             key={picture.id}
-            src={thumbOf(picture.id)}
+            picture={picture.id}
             alt=""
             title={nameOf(picture)}
             data-matching={matching.has(picture.id)}

@@ -83,3 +83,26 @@ def create_fixture_app(account: Register | None = None) -> FastAPI:
                     path.parent.mkdir(exist_ok=True)
                     path.write_bytes(placeholder(meme.id, size)[0])
     return app
+
+
+def add_gif_fixture(app: FastAPI) -> None:
+    """Opt-in example for a temporary Mock database. Leave the original 24 fixtures stable."""
+    from app.services.ingest import ingest
+
+    if not hasattr(app.state, "temp_storage") or app.state.engine.dialect.name != "sqlite":
+        raise ValueError("GIF 示例仅用于临时 SQLite Mock")
+    raw = BytesIO()
+    with Image.new("RGBA", (200, 200)) as first, Image.new("RGBA", (200, 200)) as second:
+        first.paste("#339969", (24, 60, 104, 140))
+        second.paste("#cc6644", (96, 60, 176, 140))
+        first.save(raw, "GIF", save_all=True, append_images=[second], duration=[120, 240], loop=0, disposal=2)
+    result = ingest(raw.getvalue(), Metadata(name="透明动图示例", tag=["示例", "经典"], series="动图"),
+                    app.state.root, app.state.engine)
+    with Session(app.state.engine) as db, db.begin():
+        db.get_one(ArchiveItem, result.id).created_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+
+
+def create_gif_mock_app() -> FastAPI:
+    app = create_fixture_app()
+    add_gif_fixture(app)
+    return app

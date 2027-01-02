@@ -4,14 +4,15 @@ import { Link } from 'react-router-dom';
 import { Avatar } from '../../components/Avatar';
 import { CloseButton, Dialog } from '../../components/Dialog';
 import type { User } from '../../data/api';
-import { imageOf } from '../../data/api';
+import type { api } from '../../data/api';
+import { LibraryCover } from '../../components/LibraryCover';
 import { activityName } from '../../data/status';
 import { codeOf, count, dateOf, timeOf } from '../../format';
 
 interface UserDialogProps {
   readonly user: User;
   /** 最近点赞的图片的编号，最多三张 */
-  readonly liked: readonly number[];
+  readonly liked: Awaited<ReturnType<typeof api.likedBy>>;
   readonly onClosed: () => void;
 }
 
@@ -44,9 +45,10 @@ export function UserDialog({ user, liked, onClosed }: UserDialogProps) {
           <div>
             <span className="label">最近点赞</span>
             <div className="liked">
-              {liked.map((id) => (
-                <img key={id} src={imageOf(id)} alt={codeOf(id)} />
-              ))}
+              {liked.map((picture) => {
+                const id = typeof picture === 'number' ? picture : picture.id;
+                return <LibraryCover key={id} picture={picture} alt={codeOf(id)} />;
+              })}
             </div>
           </div>
         )}

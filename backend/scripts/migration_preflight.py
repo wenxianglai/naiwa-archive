@@ -92,7 +92,7 @@ def service_access(conn: Connection, report: Report) -> None:
                has_column_privilege('naiwa_publisher','naiwa_ops.publish','staged','UPDATE') AND
                has_table_privilege('naiwa_publisher','naiwa_ops.publish','DELETE') AND
                NOT EXISTS (
-                   SELECT FROM unnest(ARRAY['id','sha256','width','height','extension','media_owner_id',
+                   SELECT FROM unnest(ARRAY['id','sha256','width','height','extension','frame_count','duration_ms','media_owner_id',
                        'media_version','deleted_at','merged_into_id']) AS media(col)
                    WHERE NOT has_column_privilege('naiwa_publisher','public.memes',col,'SELECT')
                ) AND EXISTS (

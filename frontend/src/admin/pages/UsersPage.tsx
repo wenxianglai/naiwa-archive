@@ -34,7 +34,7 @@ function Users({ users, firstAvatars }: UsersProps) {
   const navigate = useNavigate();
   const [avatars, setAvatars] = useState(firstAvatars);
   const [words, setWords] = useState('');
-  const [open, setOpen] = useState<{ user: User; liked: readonly number[] } | null>(null);
+  const [open, setOpen] = useState<{ user: User; liked: Awaited<ReturnType<typeof api.likedBy>> } | null>(null);
   const [isAdding, setIsAdding] = useState(false);
 
   const openUser = async (user: User) => setOpen({ user, liked: await api.likedBy(user) });

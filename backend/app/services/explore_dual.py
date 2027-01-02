@@ -58,9 +58,12 @@ class DualExploreIndex:
         with self._lock:
             with Session(engine) as db:
                 begin_api_request(db, write=False)
-                rows = db.execute(select(ArchiveItem.id, ArchiveItem.sha256).where(ArchiveItem.visible())
+                rows = db.execute(select(ArchiveItem.id, ArchiveItem.sha256).where(ArchiveItem.visible("static"))
                                   .order_by(ArchiveItem.id.desc()))
                 gallery = [(i, digest) for i, digest in rows]
+            if not gallery:
+                self._vectors.clear()
+                return self._result([], 0), None
             version = read_version(self.directory)
             if version != self._version:
                 self._vectors.clear()

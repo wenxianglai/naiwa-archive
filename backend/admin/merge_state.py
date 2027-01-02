@@ -1,6 +1,5 @@
 """State transformations for local two-picture merges. Callers own the transaction."""
 from datetime import datetime
-from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,12 +7,12 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
+from admin.manage import media_stamps
 from app.models import ArchiveItem as Item, DuplicateCandidate, MemeMerge, MergeLike, SimilarMeme, UserLike
-from app.services.ingest import PREVIEW_SIZES
 from app.services.labels import set_labels
 
 Votes = dict[int, datetime]
-MEDIA_FIELDS = ("sha256", "extension", "width", "height", "file_size", "media_version")
+MEDIA_FIELDS = ("sha256", "extension", "width", "height", "file_size", "media_version", "frame_count", "duration_ms")
 
 
 def state(item: Item) -> dict:
@@ -23,7 +22,15 @@ def state(item: Item) -> dict:
             "media": media, "legacy_likes": item.legacy_likes, "likes": item.likes}
 
 
+def media_facts(media: dict) -> dict:
+    """Static snapshots from before pg_0020 have no frame metadata."""
+    if media["extension"] == "gif":
+        return media
+    return {"frame_count": 1, "duration_ms": None, **media}
+
+
 def media_item(media: dict) -> Item:
+    media = media_facts(media)
     return Item(id=media["owner"], **{k: media[k] for k in MEDIA_FIELDS})
 
 
@@ -34,22 +41,11 @@ def reserved_files(db: Session) -> list[Item]:
 
 def verify_media(db: Session, root: Path, ids: list[int], *pictures: dict) -> None:
     """Check both files even if the operator will use only one. Never mutate storage."""
-    checked: set[str] = set()
-    for picture in pictures:
-        file = media_item(picture["media"])
-        key = file.media_key("original")
-        if key in checked:
-            continue
-        checked.add(key)
-        for size in ("original", *PREVIEW_SIZES):
-            path = root / file.media_key(size)
-            try:
-                if not path.is_file() or path.is_symlink() or path.parent.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
-                    raise ValueError
-                if size == "original" and sha256(path.read_bytes()).hexdigest() != file.sha256:
-                    raise ValueError
-            except (OSError, ValueError) as exc:
-                raise HTTPException(409, f"图片文件缺失或校验失败，请检查 {file.media_key(size)}") from exc
+    files = [media_item(picture["media"]) for picture in pictures]
+    checked = [media_stamps(root, item, verify=True, include_static_previews=True) for item in files]
+    for item, stamps in zip(files, checked, strict=True):
+        if media_stamps(root, item, verify=False, include_static_previews=True) != stamps:
+            raise HTTPException(409, "原图或封面已改变，请刷新后重试")
     occupied = db.scalar(select(Item.id).where(Item.id.not_in(ids),
                          Item.sha256.in_([p["media"]["sha256"] for p in pictures])))
     if occupied is not None:

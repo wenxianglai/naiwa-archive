@@ -19,7 +19,10 @@ export function ProfilePage() {
   }, []);
 
   function handleSearchChange(value: string) {
-    setSearchParams(value ? { q: value } : {}, { replace: true });
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set('q', value);
+    else next.delete('q');
+    setSearchParams(next, { replace: true });
   }
 
   if (!account) {

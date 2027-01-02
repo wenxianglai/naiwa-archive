@@ -6,17 +6,33 @@ export type Meme = {
   series: string | null
   likes: number
 }
-export type MemeResponse = Meme & {
+export type MediaType = 'static' | 'gif'
+// 旧服务和浏览器缓存没有这些字段，沿用静态图片的显示方式。
+export type MediaInfo = {
+  media_revision?: string
+  media_type?: MediaType
+  animated?: boolean
+  frame_count?: number
+  duration_ms?: number | null
+}
+export type MemeResponse = Meme & MediaInfo & {
   name: string | null
   width: number
   height: number
   created_at: string // ISO 8601 UTC
 }
+export type MediaRef = Pick<MemeResponse, 'id' | 'media_revision'>
 export type Page = { data: MemeResponse[]; liked_ids: number[]; total: number; next_cursor: string | null }
 export type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number; ready_ids?: number[] | null }
 export type Detail = { data: MemeResponse; liked_ids: number[] }
 export type Facets = { data: { name: string; count: number }[] }
-export type Category = { name: string; count: number; covers: number[] }
+export type Category = {
+  name: string
+  count: number
+  covers: number[]
+  gif_ids?: number[]
+  cover_revisions?: Record<string, string>
+}
 export type Categories = { tags: Category[]; series: Category[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = {
@@ -42,6 +58,7 @@ export type Pagination = { limit?: number; cursor?: string | null }
 /** 访客可能要写的搜索，最可能的在前 */
 export type Suggestions = { data: string[] }
 export type Search = Pagination & {
+  media_type?: MediaType
   q?: string
   /** 模型查询原文。text 模式不调用模型，hybrid 省略时使用 q。 */
   ask?: string
@@ -75,9 +92,16 @@ export class ApiError extends Error {
 
 const REQUEST_TIMEOUT = 15_000
 
-export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Promise<string>) {
+export function createNaiwa(
+  base = '/api/v1',
+  challenge?: (action: string) => Promise<string>,
+  { mediaRevisions = true }: { mediaRevisions?: boolean } = {},
+) {
   const root = base.replace(/\/+$/, '')
-  async function request<T>(path: string, method = 'GET', params: Search = {}, payload?: object | Blob | Uint8Array): Promise<T> {
+  async function request<T>(
+    path: string, method = 'GET', params: Search = {}, payload?: object | Blob | Uint8Array,
+    headers?: Record<string, string>,
+  ): Promise<T> {
     const qs = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value == null || value === '') continue
@@ -95,7 +119,7 @@ export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Pr
           ? isBinary
             ? { headers: { 'Content-Type': 'application/octet-stream' }, body: payload as BodyInit }
             : { headers: { 'Content-Type': 'application/json', ...(proof ? {'X-Turnstile-Token': proof} : {}) }, body: JSON.stringify(payload) }
-          : {}),
+          : { headers }),
       })
       const body = await response.json().catch(() => null)
       if (!response.ok || !body) {
@@ -120,6 +144,12 @@ export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Pr
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  // 只在读取图片信息时请求版本。旧服务忽略此头，图片仍沿用原来的地址。
+  function media<T>(path: string, query: Search = {}) {
+    const headers = mediaRevisions ? { 'X-Naiwa-Media-Revision': '1' } : undefined
+    return request<T>(path, 'GET', query, undefined, headers)
   }
 
   // 同一实例串行写入。另一个标签页也能换账号，所以发出前再检查一次。
@@ -162,20 +192,24 @@ export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Pr
     deleteAccount: (current_password: string) => write<Success>('/me', 'DELETE', {current_password}, 'signout'),
     avatars: () => request<AvatarList>('/avatars'),
     avatarImage: (id: number) => root + '/avatars/' + id + '/image',
-    list: (query: Search = {}) => request<Page>('/memes', 'GET', query),
+    list: (query: Search = {}) => media<Page>('/memes', query),
     exploreNeighbors: () => request<ExploreNeighbors>('/explore-neighbors'),
-    detail: (id: number) => request<Detail>('/memes/' + id),
+    detail: (id: number) => media<Detail>('/memes/' + id),
     related: (id: number, query: Pagination = {}) =>
-      request<Page>('/memes/' + id + '/related', 'GET', query),
+      media<Page>('/memes/' + id + '/related', query),
     /** 边打字边猜。q 可以是没打完的词或拼音 */
     suggestions: (q: string) => request<Suggestions>('/suggestions', 'GET', { q }),
     tags: () => request<Facets>('/tags'),
     series: () => request<Facets>('/series'),
-    categories: () => request<Categories>('/categories'),
-    liked: (query: Pagination = {}) => request<Page>('/me/likes', 'GET', query),
+    categories: () => media<Categories>('/categories'),
+    liked: (query: Pagination = {}) => media<Page>('/me/likes', query),
     setLiked: (id: number, liked: boolean) =>
       write<LikeResult>('/memes/' + id + '/like', liked ? 'PUT' : 'DELETE'),
-    image: (id: number, size: Size = 'original', download = false) =>
-      root + '/memes/' + id + '/image?size=' + size + (download ? '&download=true' : ''),
+    /** 显示和下载时传入整条记录，确保版本和格式来自同一次回答。只传编号仍可使用旧地址。 */
+    image: (item: number | MediaRef, size: Size = 'original', download = false) => {
+      const { id, media_revision } = typeof item === 'number' ? { id: item } : item
+      const url = root + '/memes/' + id + '/image?size=' + size + (download ? '&download=true' : '')
+      return media_revision ? url + '&revision=' + encodeURIComponent(media_revision) : url
+    },
   }
 }

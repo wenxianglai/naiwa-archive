@@ -3,7 +3,7 @@ import os
 import re
 import sys
 from contextlib import ExitStack, contextmanager, suppress
-from hashlib import sha256
+from hashlib import file_digest
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import mkdtemp
@@ -55,8 +55,11 @@ def checked_file(path: Path, digest: str):
         if not S_ISREG(path.lstat().st_mode):
             raise OSError("图片已改变")
         path.rename(staged)
-        if not S_ISREG(staged.lstat().st_mode) or sha256(staged.read_bytes()).hexdigest() != digest:
+        if not S_ISREG(staged.lstat().st_mode):
             raise OSError("图片已改变")
+        with staged.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != digest:
+                raise OSError("图片已改变")
         yield staged
     finally:
         # 只清理空目录。恢复也失败时仍要保留文件，不能递归删除。

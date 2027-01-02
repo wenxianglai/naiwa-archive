@@ -16,6 +16,16 @@ export function Message() {
   const element = (
     <div className="message" key={now.key} data-problem={now.isProblem} role={now.isProblem ? 'alert' : 'status'}>
       <span>{now.text}</span>
+      {now.failures.length > 1 && (
+        <details className="message-failures">
+          <summary>查看失败清单</summary>
+          <ol aria-label="失败文件和原因" tabIndex={0}>
+            {now.failures.map(({ name, reason }, index) => (
+              <li key={index}><bdi>{name}</bdi>（{reason}）</li>
+            ))}
+          </ol>
+        </details>
+      )}
       {now.buttons.map((button) => (
         <button className="text-button" type="button" key={button.label} onClick={(event) => handleClick(event, button)}>
           {button.label}

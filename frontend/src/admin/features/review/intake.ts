@@ -3,7 +3,7 @@ import { api, NoConnection } from '../../data/api';
 import type { Draft } from '../../data/drafts';
 import { readStoredDraft, replaceDraft } from '../../data/drafts';
 import type { FileSelection } from '../../data/files';
-import { isPicture, sortFiles } from '../../data/files';
+import { archiveFormat, sortFiles } from '../../data/files';
 import { codeOf, count, someOf } from '../../format';
 import { doEach } from '../../messages';
 
@@ -56,7 +56,7 @@ export async function addToInbox(batch: FileBatch): Promise<void> {
   await doEach([...batch.left], '正在加入', async (file) => {
     try {
       if (!batch.operationId) {
-        if (!(await isPicture(file))) throw new Error('不是 JPG 或 PNG');
+        await archiveFormat(file);
         const labels = batch.labels.get(file.name);
         if (labels) {
           const { digest, existing } = await api.inspect(file);
@@ -151,7 +151,9 @@ export function describeBatch({ left, folders = 0, pictures, refused }: Batch): 
   const accepted = known('accepted');
   const rejected = known('rejected');
   const codes = accepted.map(({ meme, deleted }) => codeOf(meme!) + (deleted ? ' 已下架' : ''));
-  const reasons = refused.map(({ name, reason }) => `${name}（${reason}）`);
+  // 多个失败文件在提示里逐条展开，避免把整份清单塞进一行或截断。
+  const failure = refused.length === 1 ? `${refused[0].name}（${refused[0].reason}）`
+    : `${count(refused.length)} 个文件收不了`;
   const warnings = pictures.flatMap(({ warning }) => warning ? [warning] : []);
   return [
     added.length > 0 && `加进来 ${count(added.length)} 张`,
@@ -159,7 +161,7 @@ export function describeBatch({ left, folders = 0, pictures, refused }: Batch): 
     waiting.length > 0 && `${count(waiting.length)} 张本来就在等审核`,
     accepted.length > 0 && `${count(accepted.length)} 张馆里已经有了（${someOf(codes)}）`,
     rejected.length > 0 && `${count(rejected.length)} 张以前退回过`,
-    refused.length > 0 && `${count(refused.length)} 个文件收不了：${someOf(reasons)}`,
+    refused.length > 0 && failure,
     folders > 0 && `里面的 ${count(folders)} 个文件夹没有读`,
     left.length > 0 && `还有 ${count(left.length)} 张没有加`,
     someOf(warnings),

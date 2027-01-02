@@ -25,10 +25,17 @@ from sqlalchemy.orm import Session, raiseload
 from app.database import begin_api_request, check_schema, database, storage_root
 from app.models import ArchiveItem, SimilarMeme
 from app.services.ingest import lock_writes
+from scripts.ask_model import static_for_model
 
 STORED = 24  # 多留一些候选图，避免下架后不够一页。
 EXPLORE_BATCH = 40
 FIRST_SCREEN = (6, 16)
+
+
+def require_model(models: Path) -> None:
+    if not (models / "model" / "similar.pt").is_file():
+        raise ValueError(f"{models} 里没有模型。先运行：\n"
+                         f'git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model "{models}"')
 
 
 def open_model(models: Path, looks: Path):
@@ -42,8 +49,14 @@ def look_at(pictures: Sequence[ArchiveItem], root: Path, similar) -> list[int]:
     """缓存新图的特征，返回无法读取的图片编号。"""
     unreadable = []
     for number, picture in enumerate(pictures, 1):
+        if picture.extension == "gif":
+            continue
+        path = root / picture.media_key("original")
         try:
-            similar.add(root / picture.media_key("original"), picture.sha256)
+            with path.open("rb") as stream:
+                if not static_for_model(stream):
+                    raise ValueError("静态原图格式与图库记录不符")
+            similar.add(path, picture.sha256)
         except (OSError, ValueError):
             unreadable.append(picture.id)
         print(f"\r看了 {number} / {len(pictures)} 张新图片", end="" if number < len(pictures) else "\n", flush=True)
@@ -53,7 +66,7 @@ def look_at(pictures: Sequence[ArchiveItem], root: Path, similar) -> list[int]:
 def compare(digests: set[str], similar) -> dict[str, list[str]]:
     """特征库可能包含待审图片，只在已上架的图片之间比较。"""
     names, files, themes, crops = similar.load()
-    rows = [row for row, name in enumerate(names) if name in digests]
+    rows = [row for row, name in enumerate(names) if name in digests and name == files[row]]
     index = [names[row] for row in rows], [files[row] for row in rows], themes[rows], crops[rows]
     return {name: [other["name"] for other in similar.rank(index, file, theme, crop, STORED)]
             for name, file, theme, crop in zip(*index)}
@@ -62,7 +75,8 @@ def compare(digests: set[str], similar) -> dict[str, list[str]]:
 def store(db: Session, alike: dict[str, list[str]]) -> None:
     lock_writes(db)
     # 锁定后重新读取摘要，跳过推理期间已替换的图片。
-    ids = {digest: key for digest, key in db.execute(select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible()))}
+    query = select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible("static"))
+    ids = {digest: key for digest, key in db.execute(query)}
     rows = [{"meme_id": ids[digest], "similar_id": ids[other], "position": position}
             for digest, similar in alike.items() if digest in ids
             for position, other in enumerate(similar) if other in ids]
@@ -76,10 +90,17 @@ def run(models: Path, looks: Path) -> int:
     try:
         check_schema(engine)
         with Session(engine) as db:
-            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))).all()
+            query = select(ArchiveItem).where(ArchiveItem.visible("static"))
+            online = db.scalars(query.options(raiseload("*"))).all()
+        if not online:
+            with Session(engine) as db, db.begin():
+                store(db, {})
+            print("没有在架静态图，已清空相似关系")
+            return 0
+        require_model(models)
         print("正在打开模型", flush=True)
         similar = open_model(models, looks)
-        known = set(similar.load()[0])
+        known = {name for name, digest in zip(*similar.load()[:2]) if name == digest}
         unreadable = look_at([picture for picture in online if picture.sha256 not in known], root, similar)
         alike = compare({picture.sha256 for picture in online}, similar)
         if online and not alike:
@@ -133,13 +154,15 @@ def _extract_explore(models: Path, cache: Path, recovery: Path, progress: Path |
         check_schema(engine)
         with Session(engine) as db:
             begin_api_request(db, write=False)
-            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible()).options(raiseload("*"))
+            online = db.scalars(select(ArchiveItem).where(ArchiveItem.visible("static")).options(raiseload("*"))
                                 .order_by(ArchiveItem.id.desc())).all()
             visible = {p.sha256: (p.id, root / p.media_key("original")) for p in online}
     finally:
         engine.dispose()
     if not online:
-        raise ValueError("没有在架图片，保留原恢复文件")
+        print("没有在架静态图，保留原恢复文件")
+        return 0
+    require_model(models)
     with TemporaryDirectory(dir=recovery.parent) as temp:
         path = Path(temp) / "features.db"
         model = open_model(models, path)
@@ -194,10 +217,6 @@ def main() -> int:
     args = parser.parse_args()
     if args.if_missing and not args.explore_only:
         parser.error("--if-missing 必须与 --explore-only 一起使用")
-    if not (args.models / "model" / "similar.pt").is_file():
-        print(f"{args.models} 里没有模型。先运行：\n"
-              f'git clone --depth 1 https://github.com/JunWeiLi233/naiwa-yolo-model "{args.models}"', file=sys.stderr)
-        return 2
     try:
         if args.explore_only:
             return rebuild_explore(args.models, if_missing=args.if_missing)

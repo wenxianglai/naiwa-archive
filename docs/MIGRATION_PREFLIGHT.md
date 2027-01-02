@@ -26,7 +26,7 @@ bun run migration:preflight -- "$file" --sandbox "$work"
 | BLOCKED | 2 | 停止迁移。核对失败项，修复后重新检查 |
 
 - `target` 表示目标选择和连接配置检查。遇到缺少权限、配置、损坏 ZIP 或未完成的查询时，`incomplete` 会阻止通过。报告省略连接串、凭据、图片名称、用户及完整异常文本。
-- `revision` 和 `schema_objects` 检查 pg_0019、Identity、原图摘要唯一约束和排行索引。排行索引须符合迁移定义，包括 B-tree 的 `(likes, id)` 键顺序、排序方向和排除已删除、已合并图片的谓词。
+- `revision` 和 `schema_objects` 检查 pg_0020、Identity、原图摘要唯一约束和排行索引。排行索引须符合迁移定义，包括 B-tree 的 `(likes, id)` 键顺序、排序方向和排除已删除、已合并图片的谓词。
 - `schema_objects.invalidLabelTables` 列出无法确认写入条件的标签表或系列表。检查 ID 是否由 Identity 或绑定的序列默认值生成，以及 `name` 是否有可供 `ON CONFLICT (name)` 使用的即时、有效、非部分唯一索引。自定义默认表达式可能需要人工复核。
 - `identity` 检查图片、标签和系列的 ID 序列与表的关联、使用权限、步长、缓存、循环配置以及是否落后于表中最大 ID。`invalidSequences` 列出异常表。`maxId` 和 `sequenceLast` 仍指图片。Production 要求已有图片。
 - `id_capacity` 在提供 ZIP 时比较三条序列的剩余容量与去重后要发布的图片及新增标签、系列数量。`insufficient` 列出容量不足的表。`RESTART WITH` 不改变起始值。若目录未显示上次使用的 ID，预检在有权时只读查询序列的 `last_value` 和 `is_called`，未调用的当前值也算一个可用 ID。预检不调用 `nextval`，不锁定或预留 ID。正式迁移前应暂停写入并重新核对。
@@ -45,7 +45,7 @@ C3 通过 `EXISTS (SELECT meme_id FROM public.visitor_likes WHERE meme_id = ...)
 
 物理删除图片和访客都会级联删除旧点赞。后台回收与恢复图片只更新 `deleted_at`。新库的 02 脚本已经撤去 `naiwa_admin` 对图片的物理删除权限。`verify.sql`、04 和预检都会拒绝该角色对任一父表仍有 `DELETE` 或 `TRUNCATE` 的配置。
 
-1. 先保持当前授权执行 Preflight，核对 `pg_0019`、表所有者、RLS、现有 grants 和 policies。确认数据库为预期的独立项目并已配置 Admin Health。旧库请按[后台检查权限](PRODUCTION.md#后台检查权限)先复核原有图片删除授权。
+1. 先保持当前授权执行 Preflight，核对 `pg_0020`、表所有者、RLS、现有 grants 和 policies。确认数据库为预期的独立项目并已配置 Admin Health。旧库请按[后台检查权限](PRODUCTION.md#后台检查权限)先复核原有图片删除授权。
 2. 仅在获得单独批准后，由项目管理员在维护窗口手动执行 [04_migration_likes.sql](../deploy/database/04_migration_likes.sql)。脚本创建只面向 `naiwa_admin` 的 SELECT policy 和不可转授的单列读取权限。该角色可以统计每张图片的旧点赞次数。04 不授予读取访客标识或修改点赞的权限。若已持有访客读写权限或点赞表授权，先停止并核对来源。脚本不可重复执行，也不会随 Alembic、发布或 Preflight 自动运行。
 3. 重新运行只读 Preflight。确认其他检查也通过，并在实际写入前独立审批。任何 RESTRICTIVE SELECT 或 ALL policy 都会保守地阻止此检查通过，需要人工确认。不要禁用 RLS 或使用高权限角色执行迁移。
 4. 验证和 Rollback 窗口结束后，由管理员复核并手动执行 [04_migration_likes_rollback.sql](../deploy/database/04_migration_likes_rollback.sql)，仅撤销本次权限。恢复后 `permission_legacy_likes` 应再次显示 BLOCKED。此脚本不会撤销导入的图片或修改点赞记录。

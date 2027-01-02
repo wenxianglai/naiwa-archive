@@ -17,13 +17,21 @@ interface Index {
 
 let previous: Index | null = null;
 
+function isGif(item: ShownPictures['pictures'][number]) {
+  return item.record?.media_type === 'gif';
+}
+
 /** 首屏可先排已核对的连续图片。后续只追加整页，不跨过缺失的编号。 */
 export function readyPages(list: ShownPictures, ready?: ReadonlySet<number>): ShownPictures {
   if (!ready) return list;
-  const pending = list.pictures.findIndex(item => !ready.has(item.id));
+  const pending = list.pictures.findIndex(item => !isGif(item) && !ready.has(item.id));
   if (pending < 0) return list;
-  const count = pending < list.source.first && pending === ready.size
-    ? pending : pending - pending % list.source.first;
+  let count = pending - pending % list.source.first;
+  if (pending < list.source.first) {
+    // 进度只含静态图。已换成 GIF 的旧编号也不算缺口。
+    const accounted = list.pictures.filter((item, i) => (i < pending || isGif(item)) && ready.has(item.id));
+    if (accounted.length === ready.size) count = pending;
+  }
   return { ...list, pictures: list.pictures.slice(0, count), status: 'loading', hasMore: true };
 }
 
@@ -32,7 +40,8 @@ export function useExploreNeighbors(explore: boolean, pictures: ShownPictures['p
   const navigation = useNavigationType();
   const active = enabled && explore;
   const [index, setIndex] = useState(() => active && navigation === 'POP' ? previous : null);
-  const needsMore = useEffectEvent((ready: ReadonlySet<number>) => pictures.some(item => !ready.has(item.id)));
+  const needsMore = useEffectEvent((ready: ReadonlySet<number>) =>
+    pictures.some(item => !isGif(item) && !ready.has(item.id)));
   useEffect(() => {
     if (!active) {
       setIndex(null);

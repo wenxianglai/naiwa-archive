@@ -1,10 +1,10 @@
 // 选着的那个接口：换一张图片或者换个排序再测，看它回答了什么。
+import { LibraryCover } from '../../components/LibraryCover';
 import type { Ref } from 'react';
 import { useEffect, useEffectEvent } from 'react';
 import { Icon } from '../../../components/Icon';
 import { PressButton } from '../../components/PressButton';
 import type { Picture } from '../../data/api';
-import { thumbOf } from '../../data/library';
 import { attempt } from '../../messages';
 import { CallAnswer } from './CallAnswer';
 import type { Call, Options, Run } from './calls';
@@ -69,7 +69,7 @@ export function CallPanel(props: CallPanelProps) {
           <button className="icon-button" type="button" aria-label="上一张" onClick={() => step(-1)}>
             <Icon name="chevron-left" />
           </button>
-          <img src={thumbOf(options.picture)} alt="" />
+          <LibraryCover picture={options.picture} alt="" />
           <b>#{options.picture}</b>
           <button className="icon-button" type="button" aria-label="下一张" onClick={() => step(1)}>
             <Icon name="chevron-right" />

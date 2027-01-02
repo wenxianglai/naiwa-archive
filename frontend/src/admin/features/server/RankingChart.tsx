@@ -1,6 +1,6 @@
 // 排行：点赞最多的十张。
+import { LibraryCover } from '../../components/LibraryCover';
 import type { Picture } from '../../data/api';
-import { thumbOf } from '../../data/library';
 import { nameOf, shortCount } from '../../format';
 
 interface RankingChartProps {
@@ -30,7 +30,7 @@ export function RankingChart({ ranking, onChoose }: RankingChartProps) {
               aria-label={`${nameOf(picture)}，${picture.likes} 个赞，看它的相关奶蛙`}
               onClick={() => onChoose(picture.id)}
             >
-              <img src={thumbOf(picture.id)} alt="" />
+              <LibraryCover picture={picture.id} alt="" />
             </button>
             <p>{shortCount(picture.likes)}</p>
           </div>

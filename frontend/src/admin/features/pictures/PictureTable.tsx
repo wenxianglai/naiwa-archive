@@ -65,7 +65,7 @@ export function PictureTable({ rows, sort, selected, onSort, onSelect, onOpen }:
                   <button className="row-button" type="button" onClick={() => onOpen(id)}>
                     <img src={imageOf(id, 320, digest)} alt="" loading="lazy" />
                     <span>
-                      <b>{nameOf(picture)}</b>
+                      <b>{picture.media_type === 'gif' && <span className="gif-badge">GIF</span>}{nameOf(picture)}</b>
                       {note && <small>{note}</small>}
                     </span>
                   </button>

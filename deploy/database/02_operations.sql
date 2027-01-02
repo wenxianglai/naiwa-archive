@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path = public;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR (SELECT count(*) FROM pg_tables WHERE schemaname='public') <> 21
        OR EXISTS (SELECT FROM pg_tables WHERE schemaname='public' AND tableowner <> 'naiwa_migrate') THEN
         RAISE EXCEPTION '数据库版本、表数量或所有者与初始部署不符';
@@ -83,7 +83,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON comment_votes, auth_throttles, notificat
 GRANT USAGE ON SEQUENCE users_id_seq, comments_id_seq, submissions_id_seq, notifications_id_seq TO naiwa_api;
 GRANT USAGE ON SCHEMA public, naiwa_ops TO naiwa_publisher;
 GRANT SELECT, UPDATE (staged, queued_at), DELETE ON naiwa_ops.publish TO naiwa_publisher;
-GRANT SELECT (id, sha256, width, height, extension, media_owner_id, media_version, deleted_at, merged_into_id)
+GRANT SELECT (id, sha256, width, height, extension, frame_count, duration_ms, media_owner_id, media_version, deleted_at, merged_into_id)
     ON memes TO naiwa_publisher;
 DROP POLICY IF EXISTS naiwa_visible_media ON memes;
 CREATE POLICY naiwa_visible_media ON memes FOR SELECT TO naiwa_publisher

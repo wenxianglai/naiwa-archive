@@ -3,6 +3,7 @@ import re
 import sqlite3
 import sys
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from struct import pack
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from app.services.explore_neighbors import ExploreIndex
 from app.services.ingest import Metadata, ingest
 from scripts import find_similar
 from scripts.export_contract import DOCS
+from tests.gif_samples import gif_bytes
 from tests.stores import store
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -103,6 +105,46 @@ def test_a_run_compares_the_pictures_on_display(library):
     assert len(library.model.looked_at) == 5
 
 
+def test_gif_only_runs_need_no_model_and_keep_recovery(library, tmp_path, monkeypatch):
+    assert find_similar.main() == 0
+    assert library.stored()
+    for i in range(1, 6):
+        library.change(i, "deleted_at", func.now())
+    for frames in (1, 2):
+        ingest(gif_bytes(frames=frames), Metadata(), tmp_path, library.engine)
+    monkeypatch.setattr(find_similar, "open_model", lambda *_: pytest.fail("no static pictures"))
+    library.model_file.unlink()
+    assert find_similar.main() == 0
+    assert library.stored() == {}
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(tmp_path / "primary.db"))
+    backup = tmp_path / "explore-features.db"
+    backup.write_bytes(b"previous")
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only"])
+    assert find_similar.main() == 0
+    assert backup.read_bytes() == b"previous"
+
+
+def test_mislabeled_gif_never_enters_similarity_model(library):
+    (library.originals / "2.png").write_bytes(gif_bytes(frames=1))
+    assert find_similar.main() == 1
+    assert len(library.model.looked_at) == 4
+    assert library.stored() == expected(1, 3, 4, 5)
+
+
+def test_wrong_cache_digest_is_not_ranked(library, monkeypatch):
+    def mismatched(load=library.model.load):
+        names, files, themes, crops = load()
+        digest = sha256(PICTURES[0]).hexdigest()
+        if digest in files:
+            files[files.index(digest)] = "other"
+        return names, files, themes, crops
+
+    monkeypatch.setattr(library.model, "load", mismatched)
+    assert find_similar.main() == 0
+    assert library.stored() == expected(2, 3, 4, 5)
+
+
 @pytest.mark.parametrize("fault", [None, "missing", "wrong_digest", "invalid_vector", "automatic", "late_snapshot", "late_cache"])
 def test_explore_only_publishes_complete_features_without_writing_rankings(library, tmp_path, monkeypatch, fault):
     backup = tmp_path / "explore-features.db"
@@ -154,6 +196,9 @@ def test_explore_only_publishes_complete_features_without_writing_rankings(libra
 @pytest.mark.parametrize("broken", [False, True])
 @pytest.mark.parametrize("early", [False, True])
 def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_path, monkeypatch, broken, early):
+    if early:
+        ingest(gif_bytes(frames=1), Metadata(), tmp_path, library.engine)
+        ingest(gif_bytes(), Metadata(), tmp_path, library.engine)
     backup = tmp_path / "explore-features.db"
     primary = tmp_path / "absent.db"
     monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
@@ -167,6 +212,7 @@ def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_pa
 
     def model(models, path):
         def add(original, digest):
+            assert original.suffix != ".gif"
             assert not backup.exists()
             (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
             observed.append(ready)

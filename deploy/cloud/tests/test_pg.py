@@ -35,7 +35,7 @@ def test_dump_checks_role_policies_and_exported_snapshot(tmp_path, monkeypatch, 
                 b.database(tmp_path)
             run.assert_not_called()
             return
-        counts, _, _ = b.database(tmp_path)
+        counts, _, _, _ = b.database(tmp_path)
         assert len(counts) == 23
         dump, restore = run.call_args_list
         assert "--snapshot=snapshot-1" in dump.args[0]

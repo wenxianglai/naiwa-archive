@@ -35,7 +35,7 @@ const [latest, hot, tags] = await Promise.all([
   api.list({ sort: 'likes', limit: 5 }),
   api.tags(),
 ])
-const firstImage = latest.data.length ? api.image(latest.data[0].id, 640) : null
+const firstImage = latest.data.length ? api.image(latest.data[0], 640) : null
 const hotTags = tags.data.slice(0, 5)
 ```
 
@@ -54,7 +54,7 @@ const hotTags = tags.data.slice(0, 5)
 | 首页、搜索、筛选、总榜 | `GET /memes` | `api.list(query)` | `Page` |
 | 探索页相似图片 | `GET /explore-neighbors` | `api.exploreNeighbors()` | `ExploreNeighbors` |
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
-| 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
+| 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(item, size, download)` 生成带版本的 URL，也兼容数字 ID | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
 | 边打字边猜搜索词 | `GET /suggestions` | `api.suggestions(q)` | `Suggestions` |
 | 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
@@ -78,6 +78,11 @@ type MemeResponse = Meme & {
   width: number           // 原图像素，按 EXIF 显示方向计算
   height: number
   created_at: string      // ISO 8601 UTC 收录时间
+  media_revision?: string // 选择返回版本时，静态图和 GIF 都有
+  media_type?: 'static' | 'gif'
+  animated?: boolean
+  frame_count?: number
+  duration_ms?: number | null
 }
 type Page = {
   data: MemeResponse[]
@@ -88,12 +93,26 @@ type Page = {
 type ExploreNeighbors = { pairs: Record<string, number[]>; matched: number; total: number; ready_ids?: number[] | null }
 type Detail = { data: MemeResponse; liked_ids: number[] }
 type Facets = { data: { name: string; count: number }[] }
-type Category = { name: string; count: number; covers: number[] }
+type Category = {
+  name: string
+  count: number
+  covers: number[]
+  gif_ids?: number[]
+  cover_revisions?: Record<string, string>
+}
 type Categories = { tags: Category[]; series: Category[] }
 type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 ```
 
-响应里上面的键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。图片 URL 从 ID 推导。TypeScript client 保留四字段的 Meme 供旧缓存使用。所有图片 Response 对象统一为 MemeResponse，未命名时显示编号。可用原图宽高预留空间。替换原图会更新尺寸，保留名称和收录时间。请勿用收录时间推断首次出现时间。
+GIF 项额外返回 `media_type: "gif"`、`animated`、`frame_count` 和 `duration_ms`，见[混合图库筛选示例](mock/gif.json)。单帧 GIF 仍返回 gif，animated 为 false。duration_ms 按文件声明的帧延时求和，不含循环次数。旧响应和静态图省略这四项，按 static、false、1、null 处理。列表、详情、相关图片、已点赞使用同一格式。
+
+除标有 `?` 的键外，其余键都必有。避免用 `likes > 0` 推断自己点过赞。列表可将 `liked_ids` 转为 `Set` 查找。系列为 `null` 时隐藏系列入口。TypeScript client 保留四字段的 Meme 供旧缓存使用。所有图片响应对象统一为 MemeResponse，未命名时显示编号。可用原图宽高预留空间。替换原图会更新尺寸，保留名称和收录时间。请勿用收录时间推断媒体版本。
+
+### 将图片请求绑定到读取时的文件
+
+新版客户端在列表、详情、相关推荐、已点赞和分类的 GET 请求中带上 `X-Naiwa-Media-Revision: 1`。每条图片记录会多一个 32 位小写十六进制的 `media_revision`，分类项用 `cover_revisions` 按封面编号返回版本。见[示例响应](mock/media-revision.json)。不带请求头时沿用原响应，分页游标相同。匿名 Worker 缓存按是否请求媒体版本分开，仍需回源核对图库版本。登录请求不走共享缓存。
+
+请把收到的记录传给 `api.image(item, 640)`、`api.image(item, 'original')` 或 `api.image(item, 'original', true)`。客户端从同一条记录读取 ID、格式和版本。替换或借用其他图片的媒体时，封面和原图地址会一起变化，即使尺寸、帧数和时长完全相同。修改标题、标签或点赞数不会改变文件版本。旧 API 没有版本时仍可按编号取图。若跨域直连会拒绝新请求头的旧开发服务，可改用同源代理，或用 `createNaiwa(base, undefined, { mediaRevisions: false })`。无版本的请求始终读取当前文件，无法防止两次读取之间的换图。
 
 ## 3. 列表、搜索、筛选与排行
 
@@ -103,10 +122,11 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 ### GET /explore-neighbors
 
-无参数，公开只读。探索页打开时请求，重建期间按需复查。返回当前图库的相似图片编号对，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
+无参数，公开只读。探索页在无搜索词且未选择仅看 GIF 时请求，重建期间按需复查。只返回在架静态图的相似关系，供客户端按实际列宽排布。此接口不改变列表的顺序或游标。
 
 - `pairs` 的键是图片编号的十进制字符串，值是相似图片的编号数组。每对只返回一个方向，客户端应双向检查。
-- `matched` 是从主缓存、恢复文件或已验证批次取得可用特征的图片数，`total` 是参与排布的在架图片数。没有共用模型特征的图片可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- `matched` 是从主缓存、恢复文件或已验证批次取得可用特征的静态图数，`total` 是参与排布的在架静态图数。没有共用模型特征的静态图可以通过缩略图比较补充，详见[探索页排布](EXPLORE-LAYOUT.md)。
+- 单帧和多帧 GIF 都视为已就绪，忽略涉及它们的旧相似对。纯 GIF 图库返回 `{"pairs":{},"matched":0,"total":0}`，不启动重建。混合列表仍按 `/memes` 计数、筛选和分页。
 - 两份文件都缺失时，真实图库会在后台重建恢复文件。重建时 `ready_ids` 是已完成相互比较的编号，包括没有相似图的图片。空数组表示第一批尚未就绪。首屏可以先显示已核对的连续图片，之后按整页追加。字段缺省或为 null 时不限制分页。
 - 示例图库和 Mock 均不读取真实特征。[Mock 响应](mock/explore-neighbors.json)的编号表为空，两项计数均为零。
 
@@ -114,6 +134,7 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 
 | 查询参数 | 类型与默认值 | 规则 |
 | --- | --- | --- |
+| `media_type` | `gif` 或 `static` | 省略时返回全部。按格式筛选后再搜索、计数、排序和分页。切换后从第一页开始，不复用游标 |
 | `q` | 可选字符串 | 去首尾空白后 1–80 字符。旧版纯 ASCII 数字精确查 ID，前导零可忽略。其余按完整搜索词在图片名称、任一标签或系列名中做子串匹配，忽略英文大小写 |
 | `ask` | 可选字符串 | 访客写的原话，去首尾空白后 1–80 字符。以下描述适用于旧请求。[搜索模型](SEARCH.md)找到的图片排在最前面，最像的在前，不受其他条件和 `sort` 影响。纯数字是编号，不问模型。后面是符合其他条件的图片，不重复。没有 `q`、`tag` 和 `series` 时，后面是名称、标签或系列名包含 `ask` 的图片。没有启动模型时，和不传 `ask` 一样，只看其他条件 |
 | `tag` | 可选，可重复 | 每项去首尾空白后 1–40 字符，最多传 10 项。精确匹配，默认全部满足，重复值不改变结果 |
@@ -190,7 +211,7 @@ if (first.next_cursor !== null) {
 
 ### GET /memes/{id}/related
 
-优先返回[离线计算](IMPORT.md#similar)的画面相似图片，最像的在前，最多 24 张。排除自身和已下架的图片。`total` 为仍可展示的推荐数量。排名变化导致游标失效时，请从第一页重新请求。
+GIF 只使用下文的标签和系列关联。静态图优先返回[离线计算](IMPORT.md#similar)的画面相似图片，最像的在前，最多 24 张。排除自身和已下架的图片。`total` 为仍可展示的推荐数量。排名变化导致游标失效时，请从第一页重新请求。
 
 没有可展示的相似图片时，按同一非空系列或至少一个共同标签筛选。先放同系列，再依次按共同标签数、点赞数、ID 降序。两个 `null` 不视作同系列。
 
@@ -228,7 +249,7 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
 
 ### GET /categories
 
-分类页一次取得 `tags` 和 `series` 两个数组。顺序、名称和数量与上面两个接口相同，每项多一个 `covers` 数组。无查询参数，不分页。完整响应见 [categories.json](./mock/categories.json)。
+分类页一次取得 `tags` 和 `series` 两个数组。顺序、名称和数量与上面两个接口相同，每项多一个 `covers` 数组。若其中包含 GIF，另返回 `gif_ids` 编号数组，用于显示标识。无查询参数，不分页。完整响应见 [categories.json](./mock/categories.json)。
 
 `covers` 是在架主图的编号，按点赞数降序，同赞数按编号降序。每个系列最多取前三张。每个标签取一张，按标签顺序优先选择前面没用过的图，最多在每个标签的前 40 张中选。没有其他选择时复用第一张。
 
@@ -242,6 +263,9 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
 | --- | --- | --- |
 | `size` | `320`、`640`、`original` | `original` |
 | `download` | `true` 或 `false` | `false` |
+| `revision` | 图片记录返回的 32 位小写十六进制版本 | 省略时按原规则读取当前文件 |
+
+例如 `GET /api/v1/memes/25/image?size=640&revision=34e1588ff791d9f8bdc85c4ce167a81e`。请使用实际返回的值。服务端按同一条可见记录核对版本并选择本地路径或私有 R2 对象键。版本过期返回 `409 MEDIA_CHANGED`，不返回图片或对象键。编号已合并时原有 307 跳转保留查询参数，目标仍会核对版本。下架优先返回 404。版本不能用于读取历史文件或绕过权限。
 
 | 场景 | 请求 |
 | --- | --- |
@@ -250,7 +274,7 @@ Mock 使用系列和标签。示例 `GET /memes/1/related?limit=6` 返回 [relat
 | 详情、复制 | `GET /memes/1/image?size=original` |
 | 保存原图 | `GET /memes/1/image?size=original&download=true` |
 
-成功直接返回 `image/jpeg` 或 `image/png` 文件流，失败返回 JSON。预览按最长边等比缩小，不放大，不裁剪。未超过上限时返回原文件。`download=true` 只影响 `Content-Disposition`，因此保存原图时记得指定 `original`。文件名示例为 `naiwa-1.jpg`。
+静态原件为 `image/jpeg` 或 `image/png`，GIF 原件为 `image/gif`。失败返回 JSON。预览按最长边等比缩小，不放大，不裁剪。静态图未超过上限时返回原文件。GIF 的 320 和 640 请求始终返回首帧静态 PNG，缺图不回退。列表只请求预览，详情按用户动态效果偏好获取原件。保存动图请求 `?download=true` 或 `?size=original&download=true`，文件名如 `naiwa-25.gif`。`download=true` 只影响 `Content-Disposition`，因此保存原图时记得指定 `original`。文件名示例为 `naiwa-1.jpg`。
 
 ```ts
 // 绑定到 img.src 和 a.href
@@ -258,7 +282,7 @@ const preview = api.image(1, 320)
 const download = api.image(1, 'original', true)
 ```
 
-复制需由用户点击触发。浏览器的剪贴板格式支持可能不同，可以把 JPEG 解码成 PNG 后写入剪贴板。遇到不支持、权限被拒、跨域或网络失败，保留“保存原图”和长按图片的入口。下面的转换只作用于剪贴板，下载仍使用原文件。
+复制需由用户点击触发。静态 PNG 剪贴板只能复制封面，保留动画请保存原件。浏览器的剪贴板格式支持可能不同，可以把 JPEG 解码成 PNG 后写入剪贴板。遇到不支持、权限被拒、跨域或网络失败，保留“保存原图”和长按图片的入口。下面的转换只作用于剪贴板，下载仍使用原文件。
 
 ```ts
 async function asPng(id: number): Promise<Blob> {
@@ -342,6 +366,7 @@ await api.setLiked(1, false)
 | 400 | `INVALID_ARGUMENT` | 账号请求体包含无法解码的字节 | 使用 UTF-8 编码发送 JSON |
 | 403 | `FORBIDDEN` | 连接或来源不允许 | 核对[运行模式、HTTPS 与 Origin](SECURITY.md#browser-security) |
 | 404 | `NOT_FOUND` | `GET /memes/9999` | 展示不存在或已移除，提供返回 |
+| 409 | `MEDIA_CHANGED` | 取图片时媒体版本已变化 | 保留可用封面，重新读详情，再按新格式和系统偏好决定是否播放 |
 | 405 | `METHOD_NOT_ALLOWED` | `POST /memes/1/like` | 核对 HTTP 方法 |
 | 413 | `INVALID_ARGUMENT` | 请求正文超过 32 KiB | 缩小请求后再提交 |
 | 415 | `INVALID_ARGUMENT` | 写入的 Body 缺少正确的 Content-Type | 使用 application/json，退出和点赞可省略 Body |

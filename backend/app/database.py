@@ -74,6 +74,8 @@ def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None
     if restore_revision == "pg_0008":
         required.remove("auth_throttles")
     images = {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"}
+    if restore_revision is None or restore_revision == "pg_0020":
+        images.update(("frame_count", "duration_ms"))
     users: set[str] = set()
     if restore_revision not in ("pg_0008", "pg_0009"):
         users.update(("custom_avatar", "login_name"))

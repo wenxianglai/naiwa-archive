@@ -3,7 +3,6 @@ import argparse
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 import stat
@@ -18,9 +17,10 @@ from sqlalchemy.orm import Session, load_only, raiseload
 from admin.merge_state import reserved_files
 from app.database import begin_request, check_schema, database, storage_root
 from app.models import ArchiveItem, Avatar, RestoreSource
+from app.services.gif import decode_gif, preview_dimensions, read_media, validate_cover
 from app.services.ingest import PREVIEW_SIZES, decode
 from scripts.backup import is_plain_directory
-from scripts.verification import AVATAR_REVISIONS
+from scripts.verification import AVATAR_REVISIONS, GIF_REVISIONS
 
 
 @dataclass
@@ -40,25 +40,17 @@ class Report:
     warnings: list[Finding] = field(default_factory=list)
 
 
-def preview_dimensions(width: int, height: int, limit: int) -> tuple[int, int]:
-    # 与 Pillow thumbnail 一致，选宽高比最接近原图的尺寸，误差相同时向下取整。
-    aspect = width / height
-    if width <= height:
-        short = limit * aspect
-        candidates = ((max(1, math.floor(short)), limit), (math.ceil(short), limit))
-    else:
-        short = limit / aspect
-        candidates = ((limit, max(1, math.floor(short))), (limit, math.ceil(short)))
-    return min(candidates, key=lambda size: abs(aspect - size[0] / size[1]))
-
-
 def inspect_image(root: Path, key: str, kind: str, report: Report, item: ArchiveItem | None = None) -> None:
     path = root / key
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             report.errors.append(Finding("unsafe_path", key, "不是普通文件，未读取"))
             return
-        raw = path.read_bytes()
+        with path.open("rb") as stream:
+            raw = read_media(stream, gif=item is not None and item.extension == "gif")
+    except ValueError as exc:
+        report.errors.append(Finding("corrupt_" + kind, key, str(exc)))
+        return
     except FileNotFoundError:
         report.errors.append(Finding("missing_" + kind, key, "找不到文件"))
         return
@@ -72,13 +64,23 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         if len(raw) != item.file_size:
             report.errors.append(Finding("size_mismatch", key, f"预期 {item.file_size} 字节，实际 {len(raw)}"))
     try:
-        ext, image = decode(raw)
+        if kind == "preview" and item and item.extension == "gif":
+            validate_cover(raw, item.width, item.height, int(key.split("/")[0]))
+            return
+        if kind == "original" and item and item.extension == "gif":
+            decoded = decode_gif(raw)
+            ext, image = decoded.extension, decoded.image
+            if (decoded.frame_count, decoded.duration_ms) != (item.frame_count, item.duration_ms):
+                report.errors.append(Finding("animation_mismatch", key, "帧数或单轮时长与数据库不一致"))
+        else:
+            # All covers (and all avatars) must be static, even for tiny GIFs.
+            ext, image = decode(raw)
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
         report.errors.append(Finding("corrupt_" + kind, key, f"解码失败 ({type(exc).__name__})"))
         return
     with image:
         width, height = image.size
-    if ext != (item.extension if item else "png"):
+    if ext != (key.rsplit(".", 1)[-1] if item else "png"):
         report.errors.append(Finding("format_mismatch", key, f"实际格式为 {ext}"))
     if kind == "preview" and item:
         limit = int(key.split("/")[0])
@@ -90,6 +92,13 @@ def inspect_image(root: Path, key: str, kind: str, report: Report, item: Archive
         report.errors.append(Finding("dimensions_mismatch", key, f"预期 {expected}，实际 {width}×{height}"))
 
 
+def verify_gif(path: Path) -> None:
+    """Check an original without a live ORM record, e.g. a previous version or Inbox copy."""
+    with path.open("rb") as stream:
+        decoded = decode_gif(read_media(stream, gif=True))
+    decoded.image.close()
+
+
 def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> Report:
     if not is_plain_directory(root):
         raise ValueError(f"图库目录不可用：{root}")
@@ -99,9 +108,12 @@ def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> 
         begin_request(db, write=False)
         if engine.dialect.name == "postgresql":
             db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
+        # Old snapshots are verified without migrating their schema or querying new columns.
+        gifs = restore_revision is None or restore_revision in GIF_REVISIONS
+        facts = (ArchiveItem.frame_count, ArchiveItem.duration_ms) if gifs else ()
         media_fields = load_only(
             ArchiveItem.id, ArchiveItem.width, ArchiveItem.height, ArchiveItem.extension,
-            ArchiveItem.file_size, ArchiveItem.sha256, ArchiveItem.media_owner_id, ArchiveItem.media_version,
+            ArchiveItem.file_size, ArchiveItem.sha256, ArchiveItem.media_owner_id, ArchiveItem.media_version, *facts,
         )
         items = db.scalars(select(ArchiveItem).options(media_fields, raiseload("*")).order_by(ArchiveItem.id)).all()
         avatars = db.scalars(select(Avatar).order_by(Avatar.id)).all()
@@ -177,8 +189,16 @@ def scan(root: Path, engine: Engine, *, restore_revision: str | None = None) -> 
                 continue
             if path.name in (".DS_Store", ".gitkeep"):
                 continue
-            match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png)", path.name)
-            if folder != "avatars" and match and int(match[1]) in replaced:
+            match = re.fullmatch(r"([0-9]+)(?:-[0-9a-f]{32})?\.(?:jpg|png|gif)", path.name)
+            if folder != "avatars" and match and int(match[1]) in replaced and (gifs or path.suffix != ".gif"):
+                if path.suffix == ".gif":
+                    if folder != "original":
+                        report.errors.append(Finding("unexpected_gif", key, "预览目录不应有 GIF"))
+                        continue
+                    try:
+                        verify_gif(path)
+                    except (OSError, ValueError) as exc:
+                        report.errors.append(Finding("corrupt_history", key, str(exc)))
                 report.history += 1
                 if folder == "original" and sources:
                     with path.open("rb") as stream:

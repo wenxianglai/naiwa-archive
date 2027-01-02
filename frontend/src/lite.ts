@@ -1,5 +1,5 @@
-// Safari 12 没有 WebP、ResizeObserver 和 Web Animations。只用原生链接和图库的 JPG/PNG。
-import { api, explain } from './data/api';
+// Safari 12 没有 WebP、ResizeObserver 和 Web Animations。列表只加载静态封面。
+import { api, explain, isError } from './data/api';
 import { codeOf, pictureIdFrom } from './data/pictureCode';
 import type { MemeResponse } from '../naiwa';
 import './styles/lite.css';
@@ -24,27 +24,137 @@ const params = new URLSearchParams(location.search);
 const q = params.get('q') || '';
 root.querySelector('input')!.value = q;
 
-function link(href: string, text: string) {
+function link(href: string, text: string, parent: HTMLElement = gallery) {
   const a = document.createElement('a');
   a.href = href;
   a.textContent = text;
-  gallery.appendChild(a);
+  parent.appendChild(a);
   return a;
 }
 
-function picture(item: MemeResponse, detail: boolean) {
+function formats() {
+  const value = params.get('media_type');
+  const type = value === 'gif' || value === 'static' ? value : undefined;
+  const nav = document.createElement('nav');
+  nav.setAttribute('aria-label', '图片格式');
+  const query = new URLSearchParams(location.search);
+  query.delete('cursor');
+  for (const [key, title] of [['', '全部'], ['static', '静态图'], ['gif', 'GIF']]) {
+    if (key) query.set('media_type', key);
+    else query.delete('media_type');
+    const a = link('?' + query.toString(), title, nav);
+    if (key === (type || '')) a.setAttribute('aria-current', 'page');
+  }
+  message.before(nav);
+  if (type) {
+    const hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = 'media_type';
+    hidden.value = type;
+    root.querySelector('form')!.appendChild(hidden);
+  }
+  return type;
+}
+
+function gifControl(image: HTMLImageElement, item: MemeResponse, recheck: (manual?: boolean) => void) {
+  const cover = image.src;
+  const onCoverError = image.onerror;
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const button = document.createElement('button');
+  const start = item.animated === false ? '查看 GIF 原图' : '播放 GIF';
+  const stop = item.animated === false ? '查看封面' : '停止播放';
+  let playing = false;
+  function showOriginal(play: boolean) {
+    playing = play;
+    button.textContent = play ? stop : start;
+    image.alt = '';
+    image.src = play ? api.image(item) : cover;
+  }
+  let failed = false;
+  image.onerror = event => {
+    if (!image.isConnected) return;
+    if (!playing) return onCoverError?.call(image, event);
+    showOriginal(false);
+    failed = true;
+    button.textContent = 'GIF 加载失败，重试';
+    recheck();
+  };
+  button.onclick = () => {
+    if (failed) recheck(true);
+    failed = false;
+    showOriginal(!playing);
+  };
+  const pause = () => { if (playing) showOriginal(false); };
+  const changed = () => { if (motion.matches) pause(); };
+  if (motion.addEventListener) motion.addEventListener('change', changed);
+  else motion.addListener(changed);
+  window.addEventListener('pagehide', pause);
+  gallery.appendChild(button);
+  showOriginal(!motion.matches);
+  return () => {
+    if (motion.removeEventListener) motion.removeEventListener('change', changed);
+    else motion.removeListener(changed);
+    window.removeEventListener('pagehide', pause);
+  };
+}
+
+function picture(item: MemeResponse, detail: boolean, canCheck = true) {
   const code = codeOf(item.id);
   const name = item.name || code;
   const image = new Image();
   image.alt = '';
   image.onerror = () => { image.alt = '图片未加载'; };
-  image.src = api.image(item.id, detail ? 640 : 320);
-  const card = link(detail ? api.image(item.id) : '/picture/' + code, '');
+  image.src = api.image(item, detail ? 640 : 320);
+  const card = link(detail ? api.image(item) : '/picture/' + code, '');
   card.appendChild(image);
+  if (item.media_type === 'gif') {
+    const badge = document.createElement('strong');
+    badge.textContent = 'GIF';
+    card.appendChild(badge);
+  }
   card.appendChild(document.createTextNode(name));
   if (detail) {
-    link(api.image(item.id), '查看原图');
-    link(api.image(item.id, 'original', true), '保存原图');
+    message.textContent = item.likes + ' 人点赞';
+    let release: (() => void) | undefined;
+    let checking = false;
+    // 封面和原图可能同时失效。新版本仍未加载时等访客重试，避免反复请求详情。
+    async function recheck(manual = false) {
+      if (!item.media_revision || checking || (!manual && !canCheck) || !image.isConnected) return;
+      checking = true;
+      canCheck = false;
+      try {
+        const { data } = await api.detail(item.id);
+        if (!image.isConnected || (data.media_revision === item.media_revision && data.id === item.id)) return;
+        release?.();
+        gallery.textContent = '';
+        picture(data, true, false);
+      } catch (error) {
+        if (image.isConnected && isError(error, 'NOT_FOUND')) {
+          release?.();
+          gallery.textContent = '';
+          message.textContent = explain(error);
+        }
+      } finally {
+        checking = false;
+      }
+    }
+    const retry = document.createElement('button');
+    retry.textContent = '封面加载失败，重试';
+    retry.onclick = () => {
+      retry.remove();
+      void recheck(true);
+      image.src = api.image(item, 640);
+    };
+    image.onerror = () => {
+      if (!image.isConnected) return;
+      image.alt = '图片未加载';
+      gallery.appendChild(retry);
+      void recheck();
+    };
+    image.onload = () => retry.remove();
+    if (item.media_type === 'gif') release = gifControl(image, item, recheck);
+    link(api.image(item), '查看原图');
+    link(api.image(item, 'original', true), '保存原图');
     for (const tag of item.tag) link('/categories?tag=' + encodeURIComponent(tag), tag);
   }
 }
@@ -58,7 +168,6 @@ async function show() {
       return;
     }
     const { data } = await api.detail(id);
-    message.textContent = data.likes + ' 人点赞';
     picture(data, true);
     return;
   }
@@ -81,7 +190,7 @@ async function show() {
   const page = await api.list({
     q, mode: q.trim() ? 'text' : undefined, sort: ranking ? 'likes' : undefined,
     tag: tag ? [tag] : undefined, series,
-    limit: 8, cursor: params.get('cursor'),
+    media_type: formats(), limit: 8, cursor: params.get('cursor'),
   });
   message.textContent = page.data.length
     ? (q || tag || series || (ranking ? '排行榜' : '探索')) + ' · ' + page.total + ' 张'

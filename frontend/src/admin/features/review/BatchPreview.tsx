@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Dialog, CloseButton } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
-import { waitingImageOf, type Labels } from '../../data/api';
+import { waitingThumbnailOf, type Labels } from '../../data/api';
 import { count } from '../../format';
 import { REASONS } from './desk';
 import { assessment, remarkOn } from './opinion';
@@ -38,8 +38,8 @@ export function BatchPreview({ preview, close, confirm }: {
         <div className="batch-preview">
           {plan.map(({ entry, before, after }) => (
             <div key={entry.digest}>
-              <img loading="lazy" src={waitingImageOf(entry.digest)} alt={entry.name} />
-              <b>{before.name || '未命名'}</b>
+              <img loading="lazy" src={waitingThumbnailOf(entry)} alt={entry.name} />
+              <b>{entry.media_type === 'gif' && 'GIF · '}{before.name || '未命名'}</b>
               <small>{summary(before)}</small>
               {entry.suggestion && <small>模型建议 · {assessment[entry.suggestion.answer]}</small>}
               {kind === 'edit' && <small>→ {summary(after)}</small>}
