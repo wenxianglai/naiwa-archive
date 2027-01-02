@@ -176,10 +176,10 @@ class ExploreIndex:
             progress = (self.recovery.with_suffix(".building.db")
                         if rebuilding and self.recovery and not primary and not backup and visible else None)
             stamp = _stamp(progress) if progress else None
-            # 冷启动时等首批特征。已经能浏览图库时，启动重试不能把缩略图结果换成空进度。
-            browsing = self._ready is None and self._result[1] > 0
-            waiting = progress is not None and not browsing
-            key = visible, primary, _stamp(Path(f"{self.cache}-wal")), backup, stamp, waiting and stamp is None
+            # 只在冷启动且尚无进度文件时等待。每批进度都要按当前图库核对。
+            shown = len(self._ready) if self._ready is not None else self._result[1]
+            waiting = progress is not None and stamp is None and not shown
+            key = visible, primary, _stamp(Path(f"{self.cache}-wal")), backup, stamp, waiting
             if key != self._key:
                 vectors: Vectors = {}
                 retry = False

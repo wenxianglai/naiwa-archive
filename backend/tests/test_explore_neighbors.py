@@ -255,6 +255,43 @@ def test_retry_uses_current_gallery_until_progress_covers_newest_pictures(tmp_pa
         assert index.snapshot(engine, tmp_path, rebuilding=True) == (({}, 2, 1), [3])
 
 
+@pytest.mark.parametrize("replaced", [18, 16])
+def test_replacement_after_first_batch_falls_back_until_progress_catches_up(tmp_path, replaced):
+    recovery = tmp_path / "explore-features.db"
+    progress = recovery.with_suffix(".building.db")
+    index = ExploreIndex(tmp_path / "primary.db", recovery)
+    previews = tmp_path / "320"
+    previews.mkdir()
+    for i in range(1, 19):
+        Image.new("RGB", (32, 32), (15 * (i - 1),) * 3).save(previews / f"{i}.png")
+
+    def publish(count, *, current=False):
+        batch = tmp_path / "next.db"
+        populate(batch, [("new" if current and i == replaced else str(i), "v1", pack("ff", 1, 0))
+                         for i in range(18, 18 - count, -1)])
+        batch.replace(progress)
+
+    with store(tmp_path) as engine:
+        gallery(engine, 18)
+        assert index.snapshot(engine, tmp_path) == (({}, 18, 0), None)
+        publish(6)
+        (pairs, total, matched), ready = index.snapshot(engine, tmp_path, rebuilding=True)
+        assert (total, matched, ready) == (18, 6, [18, 17, 16, 15, 14, 13])
+        assert pairs[replaced] == list(range(13, replaced))
+
+        # 新图只与 1 号缩略图相似。已有进度和下一批进度都还指向换图前的摘要。
+        Image.new("RGB", (32, 32), "black").save(previews / f"{replaced}.png")
+        with Session(engine) as db, db.begin():
+            db.get_one(ArchiveItem, replaced).sha256 = "new"
+        expected = (({replaced: [1]}, 18, 0), None)
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == expected
+        publish(16)
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == expected
+
+        publish(16, current=True)
+        assert index.snapshot(engine, tmp_path, rebuilding=True)[1] == list(range(18, 2, -1))
+
+
 def test_previews_compare_visible_pixels_on_transparent_images(tmp_path):
     index = ExploreIndex(tmp_path / "features.db")
     previews = tmp_path / "320"

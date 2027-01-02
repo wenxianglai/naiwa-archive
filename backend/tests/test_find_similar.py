@@ -187,7 +187,8 @@ def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_pa
     assert not primary.exists()
     (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
     if broken:
-        assert not backup.exists() and (pairs, matched, ready) == ({}, 0, [])
+        assert not backup.exists()
+        assert (pairs, total, matched, ready) == ({}, 5, 0, None)
     else:
         assert ready is None and total == matched == 5 and pairs[5] == [1, 2, 3, 4]
 
