@@ -88,7 +88,7 @@ export function TrendRows({ topics, chosen, isStill, onChoose, onShowAll }: Tren
                       {isAll ? (
                         <img src="/images/logo.svg" alt="" />
                       ) : (
-                        <img loading="lazy" src={api.image(covers[0], 320)} alt="" />
+                        <img loading="lazy" src={api.cover(topic, 0)} alt="" />
                       )}
                       {name}
                       {topic.gif_ids?.includes(covers[0]) && <span className="gif-badge">GIF</span>}

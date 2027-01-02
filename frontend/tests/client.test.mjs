@@ -2,6 +2,51 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError, createNaiwa } from '../naiwa.ts'
 
+test('只为读取媒体信息的接口请求版本，显示地址采用传入记录自己的版本', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const revision = new Headers(options.headers).get('X-Naiwa-Media-Revision')
+    calls.push([url, revision])
+    return Response.json({})
+  })
+  const api = createNaiwa()
+  await api.list({ media_type: 'gif' })
+  await api.detail(7)
+  await api.related(7)
+  await api.categories()
+  await api.liked()
+  await api.exploreNeighbors()
+  await api.me()
+  await api.tags()
+  await api.setLiked(7, true)
+  assert.deepEqual(calls, [
+    ['/api/v1/memes?media_type=gif', '1'], ['/api/v1/memes/7', '1'],
+    ['/api/v1/memes/7/related', '1'], ['/api/v1/categories', '1'], ['/api/v1/me/likes', '1'],
+    ['/api/v1/explore-neighbors', null], ['/api/v1/me', null], ['/api/v1/tags', null],
+    ['/api/v1/memes/7/like', null],
+  ])
+  const item = { id: 7, media_revision: 'ab'.repeat(16) }
+  const url = '/api/v1/memes/7/image?size='
+  assert.equal(api.image(item), url + 'original&revision=' + item.media_revision)
+  assert.equal(api.image(item, 320), url + '320&revision=' + item.media_revision)
+  assert.equal(api.image(item, 'original', true), url + 'original&download=true&revision=' + item.media_revision)
+  assert.equal(api.image(7, 'original', true), url + 'original&download=true')
+  assert.equal(api.image({ id: 7 }, 'original', true), url + 'original&download=true')
+  assert.equal(api.image({ id: 7 }, 640), url + '640')
+  assert.equal(api.image(7), url + 'original')
+})
+
+test('旧版跨域服务可以关闭媒体版本请求头', async t => {
+  const api = createNaiwa('http://127.0.0.1:8000/api/v1/', undefined, { mediaRevisions: false })
+  const fetch = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.equal(new Headers(options.headers).has('X-Naiwa-Media-Revision'), false)
+    return Response.json({})
+  })
+  await Promise.all([api.list(), api.detail(1), api.related(1), api.categories(), api.liked()])
+  assert.equal(fetch.mock.callCount(), 5)
+  assert.equal(api.image({ id: 1 }), 'http://127.0.0.1:8000/api/v1/memes/1/image?size=original')
+})
+
 test('注册、登录和找回密码逐次验证，失败不发送，退出不带验证令牌', async (t) => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {

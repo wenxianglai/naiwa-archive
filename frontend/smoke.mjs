@@ -23,6 +23,8 @@ globalThis.fetch = async (url, init) => {
 const client = createNaiwa(base + '/api/v1/')
 assert.deepEqual(await client.exploreNeighbors(), { pairs: {}, matched: 0, total: 0 })
 const detail = (await client.detail(1)).data
+assert.match(detail.media_revision, /^[0-9a-f]{32}$/)
+assert.equal((await fetch(client.image(detail, 320))).status, 200)
 assert.equal(detail.name, '捧腹大笑的奶蛙')
 assert.deepEqual([detail.width, detail.height], [900, 600])
 assert.equal(detail.created_at, '2026-01-01T00:00:00Z')
@@ -36,8 +38,11 @@ assert.equal((await client.list({...query,cursor:first.next_cursor})).data[0].id
 assert.deepEqual((await client.tags()).data[0], {name:'经典', count:9})
 assert.deepEqual((await client.series()).data[0], {name:'画廊', count:5})
 const categories = await client.categories()
-assert.deepEqual(categories.tags[0], {name:'经典', count:9, covers:[3]})
-assert.deepEqual(categories.series[0], {name:'画廊', count:5, covers:[4,9,21]})
+const revisions = {}
+for (const id of [3,4,9,21]) revisions[id] = (await client.detail(id)).data.media_revision
+assert.deepEqual(categories.tags[0], {name:'经典', count:9, covers:[3], cover_revisions:{3:revisions[3]}})
+assert.deepEqual(categories.series[0], {name:'画廊', count:5, covers:[4,9,21],
+  cover_revisions:{4:revisions[4],9:revisions[9],21:revisions[21]}})
 assert.equal((await client.related(1)).data[0].id, 17)
 await assert.rejects(client.detail(999), e => e instanceof ApiError && e.code === 'NOT_FOUND')
 // The lifecycle test changes passwords and deletes its own disposable user.

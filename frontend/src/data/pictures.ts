@@ -207,8 +207,15 @@ let clock = 0;
 const likesChangedAt = new Map<number, number>();
 const lastRead = new Map<number, number>();
 
+// 分类封面有独立的缓存。只用分类请求之后读到的完整记录更新它。
+export const pictureClock = () => clock;
+export function usePicturesReadAfter(since: number) {
+  const { pictures } = archive.use();
+  return (id: number) => (lastRead.get(id) ?? 0) > since ? pictures.get(id)?.record : undefined;
+}
+
 function sameMedia(a: MemeResponse, b: MemeResponse): boolean {
-  return a.width === b.width && a.height === b.height &&
+  return a.media_revision === b.media_revision && a.width === b.width && a.height === b.height &&
     a.media_type === b.media_type && a.animated === b.animated &&
     a.frame_count === b.frame_count && a.duration_ms === b.duration_ms;
 }
@@ -247,7 +254,7 @@ function keepPage(page: Page, since: number, firstPage?: string): number[] {
       continue;
     }
     lastRead.set(meme.id, since);
-    if (known && !sameMedia(known.record, meme)) markReplaced(meme.id, since);
+    if (known && !meme.media_revision && !sameMedia(known.record, meme)) markReplaced(meme.id, since);
     if (switched) formatChanged = true;
     const isOutdated = known && (likesChangedAt.get(meme.id) ?? 0) > since;
     const record = isOutdated ? { ...meme, likes: known.likes } : meme;
@@ -385,21 +392,31 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
 export function usePicture(id: number | null) {
   const { pictures } = archive.use();
   const [problem, setProblem] = useState<'missing' | 'failed' | null>(null);
-  const [canonical, setCanonical] = useState<{ from: number; record: MemeResponse; turn: number } | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const [request, setRequest] = useState<{ recheck?: { from: number; turn: number } }>({});
+  const rechecking = request.recheck?.from === id && request.recheck.turn === accountTurn;
+  const [canonical, setCanonical] = useState<{
+    from: number; record: MemeResponse; turn: number; request: typeof request;
+  } | null>(null);
   const current = canonical?.from === id && canonical.turn === accountTurn ? canonical : null;
   const known = id === null ? undefined : pictures.get(current?.record.id ?? id);
   const changed = !!current && !!known && !sameMedia(current.record, known.record);
 
-  // 详情打开后，其他列表也可能发现换图。原先的确认不再适用于新媒体。
+  // 新列表可能发现换图。若详情请求还在途中，先等它完成再判断，避免重复读取。
   useEffect(() => {
-    if (changed) setAttempt(count => count + 1);
-  }, [changed]);
+    if (changed && current?.request === request) setRequest({});
+  }, [changed, current, request]);
+
+  // img 的错误事件无法区分版本冲突和断网。保留封面，每次打开或手动重试只自动复查一次。
+  function recheckMedia(manual = false) {
+    if (!current?.record.media_revision || changed || current.request !== request || (rechecking && !manual)) return;
+    const { from, turn } = current;
+    setRequest(now => now === request ? { recheck: { from, turn } } : now);
+  }
 
   useEffect(() => {
     if (id === null) return;
     setProblem(null);
-    setCanonical(null);
+    if (!rechecking) setCanonical(null);
     let isLate = false;
     const since = ++clock;
     const turn = accountTurn;
@@ -407,24 +424,31 @@ export function usePicture(id: number | null) {
       ({ data, liked_ids }) => {
         if (isLate || turn !== accountTurn) return;
         keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
-        setCanonical({ from: id, record: data, turn });
+        setCanonical({ from: id, record: data, turn, request });
       },
       (error: unknown) => {
-        if (!isLate) setProblem(isError(error, 'NOT_FOUND') ? 'missing' : 'failed');
+        if (isLate || turn !== accountTurn) return;
+        if (isError(error, 'NOT_FOUND')) {
+          // 后发的列表已看到同编号重新上架，需按新记录确认详情。
+          if ((lastRead.get(id) ?? 0) > since) setRequest({});
+          else setProblem('missing');
+        } else if (rechecking) setCanonical(last => last && { ...last, request });
+        else setProblem('failed');
       },
     );
     return () => {
       isLate = true; // 换了一张图片，或者换了账号
     };
-  }, [id, attempt, accountTurn]);
+  }, [id, request, accountTurn, rechecking]);
 
   const isMissing = id === null || problem === 'missing';
   return {
     picture: problem || isMissing ? undefined : known,
-    confirmed: !!current && !changed,
+    confirmed: !problem && !!current && !changed,
     isMissing,
     hasFailed: problem === 'failed',
-    retry: () => setAttempt((count) => count + 1),
+    retry: () => setRequest({}),
+    recheckMedia,
   };
 }
 

@@ -6,11 +6,12 @@ interface GifPlayerProps {
   animated?: boolean;
   /** 审核台也会自动打开下一张，等管理员主动播放。 */
   autoPlay?: boolean;
+  recheckMedia?: (manual?: boolean) => void;
   children: (image: ReactNode, loaded: boolean) => ReactNode;
 }
 
 /** 使用原生 img 遵循 GIF 自己的帧延时和有限循环。换图时用原图地址作 key。 */
-export function GifPlayer({ original, alt, animated = true, autoPlay = false, children }: GifPlayerProps) {
+export function GifPlayer({ original, alt, animated = true, autoPlay = false, recheckMedia, children }: GifPlayerProps) {
   const [motion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)'));
   const [state, setState] = useState<'cover' | 'loading' | 'ready' | 'failed'>(
     autoPlay && !motion.matches ? 'loading' : 'cover',
@@ -41,14 +42,20 @@ export function GifPlayer({ original, alt, animated = true, autoPlay = false, ch
       alt={alt}
       hidden={state !== 'ready'}
       onLoad={() => setState('ready')}
-      onError={() => setState('failed')}
+      onError={() => {
+        setState('failed');
+        recheckMedia?.();
+      }}
     />
   );
   return (
     <>
       {children(image, state === 'ready')}
       <button className="button gif-toggle label-lg" type="button"
-        onClick={() => setState(playing ? 'cover' : 'loading')}>
+        onClick={() => {
+          if (state === 'failed') recheckMedia?.(true);
+          setState(playing ? 'cover' : 'loading');
+        }}>
         {state === 'failed' ? 'GIF 加载失败，重试' : playing ? stop : start}
       </button>
     </>

@@ -1,7 +1,13 @@
 """对构建后的首页和图库做桌面和触屏冒烟测试。"""
 
+import re
+
 import pytest
 from playwright.sync_api import expect, sync_playwright
+
+
+def versioned_image(size, item_id=r"[1-9]\d*"):
+    return re.compile(rf"^/api/v1/memes/{item_id}/image\?size={size}&revision=[0-9a-f]{{32}}$")
 
 
 def test_static_policy():
@@ -91,7 +97,7 @@ def test_explore(engine, device, width):
             image.evaluate("img => img.decode()")
             assert image.evaluate("img => img.naturalWidth") > 0
             if device == "iPhone 6":
-                assert image.get_attribute("src").endswith("size=320")
+                expect(image).to_have_attribute("src", versioned_image(320))
             if device:
                 image.tap()
             else:
@@ -180,7 +186,7 @@ def test_legacy_gallery():
             images = page.locator("section img")
             expect(images).to_have_count(8)
             images.first.evaluate("img => img.decode()")
-            assert images.first.get_attribute("src").endswith("size=320")
+            expect(images.first).to_have_attribute("src", versioned_image(320))
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             first = images.first.get_attribute("src")
             page.get_by_text("下一页", exact=True).tap()
@@ -191,7 +197,7 @@ def test_legacy_gallery():
             expect(images).to_have_count(1)
             images.first.tap()
             expect(page.get_by_text("查看原图", exact=True)).to_have_attribute(
-                "href", "/api/v1/memes/9/image?size=original"
+                "href", versioned_image("original", 9)
             )
             images.first.evaluate("img => img.decode()")
             page.get_by_role("link", name="分类", exact=True).tap()
@@ -224,7 +230,7 @@ def test_legacy_picture_links():
             page.get_by_role("button", name="搜索").click()
             expect(page.locator("section img")).to_have_count(1)
             card.click()
-            expect(page.get_by_text("查看原图")).to_have_attribute("href", "/api/v1/memes/24/image?size=original")
+            expect(page.get_by_text("查看原图")).to_have_attribute("href", versioned_image("original", 24))
 
             # 经典共九张，搜索翻页时仍沿用文本查询。
             page.goto(base + "/explore?q=经典")
@@ -237,7 +243,7 @@ def test_legacy_picture_links():
             expect(page.locator("section img")).to_have_count(8)
             page.evaluate("location.hash = 'NW-000009'")
             expect(page).to_have_url(base + "/picture/NW-000009")
-            expect(page.get_by_text("查看原图")).to_have_attribute("href", "/api/v1/memes/9/image?size=original")
+            expect(page.get_by_text("查看原图")).to_have_attribute("href", versioned_image("original", 9))
             page.go_back()
             expect(page).to_have_url(base + "/explore")
             expect(page.locator("section img")).to_have_count(8)

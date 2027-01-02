@@ -144,7 +144,7 @@ const WallTile = memo(function WallTile({ picture, thumbnailSize, column, top, h
   return (
     <article style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
       {children(picture, (
-        <Thumbnail loading="lazy" src={api.image(picture.id, thumbnailSize)} alt={picture.title} gif={picture.record.media_type === 'gif'} />
+        <Thumbnail loading="lazy" src={api.image(picture.record, thumbnailSize)} alt={picture.title} gif={picture.record.media_type === 'gif'} />
       ))}
       {picture.liked && <Icon name="heart-filled" className="icon liked-mark" />}
     </article>

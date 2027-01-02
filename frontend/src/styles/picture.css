@@ -68,7 +68,8 @@
 }
 
 /* --ratio 是图片的宽和高的比，--largest 是最多可以放大到多宽，都写在 .picture-stage 的 style 属性里 */
-.picture-stage img {
+.picture-stage img,
+.picture-stage .loading-shape {
   width: min(100%, var(--tallest) * var(--ratio), var(--largest));
   aspect-ratio: var(--ratio);
   border-radius: 16px;
@@ -82,12 +83,12 @@
   display: none;
 }
 
-.picture-stage:has(.gif-toggle) {
+.picture-stage:has(button) {
   flex-direction: column;
   gap: 12px;
 }
 
-.picture-stage:has(.gif-toggle) img {
+.picture-stage:has(button) img {
   width: min(100%, (var(--tallest) - 56px) * var(--ratio), var(--largest));
 }
 

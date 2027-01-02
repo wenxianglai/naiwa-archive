@@ -13,7 +13,7 @@ function SeriesCard({ series }: { series: string }) {
     <section>
       <h2 className="label-lg">收录在</h2>
       <Link className="picture-series" to={`/categories?${new URLSearchParams({ series })}`}>
-        <span className="picture-series-cover">{cover && <img src={api.image(cover.id, 320)} alt="" />}</span>
+        <span className="picture-series-cover">{cover && <img src={api.image(cover.record, 320)} alt="" />}</span>
         <span className="picture-series-text">
           <span className="label-lg">{series} {cover?.record.media_type === 'gif' && <span className="gif-badge">GIF</span>}</span>
           <span className="picture-series-count label-md">{total > 0 && `${total} 项 · `}@naiwa_archive</span>

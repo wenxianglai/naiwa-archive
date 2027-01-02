@@ -1,5 +1,5 @@
 // Safari 12 没有 WebP、ResizeObserver 和 Web Animations。列表只加载静态封面。
-import { api, explain } from './data/api';
+import { api, explain, isError } from './data/api';
 import { codeOf, pictureIdFrom } from './data/pictureCode';
 import type { MemeResponse } from '../naiwa';
 import './styles/lite.css';
@@ -56,8 +56,9 @@ function formats() {
   return type;
 }
 
-function gifControl(image: HTMLImageElement, item: MemeResponse) {
+function gifControl(image: HTMLImageElement, item: MemeResponse, recheck: (manual?: boolean) => void) {
   const cover = image.src;
+  const onCoverError = image.onerror;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const button = document.createElement('button');
   const start = item.animated === false ? '查看 GIF 原图' : '播放 GIF';
@@ -67,17 +68,22 @@ function gifControl(image: HTMLImageElement, item: MemeResponse) {
     playing = play;
     button.textContent = play ? stop : start;
     image.alt = '';
-    image.src = play ? api.image(item.id) : cover;
+    image.src = play ? api.image(item) : cover;
   }
-  image.onerror = () => {
-    if (!playing) {
-      image.alt = '图片未加载';
-      return;
-    }
+  let failed = false;
+  image.onerror = event => {
+    if (!image.isConnected) return;
+    if (!playing) return onCoverError?.call(image, event);
     showOriginal(false);
+    failed = true;
     button.textContent = 'GIF 加载失败，重试';
+    recheck();
   };
-  button.onclick = () => showOriginal(!playing);
+  button.onclick = () => {
+    if (failed) recheck(true);
+    failed = false;
+    showOriginal(!playing);
+  };
   const pause = () => { if (playing) showOriginal(false); };
   const changed = () => { if (motion.matches) pause(); };
   if (motion.addEventListener) motion.addEventListener('change', changed);
@@ -85,27 +91,70 @@ function gifControl(image: HTMLImageElement, item: MemeResponse) {
   window.addEventListener('pagehide', pause);
   gallery.appendChild(button);
   showOriginal(!motion.matches);
+  return () => {
+    if (motion.removeEventListener) motion.removeEventListener('change', changed);
+    else motion.removeListener(changed);
+    window.removeEventListener('pagehide', pause);
+  };
 }
 
-function picture(item: MemeResponse, detail: boolean) {
+function picture(item: MemeResponse, detail: boolean, canCheck = true) {
   const code = codeOf(item.id);
   const name = item.name || code;
   const image = new Image();
   image.alt = '';
   image.onerror = () => { image.alt = '图片未加载'; };
-  image.src = api.image(item.id, detail ? 640 : 320);
-  const card = link(detail ? api.image(item.id) : '/picture/' + code, '');
+  image.src = api.image(item, detail ? 640 : 320);
+  const card = link(detail ? api.image(item) : '/picture/' + code, '');
   card.appendChild(image);
   if (item.media_type === 'gif') {
     const badge = document.createElement('strong');
     badge.textContent = 'GIF';
     card.appendChild(badge);
-    if (detail) gifControl(image, item);
   }
   card.appendChild(document.createTextNode(name));
   if (detail) {
-    link(api.image(item.id), '查看原图');
-    link(api.image(item.id, 'original', true), '保存原图');
+    message.textContent = item.likes + ' 人点赞';
+    let release: (() => void) | undefined;
+    let checking = false;
+    // 封面和原图可能同时失效。新版本仍未加载时等访客重试，避免反复请求详情。
+    async function recheck(manual = false) {
+      if (!item.media_revision || checking || (!manual && !canCheck) || !image.isConnected) return;
+      checking = true;
+      canCheck = false;
+      try {
+        const { data } = await api.detail(item.id);
+        if (!image.isConnected || (data.media_revision === item.media_revision && data.id === item.id)) return;
+        release?.();
+        gallery.textContent = '';
+        picture(data, true, false);
+      } catch (error) {
+        if (image.isConnected && isError(error, 'NOT_FOUND')) {
+          release?.();
+          gallery.textContent = '';
+          message.textContent = explain(error);
+        }
+      } finally {
+        checking = false;
+      }
+    }
+    const retry = document.createElement('button');
+    retry.textContent = '封面加载失败，重试';
+    retry.onclick = () => {
+      retry.remove();
+      void recheck(true);
+      image.src = api.image(item, 640);
+    };
+    image.onerror = () => {
+      if (!image.isConnected) return;
+      image.alt = '图片未加载';
+      gallery.appendChild(retry);
+      void recheck();
+    };
+    image.onload = () => retry.remove();
+    if (item.media_type === 'gif') release = gifControl(image, item, recheck);
+    link(api.image(item), '查看原图');
+    link(api.image(item, 'original', true), '保存原图');
     for (const tag of item.tag) link('/categories?tag=' + encodeURIComponent(tag), tag);
   }
 }
@@ -119,7 +168,6 @@ async function show() {
       return;
     }
     const { data } = await api.detail(id);
-    message.textContent = data.likes + ' 人点赞';
     picture(data, true);
     return;
   }

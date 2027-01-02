@@ -7,6 +7,181 @@ import { openPage } from './page.mjs';
 
 const gif = { media_type: 'gif', animated: true, frame_count: 2, duration_ms: 160 };
 
+test('从详情返回分类时更新话题和合集的封面版本与 GIF 标识，迟到的分类也不能覆盖', async t => {
+  const page = await openPage(t);
+  const { useCategories } = await page.load('data/categories.ts');
+  const { usePicture } = await page.load('data/pictures.ts');
+  const { api } = await page.load('data/api.ts');
+  const old = '1'.repeat(32);
+  const fresh = '2'.repeat(32);
+  const newest = '3'.repeat(32);
+  const later = Promise.withResolvers();
+  function categories(revision) {
+    const topic = { name: '测试', count: 2, covers: [1], cover_revisions: { 1: revision } };
+    return Response.json({ tags: [topic], series: [{ ...topic, covers: [1, 2], gif_ids: [2],
+      cover_revisions: { 1: revision, 2: old } }] });
+  }
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/categories')) {
+      if (++count === 1) return categories(old);
+      return count === 2 ? later.promise : categories(newest);
+    }
+    return Response.json({ data: { ...detail.data, id: 1, ...gif, media_revision: fresh }, liked_ids: [] });
+  });
+  const first = await page.show(useCategories);
+  assert.ok(api.cover(first().topics[0], 0).endsWith('&revision=' + old));
+  await act(() => first().retry());
+  await page.show(() => usePicture(1));
+  const returned = await page.show(useCategories);
+  function verify() {
+    for (const category of [returned().topics[0], returned().collections[0]]) {
+      assert.ok(api.cover(category, 0).endsWith('&revision=' + fresh));
+      assert.ok(category.gif_ids.includes(1));
+    }
+    assert.ok(returned().collections[0].gif_ids.includes(2));
+    assert.ok(api.cover(returned().collections[0], 1).endsWith('&revision=' + old));
+  }
+  verify();
+  await act(() => later.resolve(categories(old)));
+  verify();
+  assert.equal(count, 2);
+  await act(() => returned().retry());
+  assert.ok(api.cover(returned().topics[0], 0).endsWith('&revision=' + newest));
+  assert.deepEqual(returned().collections[0].gif_ids, [2]);
+});
+
+test('GIF 只换内容时，新列表、封面和原图一起更新，旧记录仍绑定旧版本', async t => {
+  const page = await openPage(t);
+  const { usePicture, allPictures, usePictures } = await page.load('data/pictures.ts');
+  const { api } = await page.load('data/api.ts');
+  const first = { ...detail.data, id: 1, ...gif, media_revision: '1'.repeat(32) };
+  const next = { ...first, media_revision: '2'.repeat(32) };
+  const confirm = Promise.withResolvers();
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/memes/1')) {
+      if (++count === 1) return Response.json({ data: first, liked_ids: [] });
+      return confirm.promise;
+    }
+    const more = url.includes('cursor=');
+    return Response.json({ data: [more ? next : { ...first, id: 2 }], total: 2, liked_ids: [],
+      next_cursor: more ? null : 'more' });
+  });
+  const shown = await page.show(() => ({ ...usePicture(1), list: usePictures(allPictures({}, 1)) }));
+  const old = shown().picture.record;
+  const url = (size, revision) => '/api/v1/memes/1/image?size=' + size + '&revision=' + revision;
+  assert.equal(shown().confirmed, true);
+  await act(() => shown().list.loadMore());
+  const record = shown().list.pictures[1].record;
+  assert.deepEqual(record, next);
+  assert.equal(shown().confirmed, false);
+  for (const size of [320, 640, 'original']) {
+    assert.equal(api.image(old, size), url(size, first.media_revision));
+    assert.equal(api.image(record, size), url(size, next.media_revision));
+  }
+  const covers = { covers: [1, 2], cover_revisions: { 1: first.media_revision } };
+  assert.equal(api.cover(covers, 0), url(320, first.media_revision));
+  assert.equal(api.cover(covers, 1), '/api/v1/memes/2/image?size=320');
+  assert.equal(api.cover(covers, 2), undefined);
+  await act(() => confirm.resolve(Response.json({ data: next, liked_ids: [] })));
+  assert.equal(shown().picture.record, record);
+  assert.equal(shown().confirmed, true);
+  assert.equal(count, 2);
+});
+
+test('加载静态原图时换成 GIF，复查保留封面且只发一次，旧列表不能改回原版本', async t => {
+  const page = await openPage(t);
+  const { usePicture, allPictures, usePictures } = await page.load('data/pictures.ts');
+  const { api } = await page.load('data/api.ts');
+  const first = { ...detail.data, id: 1, media_revision: '1'.repeat(32) };
+  const next = { ...first, ...gif, media_revision: '2'.repeat(32) };
+  const old = Promise.withResolvers();
+  const changed = Promise.withResolvers();
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (!url.endsWith('/memes/1')) return old.promise;
+    if (++count === 1) return Response.json({ data: first, liked_ids: [] });
+    return changed.promise;
+  });
+  const shown = await page.show(() => ({ list: usePictures(allPictures()), ...usePicture(1) }));
+  const before = shown();
+  await act(() => {
+    before.recheckMedia();
+    before.recheckMedia();
+  });
+  assert.equal(count, 2);
+  assert.equal(shown().picture, before.picture);
+  await act(() => changed.resolve(Response.json({ data: next, liked_ids: [] })));
+  await act(() => old.resolve(Response.json({ data: [first], liked_ids: [], total: 1, next_cursor: null })));
+  assert.equal(shown().confirmed, true);
+  assert.deepEqual(shown().picture.record, next);
+  assert.equal(shown().list.pictures[0], shown().picture);
+  assert.ok(api.image(before.picture.record).endsWith('&revision=' + first.media_revision));
+  assert.ok(api.image(shown().picture.record).endsWith('&revision=' + next.media_revision));
+  await act(() => {
+    before.recheckMedia();
+    shown().recheckMedia();
+  });
+  assert.equal(count, 2);
+});
+
+test('复查断网或版本未变时保留可重试的详情，下架后隐藏，不自动重试', async t => {
+  const page = await openPage(t);
+  const { usePicture } = await page.load('data/pictures.ts');
+  const data = { ...detail.data, ...gif, id: 1, media_revision: '1'.repeat(32) };
+  const replies = [
+    Response.json({ data, liked_ids: [] }),
+    new Response(null, { status: 503 }),
+    Response.json({ data, liked_ids: [] }),
+    Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 }),
+  ];
+  const fetch = t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  const shown = await page.show(() => usePicture(1));
+  const picture = shown().picture;
+  for (const manual of [false, true]) {
+    await act(() => shown().recheckMedia(manual));
+    await act(() => shown().recheckMedia());
+    assert.equal(shown().picture, picture);
+    assert.equal(shown().hasFailed, false);
+    assert.equal(shown().confirmed, true);
+    assert.equal(fetch.mock.callCount(), manual ? 3 : 2);
+  }
+  await act(() => shown().recheckMedia(true));
+  assert.equal(shown().isMissing, true);
+  assert.equal(shown().confirmed, false);
+  assert.equal(shown().picture, undefined);
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test('迟到的复查 404 不能盖过新列表中重新上架的图片', async t => {
+  const page = await openPage(t);
+  const { usePicture, usePictures, allPictures } = await page.load('data/pictures.ts');
+  const old = { ...detail.data, id: 1, media_revision: '1'.repeat(32) };
+  const fresh = { ...old, ...gif, media_revision: '2'.repeat(32) };
+  const wait = Promise.withResolvers();
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/memes/1')) {
+      if (++count === 2) return wait.promise;
+      return Response.json({ data: count === 1 ? old : fresh, liked_ids: [] });
+    }
+    const more = url.includes('cursor=');
+    return Response.json({ data: [more ? fresh : { ...old, id: 2 }], total: 2, liked_ids: [],
+      next_cursor: more ? null : 'more' });
+  });
+  const shown = await page.show(() => ({ ...usePicture(1), list: usePictures(allPictures({}, 1)) }));
+  await act(() => shown().recheckMedia());
+  await act(() => shown().list.loadMore());
+  assert.deepEqual(shown().picture.record, fresh);
+  assert.equal(shown().confirmed, false);
+  await act(() => wait.resolve(Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 })));
+  assert.equal(shown().isMissing, false);
+  assert.deepEqual(shown().picture.record, fresh);
+  assert.equal(shown().confirmed, true);
+  assert.equal(count, 3);
+});
+
 test('切换格式和搜索都从接口筛选，回到已取过的格式时从第一页开始', async (t) => {
   const page = await openPage(t);
   const { allPictures, usePictures } = await page.load('data/pictures.ts');

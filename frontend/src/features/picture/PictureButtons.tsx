@@ -1,5 +1,6 @@
 // 图片详情里的按钮：复制图片（手机上是分享）和保存原图。在微信和 QQ 里换成一句提示
 import { useEffect, useState, type RefObject } from 'react';
+import type { MemeResponse } from '../../../naiwa';
 import { Icon } from '../../components/Icon';
 import { api } from '../../data/api';
 
@@ -31,14 +32,14 @@ async function asPng(image: HTMLImageElement | null): Promise<Blob> {
 }
 
 interface PictureButtonsProps {
-  readonly id: number;
+  readonly media: MemeResponse | undefined;
   readonly code: string;
-  readonly gif: boolean;
   /** 静态图复制原图，GIF 只复制或分享静态封面。 */
   readonly imageRef: RefObject<HTMLImageElement | null>;
 }
 
-export function PictureButtons({ id, code, imageRef, gif }: PictureButtonsProps) {
+export function PictureButtons({ media, code, imageRef }: PictureButtonsProps) {
+  const gif = media?.media_type === 'gif';
   const canShare = canShareFiles();
   const sendLabel = gif ? (canShare ? '分享封面' : '复制封面') : (canShare ? '分享' : '复制图片');
 
@@ -83,9 +84,10 @@ export function PictureButtons({ id, code, imageRef, gif }: PictureButtonsProps)
       {/* 图片由浏览器去保存，存好了没有，页面不知道。文件名由后端决定 */}
       <a
         className="picture-download"
-        href={api.image(id, 'original', true)}
+        href={media && api.image(media, 'original', true)}
         download
-        onClick={() => setResult({ button: 'download', text: '正在保存…' })}
+        aria-disabled={!media}
+        onClick={() => media && setResult({ button: 'download', text: '正在保存…' })}
       >
         <Icon name="download" />
         <span aria-live="polite">{labelOf('download', '保存原图')}</span>

@@ -139,7 +139,7 @@ export function RankingPage() {
                       aria-hidden="true"
                     >
                       <span className="podium-image">
-                        <Thumbnail key={picture.id} src={api.image(picture.id, 640)} alt="" gif={picture.record.media_type === 'gif'} />
+                        <Thumbnail key={picture.id} src={api.image(picture.record, 640)} alt="" gif={picture.record.media_type === 'gif'} />
                       </span>
                     </Link>
                   </div>
@@ -190,7 +190,7 @@ export function RankingPage() {
             {rows.map((picture, index) => (
               <article key={picture.id} className="row">
                 <div className="thumb">
-                  <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt="" gif={picture.record.media_type === 'gif'} />
+                  <Thumbnail loading="lazy" src={api.image(picture.record, 640)} alt="" gif={picture.record.media_type === 'gif'} />
                   <span className="rank number" role="img" aria-label={`第 ${index + 4} 名`}>
                     {index + 4}
                   </span>
