@@ -44,13 +44,16 @@ def test_lite_filters_and_reduced_motion(visit):
     assert decoded(page, "section img").get_attribute("src").endswith("size=640")
     assert not archive.originals()
     archive.fail = True
+    archive.phase = "manual"
     page.get_by_role("button", name="播放 GIF").click()
+    archive.phase = "retry"
     page.get_by_role("button", name="GIF 加载失败，重试").click()
     assert decoded(page, "section img").get_attribute("src").endswith("size=original")
     assert len(archive.originals()) == 2
     page.get_by_role("button", name="停止播放").click()
     assert decoded(page, "section img").get_attribute("src").endswith("size=640")
     expect(page.get_by_text("保存原图")).to_have_attribute("href", "/api/v1/memes/1/image?size=original&download=true")
+    archive.phase = "list"
     page.go_back()
     expect(formats.get_by_text("GIF", exact=True)).to_have_attribute("aria-current", "page")
     formats.get_by_text("静态图").click()

@@ -255,6 +255,7 @@ def visit(chromium, request):
         (PROOF / f"{request.node.name}.json").write_text(json.dumps(archive.images, ensure_ascii=False, indent=2))
     context.close()
     assert not archive.errors, archive.errors
+    assert not [row for row in archive.originals() if row["phase"] == "list"]
 
 
 def decoded(page, selector):
