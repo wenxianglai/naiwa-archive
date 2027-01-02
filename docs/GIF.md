@@ -16,6 +16,8 @@ GIF 仅用于管理员导入与人工审核，沿用 memes 的 ID、NW 编号和
 
 静态图仅当长边超出请求尺寸时才单独生成预览，同后缀。GIF 必须有两份首帧静态 PNG，长边等比缩小、不放大。缺失封面时禁止回退为动图。下载原件用 `GET /api/v1/memes/3001/image?download=true`。
 
+Worker 在源站确认可见性后才可读缓存。对 PNG 预览（包括复用的静态小图原件），缓存命中和 R2 回源都要核对 8 字节 PNG 签名。遇到坏缓存会丢弃并重新读取，桶中对象仍错误时返回 502，缺对象时返回 503。修好同一对象后可重试。签名校验不能证明 PNG 像素完整或排除 APNG，入库、发布和恢复仍需在后端验证。
+
 ## 共享接口
 
 - 媒体内核使用 `app.services.media.DecodedImage`（extension、image、frame_count、duration_ms）。`app.services.gif.decode_gif(raw)` 验证所有帧并交付首帧，调用方关闭 image。图库通过 `ingest.decode_archive(raw)` 分流，原 `ingest.decode` 保持仅静态。`ingest.prepare` 仍返回记录和按 size 存放的 bytes。
@@ -29,6 +31,8 @@ GIF 仅用于管理员导入与人工审核，沿用 memes 的 ID、NW 编号和
 
 测试共用 `tests.gif_samples.gif_bytes()`，默认 200×200、透明、两帧，每帧 80 ms。
 
+GIF89a 纯文本扩展必须有 12 字节头。它消耗自己的图形控制扩展，声明的延时计入单轮上限，透明色不会传给下一张图。帧数只统计图像块，封面取第一张图的画布，不渲染文本。列表查询一次加载后缀、帧数和时长，列表与详情共用媒体字段。静态响应仍省略这些字段。
+
 ## 导入与浏览
 
 1. 管理员在 **图片** 或 **审核** 页选择文件、拖放图片或导入第一层文件夹，也可用[批量送审](IMPORT.md)。按实际内容解码，声明类型、已知后缀与 GIF 冲突时拒绝该文件。无扩展名或 `.img` 可按内容识别。每个 GIF 须同时满足 **10 MiB、长边 1920 px、300 帧、单轮 30,000 ms、累计 100,000,000 像素**。累计值按逻辑画布宽 × 高 × 帧数计算，局部更新也占一整个画布。每进程最多两个 GIF 并行解码。
@@ -36,10 +40,18 @@ GIF 仅用于管理员导入与人工审核，沿用 memes 的 ID、NW 编号和
 3. 已通过的图片共用 NW 编号。探索、分类、排行可切换 **全部 / 静态图 / GIF**。换格式从第一页重新取，返回时保留格式和列表位置。收藏状态沿用 **已点赞**。列表和相关推荐只请求预览，单张详情由浏览器按原文件的延时和循环播放。开启系统“减少动态效果”时需手动播放。停止回到静态封面。复制或分享的是封面，**保存原图** 才保留 GIF。
 4. 换图保留编号，更新媒体属性、版本和实际对象。人工合并和撤销保留媒体归属。下架后公开入口重新验证可见性，已缓存的私有对象不能绕过源站。下架无法收回访客已下载的副本。小尺寸 JPEG、PNG 沿用原件复用和原 URL。
 
+### 异常文件与换图
+
+- 同一摘要有多份文件时，先按已入库、待审、已退回区分状态。待审组优先使用后缀与内容匹配的副本。例如同一份 PNG 存成 `0.gif` 和 `1.png` 时，预览、手审和模型队列都使用 `1.png`。只有错后缀副本时可直接退回，也可重新上传或批量导入正确文件。已入库或只在退回区的文件仍按摘要去重。
+- 上传超限 GIF 返回 413。直接放入 Inbox 的超限 GIF 仅分块计算文件摘要，用于人工退回，移动前再次核对。不会尝试解码、收录或送入模型。真实读取故障仍会让扫描标记为不完整，无法确认的请求稍后重试。即使只有一帧，APNG 也不参与自动修复。
+- 详情确认前只读封面。较早的列表请求迟到时不能覆盖已确认的媒体属性。格式改变会使两类筛选的计数和游标失效，返回时按原浏览深度重新取图。相似图导出和图墙排版都忽略含 GIF 的相似关系，包括同编号、同尺寸的换图。
+- 没有现代浏览器接口时进入轻量版，仍可筛选、播放、停止和保存。旧浏览器提交修复结果时也必须带上 `restored`，手动换图保留 `name`。审核中原图或修复图已改变时需重新预览。
+
 ## 备份与恢复
 
 - [Full Backup](ADMIN.md#backup) 同批保存数据库、媒体和 Inbox。离线演练必须使用独立空目录与独立数据库。原件逐字节核对 SHA-256、长度、宽高、帧数和单轮时长，封面核对 PNG 校验和、实际像素和尺寸。再比对编号、标签、合集、点赞关联、可见性和合并状态。损坏或缺失的必要文件阻止通过。独立预览没有持久化内容摘要，不能仅靠尺寸和格式证明它来自某张原图。
 - Full Restore 按备份时的 revision 核对。旧包不查询新列，旧 Inbox 清单不把曾忽略的 GIF 计入队列。新 Inbox-only 的 `verification.version` 为 3，完整包沿用逐表指纹的既有版本。旧版静态图库导出工具不会迁移 GIF，检测到 GIF 会中止。禁止删除原件来绕过检查。
+- 验证恢复时保留所有文件的摘要校验，按实际审核状态选择副本。待审 GIF 损坏或超限会阻止通过，即使改成 `.jpg`。仅在退回区的无效 GIF 保留原件并报告 `corrupt_rejected_inbox_gif` 警告。隐藏文件、无关子目录或错后缀待审副本不会让云端初始化误判有效种子已存在。
 - 云端快照另存数据库导出、原件、人工合并保留项、可识别的换图历史、头像和 Inbox。不要用空桶替代历史备份。仅靠当前数据库和 R2 不能找回无数据库引用的历次换图。冷启动按摘要核对本地或私有桶的 GIF 原件，核实元数据后重建两份静态 PNG。重放 Inbox 种子时保留同名文件和已退回副本。
 - 云端恢复先在隔离库比对快照、摘要和可见性。导出不含原授权，另行复核运行角色、所有者、RLS 与 grants。核验每个在架 GIF 的三个私有对象。已有 `staged=true` 的任务不会重新上传原件，`initial_sync.sql` 也会跳过已在队列的编号。若桶缺原件，先找回并校验可信原件，由维护者在停止写入期间仅对匹配当前摘要的条目重新入队或置 `staged=false`，再依次暂存原件、发布预览。缺封面且没有待处理任务时需补入队。核对实际对象和下载，空队列本身不能证明完整。
 
@@ -57,13 +69,19 @@ python -m playwright install chromium
 export NAIWA_TEST_POSTGRES=0
 export NAIWA_LIGHT_MODELS=""
 export GIF_UI_PROOF="$(mktemp -d)"
-python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py
+python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py frontend/tests/browser/gif_lite.py
 python -m pytest -q deploy/cloud/tests
-(cd backend && python -m pytest -q tests/test_gif_*.py)
+(cd backend && python -m pytest -q tests/test_gif_*.py tests/test_explore_neighbors.py tests/test_find_similar.py tests/test_publish_r2.py)
 (cd backend && python -m benchmarks.gif_media)
 ```
 
-`gif_support.py` 使用合成响应，覆盖滚动、换图、播放偏好、失败重试和保存。`gif_roundtrip.py` 用真实本机 Admin 与公开 API、临时 SQLite 以及同一批透明 GIF 和 JPEG，核对手审、手机筛选、下载和下架。截图与 Network JSON 只写到指定目录。需要手动查看时，可在干净的 checkout 从根目录运行 `python -m uvicorn --app-dir backend frontend.demo.library:create_gif_demo_app --factory --host 127.0.0.1 --port 8000`，另开终端运行 `npm --prefix frontend run dev`，打开 `http://127.0.0.1:5173/explore?media_type=gif`。示例数据随进程清除。
+三个浏览器脚本均加载构建产物的 `/preload.js`，截图与 Network JSON 只写到指定目录。
+
+- `gif_support.py` 用合成响应验证乱序、双向换图、多页返回、播放偏好、失败重试和保存。
+- `gif_roundtrip.py` 用本机 Admin 与公开 API、临时 SQLite 以及同一批透明 GIF 和 JPEG，核对手审、手机筛选、下载和下架。
+- `gif_lite.py` 模拟缺少 ResizeObserver、URLSearchParams.size 和新版 MediaQueryList 监听接口，验证轻量版筛选、翻页与播放。
+
+手动查看时，在干净的 checkout 从根目录运行 `python -m uvicorn --app-dir backend frontend.demo.library:create_gif_demo_app --factory --host 127.0.0.1 --port 8000`，另开终端运行 `npm --prefix frontend run dev`，打开 `http://127.0.0.1:5173/explore?media_type=gif`。示例数据随进程清除。
 
 仅在 POSIX 机器上，确认 PostgreSQL 的 `initdb`、`pg_ctl`、`pg_config`、`pg_dump` 与 `pg_restore` 指向同一版本后运行以下专项。选中的测试通过 `local_postgres` 创建临时 cluster，仅监听私有 Unix socket。全量 PostgreSQL 测试还须为其他测试单独准备隔离数据库，不能只改环境开关后直接运行。
 
