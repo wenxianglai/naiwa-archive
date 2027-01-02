@@ -34,6 +34,65 @@ def test_inbox_and_damaged_gif(project):
     assert result["status"] == "blocked" and "corrupt_inbox_gif" in result["errors"]
 
 
+@pytest.mark.parametrize("raw, first, second", [
+    (sample((50, 60)), "0.gif", "1.png"),
+    (sample((50, 60)), "0.png", "1.gif"),
+    (sample((50, 60), "RGB", "JPEG"), "0.gif", "1.jpeg"),
+    (gif_bytes(), "0.jpg", "1.GIF"),
+    (sample((50, 60)), "退回/太模糊/0.gif", "1.png"),
+    (sample((50, 60)), ".hidden.gif", "1.png"),
+    (sample((50, 60)), "other/0.gif", "1.png"),
+])
+def test_restore_prefers_valid_pending_copy_in_same_queue(project, raw, first, second):
+    names = first, second
+    for name in names:
+        path = project / "inbox" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    folder = save(project)
+    report = drill.run(folder, TARGET, restore=True)
+    assert report["counts"]["waiting"] == 2 and not report["errors"]
+    assert "corrupt_rejected_inbox_gif" not in report["warnings"]
+    for name in names:
+        assert (drill.destination(folder, TARGET) / "data/inbox" / name).read_bytes() == raw
+
+
+def test_restore_does_not_substitute_rejected_copy_for_wrong_pending_name(project):
+    raw = sample((50, 60))
+    (project / "inbox/wrong.gif").write_bytes(raw)
+    (project / "inbox/退回/太模糊/right.png").write_bytes(raw)
+    report = drill.run(save(project), TARGET, restore=True)
+    assert report["counts"]["waiting"] == 2 and "corrupt_inbox_gif" in report["errors"]
+
+
+@pytest.mark.parametrize("names", [("bad.jpg",), ("bad.png",), ("bad.gif", "copy.png")])
+def test_restore_damaged_gif_under_static_name_is_blocked(project, names):
+    for name in names:
+        (project / "inbox" / name).write_bytes(gif_bytes()[:-1])
+    report = drill.run(save(project), TARGET, restore=True)
+    assert report["status"] == "blocked" and "corrupt_inbox_gif" in report["errors"]
+
+
+@pytest.mark.parametrize("problem", ["none", "damaged", "oversize"])
+def test_restore_rejected_gif_keeps_bytes_and_warns_only_if_invalid(project, problem, monkeypatch):
+    raw = gif_bytes()
+    if problem == "damaged":
+        raw = raw[:-1]
+    if problem == "oversize":
+        monkeypatch.setattr("app.services.gif.GIF_MAX_BYTES", len(raw) - 1)
+    key = "inbox/退回/太模糊/rejected.gif"
+    (project / key).write_bytes(raw)
+    folder = save(project)
+    report = drill.run(folder, TARGET, restore=True)
+    assert report["counts"]["rejected"] == 2 and not report["errors"]
+    assert ("corrupt_rejected_inbox_gif" in report["warnings"]) == (problem != "none")
+    restored = drill.destination(folder, TARGET) / "data" / key
+    assert restored.read_bytes() == raw
+    restored.write_bytes(raw + b"!")
+    with pytest.raises(ValueError, match="校验不一致"):
+        drill.run(folder, TARGET, restore=False)
+
+
 def test_legacy_inbox_baseline_excludes_unrelated_gif(project):
     (project / "inbox/ignored.gif").write_bytes(b"legacy")
     folder = save(project)

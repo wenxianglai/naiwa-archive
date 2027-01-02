@@ -1,5 +1,6 @@
 """Compare logical archive state within one Postgres snapshot. No account data in reports."""
 from collections import Counter
+from collections.abc import Iterator
 from hashlib import sha256
 from pathlib import PurePosixPath
 import re
@@ -34,6 +35,22 @@ ORDER_0017 = {
 }
 
 
+def inbox_files(sums: dict[str, str], *, gifs: bool = True) -> Iterator[tuple[PurePosixPath, str, str]]:
+    """Only physical copies that participate in the admin queue for this revision."""
+    for key, digest in sums.items():
+        if not key.startswith("inbox/"):
+            continue
+        path = PurePosixPath(key)
+        if path.name.startswith(".") or path.suffix.lower() not in PICTURE_SUFFIXES:
+            continue
+        if not gifs and path.suffix.lower() == ".gif":
+            continue
+        if len(path.parts) == 2:
+            yield path, digest, "waiting"
+        elif len(path.parts) == 4 and path.parts[1] == REJECTED and path.parts[2] in REASONS:
+            yield path, digest, "rejected"
+
+
 def queue(sums: dict[str, str], db: Connection | None, *, gifs: bool = True) -> dict[str, str]:
     """Same precedence as Local Admin, based on verified bytes. Count physical copies separately."""
     accepted: set[str] = set()
@@ -51,18 +68,9 @@ def queue(sums: dict[str, str], db: Connection | None, *, gifs: bool = True) -> 
                 accepted.add(digest)
 
     entries: dict[str, str] = {}
-    for key, digest in sums.items():
-        if not key.startswith("inbox/"):
-            continue
-        path = PurePosixPath(key)
-        if path.name.startswith(".") or path.suffix.lower() not in PICTURE_SUFFIXES:
-            continue
-        if not gifs and path.suffix.lower() == ".gif":
-            continue
-        if len(path.parts) == 2:
-            entries[digest] = "waiting"
-        elif len(path.parts) == 4 and path.parts[1] == REJECTED and path.parts[2] in REASONS:
-            entries.setdefault(digest, "rejected")
+    for _, digest, state in inbox_files(sums, gifs=gifs):
+        if state == "waiting" or digest not in entries:
+            entries[digest] = state
     for digest in accepted.intersection(entries):
         entries[digest] = "accepted"
     return entries
