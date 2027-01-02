@@ -236,6 +236,9 @@ test('GIF 原件与两份 PNG 分开缓存，下载保留字节，换图和下�
     assert.deepEqual(Buffer.from(await cover.arrayBuffer()), png)
   }
   assert.deepEqual(reads, [folder + '320.png', folder + '640.png'])
+  // A browser refresh after replacement still uses the authorized content-addressed object.
+  assert.deepEqual(Buffer.from(await (await call(path + '?size=320&v=7')).arrayBuffer()), png)
+  assert.equal(reads.length, 2)
   for (const [query, disposition] of [['?size=original', 'inline'], ['?download=true', 'attachment'], ['', 'inline']]) {
     const original = await call(path + query)
     assert.equal(original.headers.get('content-type'), 'image/gif')
@@ -253,12 +256,14 @@ test('GIF 原件与两份 PNG 分开缓存，下载保留字节，换图和下�
   assert.equal((await call(path, {cookie: 'test'})).status, 200)
   assert.equal(reads.length, 4)
   folder = 'archive/' + 'b'.repeat(64) + '/'
+  assert.deepEqual(Buffer.from(await (await call(path + '?size=320&v=7')).arrayBuffer()), png)
+  assert.equal(reads.at(-1), folder + '320.png')
   assert.deepEqual(Buffer.from(await (await call(path + '?size=320')).arrayBuffer()), png)
   assert.equal(reads.at(-1), folder + '320.png')
   assert.equal((await call(path)).status, 200)
   assert.equal(reads.at(-1), folder + 'original.gif')
   folder = ''
-  for (const query of ['', '?size=320', '?size=640', '?download=true']) {
+  for (const query of ['', '?size=320', '?size=640', '?size=320&v=7', '?download=true']) {
     assert.equal((await call(path + query)).status, 404)
   }
   assert.equal(reads.length, 6)

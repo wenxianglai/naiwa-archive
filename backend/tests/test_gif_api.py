@@ -105,7 +105,8 @@ class GifAPI(IsolatedAsyncioTestCase):
             with Image.open(BytesIO(response.content)) as cover:
                 assert cover.size == (200, 200) and cover.format == "PNG"
                 assert getattr(cover, "n_frames", 1) == 1 and cover.getchannel("A").getpixel((0, 0)) == 0
-        for path in (url, url + "?size=original", url + "?download=true"):
+            assert (await self.api.get(f"{url}?size={size}&v=7")).content == response.content
+        for path in (url, url + "?size=original", url + "?size=original&v=7", url + "?download=true"):
             response = await self.api.get(path)
             assert response.content == self.media[1]
             assert response.headers["content-type"] == "image/gif"
@@ -123,6 +124,7 @@ class GifAPI(IsolatedAsyncioTestCase):
         self.app.state.r2 = True
         prefix = f"archive/{sha256(self.media[1]).hexdigest()}/"
         for query, name in [("", "original.gif"), ("?size=320", "320.png"), ("?size=640", "640.png"),
+                            ("?size=320&v=7", "320.png"), ("?size=original&v=7", "original.gif"),
                             ("?download=true", "original.gif"), ("?size=640&download=true", "640.png")]:
             result = await self.api.get(url + query)
             assert result.headers["x-naiwa-media"] == prefix + name
@@ -130,7 +132,7 @@ class GifAPI(IsolatedAsyncioTestCase):
             db.execute(update(Item).where(Item.id == 2).values(deleted_at=datetime.now(timezone.utc)))
         for mode in (False, True):
             self.app.state.r2 = mode
-            for path in ("memes/2", url, url + "?size=320", url + "?download=true"):
+            for path in ("memes/2", url, url + "?size=320", url + "?size=320&v=7", url + "?download=true"):
                 hidden = await self.api.get(path)
                 assert hidden.status_code == 404 and "x-naiwa-media" not in hidden.headers
 
