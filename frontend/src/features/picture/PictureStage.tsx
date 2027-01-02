@@ -21,8 +21,6 @@ interface PictureStageProps {
 export function PictureStage({ id, picture, title, imageRef, confirmed }: PictureStageProps) {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
-  // 减少动态效果时，不能仅凭旧缓存里的静态标识请求原图。管理员可能已替换成 GIF。
-  const allowOriginal = confirmed || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cover = api.image(id, 640);
   const original = api.image(id, 'original');
 
@@ -36,8 +34,8 @@ export function PictureStage({ id, picture, title, imageRef, confirmed }: Pictur
         } as CSSProperties
       }
     >
-      {/* 从分享链接进入时格式还未知，先只读封面。 */}
-      {picture?.record.media_type === 'gif' ? (
+      {/* 同一编号的格式可能已改变，等待详情确认时只读封面。 */}
+      {confirmed && picture?.record.media_type === 'gif' ? (
         <GifPlayer key={original} original={original} alt={title} animated={picture.record.animated} autoPlay>
           {(image, loaded) => (
             <>
@@ -54,8 +52,8 @@ export function PictureStage({ id, picture, title, imageRef, confirmed }: Pictur
         </GifPlayer>
       ) : (
         <>
-          {!hasLoaded && <img src={cover} alt={title} />}
-          {picture && allowOriginal && (
+          {(!confirmed || !hasLoaded) && <img src={cover} alt={title} />}
+          {picture && confirmed && (
             <img
               ref={imageRef}
               src={original}

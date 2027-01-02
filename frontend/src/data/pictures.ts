@@ -45,6 +45,7 @@ export interface PictureItem {
 /** 页面上的一个列表。图片按接口给的顺序排 */
 interface PictureList {
   readonly ids: readonly number[];
+  readonly mediaType?: Search['media_type'];
   /** 一共有多少张，不只是已经取到的 */
   readonly total: number;
   /** 从哪里接着取下一页，是接口给的。null 表示已经到底 */
@@ -201,24 +202,52 @@ onAccountSwitch(() => {
 
 // ---------- 取列表 ----------
 
-// 每件和点赞有关的事都占一个数，用来比较先后
+// 列表、详情和点赞共用一个时钟。不同页面也可能同时读取同一张图。
 let clock = 0;
 const likesChangedAt = new Map<number, number>();
+const lastRead = new Map<number, number>();
+
+function sameMedia(a: MemeResponse, b: MemeResponse): boolean {
+  return a.width === b.width && a.height === b.height &&
+    a.media_type === b.media_type && a.animated === b.animated &&
+    a.frame_count === b.frame_count && a.duration_ms === b.duration_ms;
+}
 
 function sameRecord(a: MemeResponse, b: MemeResponse): boolean {
   return a.id === b.id && a.name === b.name && a.series === b.series && a.likes === b.likes &&
-    a.width === b.width && a.height === b.height && a.created_at === b.created_at &&
-    a.media_type === b.media_type && a.animated === b.animated &&
-    a.frame_count === b.frame_count && a.duration_ms === b.duration_ms &&
+    sameMedia(a, b) && a.created_at === b.created_at &&
     a.tag.length === b.tag.length && a.tag.every((tag, i) => tag === b.tag[i]);
 }
 
+// 每个列表最近一次是哪个请求。先前的请求后到时，不用它的回答
+const latestRequests = new Map<string, symbol>();
+
+// 换格式会同时影响两种筛选，原本空的列表也可能有图了。保留编号以便恢复浏览深度。
+function invalidateFormats(fresh?: string) {
+  const lists = new Map(archive.get().lists);
+  for (const [key, list] of lists) {
+    if (!list.mediaType || key === fresh) continue;
+    latestRequests.delete(key);
+    lists.set(key, { ...list, status: 'loading', turn: -1, total: 0, cursor: null });
+  }
+  archive.set({ ...archive.get(), lists });
+}
+
 /** 记下接口给的图片。since 是什么时候要的：那以后访客又点了赞，就以访客点的为准 */
-function keepPage(page: Page, since: number): number[] {
+function keepPage(page: Page, since: number, firstPage?: string): number[] {
   const { pictures } = archive.get();
   const changed: PictureItem[] = [];
+  let formatChanged = false;
+  let staleFormat = false;
   for (const meme of page.data) {
     const known = pictures.get(meme.id);
+    const switched = known && (known.record.media_type ?? 'static') !== (meme.media_type ?? 'static');
+    if ((lastRead.get(meme.id) ?? 0) > since) {
+      if (switched) staleFormat = true;
+      continue;
+    }
+    lastRead.set(meme.id, since);
+    if (switched) formatChanged = true;
     const isOutdated = known && (likesChangedAt.get(meme.id) ?? 0) > since;
     const record = isOutdated ? { ...meme, likes: known.likes } : meme;
     const liked = isOutdated ? known.liked : page.liked_ids.includes(meme.id);
@@ -226,12 +255,10 @@ function keepPage(page: Page, since: number): number[] {
     if (known && known.liked === liked && known.likeNote === note && sameRecord(known.record, record)) continue;
     changed.push(describePicture(record, liked, note));
   }
+  if (formatChanged || staleFormat) invalidateFormats(staleFormat ? undefined : firstPage);
   if (changed.length) putPictures(changed);
   return page.data.map((meme) => meme.id);
 }
-
-// 每个列表最近一次是哪个请求。先前的请求后到时，不用它的回答
-const latestRequests = new Map<string, symbol>();
 
 /** 从第一页开始重新取，至少取到 wanted 张。取完以前，页面上还是原来的图片 */
 async function reload(source: Source, wanted: number): Promise<void> {
@@ -239,7 +266,7 @@ async function reload(source: Source, wanted: number): Promise<void> {
   const turn = accountTurn;
   const request = Symbol();
   latestRequests.set(key, request);
-  putList(key, { status: 'loading', turn });
+  putList(key, { status: 'loading', turn, mediaType: source.mediaType });
   const wasEmpty = archive.get().lists.get(key)?.ids.length === 0;
 
   const isLate = () => latestRequests.get(key) !== request || turn !== accountTurn;
@@ -248,10 +275,11 @@ async function reload(source: Source, wanted: number): Promise<void> {
   let isDone = false;
   try {
     while (!isDone) {
-      const since = clock;
+      const since = ++clock;
       const page: Page = await getPage({ limit: Math.min(wanted - ids.size, 50), cursor });
       if (isLate()) return;
-      keepPage(page, since).forEach((id) => ids.add(id));
+      keepPage(page, since, cursor === null ? key : undefined).forEach((id) => ids.add(id));
+      if (isLate()) return; // 翻页期间发现换图，旧游标已失效
       cursor = page.next_cursor;
       isDone = !cursor || ids.size >= wanted;
       if (isDone) putList(key, { ids: [...ids], total: page.total, cursor, status: 'ready' });
@@ -273,10 +301,11 @@ async function loadMore(source: Source): Promise<void> {
 
   const isLate = () => latestRequests.get(key) !== request || list.turn !== accountTurn;
   try {
-    const since = clock;
+    const since = ++clock;
     const page = await getPage({ limit: PAGE, cursor: list.cursor });
     if (isLate()) return;
     const ids = [...new Set([...list.ids, ...keepPage(page, since)])];
+    if (isLate()) return;
     putList(key, { ids, total: page.total, cursor: page.next_cursor, status: 'ready' });
   } catch (error) {
     if (isLate()) return;
@@ -312,7 +341,7 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
   const shownRef = useRef(source);
   const asked = lists.get(source.key) ?? NO_PICTURES;
   const isWaiting = asked.status === 'loading' && asked.ids.length === 0;
-  if (!isWaiting) shownRef.current = source;
+  if (!isWaiting || shownRef.current.mediaType !== source.mediaType) shownRef.current = source;
   const shown = shownRef.current;
   const list = lists.get(shown.key) ?? NO_PICTURES;
 
@@ -326,17 +355,21 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
     }
   }, [source.mediaType]);
 
-  // 没有取过，或者那以后换过账号
+  // 没有取过，或者那以后换过账号、换过图片格式
   useEffect(() => {
     for (const each of inUse) {
       const now = archive.get().lists.get(each.key) ?? NO_PICTURES;
       if (now.turn !== accountTurn) void reload(each, Math.max(each.first, now.ids.length));
     }
-  }, [inUse.map(({ key }) => key).join(), accountTurn]);
+  }, [inUse.map(({ key }) => [key, lists.get(key)?.turn]).join(), accountTurn]);
 
   return {
     source: shown,
-    pictures: useMemo(() => list.ids.flatMap((id) => pictures.get(id) ?? []), [list.ids, pictures]),
+    pictures: useMemo(() => list.ids.flatMap((id) => {
+      const picture = pictures.get(id);
+      if (shown.mediaType && (picture?.record.media_type ?? 'static') !== shown.mediaType) return [];
+      return picture ?? [];
+    }), [list.ids, pictures, shown.mediaType]),
     total: list.total,
     hasMore: list.cursor !== null,
     waitingForFirstPage: isWaiting,
@@ -350,19 +383,29 @@ export function usePictures<Shown extends Source>(...choices: readonly Shown[]):
 export function usePicture(id: number | null) {
   const { pictures } = archive.use();
   const [problem, setProblem] = useState<'missing' | 'failed' | null>(null);
-  const [canonical, setCanonical] = useState<{ from: number; to: number } | null>(null);
+  const [canonical, setCanonical] = useState<{ from: number; record: MemeResponse; turn: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const current = canonical?.from === id && canonical.turn === accountTurn ? canonical : null;
+  const known = id === null ? undefined : pictures.get(current?.record.id ?? id);
+  const changed = !!current && !!known && !sameMedia(current.record, known.record);
+
+  // 详情打开后，其他列表也可能发现换图。原先的确认不再适用于新媒体。
+  useEffect(() => {
+    if (changed) setAttempt(count => count + 1);
+  }, [changed]);
 
   useEffect(() => {
     if (id === null) return;
     setProblem(null);
+    setCanonical(null);
     let isLate = false;
-    const since = clock;
+    const since = ++clock;
+    const turn = accountTurn;
     api.detail(id).then(
       ({ data, liked_ids }) => {
-        if (isLate) return;
+        if (isLate || turn !== accountTurn) return;
         keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);
-        setCanonical({ from: id, to: data.id });
+        setCanonical({ from: id, record: data, turn });
       },
       (error: unknown) => {
         if (!isLate) setProblem(isError(error, 'NOT_FOUND') ? 'missing' : 'failed');
@@ -373,13 +416,12 @@ export function usePicture(id: number | null) {
     };
   }, [id, attempt, accountTurn]);
 
-  const known = id === null ? undefined : pictures.get(canonical?.from === id ? canonical.to : id);
   const isMissing = id === null || problem === 'missing';
   return {
-    picture: isMissing ? undefined : known,
-    confirmed: canonical?.from === id,
+    picture: problem || isMissing ? undefined : known,
+    confirmed: !!current && !changed,
     isMissing,
-    hasFailed: problem === 'failed' && !known,
+    hasFailed: problem === 'failed',
     retry: () => setAttempt((count) => count + 1),
   };
 }
@@ -455,7 +497,7 @@ function toggleLiked(id: number): void {
 export async function likeAfterLogin(id: number): Promise<void> {
   try {
     const turn = accountTurn;
-    const since = clock;
+    const since = ++clock;
     const { data, liked_ids } = await api.detail(id);
     if (turn !== accountTurn) return;
     keepPage({ data: [data], liked_ids, total: 1, next_cursor: null }, since);

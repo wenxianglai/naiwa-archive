@@ -81,14 +81,16 @@ class MockArchive:
         self.calls = []
         self.fail = False
         self.fail_cover = False
-        self.replaced = False
+        self.replaced = None
         self.entries = []
         self.errors = []
         self.accepted = []
         self.uploaded = []
 
     def row(self, i):
-        return dict(record(1), id=2) if self.replaced and i == 2 else record(i)
+        if self.replaced == i:
+            return dict(record(2 if i % 2 else 1), id=i, name=f"色块 {i}", likes=110 - i)
+        return record(i)
 
     def originals(self):
         return [row for row in self.images if row["kind"] == "original"]
@@ -152,7 +154,7 @@ class MockArchive:
         if m:
             i = int(m[1])
             if m[2] == "/image":
-                return self.image(route, i % 2 or i == 2 and self.replaced, q.get("size") in (["320"], ["640"]),
+                return self.image(route, self.row(i).get("media_type") == "gif", q.get("size") in (["320"], ["640"]),
                                   q.get("download") == ["true"], i == 101)
             if m[2] == "/related":
                 return send(page_of([self.row(n) for n in range(1, 20) if n != i], q))
@@ -503,14 +505,84 @@ def test_replaced_static_cache(visit):
     page, archive, _ = visit
     page.emulate_media(reduced_motion="reduce")
     page.goto(BASE + "/explore?media_type=static")
+    expect(page.locator(".gallery .card")).to_have_count(40)
+    # 刷新时保留缓存卡片，暂扣旧的静态图列表，等详情先返回新格式。
+    old = []
+    url = re.compile(r"/api/v1/memes\?.*media_type=static")
+    page.route(url, lambda route: old.append(route), times=1)
+    page.reload()
     page.locator('[data-code="NW-000002"]').click()
-    # 列表取完后，管理员把相同编号和尺寸的静态图换成 GIF。
+    assert len(old) == 1
+    pending = old[0]
+    response = page_of([record(i) for i in range(2, 102, 2)], parse_qs(urlsplit(pending.request.url).query))
     archive.phase = "replaced"
-    archive.replaced = True
+    archive.replaced = 2
     page.locator(".action-open").click()
-    expect(page.locator(".gif-toggle")).to_have_text("播放 GIF")
+    toggle = page.locator(".gif-toggle")
+    expect(toggle).to_have_text("播放 GIF")
     decoded(page, ".picture-stage img:visible")
     assert not archive.originals()
+    with page.expect_request_finished(lambda request: request == pending.request):
+        pending.fulfill(json=response)
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    expect(toggle).to_have_text("播放 GIF")
+    expect(page.locator('.picture-stage img[src*="size=original"]')).to_have_count(0)
+    assert not archive.originals()
+    toggle.click()
+    decoded(page, '.picture-stage img[src*="size=original"]:visible')
+    assert len(archive.originals()) == 1
+
+
+@pytest.mark.parametrize("media,picture,count", [("static", 2, 50), ("gif", 1, 51)])
+def test_replaced_filtered_list(visit, media, picture, count):
+    page, archive, _ = visit
+    page.emulate_media(reduced_motion="reduce")
+    url = BASE + "/explore?media_type=" + media
+    page.goto(url)
+    cards = page.locator(".gallery .card")
+    expect(cards).to_have_count(40)
+    page.evaluate("scrollTo(0, document.body.scrollHeight)")
+    expect(cards).to_have_count(count)
+    page.evaluate("scrollTo(0, 0)")
+    target = page.locator(f'[data-code="NW-{picture:06d}"]')
+    target.click()
+    # 分页已完成，管理员换图。返回时暂扣重新取的第一页，核对旧卡片立即消失。
+    archive.replaced = picture
+    page.locator(".action-open").click()
+    if media == "static":
+        expect(page.locator(".gif-toggle")).to_have_text("播放 GIF")
+    else:
+        decoded(page, '.picture-stage img[src*="size=original"]:visible')
+    waiting = []
+    page.route(re.compile(r"/api/v1/memes\?.*media_type=" + media), lambda route: waiting.append(route), times=1)
+    page.locator(".picture-back").click()
+    expect(page).to_have_url(url)
+    expect(target).to_have_count(0)
+    expect(page.locator(".gallery")).to_have_attribute("aria-busy", "true")
+    assert len(waiting) == 1
+    query = parse_qs(urlsplit(waiting[0].request.url).query)
+    assert "cursor" not in query and query["limit"] == ["50"]
+    archive.handle(waiting[0])
+    expect(page.locator(".gallery")).to_have_attribute("aria-busy", "false")
+    expect(cards).to_have_count(count - 1)
+    expect(page.locator(".gallery .gif-badge")).to_have_count(0 if media == "static" else count - 1)
+    assert not archive.originals()
+
+
+def test_cached_gif_waits_for_detail_and_can_retry(visit):
+    page, archive, _ = visit
+    page.goto(BASE + "/explore?media_type=gif")
+    page.locator('[data-code="NW-000001"]').click()
+    waiting = []
+    page.route(BASE + "/api/v1/memes/1", lambda route: waiting.append(route), times=1)
+    page.locator(".action-open").click()
+    decoded(page, '.picture-stage img[src*="size=640"]:visible')
+    expect(page.locator(".gif-toggle")).to_have_count(0)
+    assert not archive.originals()
+    waiting[0].fulfill(status=503, json={"detail": "暂时无法确认格式"})
+    page.get_by_role("button", name="再试一次", exact=True).click()
+    decoded(page, '.picture-stage img[src*="size=original"]:visible')
+    assert len(archive.originals()) == 1
 
 
 def test_cover_retry(visit):

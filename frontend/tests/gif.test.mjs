@@ -54,6 +54,127 @@ test('详情刷新时同一编号和尺寸的静态图、单帧 GIF 和动图不
   }
 });
 
+test('较早发出的全部图片请求不能覆盖新详情的格式和点赞', async (t) => {
+  const page = await openPage(t);
+  const { allPictures, usePictures, usePicture } = await page.load('data/pictures.ts');
+  const old = Promise.withResolvers();
+  const data = { ...detail.data, id: 1 };
+  t.mock.method(globalThis, 'fetch', async url => url.endsWith('/memes/1')
+    ? Response.json({ data: { ...data, ...gif, likes: 12 }, liked_ids: [1] })
+    : old.promise);
+  const shown = await page.show(() => ({ list: usePictures(allPictures()), ...usePicture(1) }));
+  assert.equal(shown().confirmed, true);
+  await act(() => old.resolve(Response.json({ data: [data], liked_ids: [], total: 1, next_cursor: null })));
+  assert.equal(shown().picture.record.media_type, 'gif');
+  assert.equal(shown().confirmed, true);
+  assert.equal(shown().picture.liked, true);
+  assert.equal(shown().picture.likes, 12);
+  assert.equal(shown().list.pictures[0], shown().picture);
+});
+
+test('详情已打开时，更新的列表发现换图，重新确认前只可展示封面', async (t) => {
+  const page = await openPage(t);
+  const { allPictures, usePictures, usePicture } = await page.load('data/pictures.ts');
+  const next = Promise.withResolvers();
+  const data = { ...detail.data, id: 1 };
+  let details = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/memes/1')) {
+      return ++details === 1 ? Response.json({ data: { ...data, ...gif }, liked_ids: [] }) : next.promise;
+    }
+    const more = url.includes('cursor=');
+    return Response.json({ data: [more ? data : { ...data, id: 2 }], liked_ids: [],
+      total: 2, next_cursor: more ? null : 'more' });
+  });
+  const shown = await page.show(() => ({ ...usePicture(1), list: usePictures(allPictures({}, 1)) }));
+  assert.equal(shown().confirmed, true);
+  await act(() => shown().list.loadMore());
+  assert.equal(shown().confirmed, false);
+  assert.equal(details, 2);
+  await act(() => next.resolve(Response.json({ data, liked_ids: [] })));
+  assert.equal(shown().confirmed, true);
+  assert.deepEqual(shown().picture.record, data);
+});
+
+test('换图后仍在显示的筛选列表自动刷新，迟到的下一页不能写回旧游标', async (t) => {
+  const page = await openPage(t);
+  const { allPictures, usePictures, usePicture } = await page.load('data/pictures.ts');
+  const next = Promise.withResolvers();
+  const data = { ...detail.data, id: 1 };
+  let replaced = false;
+  const rows = (id, cursor) => Response.json({ data: [{ ...data, id }], liked_ids: [], total: 2, next_cursor: cursor });
+  const cursors = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/memes/1')) return Response.json({ data: { ...data, ...(replaced && gif) }, liked_ids: [] });
+    const cursor = new URL(url, 'http://127.0.0.1').searchParams.get('cursor');
+    cursors.push(cursor);
+    if (cursor === 'before') return next.promise;
+    if (cursor === 'after') return rows(3, null);
+    return replaced ? rows(2, 'after') : rows(1, 'before');
+  });
+  const shown = await page.show(() => ({
+    list: usePictures(allPictures({ media_type: 'static' }, 1)), current: usePicture(1),
+  }));
+  await act(() => shown().list.loadMore());
+  replaced = true;
+  await act(() => shown().current.retry());
+  assert.deepEqual(shown().list.pictures.map(item => item.id), [2]);
+  await act(() => next.resolve(rows(2, null)));
+  await act(() => shown().list.loadMore());
+  assert.deepEqual(shown().list.pictures.map(item => item.id), [2, 3]);
+  assert.deepEqual(cursors, [null, 'before', null, 'after']);
+});
+
+for (const from of ['gif', 'static']) {
+  const to = from === 'gif' ? 'static' : 'gif';
+  test(`${from} 换成 ${to} 后重新取得两种格式的总数和游标，保留 81 张浏览深度`, async t => {
+    const page = await openPage(t);
+    const { allPictures, usePictures, usePicture } = await page.load('data/pictures.ts');
+    const hold = Promise.withResolvers();
+    const requests = [];
+    let replaced = false;
+    const rows = Array.from({ length: 100 }, (_, i) => ({ ...detail.data, id: i + 1, ...(from === 'gif' && gif) }));
+    t.mock.method(globalThis, 'fetch', async url => {
+      if (url.endsWith('/memes/20')) return Response.json({ data: rows[19], liked_ids: [] });
+      const query = new URL(url, 'http://127.0.0.1').searchParams;
+      const type = query.get('media_type');
+      const start = Number(query.get('cursor'));
+      const limit = Number(query.get('limit'));
+      requests.push([type, start, limit]);
+      if (replaced && type === from && !start) await hold.promise;
+      const found = rows.filter(row => (row.media_type ?? 'static') === type);
+      return Response.json({ data: found.slice(start, start + limit), liked_ids: [], total: found.length,
+        next_cursor: start + limit < found.length ? String(start + limit) : null });
+    });
+    const list = media_type => page.show(() => usePictures(allPictures({ media_type }, 1)));
+    const before = await list(from);
+    await act(() => before().loadMore());
+    await act(() => before().loadMore());
+    assert.equal(before().pictures.length, 81);
+    assert.equal((await list(to))().total, 0);
+    requests.length = 0;
+    replaced = true;
+    rows[19] = { ...detail.data, id: 20, ...(to === 'gif' && gif) };
+    await page.show(() => usePicture(20));
+    const returned = await list(from);
+    assert.equal(returned().status, 'loading');
+    assert.equal(returned().total, 0);
+    assert.equal(returned().hasMore, false);
+    assert.equal(returned().pictures.some(item => item.id === 20), false);
+    await act(() => hold.resolve());
+    assert.equal(returned().total, 99);
+    assert.equal(returned().pictures.length, 81);
+    assert.equal(returned().pictures.at(-1).id, 82);
+    await act(() => returned().loadMore());
+    assert.equal(returned().pictures.length, 99);
+    assert.equal(returned().hasMore, false);
+    const destination = await list(to);
+    assert.equal(destination().total, 1);
+    assert.deepEqual(destination().pictures.map(item => item.id), [20]);
+    assert.deepEqual(requests, [[from, 0, 50], [from, 50, 31], [from, 81, 40], [to, 0, 1]]);
+  });
+}
+
 test('原图只在允许播放时挂载，偏好改变、失败和停止都会释放原图', async (t) => {
   const page = await openPage(t);
   const { GifPlayer } = await page.load('components/GifPlayer.tsx');
