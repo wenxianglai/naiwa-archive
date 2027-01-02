@@ -37,6 +37,18 @@ def test_export_only_pairs_current_visible_pictures(tmp_path):
         assert json.loads(output.read_text("utf8")) == {}
 
 
+def test_gif_only_library_clears_old_pairs_without_opening_model_cache(tmp_path):
+    output = tmp_path / "pairs.json"
+    output.write_text('{"2":[1]}', encoding="utf8")
+    with store(tmp_path) as engine:
+        with Session(engine) as db, db.begin():
+            for frames in (1, 2):
+                db.add(ArchiveItem(id=frames, sha256=str(frames), extension="gif", frame_count=frames,
+                                   duration_ms=80, width=10, height=10, file_size=100))
+        export(engine, tmp_path / "absent.db", "current", output)
+    assert json.loads(output.read_text("utf8")) == {}
+
+
 def test_pair_threshold_includes_boundary_across_batches():
     features = {i: pack("fff", 0, 0, 1) for i in range(2, 257)}
     features[1] = pack("fff", 1, 0, 0)

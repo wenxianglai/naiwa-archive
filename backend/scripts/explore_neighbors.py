@@ -49,9 +49,11 @@ def export(engine, cache: Path, version: str, output: Path) -> None:
             conn.exec_driver_sql("SET TRANSACTION READ ONLY")
         stmt = select(ArchiveItem.sha256, ArchiveItem.id).where(ArchiveItem.visible("static"))
         visible = dict(conn.execute(stmt).all())
-    with closing(sqlite3.connect(cache.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        rows = db.execute("SELECT name, theme FROM pictures WHERE version = ?", (version,))
-        features = {visible[name]: data for name, data in rows if name in visible}
+    features: dict[int, bytes] = {}
+    if visible:
+        with closing(sqlite3.connect(cache.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT name, theme FROM pictures WHERE version = ?", (version,))
+            features = {visible[name]: data for name, data in rows if name in visible}
     pairs = neighbors(features)
     data = json.dumps(pairs, separators=(",", ":")) + "\n"
     if not output.exists() or output.read_text("utf8") != data:
