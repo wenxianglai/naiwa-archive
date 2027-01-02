@@ -38,8 +38,8 @@ export function CommentReviewPage() {
 
   return (
     <main className="page page-comment-review">
+      <h1 className="title-large">评论审核</h1>
       <div className="tools">
-        <h1 className="title-large">评论审核</h1>
         <div className="tabs" role="group" aria-label="审核状态">
           {(['pending', 'approved', 'rejected'] as const).map((key) => (
             <button type="button" key={key} aria-pressed={status === key} onClick={() => show(key, picture)}>

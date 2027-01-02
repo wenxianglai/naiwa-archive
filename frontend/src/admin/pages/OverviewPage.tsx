@@ -188,7 +188,7 @@ function Waiting({ empty }: { empty: boolean }) {
           <h1 id="waiting-heading">
             {preview ? <><strong>{count(preview.total)}</strong> 张图片在等着你审核</> : '待审核图片'}
           </h1>
-          <Link className="button button-small" to="/review">去审核</Link>
+          <Link className="button button-small section-action" to="/review">去审核</Link>
         </div>
         {preview && <WaitingPhotos pictures={preview.pictures} />}
         {!preview && !problem && <LoadingStatus>正在读取待审核图片…</LoadingStatus>}
@@ -215,7 +215,7 @@ function Facts({ overview: { totals, days, users_this_month } }: { overview: Ove
     <section className="overview-facts" aria-labelledby="overview-facts-heading">
       <div className="head">
         <h2 className="title" id="overview-facts-heading">图库统计</h2>
-        <Link className="button button-small" to="/pictures">管理图片</Link>
+        <Link className="button button-small section-action" to="/pictures">管理图片</Link>
       </div>
       <dl className="facts-big">
         {facts.map(({ key, name, total, added, when }) => {
@@ -243,7 +243,7 @@ function Popular({ pictures }: { pictures: Overview['popular'] }) {
     <section className="overview-popular" aria-label="最受欢迎">
       <div className="head">
         <h2 className="title">最受欢迎</h2>
-        <a className="button button-small" href={SITE + 'ranking'}>看排名</a>
+        <a className="button button-small section-action" href={SITE + 'ranking'}>看排名</a>
       </div>
       {pictures.length === 0 ? (
         <p className="muted">还没有图片</p>

@@ -240,16 +240,6 @@ container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
 
-.waiting-copy .button,
-:is(.overview-facts, .overview-popular) .head .button {
-  --panel: var(--strong);
-  flex: none;
-  min-width: 0;
-  padding-inline: 10px;
-  border: 0;
-  background: var(--surface);
-}
-
 .waiting-photos {
   position: absolute;
   inset: 0;

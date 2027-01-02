@@ -1,24 +1,11 @@
 .page.page-submissions {
   padding-bottom: 24px;
-  .tools {
-    min-height: 72px;
-    justify-content: start;
-    flex-wrap: wrap;
-  }
-
-  .submission-back {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    font-size: 22px;
-    &:hover { background: var(--surface); }
-  }
-  .tools .refresh-queue {
-    min-width: 0;
-    padding-inline: 12px;
-    margin-left: auto;
+  .submissions-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    margin-bottom: 24px;
   }
 
   .submission-list {

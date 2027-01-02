@@ -2,7 +2,6 @@ import { EmptyPanel } from '../components/EmptyPanel';
 import { useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { useAuthorAvatars } from '../features/review/useAuthorAvatars';
-import { Link } from 'react-router-dom';
 import { QueueLabels, QueueSteps, revealSelection } from '../features/review/QueueControls';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
@@ -68,11 +67,10 @@ function Queue({ initial }: { initial: Data }) {
 
   return (
     <main className="page page-submissions">
-      <div className="tools">
-        <Link className="submission-back" aria-label="返回审核" to="/review">←</Link>
+      <header className="submissions-heading">
         <h1 className="title-large">用户投稿</h1>
-        <PressButton className="button button-quiet button-small refresh-queue" disabled={busy} onPress={refresh}>刷新队列</PressButton>
-      </div>
+        <PressButton className="button button-small section-action" disabled={busy} onPress={refresh}>刷新队列</PressButton>
+      </header>
       {!current ? (
         <EmptyPanel kind="submissions">暂无待审核的投稿</EmptyPanel>
       ) : (

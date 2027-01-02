@@ -488,6 +488,15 @@ html[data-over] .page::after {
 }
 
 /* 不是最主要的那个按钮 */
+.button.section-action {
+  --panel: var(--strong);
+  flex: none;
+  min-width: 0;
+  padding-inline: 10px;
+  border: 0;
+  background: var(--surface);
+}
+
 .button-quiet {
   border-color: var(--line);
 }

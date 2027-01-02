@@ -1,4 +1,6 @@
 .page-comment-review {
+  > .title-large { margin-bottom: 20px; }
+
   .tools, .moderation-by, .moderation-actions, form {
     display: flex;
     align-items: center;
@@ -15,8 +17,7 @@
   form { order: 1; width: 100%; }
   form[hidden] { display: none; }
   @media (max-width: 640px) {
-    .tabs { order: 1; }
-    form { order: 2; }
+    .filter-toggle { margin-left: 0; }
   }
 
   form input {
