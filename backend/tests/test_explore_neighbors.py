@@ -230,6 +230,31 @@ def test_retry_missing_preview_without_restarting(tmp_path):
         assert index.get(engine, tmp_path) == ({2: [1]}, 2, 0)
 
 
+def test_retry_uses_current_gallery_until_progress_covers_newest_pictures(tmp_path):
+    recovery = tmp_path / "explore-features.db"
+    progress = recovery.with_suffix(".building.db")
+    index = ExploreIndex(tmp_path / "primary.db", recovery)
+    unit = pack("ff", 1, 0)
+    previews = tmp_path / "320"
+    previews.mkdir()
+    for i in (1, 2):
+        Image.new("RGB", (32, 32), "red").save(previews / f"{i}.png")
+    with store(tmp_path) as engine:
+        gallery(engine, 3)  # 缺一张缩略图也能浏览全部图片。
+        assert index.snapshot(engine, tmp_path) == (({2: [1]}, 3, 0), None)
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == (({2: [1]}, 3, 0), None)
+        with Session(engine) as db, db.begin():
+            db.get_one(ArchiveItem, 1).deleted_at = datetime.now(timezone.utc)
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == (({}, 2, 0), None)
+
+        # 过期进度漏掉了最新图片，按它排版会让首屏为空。
+        populate(progress, [("1", "v1", unit), ("2", "v1", unit)])
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == (({}, 2, 0), None)
+        progress.unlink()
+        populate(progress, [("3", "v1", unit)])
+        assert index.snapshot(engine, tmp_path, rebuilding=True) == (({}, 2, 1), [3])
+
+
 def test_previews_compare_visible_pixels_on_transparent_images(tmp_path):
     index = ExploreIndex(tmp_path / "features.db")
     previews = tmp_path / "320"

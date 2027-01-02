@@ -90,6 +90,14 @@ def _complete(groups: FeatureGroups, visible: Gallery) -> bool:
     return any(len(group) == len(visible) for group in groups.values())
 
 
+def _covers_newest(vectors: Vectors, visible: Gallery) -> bool:
+    # 发布进度后可能又有新图上架或换图。缺少开头的任一张，前端就无法排出这一批。
+    if not vectors:
+        return False
+    oldest = min(vectors)
+    return all(i < oldest or i in vectors for i, _ in visible.values())
+
+
 def _preview(path: Path) -> np.ndarray | None:
     try:
         with Image.open(path) as image:
@@ -168,23 +176,29 @@ class ExploreIndex:
             progress = (self.recovery.with_suffix(".building.db")
                         if rebuilding and self.recovery and not primary and not backup and visible else None)
             stamp = _stamp(progress) if progress else None
-            key = visible, primary, _stamp(Path(f"{self.cache}-wal")), backup, stamp, progress is not None
+            # 冷启动时等首批特征。已经能浏览图库时，启动重试不能把缩略图结果换成空进度。
+            browsing = self._ready is None and self._result[1] > 0
+            waiting = progress is not None and not browsing
+            key = visible, primary, _stamp(Path(f"{self.cache}-wal")), backup, stamp, waiting and stamp is None
             if key != self._key:
-                if progress:
+                vectors: Vectors = {}
+                retry = False
+                if progress and stamp:
                     # 进度快照中所有向量必须可比。没有共同模型的图片暂不参与排版。
-                    partial, retry = _features(progress, visible) if stamp else ({}, False)
+                    partial, retry = _features(progress, visible)
                     vectors = next(iter(partial.values())) if len(partial) == 1 else {}
+                if waiting or _covers_newest(vectors, visible):
                     pairs = defaultdict(list)
                     for i, j in _pairs(vectors):
                         pairs[i].append(j)
                     self._ready = sorted(vectors, reverse=True)
                     self._result = dict(pairs), len(visible), len(vectors)
-                    missing = False
                 else:
-                    groups, retry = self._load(visible, backup)
+                    groups, busy = self._load(visible, backup)
                     self._result, missing = self._build(visible, groups)
                     self._ready = None
-                self._key = None if retry or missing else key
+                    retry = retry or busy or missing
+                self._key = None if retry else key
             return self._result, self._ready
 
     def _build(self, visible: Gallery, groups: FeatureGroups) -> tuple[Result, bool]:

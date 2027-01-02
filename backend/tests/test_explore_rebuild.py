@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from struct import pack
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ from app.services import explore_rebuild
 from app.services.explore_neighbors import ExploreIndex
 from app.services.explore_rebuild import ExploreRebuild
 from tests.stores import store
-from tests.test_explore_neighbors import gallery
+from tests.test_explore_neighbors import gallery, populate
 
 
 def configure(tmp_path, monkeypatch):
@@ -22,6 +23,13 @@ def configure(tmp_path, monkeypatch):
     monkeypatch.setenv("NAIWA_EXPLORE_MODELS", str(models))
     monkeypatch.setenv("NAIWA_EXPLORE_PYTHON", "model-python")
     return models
+
+
+def make_previews(root):
+    previews = root / "320"
+    previews.mkdir()
+    for i in (1, 2):
+        Image.new("RGB", (32, 32), "red").save(previews / f"{i}.png")
 
 
 def test_real_app_only_enables_automatic_index_for_real_gallery(tmp_path):
@@ -66,10 +74,14 @@ def test_only_launch_once_when_both_files_are_missing(tmp_path, monkeypatch):
         finish.set()
 
 
-def test_failed_rebuild_retries_after_cooldown(tmp_path, monkeypatch):
+def test_failed_launch_keeps_previews_across_retries_until_recovery(tmp_path, monkeypatch):
     configure(tmp_path, monkeypatch)
-    task = ExploreRebuild(tmp_path / "primary.db", tmp_path / "explore-features.db")
-    now = 1.0
+    monkeypatch.setenv("NAIWA_EXPLORE_PYTHON", str(tmp_path / "missing-python"))
+    cache, recovery = tmp_path / "primary.db", tmp_path / "explore-features.db"
+    task = ExploreRebuild(cache, recovery)
+    index = ExploreIndex(cache, recovery)
+    make_previews(tmp_path)
+    now = 0
     monkeypatch.setattr(explore_rebuild, "monotonic", lambda: now)
     jobs = []
 
@@ -78,16 +90,29 @@ def test_failed_rebuild_retries_after_cooldown(tmp_path, monkeypatch):
         jobs.append(worker)
         return worker
 
-    with patch.object(explore_rebuild, "Thread", side_effect=track), \
-            patch.object(explore_rebuild.subprocess, "run", side_effect=OSError) as run:
-        task.ensure(tmp_path)
-        jobs[0].join(5)
-        task.ensure(tmp_path)
-        assert run.call_count == 1
-        now += explore_rebuild.RETRY_SECONDS
-        task.ensure(tmp_path)
-        jobs[1].join(5)
-        assert run.call_count == 2
+    def ensure():
+        rebuilding = task.ensure(tmp_path)
+        jobs[-1].join(5)
+        assert not jobs[-1].is_alive()
+        return rebuilding
+
+    monkeypatch.setattr(explore_rebuild, "Thread", track)
+    with store(tmp_path) as engine:
+        gallery(engine, 2)
+        assert ensure()  # API 启动时首次尝试重建。
+        for now, attempts in [(30, 1), (300, 2), (301, 2), (600, 3), (601, 3)]:
+            assert index.snapshot(engine, tmp_path, rebuilding=ensure()) == (({2: [1]}, 2, 0), None)
+            assert len(jobs) == attempts
+
+        # 子进程正常退出后，仍需等持锁的进程发布恢复文件。
+        now = 900
+        with patch.object(explore_rebuild, "run_model") as run:
+            assert ensure()
+            run.assert_called_once()
+        assert index.snapshot(engine, tmp_path, rebuilding=ensure()) == (({2: [1]}, 2, 0), None)
+        populate(recovery, [("1", "v1", pack("ff", 1, 0)), ("2", "v1", pack("ff", 0, 1))])
+        assert not task.ensure(tmp_path)
+        assert index.snapshot(engine, tmp_path) == (({}, 2, 2), None)
 
 
 def test_missing_model_never_hides_previews_on_retry(tmp_path, monkeypatch):
@@ -97,10 +122,7 @@ def test_missing_model_never_hides_previews_on_retry(tmp_path, monkeypatch):
     cache, recovery = tmp_path / "primary.db", tmp_path / "explore-features.db"
     rebuild = ExploreRebuild(cache, recovery)
     index = ExploreIndex(cache, recovery)
-    previews = tmp_path / "320"
-    previews.mkdir()
-    for i in (1, 2):
-        Image.new("RGB", (32, 32), "red").save(previews / f"{i}.png")
+    make_previews(tmp_path)
     now = 0
     monkeypatch.setattr(explore_rebuild, "monotonic", lambda: now)
     with store(tmp_path) as engine, patch.object(explore_rebuild, "Thread") as worker:
