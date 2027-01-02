@@ -9,12 +9,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, SimilarMeme
-from app.schemas.archive import SearchQuery
-from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
 from scripts import find_similar
 from scripts.export_contract import DOCS
-from tests.gif_samples import gif_bytes
 from tests.stores import store
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -100,22 +97,6 @@ def test_a_run_compares_the_pictures_on_display(library):
     assert find_similar.main() == 0
     assert library.stored() == expected(1, 2, 3, 4, 5)
     assert len(library.model.looked_at) == 5
-
-
-@pytest.mark.parametrize("frames", [1, 2])
-def test_newest_gif_is_browsable_without_blocking_static_neighbors(library, tmp_path, frames):
-    gif = ingest(gif_bytes(frames=frames), Metadata(), tmp_path, library.engine)
-    assert gif.id == 6
-    assert find_similar.main() == 0
-    assert library.stored() == expected(1, 2, 3, 4, 5)
-    assert len(library.model.looked_at) == 5
-    with Session(library.engine) as db:
-        archive = Archive(db, tmp_path, None)
-        latest = archive.search(SearchQuery(limit=1))
-        assert latest.data[0].media_type == "gif" and latest.data[0].id == gif.id
-        assert latest.total == 6 and latest.next_cursor
-        older = archive.search(SearchQuery(limit=1, cursor=latest.next_cursor))
-        assert older.data[0].media_type == "static" and older.data[0].id == 5
 
 
 def test_a_picture_that_was_replaced_during_a_run_is_left_out(library, monkeypatch):

@@ -11,14 +11,18 @@ from PIL import Image
 from pydantic import ValidationError
 import pytest
 from sqlalchemy import event, update
+from sqlalchemy.orm import Session
 
 from app.main import create_app
 from app.models import ArchiveItem as Item
-from app.schemas.archive import Meme
+from app.schemas.archive import Meme, SearchQuery
+from app.services.archive import Archive
 from app.services.ingest import Metadata, ingest
+from scripts import find_similar
 from tests.auth_helpers import signup
 from tests.gif_samples import gif_bytes
 from tests.stores import store
+from tests.test_find_similar import expected, library as library
 from tests.test_ingest import sample
 from tests.test_live_api import client
 
@@ -173,3 +177,19 @@ class GifAPI(IsolatedAsyncioTestCase):
         self.app.state.finder = Mock()
         self.app.state.finder.suggest.return_value = [("开心模型", [sha256(gif).hexdigest()])]
         assert (await self.api.get("suggestions?q=开心")).json()["data"] == ["开心抱抱"]
+
+
+@pytest.mark.parametrize("frames", [1, 2])
+def test_newest_gif_is_browsable_without_blocking_static_neighbors(library, tmp_path, frames):
+    gif = ingest(gif_bytes(frames=frames), Metadata(), tmp_path, library.engine)
+    assert gif.id == 6
+    assert find_similar.main() == 0
+    assert library.stored() == expected(1, 2, 3, 4, 5)
+    assert len(library.model.looked_at) == 5
+    with Session(library.engine) as db:
+        archive = Archive(db, tmp_path, None)
+        latest = archive.search(SearchQuery.model_validate({"limit": 1}))
+        assert latest.data[0].media_type == "gif" and latest.data[0].id == gif.id
+        assert latest.total == 6 and latest.next_cursor
+        older = archive.search(SearchQuery.model_validate({"limit": 1, "cursor": latest.next_cursor}))
+        assert older.data[0].media_type == "static" and older.data[0].id == 5
