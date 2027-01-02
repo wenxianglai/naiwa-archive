@@ -7,7 +7,7 @@ import { imageOf } from '../../data/api';
 import { names, pictures } from '../../data/library';
 import { count } from '../../format';
 import { useMenu } from '../../hooks';
-import logo from '../../images/logo.svg';
+import logo from '../../images/logo.webp';
 import type { Status } from './filter';
 import { STATUSES } from './filter';
 
@@ -109,7 +109,8 @@ export function StatusFilter({ status, onChange }: StatusFilterProps) {
           type="button"
           id="status-btn"
           aria-haspopup="listbox"
-          aria-label={`状态：${status.name}`}
+          aria-label={`更多筛选，当前状态：${status.name}`}
+          title={`更多筛选，当前状态：${status.name}`}
           onClick={(event) => {
             event.currentTarget.focus(); // Safari 按了按钮不给焦点，那样按别的地方时选单不会收起来
             menu.setOpen(!menu.isOpen);

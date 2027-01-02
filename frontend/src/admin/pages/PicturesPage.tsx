@@ -76,8 +76,9 @@ function Library() {
   const current = collapsed ? undefined : code ? pictureWith(Number(code.replace(/^NW-/, ''))) : rows[0];
   const editor = useRef<EditorHandle>(null);
 
-  function canLeave() {
-    return editor.current?.canLeave() ?? true;
+  function beforeLeave(proceed: () => void) {
+    if (editor.current) editor.current.beforeLeave(proceed);
+    else proceed();
   }
   function show(id: number) {
     setCollapsed(false);
@@ -86,9 +87,12 @@ function Library() {
     if (at >= shown) setShown(at + 1);
   }
   function openPicture(id: number) {
-    if (id !== current?.id && !canLeave()) return;
-    flushSync(() => show(id));
-    document.querySelector<HTMLElement>('.page-pictures .edit-layout')?.focus();
+    const open = () => {
+      flushSync(() => show(id));
+      document.querySelector<HTMLElement>('.page-pictures .edit-layout')?.focus();
+    };
+    if (id === current?.id) open();
+    else beforeLeave(open);
   }
 
   // 筛不中的图片不能还选着，不然会跟着一起下架。改了名称、合集或标签以后，也可能不在筛选里了
@@ -119,11 +123,12 @@ function Library() {
   }
   /** 筛选变了以后，从头翻页 */
   function changeFilter(change: Partial<Filter>, input?: string) {
-    if (!canLeave()) return;
-    if (input !== undefined) setWords(input);
-    setCollapsed(false);
-    setShown(PAGE);
-    writeAddress({ ...filter, ...change });
+    beforeLeave(() => {
+      if (input !== undefined) setWords(input);
+      setCollapsed(false);
+      setShown(PAGE);
+      writeAddress({ ...filter, ...change });
+    });
   }
   function clearFilter() {
     changeFilter(NO_FILTER, '');
@@ -161,24 +166,29 @@ function Library() {
     <main className="page page-pictures" data-drop="松手，上传这些图片" ref={wallRef}>
       <header className="tools">
         <h1 className="title-large">图片</h1>
-        <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
-        <label className="search">
-          <Icon name="search" />
-          <input
-            id="search"
-            type="search"
-            placeholder="名称、编号、标签、合集或投稿人#7"
-            aria-label="搜索图片"
-            value={words}
-            onChange={(event) => changeFilter({ q: event.target.value.trim() }, event.target.value)}
-          />
-        </label>
-        <button className="button button-quiet" type="button" id="open-upload" onClick={() => startUpload()}>
-          上传图片
-          <Icon name="plus" />
-        </button>
+        {all.length > 0 && (
+          <div className="picture-tools">
+            <label className="search">
+              <Icon name="search" />
+              <input
+                id="search"
+                type="search"
+                placeholder="名称、编号、标签、合集或投稿人"
+                aria-label="搜索图片"
+                value={words}
+                onChange={(event) => changeFilter({ q: event.target.value.trim() }, event.target.value)}
+              />
+            </label>
+            <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
+            <button className="button button-small" type="button" id="open-upload" onClick={() => startUpload()}>
+              <Icon name="upload" /> 上传图片
+            </button>
+          </div>
+        )}
       </header>
-      <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
+      {all.length > 0 && (
+        <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
+      )}
 
       {filter.tag && (
         <div className="active-tag" id="active-tag">
@@ -208,7 +218,7 @@ function Library() {
               rows={rows}
               sort={sort}
               selected={selected}
-              onSort={(next) => { if (code || canLeave()) setSort(next); }}
+              onSort={(next) => code ? setSort(next) : beforeLeave(() => setSort(next))}
               onSelect={select}
               onOpen={openPicture}
             />
@@ -243,10 +253,12 @@ function Library() {
 
           {all.length === 0 && (
             <section className="empty" id="library-empty">
+              <div className="empty-wall" aria-hidden="true">
+                {Array.from({ length: 10 }, (_, i) => <i key={i} />)}
+              </div>
               <h2 className="title-large">还没有图片</h2>
-              <p>上传的图片会进入待审核队列，通过后才会在网站上展示。</p>
-              <button className="button" type="button" onClick={() => startUpload()}>
-                上传图片
+              <button className="button" id="open-upload" type="button" onClick={() => startUpload()}>
+                <Icon name="upload" /> 上传图片
               </button>
             </section>
           )}
@@ -267,12 +279,11 @@ function Library() {
             picture={current}
             ids={ids}
             onShow={show}
-            onClosed={() => {
-              if (!canLeave()) return;
+            onClosed={() => beforeLeave(() => {
               setCollapsed(true);
               writeAddress(filter);
               setGoal({ id: current.id, ids, on: '.row-button' });
-            }}
+            })}
           />
         )}
       </div>

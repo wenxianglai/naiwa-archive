@@ -4,7 +4,7 @@ import { memo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/Icon';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader, DialogOption } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { Progress } from '../../components/Progress';
 import { chooseFiles } from '../../data/files';
@@ -56,22 +56,15 @@ function UploadDialog({ upload }: { upload: Upload }) {
 
   return (
     <Dialog className="dialog dialog-upload" aria-labelledby="upload-title" ref={dialogRef} onClosed={handleClosed}>
-      <div className="dialog-head">
-        <h2 id="upload-title">上传图片</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="submissions" id="upload-title">上传图片</DialogHeader>
       <div className="dialog-body">
         <p className="muted upload-help">上传后请到「图片审核」页核对图片，人工通过后才会上架。草稿仅保存在此浏览器。</p>
         <div className="drop-grid">
-          <PressButton className="drop" ref={chooseRef} onPress={async () => upload.addFiles(await chooseFiles())}>
-            <Icon name="plus" />
-            <span className="title-small">选图片，或者拖到这里</span>
-            <span className="muted">JPG、PNG，可一次多选</span>
+          <PressButton className="dialog-option" ref={chooseRef} onPress={async () => upload.addFiles(await chooseFiles())}>
+            <DialogOption icon="pictures" label="选图片，或者拖到这里" description="JPG、PNG，可一次多选" />
           </PressButton>
-          <PressButton className="drop" onPress={async () => upload.addFiles(await chooseFiles({ folder: true }))}>
-            <Icon name="folder" />
-            <span className="title-small">上传文件夹</span>
-            <span className="muted">选择整个文件夹导入</span>
+          <PressButton className="dialog-option" onPress={async () => upload.addFiles(await chooseFiles({ folder: true }))}>
+            <DialogOption icon="series" label="上传文件夹" description="选择整个文件夹导入" />
           </PressButton>
         </div>
         <div ref={listRef}>

@@ -116,11 +116,6 @@
   }
 }
 
-.page-overview .sk-preview .strip-item {
-  aspect-ratio: 3 / 4;
-  background: var(--sk-fill);
-}
-
 .admin-wait, .page-review .skeleton {
   .sk-caption {
     display: grid;

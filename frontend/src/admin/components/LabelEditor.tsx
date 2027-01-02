@@ -9,10 +9,10 @@ import { isEnter, LONGEST_NAME, tagsIn } from '../labels';
 const INITIAL_TAGS = 12;
 
 /** 上面写着 label 的一组控件 */
-export function Group({ label, children }: { label: string; children: ReactNode }) {
+export function Group({ label, hideLabel, children }: { label: string; hideLabel?: boolean; children: ReactNode }) {
   return (
     <div role="group" aria-label={label}>
-      <span className="label">{label}</span>
+      {!hideLabel && <span className="label">{label}</span>}
       {children}
     </div>
   );
@@ -53,13 +53,14 @@ function NameInput({ onText, ...props }: NameInputProps) {
 interface SeriesPickerProps {
   readonly names: Names;
   readonly choice: SeriesChoice;
+  readonly hideLabel?: boolean;
   /** 排在最前面、不是合集的选项。再按一次选好的，就变回第一个。没有的话，就变回不放进合集 */
   readonly extra?: readonly (readonly [label: string, value: null | undefined])[];
   readonly onChange: (choice: SeriesChoice) => void;
 }
 
 /** 选一个合集，或者写一个新的 */
-export function SeriesPicker({ names, choice: { chosen, text }, extra = [], onChange }: SeriesPickerProps) {
+export function SeriesPicker({ names, choice: { chosen, text }, hideLabel, extra = [], onChange }: SeriesPickerProps) {
   // 还没有图片在用的新合集，不在 names 里。不选它了也留着，还能再选回来
   const [written, setWritten] = useState(chosen ? [chosen] : []);
   const [expanded, setExpanded] = useState(false);
@@ -82,7 +83,7 @@ export function SeriesPicker({ names, choice: { chosen, text }, extra = [], onCh
   }
 
   return (
-    <Group label="合集">
+    <Group label="合集" hideLabel={hideLabel}>
       <NameInput
         placeholder="新合集"
         maxLength={LONGEST_NAME}
@@ -119,12 +120,13 @@ interface TagPickerProps {
   readonly names: Names;
   readonly choice: TagChoice;
   readonly label?: string;
+  readonly hideLabel?: boolean;
   readonly autoFocus?: boolean;
   readonly onChange: (choice: TagChoice) => void;
 }
 
 /** 选几个标签，或者写新的，一次可以写几个，用逗号分开。选好的都在下面的一排里，再按一下去掉 */
-export function TagPicker({ names, choice, label = '标签', autoFocus, onChange }: TagPickerProps) {
+export function TagPicker({ names, choice, label = '标签', hideLabel, autoFocus, onChange }: TagPickerProps) {
   const { chosen, text } = choice;
   // 初始选中项靠前。滚动点选时保持按钮位置，图库、草稿和新输入的标签按名称去重。
   const [written, setWritten] = useState<readonly string[]>(chosen);
@@ -149,7 +151,7 @@ export function TagPicker({ names, choice, label = '标签', autoFocus, onChange
   }
 
   return (
-    <Group label={label}>
+    <Group label={label} hideLabel={hideLabel}>
       <NameInput
         placeholder="加一个标签"
         autoFocus={autoFocus}

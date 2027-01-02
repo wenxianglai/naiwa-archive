@@ -79,7 +79,7 @@ def check_approval(page: Page, dist: Path, control: str, change: str):
                 return route.fulfill(json={"waiting": 2, "temporary": True, "cloud": True})
             if url == ORIGIN + "/vocabulary":
                 return route.fulfill(json={"tag": [{"name": "新标签", "count": 1}], "series": []})
-            if url == ORIGIN + "/inbox":
+            if url in {ORIGIN + "/inbox?review=true", ORIGIN + f"/inbox?review=true&focus={first}"}:
                 return route.fulfill(json=inbox)
             if url == ORIGIN + "/model-review":
                 polls.append(route)  # 等真实的鼠标或空格键按下后才回包。
@@ -96,7 +96,7 @@ def check_approval(page: Page, dist: Path, control: str, change: str):
     page.context.route("**/*", respond)
     page.clock.install()
     filename = page.locator("#fact-name")
-    accept = page.get_by_role("button", name="通过", exact=True)
+    accept = page.locator("button#accept")
     # 在导航前开始等轮询，慢机器上即使已自然触发也能拿到这次请求。
     with page.expect_request(ORIGIN + "/model-review"):
         page.goto(f"{ORIGIN}/#/review/{first}")

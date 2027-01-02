@@ -25,12 +25,10 @@ export function HeatMap({ actions, users, period, onOpen }: HeatMapProps) {
   const rows = useMemo(() => {
     const actionsOf = new Map<number, DayAction[]>(users.map(({ id }) => [id, []]));
     for (const action of actions) actionsOf.get(action.user)!.push(action);
-    return users
-      .map((user) => {
-        const own = actionsOf.get(user.id)!;
-        return { user, own, slots: countSlots(own, period) };
-      })
-      .sort((a, b) => b.own.length - a.own.length);
+    return users.map((user) => {
+      const own = actionsOf.get(user.id)!;
+      return { user, own, slots: countSlots(own, period) };
+    });
   }, [actions, users, period]);
   const highest = Math.max(...rows.map(({ slots }) => Math.max(...slots)));
 

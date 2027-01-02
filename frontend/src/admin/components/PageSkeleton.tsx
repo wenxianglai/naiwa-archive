@@ -26,27 +26,10 @@ function Chips() {
   );
 }
 
-function Preview() {
-  return (
-    <div className="strip sk-preview">
-      {Array.from({ length: 8 }, (_, i) => <span className="strip-item" key={i} />)}
-    </div>
-  );
-}
-
-export function PreviewSkeleton() {
-  return (
-    <>
-      <LoadingStatus>正在读取待审核图片…</LoadingStatus>
-      <div className="skeleton" aria-hidden="true"><Preview /></div>
-    </>
-  );
-}
-
 function Chart({ days }: { days: number }) {
   return (
     <div>
-      <div className="tools"><Bone width={108} height={22} /><Bone width={168} height={44} /></div>
+      <div className="head chart-head"><Bone width={220} height={44} /></div>
       <div className="sk-bars">
         {Array.from({ length: days }, (_, i) => (
           <span key={i} style={{ height: [45, 28, 56, 70, 42, 88, 62, 38, 76, 55, 33][i % 11] + '%' }} />
@@ -69,21 +52,46 @@ function List({ count, avatars = false }: { count: number; avatars?: boolean }) 
 function Overview() {
   return (
     <>
-      <div className="head"><Bone width={172} height={24} /><Bone width={96} height={44} /></div>
-      <Preview />
-      <div className="queues">{[1, 2, 3].map((i) => <Bone height={64} radius={20} key={i} />)}</div>
-      <div className="cols">
-        <Chart days={14} />
-        <div>
-          <h2 className="title">馆里现在</h2>
-          {['图片', '点赞', '用户'].map((label) => (
-            <div className="sk-item" key={label}>{label}<Bone width={82} height={28} /><Bone width={54} /></div>
-          ))}
-        </div>
+      <div className="queues">{[1, 2, 3].map((i) => <Bone height={64} radius={0} key={i} />)}</div>
+      <div className="waiting-banner">
+        <div className="waiting-copy"><Bone width={132} height={48} /><Bone width={108} height={40} /></div>
       </div>
-      <div className="two">
-        <div><h2 className="title">最受欢迎</h2><List count={6} /></div>
-        <div><h2 className="title">最近变动</h2><List count={6} /></div>
+      <div className="overview-facts">
+        <div className="head">
+          <h2 className="title">图库统计</h2>
+          <Bone width={76} height={38} radius={24} />
+        </div>
+        <dl className="facts-big">
+          {['图片', '点赞', '用户'].map((label) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>
+                <span className="spark"><Bone width={82} height={20} /></span>
+                <b><Bone width={54} height={24} /></b>
+                <span><Bone width={48} /></span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="overview-activity">
+        <h2 className="title">趋势</h2>
+        <Chart days={14} />
+      </div>
+      <div className="overview-popular">
+        <div className="head">
+          <h2 className="title">最受欢迎</h2>
+          <Bone width={62} height={38} radius={24} />
+        </div>
+        <ol className="popular" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, index) => (
+            <li key={index}><Bone radius={20} /></li>
+          ))}
+        </ol>
+      </div>
+      <div className="overview-changes">
+        <div className="head"><h2 className="title">最近变动</h2></div>
+        <List count={5} />
       </div>
     </>
   );
@@ -111,15 +119,23 @@ function Review() {
   return (
     <>
       <div className="tools">
-        <h1 className="title-large">图片审核</h1>
         <SkeletonTabs labels={['待审核', '已通过', '已退回']} counts />
-        <Bone width={200} height={44} />
+        <div className="review-search"><Bone height={44} radius={22} /></div>
+        <div className="intake-buttons" aria-hidden="true">
+          {[60, 24, 84, 48].map((width) => (
+            <div className="intake-action" key={width}>
+              <span className="intake-icon"><Bone width={16} height={16} radius={4} /></span>
+              <Bone width={width} />
+            </div>
+          ))}
+        </div>
       </div>
       <div className="desk">
         <div className="queue-column">
-          <Bone height={44} />
           <Bone width={124} />
-          <div className="queue"><Thumbnails /></div>
+          <div className="queue-scroll">
+            <div className="queue"><Thumbnails /></div>
+          </div>
         </div>
         <ReviewFocusSkeleton />
       </div>

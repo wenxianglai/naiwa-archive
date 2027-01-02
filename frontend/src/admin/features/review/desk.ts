@@ -34,6 +34,8 @@ interface Desk {
   readonly entries: readonly Entry[];
   readonly acceptedTotal?: number;
   readonly history?: { offset: number; total: number };
+  readonly loadingMore?: boolean;
+  readonly moreProblem?: { message: string; retry: () => Promise<void> };
   readonly loadingPage?: boolean;
   readonly pageProblem?: { message: string; retry: () => Promise<void> };
   readonly folder: string;
@@ -145,7 +147,7 @@ export function batchEntries({ list, pinned } = desk.get()) {
   return pinned ? list.filter((entry) => entry.digest !== pinned) : list;
 }
 
-/** 待审和退回保留完整筛选结果，只有当前页挂载缩略图。 */
+/** 按当前选中项计算所在页，供跨页导航使用。 */
 export function queuePage() {
   const { list, shown, history, tab } = desk.get();
   if (history) return { rows: list, start: history.offset, total: history.total };
@@ -231,7 +233,7 @@ async function loadAccepted(page: number, focus = '', last = false): Promise<voi
   const controller = new AbortController();
   historyRequest = controller;
   wanted = undefined;
-  update({ loadingPage: true, pageProblem: undefined });
+  update({ loadingPage: true, pageProblem: undefined, loadingMore: false, moreProblem: undefined });
   try {
     const data = await api.acceptedPage(page, desk.get().query.trim(), focus, controller.signal);
     if (controller.signal.aborted) return;
@@ -250,6 +252,52 @@ async function loadAccepted(page: number, focus = '', last = false): Promise<voi
   }
 }
 
+/** 接上已通过队列相邻的记录，不切换正在审核的图片。 */
+export async function extendAccepted(step: 1 | -1): Promise<void> {
+  const { tab, history, list, query, loadingPage, loadingMore, pageProblem } = desk.get();
+  if (tab !== 'accepted' || !history || loadingPage || loadingMore || pageProblem) return;
+  const offset = step < 0 ? history.offset - PAGE_SIZE : history.offset + list.length;
+  if (offset < 0 || offset >= history.total) return;
+  const controller = new AbortController();
+  historyRequest = controller;
+  update({ loadingMore: true, moreProblem: undefined });
+  try {
+    const data = await api.acceptedPage(Math.floor(offset / PAGE_SIZE), query.trim(), '', controller.signal);
+    if (controller.signal.aborted) return;
+    if (data.offset !== offset || !data.pictures.length) {
+      await loadAccepted(0, wanted);
+      return;
+    }
+    const incoming = step < 0 ? [...data.pictures, ...list] : [...list, ...data.pictures];
+    const distinct = new Set(incoming.map((entry) => entry.digest));
+    if (distinct.size !== incoming.length) {
+      await loadAccepted(0, wanted);
+      return;
+    }
+    const queue = document.querySelector<HTMLElement>('#queue');
+    const first = queue?.querySelector('.q');
+    const top = first?.getBoundingClientRect().top;
+    update({
+      list: incoming,
+      acceptedTotal: data.accepted_total,
+      history: { offset: Math.min(offset, history.offset), total: data.total },
+    });
+    if (step < 0 && queue && first && top !== undefined) {
+      queue.scrollTop += first.getBoundingClientRect().top - top;
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      update({ moreProblem: { message: (error as Error).message, retry: () => extendAccepted(step) } });
+    }
+  } finally {
+    if (historyRequest === controller) {
+      historyRequest = undefined;
+      update({ loadingMore: false });
+    }
+  }
+}
+
+/** 重新画队列，再打开 digests 里第一张在队列里的图片。都不在时，打开最前面的一张 */
 export async function movePage(step: 1 | -1, last = false): Promise<void> {
   const { list, history, loadingPage } = desk.get();
   const { start, total } = queuePage();
@@ -297,7 +345,7 @@ async function draw(...digests: (string | undefined)[]): Promise<void> {
   if (tab === 'accepted' && acceptedTotal !== undefined) return loadAccepted(0, digests[0]);
   cancelHistory();
   const list = listShown();
-  update({ list, pinned: undefined, history: undefined, loadingPage: false, pageProblem: undefined });
+  update({ list, pinned: undefined, history: undefined, loadingPage: false, pageProblem: undefined, loadingMore: false, moreProblem: undefined });
   const found = digests.map((digest) => list.find((entry) => entry.digest === digest));
   await openEntry(found.find(Boolean) ?? list[0]);
 }
@@ -407,11 +455,16 @@ export async function openEntry(entry?: Entry): Promise<void> {
 
 /** 按 ← 和 → 时，打开队列里的上一张或下一张 */
 export async function walk(step: 1 | -1): Promise<void> {
-  const { list, loadingPage, pageProblem, history } = desk.get();
+  const { loadingPage, loadingMore, pageProblem, history } = desk.get();
   if (loadingPage || pageProblem) return;
-  const target = list[list.findIndex((entry) => entry.digest === wanted) + step];
-  if (target) await openEntry(target);
-  else if (history) await movePage(step, step < 0);
+  const from = wanted;
+  const neighbor = () => {
+    const { list } = desk.get();
+    return list[list.findIndex((entry) => entry.digest === from) + step];
+  };
+  if (!neighbor() && history && !loadingMore) await extendAccepted(step);
+  const target = neighbor();
+  if (wanted === from && target) await openEntry(target);
 }
 
 /* ---------- 名称、合集和标签 ---------- */
@@ -517,7 +570,7 @@ export async function searchFor(query: string): Promise<void> {
   const { tab, acceptedTotal } = desk.get();
   if (tab === 'accepted' && acceptedTotal !== undefined) {
     cancelHistory();
-    update({ query, loadingPage: true, pageProblem: undefined });
+    update({ query, loadingPage: true, pageProblem: undefined, loadingMore: false, moreProblem: undefined });
     searchTimer = window.setTimeout(() => void loadAccepted(0), 180);
     return;
   }

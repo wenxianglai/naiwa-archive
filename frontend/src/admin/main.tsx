@@ -17,6 +17,7 @@ import './styles/users.css';
 import './styles/activity.css';
 import './styles/server.css';
 import './styles/models.css';
+import './styles/emptyPanel.css';
 
 showPressFeedback();
 

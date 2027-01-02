@@ -82,18 +82,34 @@ function Server({ opened }: { readonly opened: ServerData }) {
     return <ServerTests {...server} online={online} onTestAll={testAll} />;
   }
   const problem = !server.website.running
-    ? '公开 API 检查失败，已暂停接口和算法测试'
+    ? '公开 API 检查失败'
     : !server.libraryReady
-      ? '后台无法读取图库，已暂停接口和算法测试'
-      : '图库还没有在架图片，收录图片后即可测试接口和算法';
+      ? '后台无法读取图库'
+      : '图库还没有在架图片';
+  const state = server.website.running && server.libraryReady ? 'skip' : 'down';
   return (
     <main className="page page-server">
       <div className="top">
         <h1 className="title-large">服务器</h1>
         <PressButton className="button button-small when" onPress={testAll}>重新检查</PressButton>
       </div>
+      <section className="verdict" aria-label="现在的情况" data-state={state}>
+        <Mark state={state} />
+        <div role="status">
+          <h2>{problem}</h2>
+          <p className="muted">{state === 'skip' ? '收录图片后即可测试接口和算法' : '已暂停接口和算法测试'}</p>
+        </div>
+        <div className="summary">
+          <div className="states" aria-hidden="true">
+            {CALLS.map(({ id }) => <i key={id} data-state="skip" />)}
+          </div>
+          <p>
+            <span><Mark state="skip" />{CALLS.length} 个接口没测</span>
+            <span><Mark state="skip" />{ALGORITHMS.length} 个算法没测</span>
+          </p>
+        </div>
+      </section>
       <HealthPanel health={server.website} />
-      <section role="status">{problem}</section>
     </main>
   );
 }
@@ -221,10 +237,10 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
             {states.map((state, index) => <i key={CALLS[index].id} data-state={state} />)}
           </div>
           <p>
-            <span>{fine} 个正常</span>
-            {slow > 0 && <span>{slow} 个有点慢</span>}
-            {broken > 0 && <span>{broken} 个有问题</span>}
-            <span>{states.length - fine - slow - broken} 个没测</span>
+            <span><Mark state="ok" />{fine} 个正常</span>
+            {slow > 0 && <span><Mark state="slow" />{slow} 个有点慢</span>}
+            {broken > 0 && <span><Mark state="down" />{broken} 个有问题</span>}
+            <span><Mark state="skip" />{states.length - fine - slow - broken} 个没测</span>
             <span>{results.filter((state) => state === 'ok').length} 个算法通过</span>
           </p>
         </div>

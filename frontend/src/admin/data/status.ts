@@ -6,6 +6,7 @@ import { api } from './api';
 export const libraryName = createStore('');
 export const waiting = createStore(0);
 export const pendingSubmissions = createStore(0);
+export const pendingDuplicates = createStore<number | undefined>(undefined);
 export const pendingComments = createStore(0);
 let badgeRevision = 0;
 

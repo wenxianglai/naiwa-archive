@@ -1,18 +1,16 @@
+import { RestoreButton } from '../../components/RestoreButton';
 import { Link } from 'react-router-dom';
-import { Icon } from '../../../components/Icon';
 import { Pick } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
-import { RestoreButton } from '../../components/RestoreButton';
 import type { Entry, Names } from '../../data/api';
 import { canRestore } from '../../data/status';
-import { codeOf, restoreReason, sizeOf, weightOf } from '../../format';
-import { labelsIn } from '../../labels';
+import { codeOf, restoreReason } from '../../format';
 import {
   accept,
   askReason,
+  markRestore,
   changeForm,
   desk,
-  markRestore,
   pickReason,
   REASONS,
   reject,
@@ -20,13 +18,23 @@ import {
   reviewGuard,
   stopAsking,
 } from './desk';
-import { assessment, doubtAbout, isModelsReason, isSuggested, numberedSize } from './opinion';
+import { assessment, isModelsReason } from './opinion';
 import { QueueLabels } from './QueueControls';
 import { useAnalysis } from './useAnalysis';
 
 interface ReviewFormProps {
   entry: Entry;
   choices: Names;
+}
+
+export function ReviewRestore({ entry }: { entry: Entry }) {
+  const { form, isAsking, tab } = desk.use();
+  const enabled = canRestore.use();
+  if (!enabled || isAsking || tab !== 'waiting' || entry.state !== 'waiting') return null;
+  return (
+    <RestoreButton key={entry.digest} source={entry} buttonClassName="button button-small stage-restore-button"
+      canPress={reviewGuard(entry, { form })} onChecked={markRestore} onApply={accept} />
+  );
 }
 
 export function ReviewForm({ entry, choices }: ReviewFormProps) {
@@ -76,34 +84,16 @@ function AcceptedForm({ entry }: { entry: Entry }) {
 }
 
 function WaitingForm({ entry, choices }: ReviewFormProps) {
-  const { images, form, formNumber, wasWriting, isAsking } = desk.use();
+  const { form, formNumber, wasWriting, isAsking } = desk.use();
   const canApprove = reviewGuard(entry, { form });
   const restoreEnabled = canRestore.use();
   const progress = useAnalysis(entry.digest);
-  const doubt = doubtAbout(entry);
   const { suggestion } = entry;
-  const opinion = suggestion ? [] : [
-    entry.model?.answer === 'yes' && '模型觉得是奶蛙',
-    (entry.similar || entry.twin) && entry.model?.answer === 'no' && '模型觉得不是奶蛙',
-    (entry.similar || entry.twin) && entry.model?.answer === 'unsure' && '模型说不准是不是奶蛙',
-    isSuggested(entry, labelsIn(form)) &&
-      (entry.model?.tag.length ? '已推荐合集和标签，可以修改' : '已推荐合集，可以修改'),
-    progress,
-  ].filter(Boolean);
-
   return (
     <div className="form" data-state="waiting">
-      {doubt && (
-        <p className="warn notice-enter" key={doubt.text} id="warning">
-          <Icon name="info" />
-          {doubt.text}
-        </p>
-      )}
-      {opinion.length > 0 && (
-        <p className="muted" id="opinion" role="status">
-          {opinion.join('。')}
-        </p>
-      )}
+      {progress && <div className="analysis-status" role="status">
+        <span className="analysis-progress" aria-hidden="true" />{progress}
+      </div>}
       {suggestion && (
         <details className="model-suggestion" key={entry.digest}>
           <summary>模型建议 · {assessment[suggestion.answer]}（仅供参考）</summary>
@@ -124,27 +114,6 @@ function WaitingForm({ entry, choices }: ReviewFormProps) {
           onChange={changeForm}
         />
       </div>
-
-      <dl className="facts">
-        <dt>文件</dt>
-        <dd id="fact-name">{entry.name}</dd>
-        <dt>尺寸</dt>
-        <dd className="number" id="fact-size">
-          {images ? sizeOf(images.original) : ''}
-        </dd>
-        <dt>大小</dt>
-        <dd className="number" id="fact-bytes">
-          {numberedSize(entry) ?? weightOf(entry.bytes)}
-        </dd>
-        {!isAsking && restoreEnabled && (
-          <>
-            <dt>修复</dt>
-            <dd>
-              <RestoreButton key={entry.digest} source={entry} onChecked={markRestore} onApply={accept} canPress={canApprove} />
-            </dd>
-          </>
-        )}
-      </dl>
 
       {!isAsking && !!entry.restore_issues?.length && (
         <p className="muted" role="status">

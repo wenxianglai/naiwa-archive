@@ -519,6 +519,25 @@ html[data-over] .page::after {
   }
 }
 
+.nav-palette .palette-enter kbd,
+[data-letter-keys] .page-review #decide button[aria-keyshortcuts]::after {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--page);
+}
+
+[data-letter-keys] .page-review #decide button[aria-keyshortcuts]::after {
+  width: 26px;
+  height: 22px;
+  margin-left: 4px;
+}
+
 /* 并排的两个按钮，一样宽 */
 .button-pair {
   display: grid;
@@ -732,7 +751,7 @@ html[data-over] .page::after {
 
 /* 按下时只收紧底色和图标，按钮和整行的点击范围不变。 */
 :is(.button, .icon-button, .text-button, .pick, .chip, .tabs button,
-    [role='option'], .dropdown-trigger, .sort, .cover-option-reset, .option, .tile, .drop, .category-row) {
+    [role='option'], .dropdown-trigger, .sort, .cover-option-reset, .option, .tile, .dialog-option, .category-row) {
   position: relative;
 
   &::before {
@@ -821,7 +840,7 @@ html[data-over] .page::after {
     }
 
     &:not(:active, [data-press]) > :is(img, .avatar, .trio, .icon) {
-      filter: brightness(.94);
+      filter: brightness(var(--hover-brightness, .94));
     }
   }
 }
@@ -1213,18 +1232,29 @@ ul[role='listbox'][data-above] {
 
 /* 弹窗下面留出提示的位置，不然提示会盖住弹窗最下面的按钮 */
 .dialog {
+  --dialog-inset: 22px;
+  --dialog-gutter: 10px;
+  --dialog-secondary: #66666b;
+  --panel: #f3f3f3;
+  --surface: #f3f3f3;
   inset: 0;
   overscroll-behavior-y: contain;
-  width: calc(100% - 48px);
+  scroll-padding-block: 76px 88px;
+  width: calc(100% - 24px);
   max-width: 480px;
-  max-height: calc(100% - 48px);
+  max-height: calc(100dvh - 32px);
   margin: auto;
   padding: 0;
-  border-radius: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 22px;
   background: var(--page);
-  color: inherit;
+  color: var(--ink);
+  text-align: left;
+  font: 400 15px/1.45 var(--font-body);
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .18);
 }
+
+[data-contrast] .dialog { --dialog-secondary: var(--tag-ink); }
 
 .dialog::backdrop {
   background: rgba(29, 29, 31, .6);
@@ -1248,37 +1278,141 @@ ul[role='listbox'][data-above] {
 }
 
 .dialog-head {
-  display: grid;
-  grid-template-columns: 44px 1fr 44px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex: none;
   align-items: center;
-  min-height: 64px;
-  padding: 0 10px;
+  gap: 14px;
+  min-height: 68px;
+  padding: 12px 16px 12px var(--dialog-inset);
+  background: var(--page);
+  border-bottom: 1px solid var(--hairline);
 }
 
-.dialog-head h2 {
-  grid-column: 2;
-  font-size: 17px;
-  line-height: 24px;
+.dialog .dialog-head > .icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.dialog .dialog-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 19px;
+  line-height: 1.35;
   font-weight: 600;
-  text-align: center;
+  text-align: left;
+}
+
+.dialog .dialog-head .icon-button {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  color: var(--tag-ink);
+  box-shadow: none;
+}
+
+.dialog .dialog-head .icon-button .icon {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  stroke: none;
 }
 
 .dialog-body {
-  padding: 0 24px 24px;
+  padding: 18px var(--dialog-inset) 20px;
+  overflow-wrap: anywhere;
+}
+
+.dialog-body :is(.muted, .label) {
+  color: var(--dialog-secondary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.dialog :is(.input, .small-input, .search, .button) {
+  border-radius: 14px;
+}
+
+.dialog .button-quiet {
+  background: var(--panel);
+  border-color: transparent;
+}
+
+.dialog-option {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 14px;
+  min-height: 66px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.dialog-option-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--tag-ink);
+}
+
+.dialog .dialog-option-icon .icon { width: 24px; height: 24px; }
+.dialog-option-copy { display: grid; flex: 1; gap: 3px; line-height: 1.35; }
+.dialog-option-label { font-size: 17px; font-weight: 600; }
+.dialog-option-description { font-size: 14px; color: var(--dialog-secondary); }
+
+.dialog-option:is([aria-selected='true'], :focus-visible, [data-press]) {
+  background: #f1f1f1;
+  .dialog-option-icon { background: #e5e5e5; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.dialog-option:enabled:hover {
+    background: #f1f1f1;
+    .dialog-option-icon { background: #e5e5e5; }
+  }
+}
+
+@media (max-width: 520px) {
+  .dialog { --dialog-inset: 16px; --dialog-gutter: 6px; }
+  .dialog-option { gap: 12px; padding: 8px 10px; min-height: 62px; }
+  .dialog-option-icon { width: 42px; height: 42px; }
+  .dialog-option-label { font-size: 16px; }
+  .dialog-head { gap: 10px; padding: 10px 8px 10px var(--dialog-inset); min-height: 62px; }
+  .dialog .dialog-head h2 { font-size: 17px; }
+  .dialog .button-pair .button { padding-inline: 8px; }
 }
 
 /* 弹窗最下面的按钮，选了几百张时也一直看得到 */
 .dialog-foot {
   position: sticky;
   bottom: 0;
-  margin: 0 -24px -24px;
-  padding: 12px 24px 24px;
+  z-index: 2;
+  margin: 0;
+  padding: 14px var(--dialog-inset) 16px;
+  border-top: 1px solid var(--hairline);
   background: var(--page);
+}
+
+.dialog-body .dialog-foot {
+  margin: 0 calc(-1 * var(--dialog-inset)) -20px;
 }
 
 .dialog-foot .button {
   width: 100%;
 }
+
+.dialog-foot.button-pair .button:only-child { grid-column: 1 / -1; }
 
 .dialog-restore {
   max-width: 680px;
@@ -1321,6 +1455,18 @@ ul[role='listbox'][data-above] {
 .dialog-restore .button-pair {
   max-width: 400px;
   margin: auto;
+}
+
+.dialog-restore .restore-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.restore-actions .button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
 }
 
 @media (max-width: 540px) {

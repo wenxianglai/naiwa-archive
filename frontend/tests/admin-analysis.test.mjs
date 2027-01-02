@@ -579,7 +579,7 @@ test('没有检测结果或原图有警告时通过按钮仍可用，云端隐�
   const r = await review(t, () => assert.fail('渲染不应发起推理'), picture('a'), {});
   const { desk, openDesk } = await r.load('admin/features/review/desk.ts');
   const { canRestore } = await r.load('admin/data/status.ts');
-  const { ReviewForm } = await r.load('admin/features/review/ReviewForm.tsx');
+  const { ReviewForm, ReviewRestore } = await r.load('admin/features/review/ReviewForm.tsx');
   await openDesk();
   for (const store of [desk, canRestore]) t.mock.method(store, 'use', store.get);
   const choices = { tag: [], series: [] };
@@ -590,7 +590,8 @@ test('没有检测结果或原图有警告时通过按钮仍可用，云端隐�
       const button = html.match(/<button[^>]*id="accept"[^>]*>/)?.[0];
       assert.ok(button);
       assert.doesNotMatch(button, /disabled/);
-      assert.equal(html.includes('去水印高清'), local);
+      const control = renderToStaticMarkup(createElement(ReviewRestore, { entry }));
+      assert.equal(control.includes('去水印高清'), local);
       if (entry.restore_issues) assert.match(html, /疑似水印/);
     }
   }

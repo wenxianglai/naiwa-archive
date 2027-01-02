@@ -1,11 +1,33 @@
-.page-submissions {
+.page.page-submissions {
+  padding-bottom: 24px;
   .tools {
+    min-height: 72px;
     justify-content: start;
     flex-wrap: wrap;
   }
 
-  .tools .button {
+  .submission-back {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    font-size: 22px;
+    &:hover { background: var(--surface); }
+  }
+  .tools .refresh-queue {
+    min-width: 0;
+    padding-inline: 12px;
     margin-left: auto;
+  }
+
+  .submission-list {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    min-height: max(400px, 100dvh - 120px);
   }
 
   nav p {
@@ -17,9 +39,10 @@
     min-width: 0;
   }
 
-  figure img {
+  figure > a > img {
+    display: block;
     width: 100%;
-    height: clamp(300px, 100dvh - 320px, 800px);
+    height: max(300px, 100dvh - 244px);
     padding: 60px 16px;
     object-fit: contain;
     border-radius: 24px;
@@ -27,7 +50,7 @@
     cursor: zoom-in;
   }
 
-  figcaption b, figcaption span {
+  figcaption b, .submission-caption {
     position: absolute;
     left: 14px;
     max-width: calc(100% - 28px);
@@ -40,7 +63,18 @@
   }
 
   figcaption b { top: 14px; }
-  figcaption span { bottom: 14px; color: var(--muted); font-size: 13px; }
+  figcaption b[data-scan=flagged] { color: var(--red); }
+  .submission-caption {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px 4px 4px;
+    bottom: 14px;
+    font-size: 13px;
+    strong { overflow: hidden; text-overflow: ellipsis; }
+    .avatar { width: 24px; height: 24px; flex: none; }
+    > span:last-child { color: var(--muted); }
+  }
 
   .submission-editor {
     display: grid;
@@ -60,7 +94,10 @@
   }
 
   @media (max-width: 900px) {
-    figure img { height: clamp(280px, 42vh, 520px); }
+    .submission-list { min-height: 0; gap: 14px; margin-bottom: 16px; }
+    figure > a > img { height: clamp(300px, 52vh, 520px); padding: 52px 12px; }
+    .submission-caption { font-size: 12px; gap: 4px; }
+    .submission-editor .button-pair .button { min-width: 0; padding-inline: 8px; }
     nav p { min-width: 130px; }
   }
 }

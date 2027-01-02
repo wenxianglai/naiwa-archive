@@ -1,3 +1,6 @@
+import { Avatar } from '../components/Avatar';
+import { useAuthorAvatars } from '../features/review/useAuthorAvatars';
+import { EmptyPanel } from '../components/EmptyPanel';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bone, LoadingStatus } from '../../components/Skeleton';
@@ -6,7 +9,7 @@ import { QueueSteps, revealSelection } from '../features/review/QueueControls';
 import { PressButton } from '../components/PressButton';
 import { api, imageOf, type CommentDecision, type CommentQueue, type CommentStatus, type ReviewComment } from '../data/api';
 import { pendingComments } from '../data/status';
-import { codeOf, count, timeOf } from '../format';
+import { codeOf, count, recentTime } from '../format';
 import { useTitle } from '../hooks';
 import { say } from '../messages';
 import '../styles/commentReview.css';
@@ -21,6 +24,7 @@ export function CommentReviewPage() {
   const status: CommentStatus = tab === 'approved' || tab === 'rejected' ? tab : 'pending';
   const picture = Number(params.get('picture')) || undefined;
   const [input, setInput] = useState(picture ? codeOf(picture) : '');
+  const [filterOpen, setFilterOpen] = useState(!!picture);
   const [round, reload] = useState(0);
   const number = Number(input.trim().replace(/^NW-/i, ''));
   const invalid = input.trim() !== '' && (!Number.isSafeInteger(number) || number < 1);
@@ -43,7 +47,11 @@ export function CommentReviewPage() {
             </button>
           ))}
         </div>
-        <form onSubmit={(event) => {
+        <button type="button" aria-expanded={filterOpen} aria-controls="picture-filter"
+          className="filter-toggle" onClick={() => setFilterOpen(!filterOpen)}>
+          <Icon name="search" />{picture ? codeOf(picture) : '筛选图片'}
+        </button>
+        <form id="picture-filter" hidden={!filterOpen} onSubmit={(event) => {
           event.preventDefault();
           if (!invalid) show(status, number || undefined);
         }}>
@@ -52,7 +60,7 @@ export function CommentReviewPage() {
           <button type="submit" className="text-button" disabled={invalid}>筛选</button>
           {!!picture && <button className="text-button" type="button" onClick={() => show(status)}>清除</button>}
         </form>
-        <button className="button button-quiet button-small" type="button" onClick={() => reload(round + 1)}>
+        <button className="refresh-comments" type="button" onClick={() => reload(round + 1)}>
           刷新列表
         </button>
       </div>
@@ -109,6 +117,10 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
     return () => { active = false; };
   }, [status, picture]);
 
+  const avatars = useAuthorAvatars(!!data?.items.length);
+  const author = (item: ReviewComment) => ({
+    username: item.username, avatar_id: avatars.get(item.user_id) ?? null,
+  });
   if (problem) return <p role="alert">{problem}，请刷新列表重试。</p>;
   if (!data) return <CommentSkeleton pending={status === 'pending'} />;
 
@@ -151,6 +163,10 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
   const index = Math.max(0, rows.findIndex((item) => item.id === selected));
   const row = rows[index];
 
+  if (!data.items.length && !picture && !data.next_before) {
+    return <EmptyPanel kind="comments">{`暂无${labels[status]}的评论`}</EmptyPanel>;
+  }
+
   function choose(item: ReviewComment) {
     setAction(undefined);
     setReason('');
@@ -162,7 +178,7 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
       <div className="comment-queue">
         <label className="search">
           <Icon name="search" />
-          <input type="search" disabled={busy} placeholder="搜索已加载的评论、用户、图片编号" aria-label="搜索已加载的评论、用户、图片编号"
+          <input type="search" disabled={busy} placeholder={data.next_before ? '搜索已加载的评论、用户、图片编号' : '搜索评论、用户、图片编号'} aria-label="搜索已加载的评论、用户、图片编号"
             value={query} onChange={(e) => { setQuery(e.target.value); setAction(undefined); setReason(''); }} />
         </label>
         <div className="comment-list">
@@ -170,7 +186,11 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
             <button key={item.id} className="comment-item" type="button" aria-pressed={row.id === item.id}
               disabled={busy} onClick={() => choose(item)}
               ref={selected === item.id ? revealSelection : undefined}>
-              <span><b>{item.username} #{item.user_id}</b><small>{item.text}</small></span>
+              <Avatar user={author(item)} />
+              <span className="comment-summary">
+                <span><b>{item.username}#{item.user_id}</b><time dateTime={item.created_at}>{recentTime(item.created_at)}</time></span>
+                <small>{item.text}</small>
+              </span>
               <img src={imageOf(item.picture)} alt={codeOf(item.picture)} loading="lazy" />
             </button>
           ))}
@@ -182,14 +202,17 @@ function Queue({ status, picture }: { status: CommentStatus; picture?: number })
           <div className="moderation-stage">
             <Link className="moderation-picture" to={`/pictures/${codeOf(row.picture)}`}>
               <img src={imageOf(row.picture, 640)} alt="" />
-              <span>{row.name} {codeOf(row.picture)}</span>
+              <span><strong>{row.name}</strong> {codeOf(row.picture)}</span>
             </Link>
             <div className="moderation-body">
               {row.context && <blockquote>回复 · {row.context}</blockquote>}
               <div className="moderation-message">
                 <div className="moderation-by">
-                  <strong>{row.username} #{row.user_id}</strong>
-                  <span>{row.root_id ? '回复' : '评论'} #{row.id} · {timeOf(row.created_at)}</span>
+                  <Avatar user={author(row)} />
+                  <Link to={`/users?q=%23${row.user_id}`}>{row.username}#{row.user_id}</Link>
+                  <time dateTime={row.created_at} title={`${row.root_id ? '回复' : '评论'} #${row.id}`}>
+                    {recentTime(row.created_at)}
+                  </time>
                   {!row.visible && <span>图片已下架或合并</span>}
                 </div>
                 <p>{row.text}</p>

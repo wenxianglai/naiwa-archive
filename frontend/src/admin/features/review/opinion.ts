@@ -23,6 +23,7 @@ export const GROUPS: readonly (readonly [Group, string])[] = [
 
 /** 为什么要自己看 */
 interface Doubt {
+  readonly verdict: 'no' | 'unsure' | 'similar' | 'twin';
   /** 写在队列里的 */
   readonly note: string;
   /** 写在表单最上面的 */
@@ -33,15 +34,15 @@ interface Doubt {
 
 function modelDoubt({ model, suggestion }: Entry): Doubt | null {
   if (suggestion) return null; // 云端建议不预选退回原因
-  if (model?.answer === 'no') return { note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
-  if (model?.answer === 'unsure') return { note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
+  if (model?.answer === 'no') return { verdict: 'no', note: '模型觉得不是', text: '模型觉得不是奶蛙', reason: '不是奶蛙' };
+  if (model?.answer === 'unsure') return { verdict: 'unsure', note: '模型说不准', text: '模型说不准是不是奶蛙', reason: null };
   return null;
 }
 
 /** 没有什么要注意时返回 null */
 export function doubtAbout(entry: Entry): Doubt | null {
-  if (entry.similar) return { note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
-  if (entry.twin) return { note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
+  if (entry.similar) return { verdict: 'similar', note: '可能重复', text: '馆里已经有一张很像的', reason: '重复了' };
+  if (entry.twin) return { verdict: 'twin', note: '可能重复', text: '队列里还有一张很像的', reason: '重复了' };
   return modelDoubt(entry);
 }
 
@@ -99,6 +100,7 @@ export function useEntryLabels(entry: Entry): Labels {
   return useDraft(entry.digest, defaults.name) ?? defaults;
 }
 
+/** 兼容旧版模型退回的图片，方便人工复核 */
 export const isModelsReason = ({ reason, model }: Entry) => reason === '不是奶蛙' && model?.answer === 'no';
 
 /** 队列里最要紧的一句：编号、为什么退回，或者为什么要自己看。都没有就是 '' */

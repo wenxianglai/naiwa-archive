@@ -32,9 +32,9 @@ export function QueueLabels({ form, names, disabled, autoFocus, onChange }: Prop
         onClick={() => setEditing(editing === 'tags' ? null : 'tags')}>
         标签<span>{tag.join('、') || '选择标签'}</span>
       </button>
-      {editing === 'series' && <SeriesPicker names={names} choice={form.series}
+      {editing === 'series' && <SeriesPicker names={names} choice={form.series} hideLabel
         onChange={(series) => onChange({ ...form, series })} />}
-      {editing === 'tags' && <TagPicker names={names} choice={form.tags} autoFocus={autoFocus === 'tags'}
+      {editing === 'tags' && <TagPicker names={names} choice={form.tags} hideLabel autoFocus={autoFocus === 'tags'}
         onChange={(tags) => onChange({ ...form, tags })} />}
     </fieldset>
   );

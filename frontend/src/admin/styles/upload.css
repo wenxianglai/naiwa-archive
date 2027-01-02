@@ -38,35 +38,11 @@ max-width: 720px;
 }
 
 .drop-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.drop {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 100%;
-  height: 160px;
-  padding: 0 16px;
-  border: 1px dashed var(--edge);
-  border-radius: 20px;
-  background: var(--panel);
-  text-align: center;
-  transition: border-color var(--control-fade), opacity var(--control-fade);
-}
-
-.drop .icon {
-  width: 24px;
-  height: 24px;
-  margin-bottom: 4px;
+  margin: 10px calc(var(--dialog-gutter) - var(--dialog-inset)) 14px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(.drop, .select):hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+  .select:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
     border-color: var(--ink);
   }
 
@@ -79,8 +55,9 @@ max-width: 720px;
   }
 }
 
-&[data-over] .drop:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
-  border-color: var(--ink);
+&[data-over] .drop-grid {
+  outline: 2px dashed var(--ink);
+  border-radius: 14px;
 }
 
 .upload-row {
@@ -181,11 +158,6 @@ max-width: 720px;
 
 .upload-row .problem a:is(:active, [data-press]):not([aria-disabled='true'], [aria-busy='true']) {
   color: var(--ink);
-}
-
-@media (max-width: 480px) {
-  .drop-grid { grid-template-columns: minmax(0, 1fr); }
-  .drop { height: 116px; }
 }
 
 @media (max-width: 860px) {

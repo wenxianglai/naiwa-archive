@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Icon } from '../../../components/Icon';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { api } from '../../data/api';
 import { useDraftVersion } from '../../data/drafts';
@@ -21,8 +22,10 @@ export function DraftButton() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className="button button-quiet button-small" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        草稿
+      <button className="intake-action" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <span className="intake-icon"><Icon name="pencil" /></span>
+        <span>草稿</span>
+        <Icon name="chevron-right" />
       </button>
       {open && <DraftDialog onClosed={() => setOpen(false)} />}
     </>
@@ -36,10 +39,7 @@ function DraftDialog({ onClosed }: { onClosed: () => void }) {
     <Dialog className="dialog draft-dialog" ref={ref} aria-labelledby="draft-title" onClosed={onClosed}
       onKeyDown={(event) => event.stopPropagation()}
       onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
-      <div className="dialog-head">
-        <h2 id="draft-title">审核草稿</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="review" id="draft-title">审核草稿</DialogHeader>
       <div className="dialog-body">
         <div className="tabs" role="group" aria-label="草稿操作">
           <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>导出草稿</button>

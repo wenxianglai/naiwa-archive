@@ -57,6 +57,12 @@ export function useMenu<Option>(options: readonly Option[], onPick: (option: Opt
       const up = below < height && above > below;
       list.toggleAttribute('data-above', up);
       list.style.setProperty('--menu-room', `${Math.max(0, up ? above : below)}px`);
+      if (list.hasAttribute('data-fit-inline')) {
+        const left = viewport?.offsetLeft ?? 0;
+        const right = left + (viewport?.width ?? window.innerWidth);
+        const menuLeft = Math.max(left + 8, Math.min(rect.left, right - list.offsetWidth - 8));
+        list.style.setProperty('--menu-left', `${menuLeft - rect.left}px`);
+      }
     };
     place();
     const controller = new AbortController();

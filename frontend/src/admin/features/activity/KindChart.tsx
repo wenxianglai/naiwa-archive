@@ -30,7 +30,7 @@ export function KindChart({ actions, kinds, period, onPick }: KindChartProps) {
   }
 
   return (
-    <section aria-label="每天做了什么">
+    <section aria-label="每天做了什么" className={parts.length === 1 ? 'likes-chart' : undefined}>
       <ChartTable
         label="动态统计"
         columns={['日期', ...parts.map(({ name }) => name)]}
@@ -40,8 +40,7 @@ export function KindChart({ actions, kinds, period, onPick }: KindChartProps) {
           <div className="keys">
             {parts.map(({ kind, name, icon, total, slots }) => (
               <span className="key" key={kind} data-kind={kind}>
-                <Icon name={icon} />
-                {name}
+                {parts.length > 1 && <><Icon name={icon} />{name}</>}
                 <b>{count(hovered === null ? total : slots[hovered])}</b>
               </span>
             ))}
@@ -50,26 +49,26 @@ export function KindChart({ actions, kinds, period, onPick }: KindChartProps) {
         </>}
       >
         <div className="chart">
-          <div className="axis" aria-hidden="true">
+          {parts.length > 1 && <div className="axis" aria-hidden="true">
             <span>{count(top)}</span>
             <span>{count(top / 2)}</span>
             <span>0</span>
-          </div>
+          </div>}
           <div className="plot" onMouseLeave={() => setHovered(null)} onBlur={handleBlur}>
-            <i />
-            <i />
+            {parts.length > 1 && <><i /><i /></>}
             {totals.map((_, slot) => (
               <button
                 key={slot}
                 className="bar"
                 type="button"
                 data-on={slot === (hovered ?? totals.length - 1)}
-                data-dim={hovered !== null && hovered !== slot}
+                data-dim={parts.length > 1 && hovered !== null && hovered !== slot}
                 aria-label={[slotName(period, slot), ...parts.map(({ name, slots }) => `${name} ${slots[slot]}`)].join('，')}
                 onMouseEnter={() => setHovered(slot)}
                 onFocus={() => setHovered(slot)}
                 onClick={() => onPick?.(slot)}
               >
+                {parts.length === 1 && hovered === slot && <em>{count(totals[slot])} 次</em>}
                 {parts
                   .filter(({ slots }) => slots[slot] > 0)
                   .map(({ kind, slots }) => (

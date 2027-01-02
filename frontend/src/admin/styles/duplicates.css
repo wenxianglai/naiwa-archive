@@ -1,13 +1,19 @@
 .page-duplicates {
-  .tools, .scan-actions, .scan-status, .comparison-head, .decision-buttons, .merge-row, .duplicate-pager {
+  .scan-actions, .scan-status, .decision-buttons, .merge-row, .duplicate-pager {
     display: flex;
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
   }
 
-  .tools { justify-content: flex-start; }
-  .scan-actions { margin-left: auto; }
+  .tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .tools > .title-large { grid-column: 1 / -1; }
+  .tools > .tabs { justify-self: start; }
+  .scan-actions { justify-content: flex-end; }
 
   .tabs {
     max-width: 100%;
@@ -31,24 +37,13 @@
 
   .duplicate-desk {
     display: grid;
-    grid-template-columns: clamp(216px, 21vw, 300px) minmax(0, 1fr);
+    grid-template-columns: min(300px, 30%) minmax(0, 1fr);
     align-items: start;
     gap: 32px;
   }
 
   .pair-list, .comparison, .duplicate-compare figure {
     min-width: 0;
-  }
-
-  .pair-list h2, .comparison-head {
-    min-height: 40px;
-    margin-bottom: 12px;
-  }
-
-  .pair-list h2 {
-    display: flex;
-    align-items: center;
-    gap: 8px;
   }
 
   .pair-scroll, .picker-list {
@@ -76,7 +71,11 @@
   .pair-scroll img:first-child { border-radius: 14px 4px 4px 14px; }
   .pair-scroll img + img { margin-left: -6px; border-radius: 4px 14px 14px 4px; }
 
-  .comparison-head, .merge-row {
+  .pair-scroll .row-button[aria-pressed=true] { box-shadow: inset 3px 0 var(--hl); }
+  .pair-scroll .row-button b { flex: 1; }
+  .queue-score { flex: none; font-size: 14px; font-weight: 600; padding-right: 4px; font-variant-numeric: tabular-nums; }
+
+  .merge-row {
     justify-content: space-between;
     overflow-wrap: anywhere;
   }
@@ -110,10 +109,6 @@
     overflow-wrap: anywhere;
   }
 
-  figcaption .picture-code::after {
-    content: ' · ';
-  }
-
   .comparison .duplicate-compare {
     position: relative;
     gap: 12px;
@@ -123,7 +118,8 @@
     position: relative;
     background: var(--panel);
     border-radius: 24px;
-    padding: 4px 12px 16px;
+    padding: 4px;
+    container-type: inline-size;
   }
 
   .comparison figure[data-selected=true] {
@@ -131,19 +127,54 @@
   }
 
   .comparison .duplicate-compare a {
-    height: clamp(300px, 100dvh - 424px, 680px);
-    padding: 56px 0 8px;
+    height: clamp(300px, 100dvh - 382px, 680px);
+    padding: 56px 12px 52px;
     cursor: zoom-in;
   }
 
+  .comparison-shot { position: relative; }
+  .comparison figcaption { padding: 4px 16px 16px; gap: 8px; }
+  .photo-name, .photo-likes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    align-items: baseline;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .photo-name h3 { color: var(--ink); font-size: 18px; line-height: 26px; }
+  .photo-date { margin-left: auto; }
+  .file-spec, .photo-likes {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 32px;
+    padding: 0 12px;
+    border-radius: 20px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-spec b { font-weight: 400; }
+  .photo-likes { align-items: center; flex-wrap: nowrap; gap: 4px; }
+  .photo-likes .icon { width: 16px; height: 16px; color: var(--yellow); }
+  .comparison :is(.file-spec, .photo-likes) {
+    position: absolute;
+    bottom: 10px;
+    background: var(--page);
+    pointer-events: none;
+  }
+  .comparison .file-spec { left: 10px; max-width: calc(100% - 110px); }
+  .comparison .photo-likes { right: 10px; }
+  .merge-dialog .file-spec, .merge-dialog .photo-likes { display: inline-flex; padding: 0; margin-right: 8px; }
   .comparison [data-diff=true] { color: var(--ink); font-weight: 600; }
-  .compare-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); }
+  .compare-stats { display: flex; flex-wrap: wrap; gap: 6px; color: var(--muted); }
   .comparison .compare-stats span {
     font-size: 13px;
     padding: 2px 8px;
     background: var(--page);
     border-radius: 20px;
   }
+  .comparison .compare-stats [data-diff=true] { box-shadow: inset 0 0 0 1.5px var(--ink); }
 
   .keep-photo, .pair-score {
     position: absolute;
@@ -154,9 +185,11 @@
     padding: 6px 12px;
     font-weight: 600;
   }
+  .keep-photo { top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 4px; height: 32px; font-size: 14px; }
+  .keep-photo .icon { width: 16px; height: 16px; }
   .keep-photo[aria-pressed=true] { background: var(--ink); color: var(--page); }
   .pair-score {
-    top: 42%;
+    top: 44%;
     left: 50%;
     transform: translate(-50%, -50%);
     display: grid;
@@ -164,13 +197,17 @@
     text-align: center;
     width: 76px;
     height: 76px;
-    font-size: 18px;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 24px;
     box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
     pointer-events: none;
   }
   .pair-score small { color: var(--muted); font-size: 12px; font-weight: 500; }
 
-  .decision-buttons, .duplicate-pager {
+  .decision-buttons { margin-top: 16px; }
+  .decision-buttons [aria-keyshortcuts=n] { margin-left: auto; }
+  .duplicate-pager {
     justify-content: center;
     margin-top: 24px;
   }
@@ -250,6 +287,24 @@
     padding: 0 8px;
   }
 
+  @container (max-width: 300px) {
+    .comparison .photo-name h3 { flex-basis: 100%; font-size: 16px; line-height: 22px; }
+    .comparison .photo-date { margin-left: 0; }
+    .comparison .picture-code, .comparison .file-spec span { display: none; }
+    .comparison figcaption { padding: 0 8px 10px; }
+    .comparison .file-spec { left: 6px; max-width: calc(100% - 76px); }
+    .comparison .photo-likes { right: 6px; }
+    .comparison :is(.file-spec, .photo-likes) { bottom: 6px; padding-inline: 6px; font-size: 12px; line-height: 28px; }
+    .keep-photo { top: 6px; left: 6px; }
+  }
+
+  @container (max-width: 155px) {
+    .comparison .file-spec { left: 4px; max-width: calc(100% - 52px); }
+    .comparison .photo-likes { right: 4px; max-width: 44px; gap: 2px; }
+    .comparison .photo-likes .icon { width: 12px; flex: none; }
+    .comparison :is(.file-spec, .photo-likes) { padding-inline: 4px; }
+  }
+
   @media (max-width: 1040px) {
     .duplicate-desk {
       grid-template-columns: minmax(0, 1fr);
@@ -262,14 +317,11 @@
     }
 
     .pair-scroll .row-button {
-      width: 220px;
+      width: auto;
       flex: none;
     }
 
-    .pair-list h2, .comparison-head {
-      min-height: 24px;
-      margin-bottom: 8px;
-    }
+    .pair-scroll .row-button b { display: none; }
 
     .duplicate-compare :is(a, .sk-comparison-image) {
       height: min(43vw, 320px);
@@ -277,18 +329,16 @@
   }
 
   @media (max-width: 560px) {
-    .comparison .duplicate-compare a { height: 58vw; }
-    .pair-score { width: 58px; height: 58px; font-size: 14px; top: 34%; }
-    .comparison figure { padding-inline: 6px; border-radius: 16px; }
+    .tools { grid-template-columns: minmax(0, 1fr); }
+    .comparison .duplicate-compare a { height: 240px; padding: 48px 4px 44px; }
+    .pair-score { width: 56px; height: 56px; font-size: 15px; top: 132px; line-height: 20px; }
+    .pair-score small { line-height: 14px; font-size: 11px; }
     .decision-buttons .button { flex: 1 1 38%; min-width: 0; }
     .scan-actions, .decision-buttons, .duplicate-compare {
       gap: 8px;
     }
 
-    .scan-actions {
-      width: 100%;
-      justify-content: space-between;
-    }
+    .scan-actions > .sk { max-width: calc((100% - 16px) / 3); }
 
     .button-small {
       min-width: 0;
@@ -321,19 +371,6 @@
 
     figcaption .picture-code::after {
       content: none;
-    }
-
-    .dialog {
-      width: calc(100% - 20px);
-    }
-
-    .dialog-body {
-      padding-inline: 16px;
-    }
-
-    .dialog-foot {
-      margin-inline: -16px;
-      padding-inline: 16px;
     }
 
     .undo-split {

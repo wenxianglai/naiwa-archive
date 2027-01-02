@@ -53,6 +53,16 @@ export function timeOf(time: string): string {
   return `${day} ${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
 }
 
+/** 同一天和前一天以本地日历为准。 */
+export function recentTime(time: string, now = new Date()): string {
+  const stamp = timeOf(time);
+  const day = dateOf(time);
+  if (day === dateOf(now.toISOString())) return '今天 ' + stamp.slice(-5);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  return day === dateOf(yesterday.toISOString()) ? '昨天 ' + stamp.slice(-5) : stamp;
+}
+
 /** 文件的大小：25012 → 25 KB */
 export function weightOf(bytes: number): string {
   const kilobytes = bytes / 1024;

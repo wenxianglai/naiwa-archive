@@ -1,6 +1,7 @@
-import type { ComponentPropsWithoutRef, MouseEvent, PointerEvent, RefObject } from 'react';
+import type { ComponentPropsWithoutRef, MouseEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import { useLayoutEffect, useRef } from 'react';
 import { Icon } from '../../components/Icon';
+import { NavIcon, type NavIconName } from './NavIcon';
 import { leaveDialog } from '../messages';
 
 interface DialogProps extends Omit<ComponentPropsWithoutRef<'dialog'>, 'onClose' | 'onClick'> {
@@ -49,6 +50,30 @@ export function Dialog({ ref, onClosed, ...props }: DialogProps) {
         if (event.target === event.currentTarget) onClosed();
       }}
     />
+  );
+}
+
+export function DialogHeader({ icon, id, children }: { icon: NavIconName; id?: string; children: ReactNode }) {
+  return (
+    <div className="dialog-head">
+      <NavIcon name={icon} />
+      <h2 id={id}>{children}</h2>
+      <CloseButton />
+    </div>
+  );
+}
+
+export function DialogOption({ icon, label, description }: {
+  icon: NavIconName; label: string; description: string;
+}) {
+  return (
+    <>
+      <span className="dialog-option-icon"><NavIcon name={icon} /></span>
+      <span className="dialog-option-copy">
+        <span className="dialog-option-label">{label}</span>
+        <span className="dialog-option-description">{description}</span>
+      </span>
+    </>
   );
 }
 

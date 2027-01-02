@@ -27,7 +27,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  min-height: 44px;
+  min-height: 48px;
 }
 
 .top .task-progress {
@@ -47,12 +47,23 @@
 }
 
 .verdict > .mark {
+  flex: none;
   width: 56px;
   height: 56px;
   padding: 14px;
   background: var(--page);
   border-radius: 50%;
 }
+
+.verdict [role="status"] {
+  flex: 1 0 min(220px, 60%);
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.verdict + .health { padding-top: 32px; }
+.verdict + .health .health-heading { margin-top: 0; }
 
 .verdict h2 {
   font-size: 24px;
@@ -68,10 +79,15 @@
 .summary p {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px 16px;
   margin-top: 8px;
   font-size: 13px;
+  line-height: 18px;
 }
+
+.summary span { display: inline-flex; align-items: center; gap: 4px; }
+.summary .mark { width: 16px; height: 16px; }
 
 .states {
   display: flex;
@@ -739,9 +755,14 @@ section + section {
   .cols { grid-template-columns: minmax(0, 1fr); }
   .panel, .verdict, .algorithm-result { padding: 16px; }
   .summary { width: 100%; }
+  .summary p { justify-content: flex-start; }
 }
 
 @media (max-width: 600px) {
+  .top h1 { width: 100%; }
+  .when { margin-left: 0; }
+  .verdict { margin-top: 16px; gap: 12px; }
+  .verdict > .mark { width: 44px; height: 44px; padding: 8px; }
   .summary p { font-size: 12px; }
   .verdict h2 { font-size: 20px; line-height: 28px; }
   .tile .past { width: min(60px, 20%); gap: 1px; }

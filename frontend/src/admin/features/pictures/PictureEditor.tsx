@@ -1,11 +1,14 @@
 import type { Ref } from 'react';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { LoadingStatus } from '../../../components/Skeleton';
-import { SeriesPicker, TagPicker } from '../../components/LabelEditor';
+import { Icon } from '../../../components/Icon';
+import { QueueLabels } from '../review/QueueControls';
 import { PressButton } from '../../components/PressButton';
 import { ReadyImage } from '../../components/ReadyImage';
 import { canRestore } from '../../data/status';
 import { RestoreButton } from '../../components/RestoreButton';
+import { useConfirmation } from '../../components/useConfirmation';
 import type { Picture } from '../../data/api';
 import { api, imageOf, labelsOf } from '../../data/api';
 import { chooseFiles } from '../../data/files';
@@ -13,12 +16,12 @@ import { names, readLibrary } from '../../data/library';
 import { codeOf, count, dateOf, mention, nameOf, weightOf } from '../../format';
 import { useKeys } from '../../hooks';
 import type { LabelForm } from '../../labels';
-import { formOf, labelsIn, LONGEST_NAME, seriesIn, tagsIn } from '../../labels';
+import { formOf, labelsIn } from '../../labels';
 import { attempt, say } from '../../messages';
 import { ContributorDialog } from './ContributorDialog';
 
 export interface EditorHandle {
-  canLeave: () => boolean;
+  beforeLeave: (proceed: () => void) => void;
 }
 
 interface PictureEditorProps {
@@ -63,6 +66,7 @@ function PicturePreview({ image, picture }: { image: HTMLImageElement; picture: 
 }
 
 export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEditorProps) {
+  const { ask, confirmation } = useConfirmation();
   const editor = useRef<HTMLElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
@@ -75,26 +79,37 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
   const form = draft?.form ?? formOf(picture);
   const old = draft ? { ...draft.before, digest: picture.digest } : picture;
   const changed = JSON.stringify(labelsIn(form)) !== JSON.stringify(labelsOf(old));
-  function canLeave() {
-    if (saving) return false;
-    if (!changed) return true;
-    if (!window.confirm('放弃这张图片尚未保存的修改？')) return false;
-    setDraft(null);
-    return true;
+  function beforeLeave(proceed: () => void) {
+    if (saving) return;
+    if (!changed) return proceed();
+    void ask({
+      icon: 'pictures', title: '放弃修改', action: '放弃修改', danger: true,
+      message: '放弃这张图片尚未保存的修改？',
+    }).then(accepted => {
+      if (!accepted) return;
+      // 先卸下离开拦截，再继续原来的跳转。
+      flushSync(() => setDraft(null));
+      proceed();
+    });
   }
-  useImperativeHandle(ref, () => ({ canLeave }));
+  useImperativeHandle(ref, () => ({ beforeLeave }));
 
   useEffect(() => {
     if (!changed && !saving) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     function leave(event: Event) {
       if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
-      if (!(event.target instanceof Element) || !event.target.closest('.header a, .nav-search')) return;
-      if (event.type === 'click' && !event.target.closest('a')) return;
-      if (!canLeave()) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+      if (!(event.target instanceof Element)) return;
+      const target = event.type === 'click' ? event.target.closest<HTMLAnchorElement>('.header a')
+        : event.target.closest<HTMLFormElement>('form.nav-search');
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      beforeLeave(() => {
+        if (!target.isConnected) return;
+        if (target instanceof HTMLFormElement) target.requestSubmit();
+        else target.click();
+      });
     }
     window.addEventListener('beforeunload', warn);
     document.addEventListener('click', leave, true);
@@ -168,7 +183,10 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
     const {
       files: [file],
     } = await chooseFiles({ many: false });
-    if (file && window.confirm(`已核对「${file.name}」的内容和水印？确认后将替换当前图片并立即公开。`)) {
+    if (file && await ask({
+      icon: 'pictures', title: '替换图片', action: '确认替换',
+      message: `确认审核通过「${file.name}」？通过水印检测后将替换当前图片并立即公开。`,
+    })) {
       await replaceWith(file);
     }
   }
@@ -184,8 +202,12 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
 
   return (
     <aside className="edit-layout" inert={saving} aria-label="编辑图片" ref={editor} tabIndex={-1}>
+      {confirmation}
       <div className="edit-picture">
         <PicturePreview image={image} picture={picture} />
+        <button className="icon-button close-editor" type="button" aria-label="收起" title="收起" onClick={onClosed}>
+          <Icon name="close" />
+        </button>
         {!picture.deleted && (
           <div className="picture-actions">
             <PressButton className="text-button" onPress={replace}>
@@ -204,35 +226,21 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
       <div className="edit-side">
         <div className="editor-meta">
           <span>{codeOf(picture.id)}</span>
-          <span>{picture.deleted ? '已下架' : '展示中'}</span>
-          <button type="button" className="text-button" onClick={onClosed}>收起</button>
+          <span className="picture-status" data-deleted={picture.deleted}>
+            <Icon name={picture.deleted ? 'close' : 'check'} />{picture.deleted ? '已下架' : '展示中'}
+          </span>
         </div>
-        <fieldset className="label-editor" disabled={picture.deleted}>
-          <label className="field">
-            <span className="label">名称</span>
-            <input id="picture-name" className="input" type="text" autoComplete="off"
-              maxLength={LONGEST_NAME} value={form.name} placeholder="给它起个名字"
-              onChange={(event) => edit({ ...form, name: event.target.value })} />
-          </label>
-          <details>
-            <summary>合集　{seriesIn(form.series) || '没有合集'}</summary>
-            <SeriesPicker names={allNames} choice={form.series} onChange={(series) => edit({ ...form, series })} />
-          </details>
-          <details>
-            <summary>标签　{tagsIn(form.tags).join('、') || '还没有标签'}</summary>
-            <TagPicker names={allNames} choice={form.tags} onChange={(tags) => edit({ ...form, tags })} />
-          </details>
-        </fieldset>
+        <QueueLabels key={picture.id} names={allNames} form={form} disabled={picture.deleted} onChange={edit} />
         {picture.deleted && <p className="muted">先把图片上架，才能修改名称、合集和标签。</p>}
-        <div className="picture-credit">
-          <span>{picture.contributor_id ? `投稿人 · ${picture.contributor_name ?? ''} #${picture.contributor_id}` : '尚未指定投稿人'}</span>
-          {!picture.deleted && (
-            <button className="text-button" type="button" onClick={() => setEditingCredit(true)}>
-              设置投稿人
-            </button>
-          )}
-        </div>
         <dl className="facts">
+          <dt>投稿人</dt>
+          <dd>
+            <button className="credit-link" type="button" disabled={picture.deleted} title="设置投稿人"
+              onClick={() => setEditingCredit(true)}>
+              {picture.contributor_id ? `${picture.contributor_name ?? ''} #${picture.contributor_id}` :
+                picture.deleted ? '尚未指定' : '设置投稿人'}
+            </button>
+          </dd>
           <dt>收录时间</dt>
           <dd>{dateOf(picture.created_at)}</dd>
           <dt>点赞</dt>
@@ -245,12 +253,12 @@ export function PictureEditor({ ref, picture, ids, onShow, onClosed }: PictureEd
           <dd>{weightOf(picture.bytes)}</dd>
         </dl>
         <div className="button-pair">
-          <PressButton className="button button-quiet" onPress={() => write(flip)}>
+          <PressButton className="button button-small button-quiet" onPress={() => write(flip)}>
             {picture.deleted ? '上架' : '下架'}
           </PressButton>
           {!picture.deleted && (
-            <PressButton className="button button-save" ref={saveRef} onPress={() => write(save)}>
-              保存
+            <PressButton className="button button-small button-save" ref={saveRef} onPress={() => write(save)}>
+              保存 <kbd aria-hidden="true">{navigator.platform.startsWith('Mac') ? '⌘S' : 'Ctrl S'}</kbd>
             </PressButton>
           )}
         </div>

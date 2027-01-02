@@ -1,11 +1,14 @@
+import { EmptyPanel } from '../components/EmptyPanel';
 import { useState } from 'react';
+import { Avatar } from '../components/Avatar';
+import { useAuthorAvatars } from '../features/review/useAuthorAvatars';
 import { Link } from 'react-router-dom';
 import { QueueLabels, QueueSteps, revealSelection } from '../features/review/QueueControls';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import { api, submissionImageOf, type PendingSubmission } from '../data/api';
 import { pendingSubmissions } from '../data/status';
-import { codeOf, count, timeOf } from '../format';
+import { codeOf, timeOf } from '../format';
 import { useTitle } from '../hooks';
 import { formOf, labelsIn } from '../labels';
 import { say } from '../messages';
@@ -23,11 +26,13 @@ export function SubmissionsPage() {
 }
 
 type Data = Awaited<ReturnType<typeof load>>;
+const scanKey = (row: PendingSubmission) => row.id + '/' + row.digest;
 
 function Queue({ initial }: { initial: Data }) {
   const [data, setData] = useState(initial);
   const [selected, select] = useState<number>();
   const [busy, setBusy] = useState(false);
+  const avatars = useAuthorAvatars(!!data.items.length);
   const index = Math.max(0, data.items.findIndex((item) => item.id === selected));
   const current = data.items[index];
 
@@ -64,28 +69,31 @@ function Queue({ initial }: { initial: Data }) {
   return (
     <main className="page page-submissions">
       <div className="tools">
-        <Link className="text-button" to="/review">返回审核</Link>
-        <h1 className="title-large">用户投稿 <span className="badge">{count(data.count)}</span></h1>
-        <PressButton className="button button-quiet button-small" disabled={busy} onPress={refresh}>刷新队列</PressButton>
+        <Link className="submission-back" aria-label="返回审核" to="/review">←</Link>
+        <h1 className="title-large">用户投稿</h1>
+        <PressButton className="button button-quiet button-small refresh-queue" disabled={busy} onPress={refresh}>刷新队列</PressButton>
       </div>
       {!current ? (
-        <section className="empty"><h2>没有待审核的投稿</h2><p>用户提交的图片会按投稿时间排列。</p></section>
+        <EmptyPanel kind="submissions">暂无待审核的投稿</EmptyPanel>
       ) : (
         <div className="submission-desk">
-          <nav aria-label="待审核投稿">
-            {data.items.map((row) => (
-              <button key={row.id} className="queue-tile" title={`${row.username} · 投稿 #${row.id}`}
-                ref={selected === row.id ? revealSelection : undefined}
-                type="button" disabled={busy} aria-current={row.id === current.id}
-                onClick={() => select(row.id)}>
-                <img src={submissionImageOf(row.id, true)} loading="lazy" alt="" />
-                <span>投稿 #{row.id}<small>{row.username} #{row.user_id}</small></span>
-              </button>
-            ))}
-            {data.count > data.items.length && <p className="muted">先显示最早的 100 张，处理后自动补入。</p>}
-          </nav>
+          <div className="submission-list">
+            <nav aria-label="待审核投稿">
+              {data.items.map((row) => (
+                <button key={row.id} className="queue-tile" title={`${row.username} · 投稿 #${row.id}`}
+                  ref={selected === row.id ? revealSelection : undefined}
+                  type="button" disabled={busy} aria-current={row.id === current.id}
+                  onClick={() => select(row.id)}>
+                  <img src={submissionImageOf(row.id, true)} loading="lazy" alt="" />
+                  <span>投稿 #{row.id}<small>{row.username} #{row.user_id}</small></span>
+                </button>
+              ))}
+              {data.count > data.items.length && <p className="muted">先显示最早的 100 张，处理后自动补入。</p>}
+            </nav>
+          </div>
           <div className="review-focus">
-            <Review key={current.id} row={current} names={data.names} busy={busy} decide={decide}
+            <Review key={scanKey(current)} row={current}
+              avatar={avatars.get(current.user_id) ?? null} names={data.names} busy={busy} decide={decide}
               index={index} total={data.items.length} move={move} />
           </div>
         </div>
@@ -96,6 +104,7 @@ function Queue({ initial }: { initial: Data }) {
 
 interface Props {
   row: PendingSubmission;
+  avatar: number | null;
   names: Data['names'];
   busy: boolean;
   index: number;
@@ -104,7 +113,7 @@ interface Props {
   decide: (decision: Parameters<typeof api.reviewSubmission>[1]) => Promise<void>;
 }
 
-function Review({ row, names, busy, decide, index, total, move }: Props) {
+function Review({ row, avatar, names, busy, decide, index, total, move }: Props) {
   const [form, setForm] = useState(() => formOf({ name: null, tag: [], series: null }));
   const [reason, setReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
@@ -118,10 +127,12 @@ function Review({ row, names, busy, decide, index, total, move }: Props) {
             onLoad={() => setReady(true)} onError={() => setFailed(true)} />
         </a>
         <figcaption>
-          <b>{row.username} #{row.user_id} · 投稿 #{row.id}</b>
-          <span>
-            {failed ? '图片不可用，请刷新队列' : `${row.width} × ${row.height} · ${timeOf(row.created_at)} 提交`}
-          </span>
+          {failed && <b role="status">图片不可用，请刷新队列</b>}
+          <div className="submission-caption">
+            <Avatar user={{ username: row.username, avatar_id: avatar }} />
+            <strong>{row.username}#{row.user_id}</strong>
+            <span>{timeOf(row.created_at)} · {row.width} × {row.height}</span>
+          </div>
         </figcaption>
         <QueueSteps index={index} total={total} move={move} disabled={busy || rejecting} />
       </figure>

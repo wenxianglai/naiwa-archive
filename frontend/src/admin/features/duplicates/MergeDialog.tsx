@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Bone, LoadingStatus } from '../../../components/Skeleton';
-import { Dialog, CloseButton } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { Group, LabelEditor, Pick } from '../../components/LabelEditor';
 import { PageData } from '../../components/PageData';
 import { PressButton } from '../../components/PressButton';
@@ -77,7 +77,7 @@ export function MergeDialog({ pair, keep, close, done }: MergeProps) {
   const ref = useRef<HTMLDialogElement>(null);
   return (
     <Dialog ref={ref} className="dialog merge-dialog" aria-label="合并图片" onClosed={close}>
-      <div className="dialog-head"><h2>合并图片</h2><CloseButton /></div>
+      <DialogHeader icon="duplicates">合并图片</DialogHeader>
       <div className="dialog-body">
         <Compare pair={pair} />
         <PageData read={() => Promise.all([duplicates.preview(pair, {}), api.names()])} skeleton={<MergeSkeleton />}>
@@ -206,7 +206,7 @@ export function UndoDialog({ id, close, done }: UndoProps) {
   const ref = useRef<HTMLDialogElement>(null);
   return (
     <Dialog ref={ref} className="dialog merge-dialog" aria-label="撤销合并" onClosed={close}>
-      <div className="dialog-head"><h2>撤销合并</h2><CloseButton /></div>
+      <DialogHeader icon="duplicates">撤销合并</DialogHeader>
       <div className="dialog-body">
         <PageData read={() => duplicates.previewUndo(id, {})} skeleton={<MergeSkeleton undo />}>
           {(initial) => <UndoChoices initial={initial} id={id} done={done} />}

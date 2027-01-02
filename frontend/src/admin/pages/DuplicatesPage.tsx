@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState, type Dispatch, type SetStateAction } from 'react';
 import { Bone, LoadingStatus } from '../../components/Skeleton';
 import { PageData } from '../components/PageData';
 import { SkeletonTabs } from '../components/PageSkeleton';
 import { PressButton } from '../components/PressButton';
-import { api, imageOf } from '../data/api';
+import { useConfirmation } from '../components/useConfirmation';
+import { api, imageOf, request } from '../data/api';
 import { duplicates, PAGE_SIZE, type Job, type Pair, type ScanMode, type Selection, type Status } from '../data/duplicates';
+import { pendingDuplicates } from '../data/status';
 import { Compare, History, ManualPicker } from '../features/duplicates/Review';
 import { MergeDialog, UndoDialog } from '../features/duplicates/MergeDialog';
-import { count } from '../format';
+import { count, nameOf } from '../format';
 import { useTitle } from '../hooks';
 import { dismiss, say } from '../messages';
 
@@ -19,13 +21,14 @@ const tabs = {
   history: '合并记录',
 };
 type Tab = keyof typeof tabs;
+type Totals = Partial<Record<Tab, number>>;
+const sections = Object.keys(tabs) as Tab[];
 type Action = { kind: 'pick' } | { kind: 'merge'; pair: Selection; keep?: number } | { kind: 'undo'; id: number };
 
 function ComparisonSkeleton({ tab }: { tab: Status }) {
   return (
     <div className="duplicate-desk">
       <div className="pair-list">
-        <h2 className="title-small">{tabs[tab]}<Bone width={36} height={22} /></h2>
         <div className="pair-scroll">
           {Array.from({ length: 10 }, (_, i) => (
             <div key={i} className="row-button">
@@ -37,7 +40,6 @@ function ComparisonSkeleton({ tab }: { tab: Status }) {
         </div>
       </div>
       <div className="comparison">
-        <div className="comparison-head"><Bone width={108} height={16} /><Bone width={132} /></div>
         <div className="duplicate-compare">
           {[0, 1].map((i) => (
             <figure key={i}>
@@ -84,7 +86,8 @@ function DuplicatePageSkeleton() {
   return (
     <div className="page page-duplicates">
       <div className="tools skeleton" aria-hidden="true">
-        <SkeletonTabs labels={Object.values(tabs)} />
+        <h1 className="title-large">查重</h1>
+        <SkeletonTabs labels={Object.values(tabs)} counts />
         <div className="scan-actions">
           <Bone width={110} height={38} /><Bone width={84} height={38} /><Bone width={110} height={38} />
         </div>
@@ -118,10 +121,16 @@ function Desk({ initial }: { initial: Job }) {
   const [tab, setTab] = useState<Tab>('pending');
   const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState(0);
+  const [totals, setTotals] = useState<Totals>({});
+  useEffect(() => {
+    if (totals.pending !== undefined) pendingDuplicates.set(totals.pending);
+  }, [totals.pending]);
+  const knownTotals = useEffectEvent(() => totals);
   const [action, setAction] = useState<Action | null>(null);
   const running = ['running', 'publishing', 'stopping'].includes(job.state);
 
   function refresh() {
+    setTotals({});
     setVersion((v) => v + 1);
   }
 
@@ -129,8 +138,25 @@ function Desk({ initial }: { initial: Job }) {
     dismiss();
     setTab(next);
     setOffset(0);
-    refresh();
+    if (next === tab) refresh();
   }
+
+  // 未打开的标签只取一条记录来读取总数，统计失败不影响复核。
+  useEffect(() => {
+    const controller = new AbortController();
+    const known = knownTotals();
+    for (const key of sections) {
+      if (key === tab || known[key] !== undefined) continue;
+      const path = key === 'history' ? 'merges?' : `duplicates?status=${key}&`;
+      request<{ total: number }>(path + 'limit=1', { signal: controller.signal }).then(
+        ({ total }) => {
+          if (!controller.signal.aborted) setTotals(old => ({ ...old, [key]: total }));
+        },
+        () => {},
+      );
+    }
+    return () => controller.abort();
+  }, [tab, version]);
 
   useEffect(() => {
     if (!running || pollFailed) return;
@@ -151,7 +177,10 @@ function Desk({ initial }: { initial: Job }) {
 
   function merged(id: number) {
     setAction(null);
-    switchTab('history');
+    dismiss();
+    setTab('history');
+    setOffset(0);
+    refresh();
     say('两张图片已合并', () => setAction({ kind: 'undo', id }));
   }
 
@@ -176,9 +205,9 @@ function Desk({ initial }: { initial: Job }) {
       <div className="tools">
         <h1 className="title-large">查重</h1>
         <div className="tabs" role="tablist" aria-label="查重">
-          {(Object.keys(tabs) as Tab[]).map((key) => (
+          {sections.map((key) => (
             <button key={key} role="tab" aria-selected={tab === key} onClick={() => switchTab(key)}>
-              {tabs[key]}
+              {tabs[key]}{totals[key] !== undefined && <span className="badge">{count(totals[key])}</span>}
             </button>
           ))}
         </div>
@@ -215,6 +244,7 @@ function Desk({ initial }: { initial: Job }) {
         >
           {({ items, total }) => (
             <>
+              <ActiveCount tab={tab} total={total} update={setTotals} />
               <History items={items} onUndo={(id) => setAction({ kind: 'undo', id })} />
               <Pager offset={offset} total={total} move={setOffset} />
             </>
@@ -228,7 +258,8 @@ function Desk({ initial }: { initial: Job }) {
         >
           {({ items, total }) => (
             <>
-              <Queue items={items} tab={tab} total={total} offset={offset} onMerge={(pair, keep) => setAction({ kind: 'merge', pair, keep })}
+              <ActiveCount tab={tab} total={total} update={setTotals} />
+              <Queue items={items} tab={tab} offset={offset} onMerge={(pair, keep) => setAction({ kind: 'merge', pair, keep })}
                 reload={() => {
                   if (items.length === 1 && offset) setOffset(offset - PAGE_SIZE);
                   refresh();
@@ -245,6 +276,17 @@ function Desk({ initial }: { initial: Job }) {
   );
 }
 
+function ActiveCount({ tab, total, update }: {
+  tab: Tab;
+  total: number;
+  update: Dispatch<SetStateAction<Totals>>;
+}) {
+  useEffect(() => {
+    update(old => ({ ...old, [tab]: total }));
+  }, [tab, total, update]);
+  return null;
+}
+
 function Pager({ offset, total, move }: { offset: number; total: number; move: (offset: number) => void }) {
   if (!offset && total <= PAGE_SIZE) return null;
   return (
@@ -259,16 +301,16 @@ function Pager({ offset, total, move }: { offset: number; total: number; move: (
 
 interface QueueProps {
   items: Pair[];
-  total: number;
   offset: number;
   tab: Status;
   onMerge: (pair: Selection, keep?: number) => void;
   reload: () => void;
 }
 
-const score = (pair: Pair) => (100 * pair.score).toFixed(1) + '%';
+const score = (pair: Pair) => Number((100 * pair.score).toFixed(1)) + '%';
 
-function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
+function Queue({ items, offset, tab, onMerge, reload }: QueueProps) {
+  const { ask, confirmation } = useConfirmation();
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [keep, setKeep] = useState<number>();
@@ -282,7 +324,10 @@ function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
 
   async function openMerge() {
     if (tab !== 'confirmed') {
-      if (!window.confirm('先确认这对图片重复，再预览合并。取消合并后，图片对仍在「已确认」中。')) return;
+      if (!await ask({
+        icon: 'duplicates', title: '确认重复图片', action: '确认重复',
+        message: '先确认这对图片重复，再预览合并。取消合并后，图片对仍在「已确认」中。',
+      })) return;
       setBusy(true);
       try {
         await duplicates.decide(pair, 'confirm');
@@ -307,22 +352,21 @@ function Queue({ items, total, offset, tab, onMerge, reload }: QueueProps) {
 
   return (
     <div className="duplicate-desk">
-      <section className="pair-list">
-        <h2 className="title-small">{tabs[tab]} <span className="badge">{count(total)}</span></h2>
+      {confirmation}
+      <section className="pair-list" aria-label={tabs[tab]}>
         <div className="pair-scroll">
           {items.map((row, i) => (
-            <button key={row.id} disabled={busy} className="row-button" aria-pressed={index === i} onClick={() => { dismiss(); setKeep(undefined); setIndex(i); }}>
+            <button key={row.id} disabled={busy} className="row-button" aria-pressed={index === i}
+              aria-label={`${nameOf(row.a)} 和 ${nameOf(row.b)}，相似 ${score(row)}`}
+              title={`#${row.a.id} · #${row.b.id} · ${row.model_version} · 第 ${count(offset + i + 1)} 对`}
+              onClick={() => { dismiss(); if (index !== i) setKeep(undefined); setIndex(i); }}>
               {[row.a, row.b].map((pic) => <img key={pic.id} loading="lazy" src={imageOf(pic.id, 320, pic.digest)} alt="" />)}
-              <span><b>#{row.a.id} · #{row.b.id}</b><small>{score(row)} 相似</small></span>
+              <b>{nameOf(row.a)}</b><span className="queue-score">{score(row)}</span>
             </button>
           ))}
         </div>
       </section>
-      <section className="comparison">
-        <div className="comparison-head">
-          <h2 className="title-small">比较图片</h2>
-          <span className="muted">{pair.model_version} · 第 {count(offset + index + 1)} 对</span>
-        </div>
+      <section className="comparison" aria-label={`比较图片 · 第 ${count(offset + index + 1)} 对 · ${pair.model_version}`}>
         <Compare pair={pair} score={score(pair)} keep={keep}
           choose={tab === 'dismissed' || busy ? undefined : setKeep} />
         <div className="decision-buttons">

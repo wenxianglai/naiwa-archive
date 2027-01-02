@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bone, LoadingStatus } from '../../../components/Skeleton';
 import { Avatar } from '../../components/Avatar';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { api, type Picture, type User } from '../../data/api';
 import { readLibrary } from '../../data/library';
@@ -88,10 +88,7 @@ export function ContributorDialog({ selected, onClosed, onSaved }: ContributorDi
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.stopPropagation();
       }}
     >
-      <div className="dialog-head">
-        <h2 id="credit-title">设置投稿人</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="users" id="credit-title">设置投稿人</DialogHeader>
       <div className="dialog-body credit-body">
         <div>
           <p>

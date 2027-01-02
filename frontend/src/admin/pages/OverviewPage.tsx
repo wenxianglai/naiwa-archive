@@ -1,15 +1,19 @@
-// 概览：等审核的图片、近 14 天的图表、馆里现在、最受欢迎和最近变动。
+// 概览：等审核的图片、近 14 天的图表、图库统计、最受欢迎和最近变动。
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { LoadingStatus } from '../../components/Skeleton';
 import { SITE } from '../components/Header';
+import { NavIcon, type NavIconName } from '../components/NavIcon';
 import { PageData } from '../components/PageData';
-import { PreviewSkeleton } from '../components/PageSkeleton';
-import type { Overview } from '../data/api';
+import type { InboxPreview, Overview } from '../data/api';
 import { api, imageOf, waitingImageOf } from '../data/api';
-import { pendingComments, pendingSubmissions } from '../data/status';
+import { duplicates, type Pair } from '../data/duplicates';
+import { libraryName, pendingDuplicates, pendingComments, pendingSubmissions } from '../data/status';
 import { DayChart } from '../features/overview/DayChart';
 import { useInboxPreview } from '../features/overview/useInboxPreview';
-import { codeOf, count, nameOf, timeOf } from '../format';
+import { observeThumbnail } from '../features/review/thumbnail';
+import { codeOf, count, nameOf } from '../format';
 import { useTitle } from '../hooks';
 import { useCollectionMotion } from '../useCollectionMotion';
 
@@ -20,16 +24,12 @@ export function OverviewPage() {
     <PageData read={api.overview} skeleton="overview">
       {(overview) => (
         <main className="page page-overview" ref={overviewRef}>
-          <Waiting empty={overview.totals.pictures === 0} />
           <Queues />
-          <div className="cols">
-            <DayChart days={overview.days} />
-            <Facts overview={overview} />
-          </div>
-          <div className="two">
-            <Popular pictures={overview.popular} />
-            <Changes changes={overview.changes} />
-          </div>
+          <Waiting empty={overview.totals.pictures === 0} />
+          <Facts overview={overview} />
+          <DayChart days={overview.days} />
+          <Popular pictures={overview.popular} />
+          <Changes changes={overview.changes} />
         </main>
       )}
     </PageData>
@@ -39,25 +39,137 @@ export function OverviewPage() {
 function Queues() {
   const submissions = pendingSubmissions.use();
   const comments = pendingComments.use();
+  const rawPairs = pendingDuplicates.use();
+  const pairs = rawPairs ?? 0;
+  const library = libraryName.use();
+  const [samples, setSamples] = useState<Pair[]>([]);
+  useEffect(() => {
+    if (library !== '正式图库') return;
+    const controller = new AbortController();
+    duplicates.previewPending(controller.signal)
+      .then(({ total, items }) => {
+        if (!controller.signal.aborted) {
+          pendingDuplicates.set(total);
+          setSamples(items);
+        }
+      }).catch(() => {}); // 查重预览不影响其他待办
+    return () => controller.abort();
+  }, [library]);
+  const items: readonly {
+    to: string;
+    icon: NavIconName;
+    label: string;
+    pending: number;
+    meta: string;
+    previews?: readonly Pair[];
+  }[] = [
+    {
+      to: '/review/submissions',
+      icon: 'submissions',
+      label: '用户投稿',
+      pending: submissions,
+      meta: submissions > 0 ? `${count(submissions)} 份待审` : '暂无待审',
+    },
+    {
+      to: '/comments',
+      icon: 'comments',
+      label: '评论审核',
+      pending: comments,
+      meta: comments > 0 ? `${count(comments)} 条待审` : '暂无待审',
+    },
+    {
+      to: '/duplicates',
+      icon: 'duplicates',
+      label: '查重',
+      pending: pairs,
+      meta: pairs > 0
+        ? `${count(pairs)} 组待复核`
+        : rawPairs === undefined ? '查看候选' : '暂无待复核',
+      previews: samples,
+    },
+  ];
   return (
-    <nav className="queues" aria-label="其他待办">
-      <Link to="/review/submissions">
-        <Icon name="upload" />用户投稿
-        {submissions > 0 && <span>{count(submissions)}</span>}
-        <Icon name="chevron-right" />
-      </Link>
-      <Link to="/comments">
-        <Icon name="comment" />评论审核
-        {comments > 0 && <span>{count(comments)}</span>}
-        <Icon name="chevron-right" />
-      </Link>
-      <Link to="/duplicates"><Icon name="search" />查重 <Icon name="chevron-right" /></Link>
+    <nav className="queues" aria-label="待办入口">
+      {items.map((item) => (
+        <Link key={item.to} to={item.to} data-pending={item.pending > 0 || undefined}>
+          <span className="queue-icon" aria-hidden="true">
+            <NavIcon name={item.icon} />
+          </span>
+          <span className="queue-copy">
+            <strong className="queue-title">{item.label}</strong>
+            <small className="queue-meta number">{item.meta}</small>
+          </span>
+          {item.previews && item.previews.length > 0 && (
+            <span className="queue-previews" aria-hidden="true">
+              {item.previews.flatMap(({ id, a, b }) => [a, b].map((pic) => (
+                <img key={`${id}-${pic.id}`} src={imageOf(pic.id, 320, pic.digest)} alt="" />
+              )))}
+            </span>
+          )}
+          {item.pending > 0 && <span className="queue-count number">{count(item.pending)}</span>}
+          <Icon name="chevron-right" className="icon queue-arrow" />
+        </Link>
+      ))}
     </nav>
   );
 }
 
+function WaitingPhotos({ pictures }: Pick<InboxPreview, 'pictures'>) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const element = strip.current!;
+    const measure = () => setWide(element.clientWidth > 640);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const primary = pictures.slice(0, 8);
+  const extra = wide ? pictures.slice(8) : [];
+  const ordered = [...extra, ...primary];
+  const primaryMiddle = (primary.length - 1) / 2;
+  const active = ordered.findIndex(({ digest }) => digest === selected);
+  const open = active < 0 ? extra.length + Math.floor(primaryMiddle) : active;
+
+  return (
+    <div ref={strip} className="waiting-photos" id="waiting-strip" data-extended={extra.length > 0}
+      onMouseLeave={() => setSelected(null)}>
+      {ordered.map((entry, index) => {
+        const current = index === open;
+        return (
+          <Link
+            key={entry.digest}
+            className="strip-item"
+            data-open={current}
+            style={{
+              '--slot': index - extra.length - primaryMiddle,
+              '--rise-slot': index - (ordered.length - 1) / 2,
+              '--side': Math.sign(index - open),
+              zIndex: current ? ordered.length + 1 : ordered.length - index,
+            } as CSSProperties}
+            to={`/review/${entry.digest}`}
+            aria-label={`审核 ${entry.name}${entry.similar != null ? '，可能重复' : ''}`}
+            onPointerMove={(event) => {
+              if (event.pointerType === 'mouse' && !current) setSelected(entry.digest);
+            }}
+            onFocus={(event) => {
+              if (event.currentTarget.matches(':focus-visible')) setSelected(entry.digest);
+            }}
+          >
+            <img ref={observeThumbnail} data-src={waitingImageOf(entry.digest)} alt="" decoding="async" />
+            {entry.similar != null && <span className="badge-overlay"><Icon name="info" /><span>可能重复</span></span>}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
 function Waiting({ empty }: { empty: boolean }) {
-  const stripRef = useCollectionMotion('.strip-item > img');
   const { preview, problem, retry } = useInboxPreview();
 
   if (preview?.total === 0) {
@@ -71,33 +183,22 @@ function Waiting({ empty }: { empty: boolean }) {
   }
   return (
     <section id="waiting-some" aria-label="待审核">
-      <div className="head">
-        <h1 className="title-large" id="waiting-heading">
-          {preview ? `${count(preview.total)} 张图片在等你` : '待审核图片'}
-        </h1>
-        <Link className="button button-small" to="/review">
-          去审核 <Icon name="chevron-right" />
-        </Link>
+      <div className="waiting-banner">
+        <div className="waiting-copy">
+          <h1 id="waiting-heading">
+            {preview ? <><strong>{count(preview.total)}</strong> 张图片在等着你审核</> : '待审核图片'}
+          </h1>
+          <Link className="button button-small" to="/review">去审核</Link>
+        </div>
+        {preview && <WaitingPhotos pictures={preview.pictures} />}
+        {!preview && !problem && <LoadingStatus>正在读取待审核图片…</LoadingStatus>}
       </div>
-      {problem ? (
+      {problem && (
         <div className="head" role="alert">
           <p>{preview ? '未能检查重复图片。' : ''}{problem}</p>
           <button className="button button-small" type="button" onClick={retry}>重试</button>
         </div>
-      ) : !preview && <PreviewSkeleton />}
-      {preview && <div className="strip" id="waiting-strip" ref={stripRef}>
-        {preview.pictures.map((entry) => (
-          <Link
-            className="strip-item"
-            key={entry.digest}
-            to={`/review/${entry.digest}`}
-            aria-label={`审核 ${entry.name}${entry.similar ? '，可能重复' : ''}`}
-          >
-            <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" />
-            {entry.similar != null && <span className="badge-overlay">可能重复</span>}
-          </Link>
-        ))}
-      </div>}
+      )}
     </section>
   );
 }
@@ -111,10 +212,10 @@ function Facts({ overview: { totals, days, users_this_month } }: { overview: Ove
   ] as const;
 
   return (
-    <section aria-label="馆里现在">
+    <section className="overview-facts" aria-labelledby="overview-facts-heading">
       <div className="head">
-        <h2 className="title">馆里现在</h2>
-        <Link className="muted" to="/pictures">管理图片 <Icon name="chevron-right" /></Link>
+        <h2 className="title" id="overview-facts-heading">图库统计</h2>
+        <Link className="button button-small" to="/pictures">管理图片</Link>
       </div>
       <dl className="facts-big">
         {facts.map(({ key, name, total, added, when }) => {
@@ -139,10 +240,10 @@ function Facts({ overview: { totals, days, users_this_month } }: { overview: Ove
 
 function Popular({ pictures }: { pictures: Overview['popular'] }) {
   return (
-    <section aria-label="最受欢迎">
+    <section className="overview-popular" aria-label="最受欢迎">
       <div className="head">
         <h2 className="title">最受欢迎</h2>
-        <a className="muted" href={SITE + 'ranking'}>看排行 ↗</a>
+        <a className="button button-small" href={SITE + 'ranking'}>看排名</a>
       </div>
       {pictures.length === 0 ? (
         <p className="muted">还没有图片</p>
@@ -163,9 +264,18 @@ function Popular({ pictures }: { pictures: Overview['popular'] }) {
   );
 }
 
+const changeTime = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function Changes({ changes }: { changes: Overview['changes'] }) {
   return (
-    <section aria-label="最近变动">
+    <section className="overview-changes" aria-label="最近变动">
       <div className="head"><h2 className="title">最近变动</h2></div>
       {changes.length === 0 ? (
         <p className="muted">还没有变动</p>
@@ -178,10 +288,12 @@ function Changes({ changes }: { changes: Overview['changes'] }) {
                   <img src={imageOf(id)} alt="" loading="lazy" />
                   <Icon name={action === 'added' ? 'plus' : 'close'} />
                 </span>
-                <span className="top-text">
-                  <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{nameOf({ id, name })}</b>
+                <span className="change-copy">
+                  <span className="top-text">
+                    <span className="muted">{action === 'added' ? '收录了' : '下架了'}</span> <b>{nameOf({ id, name })}</b>
+                  </span>
+                  <time className="muted" dateTime={at}>{changeTime.format(new Date(at))}</time>
                 </span>
-                <span className="number muted">{timeOf(at)}</span>
               </Link>
             </li>
           ))}

@@ -49,7 +49,7 @@ export function HourChart({ title, actions }: { title: string; actions: readonly
           </div>
           <div className="days" aria-hidden="true">
             {hours.map((_, hour) => (
-              <span key={hour}>{(hour % 6 === 0 || hour === 23) && `${hour}:00`}</span>
+              <span key={hour}>{(hour % 6 === 0 || hour === 23) && `${hour} 点`}</span>
             ))}
           </div>
         </div>

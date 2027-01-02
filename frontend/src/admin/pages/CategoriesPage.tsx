@@ -6,6 +6,7 @@ import { Icon } from '../../components/Icon';
 import { revealInPage } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
+import { useConfirmation } from '../components/useConfirmation';
 import type { Kind, Picture } from '../data/api';
 import { api, imageOf } from '../data/api';
 import { chooseCovers, copyCovers, COVER_COUNT, coversAmong } from '../data/covers';
@@ -33,13 +34,15 @@ export function CategoriesPage({ kind }: { kind: Kind }) {
 }
 
 function Categories({ kind }: { kind: Kind }) {
+  const { ask, confirmation } = useConfirmation();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const online = useOnline();
   const categories = useCategories(kind, online);
   const [unused, setUnused] = useState(false);
   const [query, setQuery] = useState('');
-  const [organizing, setOrganizing] = useState(false);
+  const [destination, setDestination] = useState('');
+  const [partial, setPartial] = useState(false);
   const [undoChange, setUndoChange] = useState<{ source: string; run: () => Promise<void> } | null>(null);
   const visible = categories.filter(({ name, total }) =>
     (!unused || !total) && name.toLowerCase().includes(query.trim().toLowerCase()));
@@ -73,6 +76,8 @@ function Categories({ kind }: { kind: Kind }) {
     setProblem('');
     setDrafted([]);
     setIsGalleryOpen(false);
+    setPartial(false);
+    setDestination('');
     if (name) navigate({ search: `?${kind}=${encodeURIComponent(name)}` }, { replace: true });
   }
   function handleOpen(name: string) {
@@ -116,7 +121,10 @@ function Categories({ kind }: { kind: Kind }) {
         await finish(name, `「${name}」已保存${drafted.length > 0 ? '，封面仅本机预览' : ''}`);
         return;
       }
-      if (category?.total && !window.confirm(`将「${open}」改为「${name}」？将影响 ${count(category.total)} 张图库图片，待审草稿保持原样。`)) return;
+      if (category?.total && !await ask({
+        icon: kind === 'series' ? 'series' : 'tags', title: `重命名${word}`, action: '确认改名',
+        message: `将「${open}」改为「${name}」？将影响 ${count(category.total)} 张图库图片，待审草稿保持原样。`,
+      })) return;
       await api.rename(kind, open, name);
       copyCovers(kind, open, name);
       await finish(name, `「${name}」已保存`, async () => {
@@ -143,6 +151,7 @@ function Categories({ kind }: { kind: Kind }) {
 
   return (
     <main className="page page-categories" data-kind={kind} ref={gridRef}>
+      {confirmation}
       {undoChange && <PressButton className="text-button category-undo" onPress={async () => {
         await undoChange.run();
         setUndoChange(null);
@@ -150,18 +159,22 @@ function Categories({ kind }: { kind: Kind }) {
       }}>撤销上次整理 · {undoChange.source}</PressButton>}
       <header className="tools">
         <h1 className="title-large">{TITLE[kind]}</h1>
-        <label className="search">
-          <Icon name="search" />
-          <input type="search" value={query} placeholder={`搜索${word}`} aria-label={`搜索${word}`}
-            onChange={(e) => setQuery(e.target.value)} />
-        </label>
-        <button type="button" className="chip" aria-pressed={unused} onClick={() => setUnused(!unused)}>
-          未使用 {count(categories.filter((item) => !item.total).length)}
-        </button>
-        <button className="button button-small" type="button" id="create" onClick={handleCreate}>
-          <Icon name="plus" />
-          新建{word}
-        </button>
+        {categories.length > 0 && (
+          <div className="category-tools">
+            <label className="search">
+              <Icon name="search" />
+              <input type="search" value={query} placeholder="搜索" aria-label={`搜索${word}`}
+                onChange={(e) => setQuery(e.target.value)} />
+            </label>
+            <button type="button" className="chip" aria-pressed={unused} onClick={() => setUnused(!unused)}>
+              未使用 <b>{count(categories.filter((item) => !item.total).length)}</b>
+            </button>
+            <button className="button button-small" type="button" id="create" onClick={handleCreate}>
+              <Icon name="plus" />
+              新建{word}
+            </button>
+          </div>
+        )}
       </header>
       <div className="split" ref={listRef}>
         <section aria-label={TITLE[kind]}>
@@ -214,8 +227,22 @@ function Categories({ kind }: { kind: Kind }) {
 
         {open === null ? (
           <section className="empty" id="editor-empty">
+            {kind === 'series' ? (
+              <div className="empty-stack" aria-hidden="true">
+                <i /><i />
+                <span><i /><i /><i /></span>
+              </div>
+            ) : (
+              <div className="empty-tags" aria-hidden="true">
+                {[[76, 104, 64], [92, 60, 112, 72], [68, 96]].map((row) => (
+                  <div key={row.length}>{row.map((width) => <i key={width} style={{ width }} />)}</div>
+                ))}
+              </div>
+            )}
             <h2 className="title-large">还没有{word}</h2>
-            <p>新建一个{word}，就能在这里改名字或删除。</p>
+            <button className="button" type="button" id="create" onClick={handleCreate}>
+              <Icon name="plus" /> 新建{word}
+            </button>
           </section>
         ) : (
           <form
@@ -226,11 +253,8 @@ function Categories({ kind }: { kind: Kind }) {
             onSubmit={(event) => event.preventDefault()} // 在名称里按回车，浏览器会按“保存”。不用真的提交
           >
             <div className="field">
-              <label className="label" htmlFor="name">
-                名称
-              </label>
+              <label htmlFor="name">名称</label>
               <input
-                className="input"
                 id="name"
                 type="text"
                 autoComplete="off"
@@ -274,18 +298,31 @@ function Categories({ kind }: { kind: Kind }) {
             </div>
 
             {category && (
-              <button className="category-usage" id="view-link" type="button" ref={showRef} onClick={handleShowGallery}>
-                <span>
-                  <b>{count(category.total)} 张 · 在架 {count(category.shown.length)} 张</b>
-                  <small className="muted">查看这个{word}的图片</small>
-                </span>
+              <button className="category-usage" id="view-link" type="button" ref={showRef} onClick={handleShowGallery}
+                aria-label={`查看这个${word}的图片，共 ${count(category.total)} 张，在架 ${count(category.shown.length)} 张`}>
+                <b>{count(category.total)} 张 · 在架 {count(category.shown.length)} 张</b>
                 <Icon name="chevron-down" />
               </button>
             )}
             {category && categories.length > 1 && (
-              <button type="button" className="text-button" onClick={() => setOrganizing(true)}>
-                {kind === 'tag' ? '合并标签' : '合并或移动'}
-              </button>
+              <div className="transfer-options">
+                <span className="label">{kind === 'tag' ? '合并到另一个标签' : '合并或移动'}</span>
+                {kind === 'series' && (
+                  <>
+                    <div className="tabs" role="group" aria-label="整理方式">
+                      <button type="button" aria-pressed={!partial} onClick={() => setPartial(false)}>合并整个合集</button>
+                      <button type="button" aria-pressed={partial} onClick={() => setPartial(true)}>移动部分图片</button>
+                    </div>
+                    <p className="muted">目标</p>
+                  </>
+                )}
+                <div className="picks" role="group" aria-label={`目标${word}`}>
+                  {categories.filter(({ name }) => name !== open).map(({ name }) => (
+                    <button type="button" key={name} className="chip" aria-haspopup="dialog"
+                      onClick={() => setDestination(name)}>{name}</button>
+                  ))}
+                </div>
+              </div>
             )}
             <div className="form-actions">
               {category?.total === 0 && (
@@ -294,9 +331,11 @@ function Categories({ kind }: { kind: Kind }) {
                 </PressButton>
               )}
               <div className="button-pair">
-                <button className="button button-quiet button-small" type="button" id="revert" onClick={handleRevert}>
-                  还原
-                </button>
+                {(text !== open || drafted.length > 0) && (
+                  <button className="button button-quiet button-small" type="button" id="revert" onClick={handleRevert}>
+                    还原
+                  </button>
+                )}
                 <PressButton className="button button-small button-save" type="submit" id="save" onPress={save}>
                   保存
                 </PressButton>
@@ -319,7 +358,7 @@ function Categories({ kind }: { kind: Kind }) {
           <div className="gallery-grid">
             {category.shown.map(({ id, digest, name }) => (
               <Link className="gallery-card" key={id} to={`/pictures/${codeOf(id)}`}>
-                <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
+                <img src={imageOf(id, 320, digest)} alt={nameOf({ id, name })} loading="lazy" decoding="async" />
               </Link>
             ))}
           </div>
@@ -330,10 +369,11 @@ function Categories({ kind }: { kind: Kind }) {
         <CoverCandidates kind={kind} pictures={online} chosen={drafted} onChoose={setDrafted} />
       )}
 
-      {category && organizing && (
-        <CategoryDialog kind={kind} category={category} categories={categories} close={() => setOrganizing(false)}
+      {category && destination && (
+        <CategoryDialog kind={kind} category={category} categories={categories}
+          initialTarget={destination} initialPartial={partial} close={() => setDestination('')}
           done={async (target, message, run) => {
-            setOrganizing(false);
+            setDestination('');
             setUndoChange({ source: category.name, run });
             setUnused(false);
             setQuery('');

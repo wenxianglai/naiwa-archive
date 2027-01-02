@@ -1,6 +1,6 @@
 // 换封面的弹窗：按一张图片就换上。
 import { useRef } from 'react';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import type { Kind, Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
 import { chooseCovers, chosenCovers, useSavedCovers } from '../../data/covers';
@@ -37,10 +37,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
 
   return (
     <Dialog className="dialog dialog-cover" aria-labelledby="cover-title" ref={dialogRef} onClosed={onClosed}>
-      <div className="dialog-head">
-        <h2 id="cover-title">{kind === 'tag' ? '选择趋势封面' : `选择第 ${slot + 1} 张封面`}</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="pictures" id="cover-title">{kind === 'tag' ? '选择趋势封面' : `选择第 ${slot + 1} 张封面`}</DialogHeader>
       <div className="dialog-body">
         <div className="cover-picker-grid">
           {pictures.map(({ id, digest, name }) => (
@@ -51,7 +48,7 @@ export function CoverDialog({ kind, category: { name, covers }, pictures, slot, 
               aria-pressed={id === covers[slot]?.id}
               onClick={() => choose(id)}
             >
-              <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
+              <img src={imageOf(id, 320, digest)} alt={nameOf({ id, name })} loading="lazy" decoding="async" />
             </button>
           ))}
           <button className="cover-option cover-option-reset" type="button" onClick={() => change([], '已恢复默认封面')}>

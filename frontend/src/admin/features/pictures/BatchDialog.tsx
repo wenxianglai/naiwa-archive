@@ -1,6 +1,6 @@
 // 一起改很多张图片的合集和标签。
 import { useRef, useState } from 'react';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { Group, Pick, SeriesPicker, TagPicker } from '../../components/LabelEditor';
 import { PressButton } from '../../components/PressButton';
 import type { LabelChange, Picture } from '../../data/api';
@@ -61,10 +61,7 @@ export function BatchDialog({ selected, onSaved, onClosed }: BatchDialogProps) {
 
   return (
     <Dialog className="dialog" aria-labelledby="batch-title" ref={dialogRef} onClosed={onClosed}>
-      <div className="dialog-head">
-        <h2 id="batch-title">改 {count(pictures.length)} 张图片</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="tags" id="batch-title">改 {count(pictures.length)} 张图片</DialogHeader>
       <div className="dialog-body batch-body">
         {skipped > 0 && <p className="muted">已下架的 {count(skipped)} 张不会改</p>}
         <div className="label-editor" onClick={() => setProblem('')} onInput={() => setProblem('')}>

@@ -1,4 +1,5 @@
 // 动态：近 12 周谁来过，做了什么。可以看所有人，也可以只看一个人。
+import { EmptyPanel } from '../components/EmptyPanel';
 import { useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
@@ -98,16 +99,15 @@ function Activity({ today, users, actions }: ActivityData) {
     if (last !== undefined) show(user, last);
   }
 
-  if (users.length === 0) {
+  if (!users.length) {
     return (
-      <main className="page page-activity">
-        <section className="empty">
-          <h1 className="title-large">还没有人注册</h1>
-          <p>有人在网站上注册以后，会出现在这里。</p>
-        </section>
+      <main className="page page-activity" ref={activityRef}>
+        <div className="tools"><h1 className="title-large">{name}</h1></div>
+        <EmptyPanel kind="activity">{name === '点赞动态' ? '还没有人点赞' : '还没有动态'}</EmptyPanel>
       </main>
     );
   }
+
   return (
     <main className="page page-activity" ref={activityRef}>
       <div className="top">
@@ -127,7 +127,7 @@ function Activity({ today, users, actions }: ActivityData) {
         </div>
       </div>
 
-      <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />
+      {users.length > 0 && <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />}
       {user && <Person user={user} visit={visit} today={today} />}
 
       {recent.length === 0 && <Nothing user={user} visit={visit} period={period} />}
@@ -159,10 +159,11 @@ function Activity({ today, users, actions }: ActivityData) {
       {recent.length > 0 && !user && (
         <>
           <HeatMap key={period.days} actions={recent} users={users} period={period} onOpen={open} />
-          <div className="halves">
-            <HourChart title="几点最热闹" actions={recent} />
+          <HourChart title="几点最热闹" actions={recent} />
+          <details className="activity-series">
+            <summary>查看合集统计</summary>
             <SeriesBars actions={recent} />
-          </div>
+          </details>
         </>
       )}
     </main>

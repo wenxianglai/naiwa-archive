@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { api, imageOf, type Kind, type MergePreview } from '../../data/api';
 import { count, nameOf } from '../../format';
@@ -8,16 +8,18 @@ import type { Category } from './useCategories';
 interface Props {
   kind: Kind;
   category: Category;
+  initialTarget: string;
+  initialPartial: boolean;
   categories: readonly Category[];
   close: () => void;
   done: (target: string, message: string, undo: () => Promise<void>) => Promise<void>;
 }
 
-export function CategoryDialog({ kind, category, categories, close, done }: Props) {
+export function CategoryDialog({ kind, category, categories, initialTarget, initialPartial, close, done }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [target, setTarget] = useState('');
+  const [target, setTarget] = useState(initialTarget);
   const [preview, setPreview] = useState<MergePreview | null>(null);
-  const [partial, setPartial] = useState(false);
+  const [partial, setPartial] = useState(kind === 'series' && initialPartial);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const word = kind === 'tag' ? '标签' : '合集';
@@ -50,7 +52,7 @@ export function CategoryDialog({ kind, category, categories, close, done }: Prop
 
   return (
     <Dialog ref={dialog} className="dialog category-transfer" aria-label={`整理${word}`} onClosed={close}>
-      <div className="dialog-head"><h2>整理{word} · {source}</h2><CloseButton /></div>
+      <DialogHeader icon="series">整理{word} · {source}</DialogHeader>
       <div className="dialog-body">
         <fieldset disabled={busy}>
           {kind === 'series' && (
