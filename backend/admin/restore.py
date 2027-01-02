@@ -19,7 +19,7 @@ from admin.manage import validated_image
 from app.database import PROJECT, setting
 from app.light_models import light_models, light_python
 from app.services.ingest import decode
-from scripts.restore_images import REPORT_VERSION, SCENE_ISSUES, check_models, read_reviews
+from scripts.restore_images import LIGHT_CACHE, REPORT_VERSION, SCENE_ISSUES, check_models, read_reviews
 
 SCRIPT = PROJECT / "backend" / "scripts" / "restore_images.py"
 _running = Lock()
@@ -30,12 +30,14 @@ class Preview(BaseModel):
     version: int = Field(exclude=True)
     review: dict | None = Field(default=None, exclude=True)
     issues: list[Literal["watermark", "unclear"]]
+    residual_watermark: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    unchanged: bool = Field(default=False, exclude_if=lambda value: not value)
     restored: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
 
 
 def _report_folder(root: Path, light: Path | None) -> Path:
     folder = root.resolve() / ".restore"
-    return folder / "light" if light else folder
+    return folder / LIGHT_CACHE if light else folder
 
 
 def _read_report(file: Path) -> Preview | None:
@@ -97,7 +99,28 @@ def _target(root: Path, digest: str, light: Path | None) -> Path:
     raise HTTPException(404, "找不到修复图")
 
 
-def _cached(target: Path, review_dir: Path) -> tuple[Preview, bytes | None] | None:
+def _unchanged(original: bytes, png: bytes) -> bool:
+    if original == png:
+        return True
+    # decode 统一 EXIF 方向。PNG 压缩、调色板或元数据的变化不算修复。
+    with validated_image():
+        kind, output = decode(png)
+        with output:
+            if kind != "png":
+                raise ValueError("模型没有生成 PNG")
+            _, source = decode(original)
+            with source:
+                if source.size != output.size:
+                    return False
+                # 分块比较，避免为大图再分配两张完整 RGBA 图和差异图。
+                for top in range(0, source.height, 128):
+                    box = (0, top, source.width, min(top + 128, source.height))
+                    if source.crop(box).convert("RGBA").tobytes() != output.crop(box).convert("RGBA").tobytes():
+                        return False
+                return True
+
+
+def _cached(target: Path, review_dir: Path, original: bytes | None = None) -> tuple[Preview, bytes | None] | None:
     review = _reviews(review_dir).get(target.stem)
     result = _current(target.with_suffix(".json"), review)
     if result is None:
@@ -108,6 +131,8 @@ def _cached(target: Path, review_dir: Path) -> tuple[Preview, bytes | None] | No
         if result.issues and result.restored and not target.is_symlink() and target.is_file():
             raw = target.read_bytes()
             if raw.startswith(b"\x89PNG\r\n\x1a\n") and sha256(raw).hexdigest() == result.restored:
+                if original is not None:
+                    result.unchanged = _unchanged(original, raw)
                 return result, raw
     return None
 
@@ -117,6 +142,13 @@ def read_preview(root: Path, digest: str, restored: str) -> bytes:
     if cached and cached[0].restored == restored and cached[1] is not None:
         return cached[1]
     raise HTTPException(409, "修复图已改变或不存在，请重新预览")
+
+
+def read_repair(root: Path, digest: str, restored: str, original: bytes) -> bytes:
+    png = read_preview(root, digest, restored)
+    if _unchanged(original, png):
+        raise HTTPException(409, "图像未改变，请保留原图")
+    return png
 
 
 def _command(light: Path | None) -> tuple[list[str], dict[str, str]]:
@@ -206,9 +238,9 @@ def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
     target = _target(root, digest, light)
     review_dir = root.resolve() / ".restore"
     if scan_only:
-        if report := _current(target.with_suffix(".json"), _reviews(review_dir).get(digest)):
-            return report
-    elif cached := _cached(target, review_dir):
+        if existing := _current(target.with_suffix(".json"), _reviews(review_dir).get(digest)):
+            return existing
+    elif cached := _cached(target, review_dir, raw):
         return cached[0]
     command, env = _command(light)
     if not _running.acquire(blocking=False):
@@ -235,16 +267,11 @@ def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
                     raise ValueError("水印检测未完成")
                 report.replace(target.with_suffix(".json"))
                 return scan
-            generated = _cached(png, review_dir)
+            generated = _cached(png, review_dir, raw)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")
             result, data = generated
             if data is not None:
-                with validated_image():
-                    kind, image = decode(data)
-                    image.close()
-                if kind != "png":
-                    raise ValueError("模型没有生成 PNG")
                 png.replace(target)
             report.replace(target.with_suffix(".json"))
             return result

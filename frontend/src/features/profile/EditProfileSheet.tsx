@@ -237,7 +237,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
     if (event.key === 'Tab') {
       const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button, input:not([hidden])')];
       const first = controls[0];
-      const last = controls.at(-1);
+      const last = controls[controls.length - 1];
       const [edge, next] = event.shiftKey ? [first, last] : [last, first];
       if (event.target === edge && next) {
         event.preventDefault();

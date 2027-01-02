@@ -130,13 +130,14 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         with Session(engine) as db:
             begin_request(db, write=False)
             rows = db.execute(
-                library_query()
+                library_query(db)
                 .where(ArchiveItem.merged_into_id.is_(None), ArchiveItem.review_pending.is_(False))
                 .order_by(ArchiveItem.id.desc())
-            ).unique()
+                .execution_options(yield_per=500)
+            )
             data = {"items": [], "trash": []}
-            for row, nickname in rows:
-                data["trash" if row.deleted_at else "items"].append({**describe(row), "contributor_name": nickname})
+            for row, nickname, tags in rows:
+                data["trash" if row.deleted_at else "items"].append({**describe(row, tags or []), "contributor_name": nickname})
             return data
 
     previews = PreviewBatch(_admin_images)

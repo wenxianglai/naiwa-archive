@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -10,11 +11,12 @@ from random import Random
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
 from PIL import Image
+import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
@@ -1155,3 +1157,150 @@ class TestServing(IsolatedAsyncioTestCase):
                 "kind": "tag", "action": "create", "name": "随便"},
                 headers={**WRITE_HEADERS, "Origin": "http://127.0.0.1:x"})
             assert response.status_code == 403
+
+
+@pytest.fixture
+def small_cache(monkeypatch):
+    from collections import OrderedDict
+    from admin import inbox
+
+    monkeypatch.setattr(inbox, "_CACHE", OrderedDict())
+    monkeypatch.setattr(inbox, "_PICTURES", OrderedDict())
+    monkeypatch.setattr(inbox, "_CACHE_LIMIT", 4)
+    monkeypatch.setattr(inbox, "_BATCH_SIZE", 2)
+    return inbox
+
+
+def test_large_inbox_scan_limits_pending_reads_and_retained_fingerprints(tmp_path, small_cache):
+    inbox = small_cache
+    paths = []
+
+    def originals():
+        for i in range(9):
+            path = tmp_path / f"{i}.png"
+            path.write_bytes(_picture(i))
+            paths.append(path)
+            yield path
+
+    results = inbox.file_digests(originals())
+    first = next(results)
+    assert len(paths) == 2
+    assert [first, *results] == [(p, sha256(p.read_bytes()).hexdigest()) for p in paths]
+    assert len(inbox._CACHE) == len(inbox._PICTURES) == 4
+
+
+def test_repeated_scans_only_reread_overflow_and_changed_files(tmp_path, small_cache):
+    inbox = small_cache
+    paths = [tmp_path / f"{i}.png" for i in range(5)]
+    for i, path in enumerate(paths):
+        path.write_bytes(_picture(i))
+
+    def scan(files, expected_reads):
+        with patch.object(inbox, "_fingerprint", wraps=inbox._fingerprint) as read:
+            assert list(inbox.file_digests(iter(files))) == [(p, sha256(p.read_bytes()).hexdigest()) for p in files]
+            assert read.call_count == expected_reads
+        assert len(inbox._CACHE) == len(inbox._PICTURES) == 4
+
+    scan(paths[:4], 4)
+    scan(paths[:4], 0)
+    paths[0].write_bytes(_picture(6, size=(90, 80)))
+    scan(paths[:4], 1)
+    scan(paths[:4], 0)
+    for _ in range(3):
+        scan(paths, 1)
+    paths[-1].write_bytes(_picture(7, size=(100, 90)))
+    scan(paths, 2)
+    scan(paths, 1)
+
+
+def test_pending_read_shared_even_when_other_scans_fill_cache(tmp_path, small_cache):
+    inbox = small_cache
+    paths = [tmp_path / f"{i}.png" for i in range(8)]
+    for i, path in enumerate(paths):
+        path.write_bytes(_picture(i))
+    release = Event()
+    read = inbox._fingerprint
+
+    def pause(path):
+        if path == paths[1]:
+            assert release.wait(10)
+        return read(path)
+
+    with patch.object(inbox, "_fingerprint", side_effect=pause) as reads:
+        first = inbox.file_digests(paths[:2])
+        second = inbox.file_digests(paths[:2])
+        try:
+            assert next(first)[0] == paths[0]
+            assert len(list(inbox.file_digests(paths[2:]))) == 6
+            assert next(second)[0] == paths[0]
+        finally:
+            release.set()
+        assert list(first) == list(second) == [(paths[1], sha256(paths[1].read_bytes()).hexdigest())]
+        assert sum(call.args[0] == paths[1] for call in reads.call_args_list) == 1
+
+
+def test_forget_prevents_deferred_result_from_restoring_stale_digest(tmp_path, small_cache):
+    inbox = small_cache
+    paths = [tmp_path / f"{i}.png" for i in range(5)]
+    for i, path in enumerate(paths):
+        path.write_bytes(_picture(i).ljust(512, b"\0"))
+    scan = inbox.file_digests(paths)
+    for path in paths:
+        assert next(scan)[0] == path
+    target = paths[-1]
+    previous = target.stat()
+    replacement = _picture(9).ljust(512, b"\0")
+    target.write_bytes(replacement)
+    os.utime(target, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    inbox._forget(target)
+    assert not list(scan)
+    assert list(inbox.file_digests([target])) == [(target, sha256(replacement).hexdigest())]
+
+
+def test_file_digests_single_pass_and_read_failures(tmp_path):
+    from admin import inbox
+
+    path = tmp_path / "one.png"
+    raw = _picture(1)
+    with pytest.raises(FileNotFoundError):
+        list(inbox.file_digests(iter([path])))
+    path.write_bytes(raw)
+    with patch.object(inbox, "_fingerprint", side_effect=PermissionError), pytest.raises(PermissionError):
+        list(inbox.file_digests(iter([path])))
+    assert list(inbox.file_digests(iter([path]))) == [(path, sha256(raw).hexdigest())]
+
+
+def test_file_digests_retries_other_failures_after_aborting_batch(tmp_path):
+    from admin import inbox
+    paths = [tmp_path / "a.png", tmp_path / "b.png"]
+    for i, path in enumerate(paths):
+        path.write_bytes(_picture(i))
+
+    def unavailable(path):
+        raise PermissionError(path)
+
+    # Both tasks complete, but the first exception interrupts iteration before the second result.
+    with ThreadPoolExecutor(max_workers=2) as pool, patch.object(inbox, "_DECODERS", pool), \
+            patch.object(inbox, "_fingerprint", unavailable), pytest.raises(PermissionError) as error:
+        list(inbox.file_digests(paths))
+    assert error.value.args == (paths[0],)
+    assert list(inbox.file_digests(paths)) == [(p, sha256(p.read_bytes()).hexdigest()) for p in paths]
+
+
+def test_waiting_count_skips_rejected_files(tmp_path):
+    from admin import inbox
+
+    folder = tmp_path / inbox.REJECTED / inbox.REASONS[0]
+    folder.mkdir(parents=True)
+    (folder / "rejected.png").write_bytes(_picture(1))
+    with patch.object(inbox, "_fingerprint") as read:
+        assert inbox.count_waiting(tmp_path, Mock(), tmp_path) == 0
+        read.assert_not_called()
+
+
+def test_similarity_keeps_distance_threshold_and_lowest_id_tie_break():
+    from admin.inbox import _similar
+
+    assert _similar(0, [(1, 127)]) is None
+    assert _similar(0, [(7, 63), (3, 126), (1, 127)]) == 3
+    assert _similar(0, [(1, 63), (8, 3), (6, 1), (5, 2)]) == 5

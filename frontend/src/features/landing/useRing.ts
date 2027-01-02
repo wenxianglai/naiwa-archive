@@ -185,7 +185,7 @@ export function useRing(ringRef: RefObject<HTMLDivElement | null>, movePreview: 
       const buttons = [...ring.querySelectorAll('button')];
       const chosen = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = chosen < 0 ? Math.round(-turned() / 36) : chosen + way; // 还没有选过时，先选最前面的一张
-      buttons.at(next % buttons.length)?.focus({ preventScroll: true });
+      buttons[(next % buttons.length + buttons.length) % buttons.length]?.focus({ preventScroll: true });
     };
 
     ring.addEventListener('focusin', onFocusIn);

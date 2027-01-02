@@ -32,16 +32,21 @@ const CARDS = [
 // 一只奶蛙隔一张卡片，奶蛙用完以后都是卡片
 const FLYERS = CARDS.flatMap((card, i) => (i < FROGS.length ? [FROGS[i], card] : [card]));
 
+// 手机保留均匀错开的飞行轨迹，卡片复用首个合集，避免下载其他四组图。
+const PHONE_FLYERS = FLYERS.filter((item, i) =>
+  item.name.startsWith('ring-classic-') || (i % 6 === 0 && item.name.startsWith('float-')),
+);
+
 // 第 i 张图怎么飞，给 index.css 里的 .flyer 用。
 // 每张比上一张多转 137.5 度（黄金角），相邻的几张就不会挤在一起
-function flight(i: number): CSSProperties {
+function flight(i: number, count: number): CSSProperties {
   const angle = i * 2.39996 + 0.5;
   // 除以较大的那个，--x 和 --y 里就总有一个是 1 或 -1：不管往哪边飞，都同时飞到开场的边上
   const longer = Math.max(Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle)));
   return {
     '--x': (Math.cos(angle) / longer).toFixed(3),
     '--y': (Math.sin(angle) / longer).toFixed(3),
-    '--part': (i / FLYERS.length).toFixed(4), // 打开页面时，已经飞了全程的几分之几
+    '--part': (i / count).toFixed(4), // 打开页面时，已经飞了全程的几分之几
     '--tilt': `${((i * 47) % 30) - 15}deg`, // 卡片歪多少
   } as CSSProperties;
 }
@@ -82,20 +87,18 @@ export function HeroSection({ isPhone }: { isPhone: boolean }) {
   return (
     <section ref={heroRef} className="hero" aria-label="奶蛙档案馆" onMouseMove={handleMouseMove} onMouseLeave={resetParallax}>
       <div className="flight" aria-hidden="true">
-        {FLYERS.map(({ name, width, height }, i) =>
-          // 手机的屏幕小，每三张少放一张
-          isPhone && i % 3 === 2 ? null : (
-            <Artwork
-              key={name}
-              className={name.startsWith('ring-') ? 'flyer flyer-card' : 'flyer'}
-              src={`/images/${name}.webp`}
-              alt=""
-              width={width}
-              height={height}
-              style={flight(i)}
-            />
-          ),
-        )}
+        {(isPhone ? PHONE_FLYERS : FLYERS).map(({ name, width, height }, i, flyers) => (
+          <Artwork
+            key={name}
+            className={name.startsWith('ring-') ? 'flyer flyer-card' : 'flyer'}
+            src={`/images/${name}.webp`}
+            decoding="async"
+            alt=""
+            width={width}
+            height={height}
+            style={flight(i, flyers.length)}
+          />
+        ))}
       </div>
       <div className="title">
         <h1>奶蛙档案馆</h1>

@@ -188,3 +188,18 @@ test('验证服务重定向时禁止跟随，注册请求不能到达源站', as
   assert.equal(response.status, 403)
   assert.equal(requests.length, 1)
 })
+
+test('边缘生成的错误、回源结果和图片均使用 API 浏览器安全策略', async t => {
+  const {call} = setup(t, req => req.url.endsWith('/image')
+    ? new Response(null, {headers: {'x-naiwa-media': 'archive/' + key.repeat(2) + '/320.jpg'}})
+    : Response.json({ok: true}))
+  for (const [path, status] of [['/api/v1/me', 401], ['/api/v1/tags', 200], ['/api/v1/memes/1/image', 200]]) {
+    const res = await call(path)
+    assert.equal(res.status, status)
+    assert.equal(res.headers.get('X-Frame-Options'), 'DENY')
+    assert.equal(res.headers.get('Referrer-Policy'), 'no-referrer')
+    assert.equal(res.headers.get('Permissions-Policy'), 'camera=(), microphone=(), geolocation=()')
+    assert.equal(res.headers.get('Content-Security-Policy'),
+      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+  }
+})

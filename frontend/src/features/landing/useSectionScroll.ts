@@ -150,7 +150,7 @@ export function useSectionScroll(isPhone: boolean) {
       const { index, tops } = look();
       if (tops[0] >= -1) albumRef.current?.reset();
       const free = !reduced.matches && view.scale <= 1.01 && (tops[1] >= -4 || tops[2] >= window.innerHeight - 4);
-      stage.classList.toggle('free-scroll', free);
+      stage.classList.toggle('snap-scroll', !free);
       syncAlbumPin();
       if (reduced.matches || view.scale > 1.01) {
         tourTransition.clear();
@@ -213,7 +213,7 @@ export function useSectionScroll(isPhone: boolean) {
       if (event.touches.length !== 1) return finishSwipe();
       if (event.defaultPrevented) return;
       touching = true;
-      if (stage.classList.contains('free-scroll') && albums.getBoundingClientRect().top > 1) {
+      if (!stage.classList.contains('snap-scroll') && albums.getBoundingClientRect().top > 1) {
         stage.classList.add('swiping-intro');
       }
     }
@@ -468,7 +468,7 @@ export function useSectionScroll(isPhone: boolean) {
       tourTransition.clear();
       lineupTransition.clear();
       reduced.removeEventListener('change', onScroll);
-      stage.classList.remove('free-scroll', 'swiping-intro', 'past-hero', 'paging-scroll', 'pin-albums');
+      stage.classList.remove('snap-scroll', 'swiping-intro', 'past-hero', 'paging-scroll', 'pin-albums');
     };
   }, [navigate, finishFold, atAlbumEdge]);
 

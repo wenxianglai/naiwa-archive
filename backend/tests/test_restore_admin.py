@@ -12,12 +12,17 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from admin.server import create_app
 from admin import restore
+from app.models import ArchiveItem, RestoreSource, SimilarMeme
+from app.services.ingest import Metadata, ingest, prepare
 from scripts.backup import backup, inventory
+from scripts.restore_images import process
 from tests.stores import record_scan, store
 
 
@@ -61,6 +66,8 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         out = Path(args[args.index("--out") + 1])
         report = {"version": restore.REPORT_VERSION, "issues": self.issues,
                   "restored": self.restored if self.issues else None}
+        if "--light" in args and self.issues:
+            report["residual_watermark"] = True
         if self.scenes.exists():
             assert Path(args[args.index("--review-dir") + 1]).samefile(self.scenes.parent)
             report["review"] = json.loads(self.scenes.read_bytes())[self.digest]
@@ -146,8 +153,18 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         folder.mkdir()
         (folder / f"{self.digest}.json").write_bytes(b'{"issues":[]}')
         assert "restore_issues" not in await self.entry()
+        previous = self.scenes.parent / "light-v7"
+        previous.mkdir()
+        (previous / f"{self.digest}.json").write_text(json.dumps({
+            "version": restore.REPORT_VERSION, "issues": self.issues, "restored": self.restored,
+        }))
+        (previous / f"{self.digest}.png").write_bytes(self.output)
+        assert (await self.admin.get(self.preview)).status_code == 409
         with patch("admin.restore._run_preview", side_effect=self.run_model) as launch:
-            assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
+            result = (await self.admin.post(self.path + "/restore")).json()
+            assert result["restored"] == self.restored
+            assert result["residual_watermark"] is True
+            assert (await self.admin.post(self.path + "/restore")).json() == result
             command = launch.call_args.args[0]
             assert command[:2] == [sys.executable, "-I"] and "--light" in command
             assert command[command.index("--models") + 1] == str(models.resolve())
@@ -180,7 +197,7 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             assert (await self.wait_finished())["counts"]["keep"] == 1
             command = launch.call_args.args[0]
             assert command[:2] == ["custom-python", "-I"] and "--light" in command and "--worker" in command
-            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light")
+            assert command[command.index("--out") + 1] == str(self.root.resolve() / ".restore/light-v10")
             assert command[command.index("--review-dir") + 1] == str(self.root.resolve() / ".restore")
         (models / "model/student/restore_grow2.onnx").unlink()
         assert (await self.admin.post(path, json=selection)).status_code == 503
@@ -321,6 +338,15 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
         original.write_bytes(picture(33, "JPEG"))
         assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
         original.write_bytes(self.original)
+
+        def change_review_during_prepare(raw, digest):
+            files = prepare(raw, digest)
+            self.scenes.write_text(json.dumps({self.digest: {"scene": "keep"}}))
+            return files
+
+        with patch("admin.manage.prepare", change_review_during_prepare):
+            assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 409
+        self.scenes.unlink()
         assert (await self.admin.put(url, content=self.output, headers=headers)).status_code == 200
         inspected = await self.admin.post("/inspect", content=self.original, headers=headers)
         assert inspected.json()["existing"]["id"] == item_id
@@ -521,6 +547,81 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
                 "version": restore.REPORT_VERSION, "issues": self.issues, "restored": digest}))
             assert (await self.admin.post(self.path + f"/accept?restored={digest}", json={})).status_code == 409
             assert (await self.admin.post(self.path + "/accept", json={})).status_code == 200
+
+
+@pytest.mark.parametrize(("compression", "pixel"), [
+    (None, None), (1, None), (1, (126, 125, 125, 255)), (1, (125, 125, 125, 254)),
+], ids=["identical", "recompressed", "rgb-changed", "alpha-changed"])
+def test_restore_writes_require_a_pixel_change(tmp_path, monkeypatch, compression, pixel):
+    root, inbox = tmp_path / "media", tmp_path / "inbox"
+    inbox.mkdir()
+    source = inbox / "sample.png"
+    image = Image.new("RGBA", (128, 129), (125, 125, 125, 255))
+    image.save(source, **({"compress_level": compression} if compression else {}))
+    original = source.read_bytes()
+    digest = sha256(original).hexdigest()
+
+    def erase(image, *, verify=False):
+        # 保守修复和单个像素变化都保留原尺寸，复检仍提示残留。
+        if pixel and not verify:
+            image.putpixel((127, 128), pixel)
+        return image
+
+    def run_model(args, env):
+        process(original, Path(args[args.index("--out") + 1]), erase, None, False, light=True)
+
+    monkeypatch.setattr(restore, "_command", lambda light: ([], {}))
+    monkeypatch.setattr(restore, "_run_preview", run_model)
+    with store(root) as engine, TestClient(
+        create_app(root, engine=engine, inbox=inbox), base_url="http://localhost", headers={"X-Naiwa-Admin": "1"},
+    ) as client:
+        path = f"/inbox/{digest}"
+        report = client.post(path + "/restore").raise_for_status().json()
+        restored = report["restored"]
+        assert report.get("unchanged", False) is (pixel is None)
+        assert report["residual_watermark"] is True
+        assert (digest == restored) is (compression is None)
+        output = client.get(f"/restored/{digest}/{restored}").raise_for_status().content
+        if pixel is None:
+            result = client.post(path + "/accept", params={"restored": restored}, json={})
+            assert result.status_code == 409 and "未改变" in result.json()["detail"]
+        item_id = client.post(path + "/accept", json={}).raise_for_status().json()["id"]
+        neighbor = ingest(picture(64, "JPEG"), Metadata(), root, engine).id
+        with Session(engine) as db, db.begin():
+            version = db.get_one(ArchiveItem, item_id).media_version
+            db.add(SimilarMeme(meme_id=item_id, similar_id=neighbor, position=0))
+
+        path = f"/library/{item_id}"
+        assert client.post(path + "/restore", params={"digest": digest}).json() == report
+        if pixel is None:
+            monkeypatch.setattr("admin.manage.prepare", lambda *_: pytest.fail("未改变的预览不应准备换图文件"))
+        result = client.put(path + "/image", params={"restored": restored}, content=output,
+                            headers={"content-type": "application/octet-stream", "x-previous-digest": digest})
+        with Session(engine) as db:
+            item = db.get_one(ArchiveItem, item_id)
+            rank = db.get(SimilarMeme, (item_id, neighbor))
+            history = db.get(RestoreSource, digest)
+            if pixel is None:
+                assert result.status_code == 409 and "未改变" in result.json()["detail"]
+                assert item.media_version == version and item.sha256 == digest
+                assert rank and rank.position == 0 and history is None
+                assert client.get(path + "/image").content == original
+            else:
+                assert result.status_code == 200
+                assert item.media_version != version and item.sha256 == restored
+                assert rank is None and history and history.meme_id == item_id
+                assert client.get(path + "/image").content == output
+
+
+def test_unchanged_preview_normalizes_orientation_and_color_mode():
+    source = Image.new("RGB", (48, 64), "white")
+    source.putpixel((2, 4), (10, 20, 30))
+    exif = Image.Exif()
+    exif[274] = 6
+    original, preview = BytesIO(), BytesIO()
+    source.save(original, "PNG", exif=exif)
+    source.transpose(Image.Transpose.ROTATE_270).convert("RGBA").save(preview, "PNG")
+    assert restore._unchanged(original.getvalue(), preview.getvalue())
 
 
 def test_worker_cleanup_preserves_request_timeout():

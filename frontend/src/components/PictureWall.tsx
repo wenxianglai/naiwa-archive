@@ -90,6 +90,8 @@ type WallGridProps = Omit<PictureWallProps, 'list' | 'resetKey'> & Omit<PictureW
 const WallGrid = memo(function WallGrid({
   pictures: input, status, sourceKey, first, hasMore, neighbors, label, children, navigation, overlay,
 }: WallGridProps) {
+  // 小屏两列图墙优先使用 320 缩略图。旋转屏幕时不重新请求整页图片。
+  const [thumbnailSize] = useState<320 | 640>(() => window.innerWidth <= 480 && window.devicePixelRatio <= 2 ? 320 : 640);
   const wallRef = useRef<HTMLElement | null>(null);
   const columns = useColumns(wallRef);
   const { actionsRef, handleHoverEnter, handleHoverLeave, handlePick } = overlay;
@@ -151,7 +153,7 @@ const WallGrid = memo(function WallGrid({
     >
       {waiting && <WallColumnsWaiting count={columns?.count ?? 1} />}
       {wall?.places.map((place, index) => (
-        <WallTile key={pictures[index].id} picture={pictures[index]} {...place}
+        <WallTile key={pictures[index].id} picture={pictures[index]} thumbnailSize={thumbnailSize} {...place}
           overlay={overlay.picked?.id === pictures[index].id ? overlay : closed}>
           {children}
         </WallTile>
@@ -161,13 +163,14 @@ const WallGrid = memo(function WallGrid({
 });
 
 interface WallTileProps extends WallPlace {
+  readonly thumbnailSize: 320 | 640;
   readonly picture: PictureItem;
   readonly overlay: PictureOverlay;
   readonly children: PictureWallProps['children'];
 }
 
-const WallTile = memo(function WallTile({ picture, column, top, height, children, overlay }: WallTileProps) {
-  const image = <Thumbnail loading="lazy" src={api.image(picture.id, 640)} alt={picture.title} />;
+const WallTile = memo(function WallTile({ picture, thumbnailSize, column, top, height, children, overlay }: WallTileProps) {
+  const image = <Thumbnail loading="lazy" src={api.image(picture.id, thumbnailSize)} alt={picture.title} />;
   return (
     <article style={{ gridColumn: `${column + 1} / ${column + 2}`, top, height }}>
       {children ? children(picture, image) : <PictureTile picture={picture} overlay={overlay}>{image}</PictureTile>}

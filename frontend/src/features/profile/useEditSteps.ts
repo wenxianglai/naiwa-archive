@@ -28,7 +28,7 @@ export function useEditSteps() {
     const last = lastScreensRef.current;
     if (last === screens) return;
     lastScreensRef.current = screens;
-    const row = document.querySelector<HTMLElement>(`[data-screen="${last.at(-1)}"]`);
+    const row = document.querySelector<HTMLElement>(`[data-screen="${last[last.length - 1]}"]`);
     const control = document.querySelector<HTMLElement>('.sheet-body :is(button, input)')
       ?? document.querySelector<HTMLElement>('.sheet-back');
     (row ?? control ?? openerRef.current)?.focus({ preventScroll: true });
@@ -56,7 +56,7 @@ export function useEditSteps() {
 
   return {
     /** 现在的画面。没有打开时是 undefined */
-    screen: screens.at(-1),
+    screen: screens[screens.length - 1],
     direction,
     openScreen,
     /** 点页面上的按钮打开 */
@@ -66,7 +66,7 @@ export function useEditSteps() {
     },
     /** 从一个画面退回上一个。等接口回答时，访客可能已经自己返回了，那时不能再退一步 */
     goBack(from: EditScreen) {
-      if (screensRef.current.at(-1) === from) leaveScreens(1);
+      if (screensRef.current[screensRef.current.length - 1] === from) leaveScreens(1);
     },
     closeSheet: () => leaveScreens(screensRef.current.length),
   };

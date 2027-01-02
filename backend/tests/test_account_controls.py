@@ -67,17 +67,18 @@ class TestAccountControls(_AdminCase):
         assert (await self.api.patch("me", json={"username": "大蛙"})).status_code == 403
         assert (await self.api.patch("me", json={"bio": "个人简介"})).status_code == 200
         assert (await self.api.patch("me", json={"avatar_id": 1})).status_code == 403
-        upload = {"content": _picture(2), "headers": {"Content-Type": "application/octet-stream"}}
-        assert (await self.api.put("me/avatar", **upload)).status_code == 403
-        assert (await self.api.post("me/submissions", **upload)).status_code == 403
+        content = _picture(2)
+        headers = {"Content-Type": "application/octet-stream"}
+        assert (await self.api.put("me/avatar", content=content, headers=headers)).status_code == 403
+        assert (await self.api.post("me/submissions", content=content, headers=headers)).status_code == 403
         assert (await self.admin.get(self.path + "/avatar")).status_code == 404
         await self.restrict("avatar", False)
-        assert (await self.api.put("me/avatar", **upload)).status_code == 200
+        assert (await self.api.put("me/avatar", content=content, headers=headers)).status_code == 200
         assert (await self.admin.get("/users")).json()[0]["has_custom_avatar"]
         avatar = await self.admin.get(self.path + "/avatar")
         assert avatar.status_code == 200 and avatar.content == (await self.api.get("me/avatar")).content
         await self.restrict("submit", False)
-        assert (await self.api.post("me/submissions", **upload)).status_code == 200
+        assert (await self.api.post("me/submissions", content=content, headers=headers)).status_code == 200
         rows = await self.events("submit")
         assert len(rows) == 1
         assert (await self.admin.post(self.path + "/activity/remove", json={"rows": rows})).status_code == 200

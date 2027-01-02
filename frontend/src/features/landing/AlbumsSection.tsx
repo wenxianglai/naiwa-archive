@@ -543,8 +543,9 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     if (restoreFocus) ringRef.current?.querySelectorAll('button')[picked.index].focus({ preventScroll: true });
   }
 
-  // 第一组已在圆环上且由 index.html 预解码。其余照片按合集顺序分批预取并解码，保留引用避免切换时重新解码。
+  // 手机上选中合集才加载。宽屏开始滚动后分批预取其余合集，末组只缺登录图。
   useEffect(() => {
+    if (isPhone) return;
     const queue = Array.from(
       new Set([
         ...ALBUMS[1].pictures,
@@ -602,11 +603,11 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
       if (timerId !== undefined) window.clearTimeout(timerId);
       preloadedRef.current.clear();
     };
-  }, []);
+  }, [isPhone]);
 
   // 停在分类时优先确保下一组照片已加载并解码，防止从当前组切到下一组时掉帧。
   useEffect(() => {
-    if (!isCurrent) return;
+    if (!isCurrent || isPhone) return;
     const nextIndex = album + 1;
     if (nextIndex >= ALBUMS.length) return;
     const sources = nextIndex === ALBUMS.length - 1 ? ['/images/signin-flag.webp'] : ALBUMS[nextIndex].pictures;
@@ -619,7 +620,7 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
       image.decode?.().catch(() => {});
       preloaded.set(src, image);
     }
-  }, [isCurrent, album]);
+  }, [isCurrent, album, isPhone]);
 
   // 点开了一张图片时，按 Esc，或者点这一节以外的地方，也收起来
   useEffect(() => {
@@ -661,6 +662,12 @@ export function AlbumsSection({ isPhone, isCurrent, ref }: {
     if (next === album) {
       pendingSwitchRef.current = null;
       return;
+    }
+    if (isPhone && isCurrent && next !== shownIndexRef.current) {
+      for (const src of ALBUMS[next].pictures) {
+        const image = new Image();
+        image.src = src;
+      }
     }
     setAlbum(next);
   }

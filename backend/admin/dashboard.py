@@ -86,8 +86,8 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
             totals = {"pictures": pictures, "likes": likes, "users": users}
 
             popular = db.execute(
-                library_query().where(shown).order_by(Item.likes.desc(), Item.id.desc()).limit(5)
-            ).unique().all()
+                library_query(db).where(shown).order_by(Item.likes.desc(), Item.id.desc()).limit(5)
+            ).all()
 
             added = db.execute(
                 select(Item.created_at, Item.id, Item.name).where(Item.merged_into_id.is_(None))
@@ -104,7 +104,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
                       for at, item_id, name, action in merged[:5]]
 
             return {"days": series, "totals": totals, "users_this_month": users_this_month,
-                    "popular": [{**describe(row), "contributor_name": name} for row, name in popular], "changes": changes}
+                    "popular": [{**describe(row, tags or []), "contributor_name": name} for row, name, tags in popular], "changes": changes}
 
     @router.get("/users")
     def users():
