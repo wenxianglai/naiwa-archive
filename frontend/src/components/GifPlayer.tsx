@@ -18,6 +18,10 @@ export function GifPlayer({ original, alt, animated = true, autoPlay = false, ch
   const playing = state === 'loading' || state === 'ready';
   useEffect(() => {
     const stop = () => { if (motion.matches) setState('cover'); };
+    if (!motion.addEventListener) {
+      motion.addListener(stop);
+      return () => motion.removeListener(stop);
+    }
     motion.addEventListener('change', stop);
     return () => motion.removeEventListener('change', stop);
   }, [motion]);

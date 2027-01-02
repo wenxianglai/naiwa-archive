@@ -330,6 +330,11 @@ const raw = (method: string, file: Blob, headers?: Record<string, string>): Requ
 const archiveBody = (method: string, file: Blob, headers?: Record<string, string>) =>
   raw(method, file, { 'Content-Type': file.type || 'application/octet-stream', ...headers });
 
+function queryOf(params: URLSearchParams): string {
+  const query = params.toString();
+  return query ? '?' + query : '';
+}
+
 export const labelsOf = ({ name, tag, series }: Labels): Labels => ({ name, tag, series });
 
 type Old = Pick<Picture, 'id' | 'digest' | 'name' | 'tag' | 'series'>;
@@ -386,7 +391,7 @@ export const api = {
     if (restored) params.set('restored', restored);
     if (file instanceof File) params.set('name', file.name);
     return request<Picture>(
-      `library/${picture.id}/image${params.size ? '?' + params : ''}`,
+      `library/${picture.id}/image${queryOf(params)}`,
       archiveBody('PUT', file, { 'X-Previous-Digest': picture.digest }),
     );
   },
@@ -443,8 +448,7 @@ export const api = {
       if (entry.similar != null) params.set('expected_similar', String(entry.similar));
       if (entry.twin) params.set('expected_twin', entry.twin);
     } else if (review.restored) params.set('restored', review.restored);
-    const query = params.size ? '?' + params : '';
-    return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${query}`, json('POST', labels));
+    return request<{ status: string; id: number }>(`inbox/${entry.digest}/accept${queryOf(params)}`, json('POST', labels));
   },
   reject: (entry: Entry, reason: string) => request<unknown>(`inbox/${entry.digest}`, json('PUT', { reason })),
   rejectWaiting: (entry: Entry, reason: string) =>

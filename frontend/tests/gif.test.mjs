@@ -78,6 +78,23 @@ test('原图只在允许播放时挂载，偏好改变、失败和停止都会�
   assert.equal(frame().image, false);
 });
 
+test('旧版 Safari 使用媒体查询的 addListener 时也能停止播放并移除监听', async (t) => {
+  const page = await openPage(t);
+  const { GifPlayer } = await page.load('components/GifPlayer.tsx');
+  const listeners = new Set();
+  const motion = { matches: false, addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn) };
+  window.matchMedia = () => motion;
+  const tree = await page.show(() => GifPlayer({ original: '/original', alt: '测试', autoPlay: true,
+    children: image => image,
+  }).props.children);
+  assert.equal(tree()[0].type, 'img');
+  motion.matches = true;
+  await act(() => listeners.forEach(fn => fn()));
+  assert.equal(tree()[0], false);
+  await page.show(() => null);
+  assert.equal(listeners.size, 0);
+});
+
 test('管理员预检和替换传文件名和原始字节，头像仍限静态，GIF 超限在上传前提示', async (t) => {
   const page = await openPage(t);
   globalThis.document = { createElement: () => ({}) };
@@ -99,6 +116,34 @@ test('管理员预检和替换传文件名和原始字节，头像仍限静态�
   await api.inspect(file);
   await api.replaceOriginal({ id: 9, digest: 'before' }, file);
   assert.deepEqual(calls, ['inspect', 'library/9/image'].map((path) => path + '?name=' + encodeURIComponent(file.name)));
+});
+
+test('浏览器缺少 URLSearchParams.size 时仍提交换图和审核的核验信息', async (t) => {
+  const page = await openPage(t);
+  const { api } = await page.load('admin/data/api.ts');
+  t.mock.getter(URLSearchParams.prototype, 'size', () => undefined);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url);
+    return Response.json({});
+  });
+  const picture = { id: 7, digest: 'before' };
+  const file = new File(['GIF89a'], '测试 & 1.gif', { type: 'image/gif' });
+  const restored = 'e'.repeat(64);
+  await api.replaceOriginal(picture, new Blob(), restored);
+  await api.replaceOriginal(picture, file);
+  await api.replaceOriginal(picture, new Blob());
+  await api.accept(picture, {}, { restored });
+  await api.accept({ ...picture, similar: 5, indexing: true, twin: 'copy' }, {}, 'bulk');
+  await api.accept(picture, {}, {});
+  assert.deepEqual(calls, [
+    `library/7/image?restored=${restored}`,
+    'library/7/image?name=%E6%B5%8B%E8%AF%95+%26+1.gif',
+    'library/7/image',
+    `inbox/before/accept?restored=${restored}`,
+    'inbox/before/accept?bulk=true&expected_indexing=true&expected_similar=5&expected_twin=copy',
+    'inbox/before/accept',
+  ]);
 });
 
 test('文件夹送审保留 MIME 冲突，无声明时让后台识别，头像仍沿用原请求格式', async (t) => {
