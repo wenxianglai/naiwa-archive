@@ -10,7 +10,6 @@ import sys
 from contextlib import suppress
 from hashlib import sha256
 from io import BytesIO
-from itertools import islice
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import TemporaryDirectory
@@ -397,8 +396,8 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
             *, light: bool = False) -> str:
     digest = sha256(raw).hexdigest()
     with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as source:
-        if (getattr(source, "is_animated", False) or min(source.size) < 32 or max(source.size) > 4096
-                or source.width * source.height > 8_000_000):
+        if (getattr(source, "is_animated", False) or source.get_format_mimetype() == "image/apng"
+                or min(source.size) < 32 or max(source.size) > 4096 or source.width * source.height > 8_000_000):
             raise ValueError("仅支持边长 32 到 4096 像素、总计不超过 800 万像素的静图")
         image = ImageOps.exif_transpose(source)
 
@@ -542,7 +541,10 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     model = None
     status = 0
-    for path in islice(files, args.limit):
+    checked = 0
+    for path in files:
+        if args.limit is not None and checked >= args.limit:
+            break
         try:
             raw = static_source(path)
             if raw is None:
@@ -560,6 +562,7 @@ def main() -> int:
         except IMAGE_ERRORS as error:
             print(f"{path.name} 无法修复：{error}", file=sys.stderr)
             status = 1
+        checked += 1
     return status
 
 
