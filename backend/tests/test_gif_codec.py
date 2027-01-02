@@ -66,7 +66,7 @@ def test_plain_text_consumes_only_its_own_graphics_control(image_control):
     assert (decoded.frame_count, decoded.duration_ms) == (1, 110 if image_control else 30)
     with decoded.image as cover:
         assert cover.getpixel((4, 4)) == (40, 180, 0, 255)
-        assert cover.getpixel((0, 0))[3] == (0 if image_control else 255)
+        assert cover.getpixel((0, 0)) == (0, 0, 0, 0 if image_control else 255)
 
 
 def test_malformed_plain_text_header_is_rejected():
