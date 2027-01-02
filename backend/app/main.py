@@ -23,6 +23,7 @@ from app.services.explore_features import feature_directory
 from app.services.explore_rebuild import ExploreRebuild
 from app.services.hybrid_search import HybridFinder, configured_finder
 from app.services.previews import PreviewBatch
+from app.services.rate_limits import REDIS_KEY_PREFIX, RedisThrottle
 
 
 async def maintain_avatars(root: Path, engine: Engine, stop: asyncio.Event):
@@ -34,7 +35,11 @@ async def maintain_avatars(root: Path, engine: Engine, stop: asyncio.Event):
             continue
 
 
-def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False) -> FastAPI:
+def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: bool = False,
+               redis_url: str | None = None) -> FastAPI:
+    if redis_url is None:
+        redis_url = "" if demo else setting("NAIWA_REDIS_URL")
+
     @asynccontextmanager
     async def lifespan(app):
         app.state.root = (root or storage_root()).resolve()
@@ -46,6 +51,8 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
                 raise ValueError("NAIWA_REQUIRE_RUNTIME_ROLE 只能填 0 或 1")
             if require_role == "1":
                 check_runtime_role(app.state.engine)
+            if redis_url:
+                app.state.redis_throttle = RedisThrottle(redis_url, setting("NAIWA_REDIS_KEY_PREFIX", REDIS_KEY_PREFIX))
             if app.state.explore_rebuild is not None:
                 app.state.explore_rebuild.ensure(app.state.root)
             stop = asyncio.Event()
@@ -56,6 +63,9 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
                 stop.set()
                 await worker
         finally:
+            if app.state.redis_throttle is not None:
+                app.state.redis_throttle.close()
+                app.state.redis_throttle = None
             if isinstance(app.state.finder, HybridFinder):
                 app.state.finder.model.close()
             app.state.engine.dispose()
@@ -74,6 +84,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
+    app.state.redis_throttle = None
     paths = None if demo or engine is not None else explore_paths()
     dual = feature_directory() if paths else None
     if dual:

@@ -43,6 +43,7 @@ uv run --python 3.11 --with-requirements requirements-dev.txt python ../deploy/d
 ## 运行配置
 
 - 运行时使用 `NAIWA_PRODUCTION=1`、`NAIWA_DB_SSLMODE=verify-full` 和可信 CA。API 和发布器将 `NAIWA_DB_SSLROOTCERT` 指向镜像中的 `/srv/backend/deploy/prod-ca-2021.crt`，各自使用 `naiwa_api` 和 `naiwa_publisher`。管理、备份进程使用独立角色。
+- 可选的 [Redis 限流](SECURITY.md#可选的-redis-限流) 仅需在 API 配置。启用后，`/readyz` 同时检查数据库和 Redis 连接。Redis 无法响应时返回 503，`/healthz` 仍用于检查进程存活。
 - API 挂载头像卷到 `/data`，使用 `/readyz` 检查。发布器构建参数设为 `INSTALL_PUBLISHER=1`，按独立的定时配置处理预览。发布器需要 `R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。凭据只授予所需的桶权限。
 - Worker 需要 `RAILWAY_ORIGIN`、`TURNSTILE_SECRET` 和 `ORIGIN_SECRET`。后者与 API 的 `NAIWA_ORIGIN_SECRET` 一致。前端构建使用配套的公开 `VITE_TURNSTILE_SITE_KEY`。Cloudflare 控制台的统计脚本由平台注入，前端无需重复添加。
 - 云端 Restic 快照与[本机 Full Restore](MIGRATION.md)的格式不同。云端恢复先在隔离 PostgreSQL 17 中核对导出、角色、表计数和媒体摘要，再单独复核运行授权。不要直接覆盖线上数据。

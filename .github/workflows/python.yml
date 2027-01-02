@@ -45,6 +45,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
       postgres:
         image: postgres:17
         env:
@@ -73,6 +80,7 @@ jobs:
       - run: python -m pytest -q
         env:
           NAIWA_TEST_POSTGRES: '1'
+          NAIWA_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
           NAIWA_DB_HOST: 127.0.0.1
           NAIWA_DB_PORT: ${{ job.services.postgres.ports[5432] }}
           NAIWA_DB_NAME: naiwa_test

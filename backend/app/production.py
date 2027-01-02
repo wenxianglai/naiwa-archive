@@ -8,6 +8,7 @@ from time import monotonic
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -34,8 +35,11 @@ def configure_edge(app: FastAPI, secret: str) -> None:
         if path in {"/healthz", "/readyz"} and request.method == "GET":
             if path == "/readyz":
                 try:
-                    await run_in_threadpool(revision, request.app.state.engine)
-                except SQLAlchemyError:
+                    state = request.app.state
+                    await run_in_threadpool(revision, state.engine)
+                    if state.redis_throttle is not None:
+                        await run_in_threadpool(state.redis_throttle.ping)
+                except (SQLAlchemyError, RedisError):
                     return JSONResponse({"ok": False}, status_code=503)
             return JSONResponse({"ok": True})
         headers = request.headers

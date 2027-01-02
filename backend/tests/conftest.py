@@ -6,3 +6,8 @@ import pytest
 def isolated_models(monkeypatch):
     monkeypatch.setenv("NAIWA_LIGHT_MODELS", "")
     monkeypatch.setenv("NAIWA_EXPLORE_DUAL_DIR", "")
+
+
+@pytest.fixture(autouse=True)
+def isolated_redis(monkeypatch):
+    monkeypatch.setenv("NAIWA_REDIS_URL", "")
