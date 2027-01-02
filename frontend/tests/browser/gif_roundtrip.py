@@ -57,6 +57,10 @@ def gallery(tmp_path, monkeypatch):
     def explore():
         return FileResponse(FRONTEND / "dist/index.html")
 
+    @server_app.get("/preload.js")
+    def preload():
+        return FileResponse(FRONTEND / "dist/preload.js", media_type="text/javascript")
+
     server_app.mount("/", public)
     with socket() as local:
         local.bind(("127.0.0.1", 0))
@@ -135,7 +139,9 @@ def test_mixed_upload_approval_phone_download_and_unlist(gallery, tmp_path):
         phase = "list"
         page.set_viewport_size({"width": 390, "height": 844})
         page.emulate_media(reduced_motion="reduce")
-        page.goto(base + "/explore")
+        with page.expect_response(base + "/preload.js") as preload:
+            page.goto(base + "/explore")
+        assert preload.value.body() == (FRONTEND / "dist/preload.js").read_bytes()
         group = page.get_by_role("group", name="图片格式")
         group.get_by_text("GIF", exact=True).click()
         expect(page.locator(".gallery .gif-badge")).to_have_count(1)

@@ -128,7 +128,7 @@ class MockArchive:
             self.calls.append((req.method, path, q))
         else:
             root, rel = (ROOT.parent / "backend/admin/dist", path[6:]) if path.startswith("/admin/") else (ROOT / "dist", path)
-            asset = rel.lstrip("/") if rel.startswith(("/assets/", "/images/")) else "index.html"
+            asset = rel.lstrip("/") if rel == "/preload.js" or rel.startswith(("/assets/", "/images/")) else "index.html"
             assert ".." not in asset
             return route.fulfill(path=root / asset)
 
@@ -265,12 +265,15 @@ def decoded(page, selector):
 @pytest.mark.parametrize("visit", ["desktop", "mobile", "reduced"], indirect=True)
 def test_flow(visit):
     page, archive, mode = visit
-    page.goto(BASE + "/explore?q=色块")
+    with page.expect_response(BASE + "/preload.js") as preload:
+        page.goto(BASE + "/explore?q=色块")
+    assert preload.value.body() == (ROOT / "dist/preload.js").read_bytes()
     group = page.get_by_role("group", name="图片格式")
     group.get_by_text("GIF", exact=True).click()
     first = page.locator('[data-code="NW-000001"]')
     expect(page.locator(".gallery .gif-badge")).to_have_count(40)
-    decoded(page, ".gallery img")
+    image = decoded(page, ".gallery img")
+    assert image.get_attribute("src").endswith("size=640" if mode == "desktop" else "size=320")
     screenshot(page, mode + "-list")
     page.evaluate("scrollTo(0, document.body.scrollHeight)")
     expect(page.locator(".gallery .gif-badge")).to_have_count(51)
