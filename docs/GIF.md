@@ -44,8 +44,11 @@ GIF89a 纯文本扩展必须有 12 字节头。它消耗自己的图形控制扩
 
 - 同一摘要有多份文件时，先按已入库、待审、已退回区分状态。待审组优先使用后缀与内容匹配的副本。例如同一份 PNG 存成 `0.gif` 和 `1.png` 时，预览、手审和模型队列都使用 `1.png`。只有错后缀副本时可直接退回，也可重新上传或批量导入正确文件。已入库或只在退回区的文件仍按摘要去重。
 - 上传超限 GIF 返回 413。直接放入 Inbox 的超限 GIF 仅分块计算文件摘要，用于人工退回，移动前再次核对。不会尝试解码、收录或送入模型。真实读取故障仍会让扫描标记为不完整，无法确认的请求稍后重试。即使只有一帧，APNG 也不参与自动修复。
-- 详情确认前只读封面。较早的列表请求迟到时不能覆盖已确认的媒体属性。格式改变会使两类筛选的计数和游标失效，返回时按原浏览深度重新取图。相似图导出和图墙排版都忽略含 GIF 的相似关系，包括同编号、同尺寸的换图。
-- 没有现代浏览器接口时进入轻量版，仍可筛选、播放、停止和保存。旧浏览器提交修复结果时也必须带上 `restored`，手动换图保留 `name`。审核中原图或修复图已改变时需重新预览。
+- 详情确认前只读已知记录的封面。较早的列表请求迟到时不能覆盖已确认的媒体属性。格式改变会使两类筛选的计数和游标失效，返回时按原浏览深度重新取图。
+- 新客户端用 `X-Naiwa-Media-Revision: 1` [请求媒体版本](API.md#将图片请求绑定到读取时的文件)。`media_revision` 绑定编号、实际原件文件名和内容摘要。无 `media_version` 的旧数据同样适用。请求图片时用同一记录的 `revision`，避免按旧的静态图信息自动取到新 GIF。服务端先检查可见性，再用同一次查询的记录验证版本和选取文件。过期返回 409，不读取新对象。不能去掉版本重试原图。
+- 详情图片加载失败时复查一次最新详情，仍失败则让用户手动重试。静态图换成 GIF 后，开启减少动态效果时继续显示封面，用户点击播放后才加载 GIF。相同尺寸、帧数和时长的 GIF 互换也会更换封面地址。发布时须先更新 API、Worker，再更新客户端。没有版本信息的旧客户端或旧服务不具备跨请求的换图保护。
+- [实时探索索引](EXPLORE-LAYOUT.md#混合图库中的-gif)和图墙排版都忽略含 GIF 的相似关系。GIF 仍计入普通列表总数和游标。单模型重建、双模型回填、恢复和撤销合并只对静态图准备特征。空库和纯 GIF 图库不启动模型。静态图上架沿用已配置的探索特征要求，人工审核照常可跳过建议模型。
+- 没有现代浏览器接口时进入轻量版，仍可筛选、播放、停止和保存。旧浏览器提交修复结果时也必须带上 `restored`，手动换图保留 `name`。后台图库原有的 `v` 值是文件摘要，换图后用旧摘要读封面或原图会返回 409，须刷新预览。公开接口仍兼容旧的 `v` 缓存参数，只有 `revision` 用于核对公开媒体版本。
 
 ## 备份与恢复
 
@@ -71,14 +74,14 @@ export NAIWA_LIGHT_MODELS=""
 export GIF_UI_PROOF="$(mktemp -d)"
 python -m pytest -q frontend/tests/browser/gif_support.py frontend/tests/browser/gif_roundtrip.py frontend/tests/browser/gif_lite.py
 python -m pytest -q deploy/cloud/tests
-(cd backend && python -m pytest -q tests/test_gif_*.py tests/test_explore_neighbors.py tests/test_find_similar.py tests/test_publish_r2.py)
+(cd backend && python -m pytest -q tests/test_gif_*.py tests/test_explore_*.py tests/test_find_similar.py tests/test_publish_r2.py tests/test_admin_health.py)
 (cd backend && python -m benchmarks.gif_media)
 ```
 
 三个浏览器脚本均加载构建产物的 `/preload.js`，截图与 Network JSON 只写到指定目录。
 
 - `gif_support.py` 用合成响应验证乱序、双向换图、多页返回、播放偏好、失败重试和保存。
-- `gif_roundtrip.py` 用本机 Admin 与公开 API、临时 SQLite 以及同一批透明 GIF 和 JPEG，核对手审、手机筛选、下载和下架。
+- `gif_roundtrip.py` 用本机 Admin 与公开 API、临时 SQLite 以及同一批透明 GIF 和 JPEG，核对手审、手机筛选、下载和下架。它还暂扣静态原图请求，在同一编号换入 GIF 后放行，并核对两张同规格 GIF 更换前后列表、详情、停止和返回时的实际像素。
 - `gif_lite.py` 模拟缺少 ResizeObserver、URLSearchParams.size 和新版 MediaQueryList 监听接口，验证轻量版筛选、翻页与播放。
 
 手动查看时，在干净的 checkout 从根目录运行 `python -m uvicorn --app-dir backend frontend.demo.library:create_gif_demo_app --factory --host 127.0.0.1 --port 8000`，另开终端运行 `npm --prefix frontend run dev`，打开 `http://127.0.0.1:5173/explore?media_type=gif`。示例数据随进程清除。
@@ -92,6 +95,6 @@ python -m pytest -q deploy/cloud/tests
 ## 人工发布与回退
 
 1. 人工审核受保护路径 `backend/migrations/` 和 `deploy/`。合入 main 可能触发构建或发布，先协调维护窗口与[发布镜像](CLOUD_RELEASE.md)，保留现有发布保护。先核验旧版可恢复备份，暂停导入、审核写入和后台发布任务。
-2. 在备份副本演练，核对现有 Alembic head，按正常流程升至 `pg_0020`。存量云库由管理员复核并执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，补齐 Publisher 两列只读权限，再跑 [verify.sql](../deploy/database/verify.sql) 和 [Schema Audit](SCHEMA_AUDIT.md)。存量环境不要重跑角色和 schema 初始化。
+2. 在备份副本演练，确认现有 Alembic head 为 `pg_0019`，按正常流程执行 `pg_0020_gif_media.py`。若已有同号迁移，先核对迁移历史和真实表结构，不得只看版本号。存量云库由管理员复核并执行 [03_admin_health.sql](../deploy/database/03_admin_health.sql)，补齐 Publisher 两列只读权限，再跑 [verify.sql](../deploy/database/verify.sql) 和 [Schema Audit](SCHEMA_AUDIT.md)。存量环境不要重跑角色和 schema 初始化。
 3. 更新 API、Worker、两阶段 Publisher、后台读取端、备份、恢复及前端。先用隔离样本确认旧图、静态小图、游客与登录状态、下载、下架、私有桶访问控制和恢复，再允许管理员写入首张 GIF。没有新增独立的发布开关，维护窗口内须由运维控制写入口。
 4. 出现故障先停新导入和替换，保存数据库、Inbox、媒体、历史、对象和队列。已有 GIF 记录或合并快照时 migration 会拒绝降级。修复或恢复兼容 GIF 的读写及备份服务，禁止把旧代码直接指向已有 GIF 的库。确需回到上线前时，由维护者在另一环境恢复同批次库和媒体，评估后续新增数据，再决定是否切换。另行核对未入库文件及无数据库引用的历史，数据库降级检查无法覆盖这些目录。
