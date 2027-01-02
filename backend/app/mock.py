@@ -42,11 +42,11 @@ def create_mock_app() -> FastAPI:
     return create_fixture_app(configured_account())
 
 
-def create_fixture_app(account: Register | None = None) -> FastAPI:
+def create_fixture_app(account: Register | None = None, *, redis_url: str = "") -> FastAPI:
     """Fresh temporary store. Tests choose explicitly whether to seed a user."""
     temp = TemporaryDirectory(prefix="naiwa-mock-")
     root = Path(temp.name)
-    app = create_app(root, engine=fixture_database(root))
+    app = create_app(root, engine=fixture_database(root), redis_url=redis_url)
     app.state.temp_storage = temp
     app.state.session_cookie = "naiwa_mock_session"
     app.description = "本地 Mock。账号、图片和点赞均为临时测试数据，重启后还原。"

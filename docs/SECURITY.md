@@ -44,10 +44,18 @@
 | 原图或显式下载，共用额度，跨图片 | 120 | — |
 
 - 公开 API 通过参数和来源校验后才进入计数。登录和重置将登录用户名和数字 ID 映射到同一账号额度，未知用户名单独计数，其他涉及账号的操作由有效 Session 确定账号。所有设备共享账号额度。退出本机和退出所有设备单独可用。无关键词浏览、普通 320 / 640 预览和本机 Admin 操作不占表中额度。
-- 计数使用独立事务，登录失败、凭据无效和业务回滚都不会撤销已计入的请求。先检查来源，再检查账号。来源已达上限时不创建新的账号计数。被拒绝的维度不会延长窗口。收到 `429 RATE_LIMITED` 时按 `Retry-After` 给出的整数秒等待，过期后可重试。不要循环重发。可参考 [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585#section-4) 和 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)。
-- 同一 PostgreSQL 数据库中的 API 实例用 [ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) 原子计数。各实例应保持系统时间同步。Mock 在自己的临时 SQLite 库内执行相同规则。限流表只保存操作和来源或账号组合的摘要、计数和到期时间。摘要仍可关联，按敏感数据保护。每次放行最多清理 100 条过期记录，空闲期保留至后续请求。计数失败时沿用脱敏数据库错误，不回退到单进程限流。
+- 计数独立于业务事务，登录失败、凭据无效和业务回滚都不会撤销已计入的请求。先检查来源，再检查账号。来源已达上限时不创建新的账号计数。被拒绝的维度不会延长窗口。收到 `429 RATE_LIMITED` 时按 `Retry-After` 给出的整数秒等待，过期后可重试。不要循环重发。可参考 [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585#section-4) 和 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)。
+- 默认使用 SQL。同一 PostgreSQL 数据库中的 API 实例用 [ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) 原子计数。各实例应保持系统时间同步。Mock 在自己的临时 SQLite 库内执行相同规则。限流表只保存操作和来源或账号组合的摘要、计数和到期时间。摘要仍可关联，按敏感数据保护。每次放行最多清理 100 条过期记录，空闲期保留至后续请求。计数失败时沿用脱敏数据库错误，不回退到单进程限流。
 - 取 ASGI 的 `request.client.host`，应用不直接解析客户端传入的 Forwarded 或 X-Forwarded-For。部署在反向代理后需按实际拓扑设置可信代理，并确认不同客户端能被区分。校园网等共享出口的用户共用 IP 额度。公网部署前还要在入口限制异常请求和流量。
-- 采用独立数据库角色时，升级后以建表账号重新应用 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。公开角色对限流表仅需 SELECT、INSERT、DELETE 和两个计数相关列的 UPDATE 权限。无需额外 Redis 服务。
+- 采用独立数据库角色时，升级后以建表账号重新应用 [02_runtime_grants.sql](../backend/sql/02_runtime_grants.sql)。公开角色对限流表仅需 SELECT、INSERT、DELETE 和两个计数相关列的 UPDATE 权限。默认无需 Redis 服务。
+
+### 可选的 Redis 限流
+
+在公开 API 上设置 `NAIWA_REDIS_URL` 后，来源和账号计数都写入 Redis。账号、会话和投票记录仍保存在 SQL。所有副本必须使用相同的 Redis 数据库和 `NAIWA_REDIS_KEY_PREFIX`（默认 `naiwa:throttle:v1`），不同环境应使用独立前缀。生产环境使用私有网络、访问凭据和 `rediss://` 加密连接，避免把连接串写入日志。
+
+每个键由前缀和摘要组成。Lua 脚本原子更新单个计数，首次计数时设置 60 秒过期时间。建议使用独立实例和 `noeviction` 策略，避免提前驱逐计数。Redis 不可用时，受限请求返回 503，不会切回 SQL。切换存储或更换前缀时不会复制已有计数。上线或回滚时，先暂停受限流量 60 秒，再统一切换全部副本。回滚时移除 `NAIWA_REDIS_URL`，保留原有限流表及其权限。
+
+在独立的测试 Redis 上验证时，进入 `backend`，运行 `NAIWA_TEST_REDIS_URL=redis://127.0.0.1:6379/1 python -m pytest -q`。
 
 <a id="browser-security"></a>
 ## Phase 4.1D · API & Browser Security
