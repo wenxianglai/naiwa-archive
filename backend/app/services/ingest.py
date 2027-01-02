@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.database import begin_request
 from app.models import ArchiveItem, MemeMerge, RestoreSource
+from app.services.explore_features import precompute
 from app.services.labels import set_labels
 from app.schemas.archive import Label, Size
 
@@ -161,6 +162,8 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
     item, files = prepare(raw, digest)
     if dry_run:
         return Result(status="ready")
+    if engine.dialect.name == "postgresql":
+        precompute(raw, digest, item.extension)
     with Session(engine, expire_on_commit=False) as db, db.begin():
         lock_writes(db)
         existing = db.scalar(duplicate)

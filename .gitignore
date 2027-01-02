@@ -34,6 +34,8 @@ naiwa-migration-*.zip
 
 /图片/
 /.naiwa-search/
+/.naiwa-explore/
+/.cache/explore-dual*/
 /.naiwa-duplicates/
 /.naiwa-light/
 /.wrangler/

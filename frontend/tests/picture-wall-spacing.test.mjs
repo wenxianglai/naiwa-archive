@@ -23,6 +23,16 @@ function neighbors(items, cols, alignBottom) {
   return pairs
 }
 
+test('冷启动未满一页时无解就等待，更多图片就绪后再排，不遗漏图片', () => {
+  const input = [card(1), card(2), card(3), card(4)]
+  const pairs = new Map([[1, new Set([2])]])
+  const early = spaceWall(input.slice(0, 2), columns, pairs, 4, false)
+  assert.deepEqual(early.items, [])
+  const page = spaceWall(input, columns, pairs, 4, false, early)
+  assert.deepEqual(neighbors(page.items, columns, false), [])
+  assert.deepEqual(ids(page.items).sort(), [1, 2, 3, 4])
+})
+
 test('长图与另一列的第三张短图重叠，追加时只调整新图', () => {
   const previous = [card(1, 300, [4]), card(2), card(3)]
   const page = [card(4), card(5), card(6)]

@@ -5,3 +5,4 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolated_models(monkeypatch):
     monkeypatch.setenv("NAIWA_LIGHT_MODELS", "")
+    monkeypatch.setenv("NAIWA_EXPLORE_DUAL_DIR", "")

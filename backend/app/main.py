@@ -17,6 +17,10 @@ from app.api.routes import router
 from app.database import check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
+from app.services.explore_neighbors import ExploreIndex, explore_paths
+from app.services.explore_dual import DualExploreIndex
+from app.services.explore_features import feature_directory
+from app.services.explore_rebuild import ExploreRebuild
 from app.services.hybrid_search import HybridFinder, configured_finder
 from app.services.previews import PreviewBatch
 
@@ -42,6 +46,8 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
                 raise ValueError("NAIWA_REQUIRE_RUNTIME_ROLE 只能填 0 或 1")
             if require_role == "1":
                 check_runtime_role(app.state.engine)
+            if app.state.explore_rebuild is not None:
+                app.state.explore_rebuild.ensure(app.state.root)
             stop = asyncio.Event()
             worker = asyncio.create_task(maintain_avatars(app.state.root, app.state.engine, stop))
             try:
@@ -68,6 +74,14 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
     )
     app.state.root = root
     app.state.engine = engine  # Mock can seed its injected engine before startup.
+    paths = None if demo or engine is not None else explore_paths()
+    dual = feature_directory() if paths else None
+    if dual:
+        app.state.explore_index = DualExploreIndex(dual)
+        app.state.explore_rebuild = None
+    else:
+        app.state.explore_index = ExploreIndex(*paths) if paths else None
+        app.state.explore_rebuild = ExploreRebuild(*paths) if paths else None
     app.state.previews = PreviewBatch()
     app.state.session_cookie = "naiwa_session"
     app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
