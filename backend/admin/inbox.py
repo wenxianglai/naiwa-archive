@@ -129,6 +129,11 @@ class Entry:
     other_reasons: tuple[str, ...] = ()
     source_title: str | None = None
 
+    @property
+    def can_reupload(self) -> bool:
+        # A mismatched suffix can only be repaired by a copy that passes normal upload validation.
+        return self.reason is None and self.media_type == "gif" and not self.width
+
 
 def _is_picture(entry: os.DirEntry) -> bool:
     return (not entry.name.startswith(".") and os.path.splitext(entry.name)[1].lower() in PICTURE_SUFFIXES
@@ -318,14 +323,25 @@ def _files(folder: Path, *, pending_only: bool = False, report: _ScanReport | No
                     width, height, getattr(stat, "st_birthtime", stat.st_mtime), kind, timing)
 
 
-def _scan(folder: Path) -> dict[str, Entry]:
+def _group(copies: Iterable[Entry]) -> dict[str, Entry]:
+    """_files lists waiting copies first. A rejected file must never stand in for one."""
     entries: dict[str, Entry] = {}
-    for entry in _files(folder):
+    for entry in copies:
         first = entries.setdefault(entry.digest, entry)
-        # 待审目录先扫描。只有全部副本都已退回时才合并展示各自的原因。
-        if first.reason and entry.reason and entry.reason not in (first.reason, *first.other_reasons):
-            entries[entry.digest] = replace(first, other_reasons=(*first.other_reasons, entry.reason))
+        if entry is first or (first.reason is None and entry.reason is not None):
+            continue
+        # A suffix conflict has zero dimensions even if these bytes decode under another name.
+        if not first.width and entry.width:
+            first, entry = entry, first
+        if first.reason and entry.reason:
+            reasons = dict.fromkeys((*first.other_reasons, entry.reason, *entry.other_reasons))
+            first = replace(first, other_reasons=tuple(reason for reason in reasons if reason != first.reason))
+        entries[first.digest] = first
     return entries
+
+
+def _scan(folder: Path, *, pending_only: bool = False, report: _ScanReport | None = None) -> dict[str, Entry]:
+    return _group(_files(folder, pending_only=pending_only, report=report))
 
 
 def _shown_hashes(db: Session, root: Path) -> list[tuple[int, int]]:
@@ -619,10 +635,8 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
         # 后续用户投稿经校验、隔离并转交同一待审目录后，也从这里领取，禁止按外部 URL 取图。
         # 单个文件暂不可读时，仍可核对其他摘要。缺失的摘要需要区分已入库和暂时未知。
         report = _ScanReport()
-        entries: dict[str, Entry] = {}
         try:
-            for entry in _files(inbox, pending_only=True, report=report):
-                entries.setdefault(entry.digest, entry)
+            entries = _scan(inbox, pending_only=True, report=report)
         except OSError as exc:
             raise HTTPException(503, "暂时无法读取审核图片，请稍后重试") from exc
         with Session(engine) as db:
@@ -739,7 +753,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             if item is not None:
                 return {"digest": digest, "state": "accepted", "added": False,
                         "meme": item.id, "deleted": item.deleted_at is not None}
-            if entry is not None:
+            if entry is not None and (source is not None or not entry.can_reupload):
                 previous = added.get(digest)
                 if (not entry.reason and operation_id and previous and previous.operation_id == operation_id
                         and previous.path == entry.path):
@@ -833,12 +847,18 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
     router.get("/inbox/restore-jobs")(jobs.status)
     router.post("/inbox/restore-jobs/{job_id}/stop")(jobs.stop)
 
-    def read_image(digest: str, thumbnail: bool):
+    def preview_copy(digest: str) -> tuple[Entry | None, bytes | None]:
+        # New files can arrive outside the admin process without invalidating the listing.
         entry = previews.get(digest)
-        raw = _verified(entry) if entry else None
-        if raw is None:
-            entry = refresh().get(digest)
-            raw = _verified(entry) if entry else None
+        if entry and not entry.reason and entry.width:
+            raw = _verified(entry)
+            if raw is not None:
+                return entry, raw
+        entry = refresh().get(digest)
+        return entry, _verified(entry) if entry else None
+
+    def read_image(digest: str, thumbnail: bool):
+        entry, raw = preview_copy(digest)
         if entry is None or raw is None:
             raise HTTPException(404, "找不到这张图片")
         if entry.media_type == "gif":
@@ -896,8 +916,8 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
         conflict = "图片已经处理过或已改变，请刷新审核列表"
         if not re.fullmatch("[0-9a-f]{64}", digest):
             raise HTTPException(404, "找不到这张图片")
-        entry = previews.get(digest) or refresh().get(digest)
-        if not entry or entry.reason or _verified(entry) is None:
+        entry, raw = preview_copy(digest)
+        if not entry or entry.reason or raw is None:
             raise HTTPException(409, conflict)
         if entry.media_type == "gif":
             return {"status": "unavailable", "message": "GIF 仅支持人工审核"}
@@ -966,7 +986,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
             copies = [entry for entry in _files(inbox) if entry.digest == digest]
             if not copies:
                 raise HTTPException(404, "找不到这张图片")
-            entry = copies[0]
+            entry = _group(copies)[digest]
             meme = _library(db, root).get(digest)
             if change.waiting_only and (not change.reason or entry.reason or meme):
                 raise HTTPException(409, "图片已离开待审队列，请刷新")

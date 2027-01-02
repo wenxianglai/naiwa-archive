@@ -49,7 +49,7 @@ def run(source: Path, root: Path, defaults: Metadata, manifest: Path | None, dry
         with (nullcontext() if dry_run else review_lock(inbox)):
             with Session(engine) as db:
                 seen = set(_library(db, root))
-            seen.update(_scan(inbox))
+            seen.update(key for key, entry in _scan(inbox).items() if not entry.can_reupload)
             for path in files:
                 result = {"file": path.name}
                 try:
