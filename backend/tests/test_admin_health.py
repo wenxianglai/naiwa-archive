@@ -7,10 +7,16 @@ from unittest.mock import MagicMock, Mock, patch
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from admin.health import admin_commit, database_checks
 from admin.server import create_app
+from app.models import SimilarMeme
+from app.services.ingest import Metadata, ingest
+from tests.gif_samples import gif_bytes
 from tests.stores import store
+from tests.test_ingest import sample
+from tests.test_model_review import site
 
 
 def response(data, kind="application/json", status=200):
@@ -100,8 +106,6 @@ def test_health_uses_anonymous_https_and_real_sample(cloud):
 
 @pytest.mark.parametrize("bulk", [False, True])
 def test_cloud_can_publish_without_any_model(tmp_path, monkeypatch, bulk):
-    from tests.test_ingest import sample
-
     monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(tmp_path / "configured"))
     inbox = tmp_path / "inbox"
     inbox.mkdir()
@@ -165,6 +169,36 @@ def test_cloud_gallery_check_reaches_only_the_read_endpoint(cloud, path):
     assert result.status_code == 200 and result.json()["code"] == 429
     assert client.get("/checks/call", params={"path": path + "/merge"}).status_code == 400
     conn.request.assert_called_once_with("GET", "/api/v1" + path, None, {})
+
+
+def test_admin_ignores_stale_similarity_pairs_for_either_gif_endpoint(tmp_path):
+    with site(tmp_path) as client:
+        engine = client.app.state.engine
+        for raw in (sample(), gif_bytes(frames=1), sample((50, 60))):
+            ingest(raw, Metadata(), tmp_path, engine)
+        with Session(engine) as db, db.begin():
+            db.add_all(SimilarMeme(meme_id=a, similar_id=b, position=n)
+                       for a, b, n in [(1, 2, 0), (2, 1, 0), (1, 3, 1)])
+        assert client.get("/checks/similar?picture=1").json() == [3]
+        assert client.get("/checks/similar?picture=2").json() == []
+
+
+def test_cloud_accepts_gif_only_for_meme_originals(cloud):
+    client, https = cloud
+    raw = gif_bytes()
+    for path, expected in (
+        ("/memes/1/image", 200),
+        ("/memes/1/image?size=original", 200),
+        ("/memes/1/image?download=true", 200),
+        ("/memes/1/image?size=320", 502),
+        ("/memes/1/image?size=640", 502),
+        ("/avatars/1/image", 502),
+    ):
+        https.return_value.getresponse.return_value = response(raw, "image/gif")
+        assert client.get("/checks/call", params={"path": path}).json()["code"] == expected
+    for invalid in (response(raw, "image/png"), response(b"not a GIF", "image/gif")):
+        https.return_value.getresponse.return_value = invalid
+        assert client.get("/checks/call", params={"path": "/memes/1/image"}).json()["code"] == 502
 
 
 def test_cloud_rejects_invalid_images_and_oversize_json(cloud):
