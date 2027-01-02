@@ -869,7 +869,7 @@ def routes(root: Path, engine: Engine, state: ReviewState, *, approve: Callable[
                 if restored is None:
                     result = approve(raw, metadata, root, engine)
                 else:
-                    preview = restore.read_preview(root, digest, restored)
+                    preview = restore.read_repair(root, digest, restored, raw)
                     result = approve(preview, metadata, root, engine, previous=raw)
             if result.status != "imported":
                 raise HTTPException(409, "图库中已有这张图片，请刷新审核列表")

@@ -181,21 +181,37 @@ def routes(root: Path, engine: Engine, *, replacing: Callable[[str], AbstractCon
                 db.delete(row)
             return {"ok": True}
 
+    def current_item(db: Session, item_id: int, expected: str, *, lock: bool) -> Item:
+        item = db.get(Item, item_id, with_for_update=lock)
+        if item is None or item.merged_into_id is not None or item.deleted_at is not None:
+            raise HTTPException(404, "找不到这张图片")
+        if item.sha256 != expected:
+            raise HTTPException(409, "图片已被替换，请刷新后重试")
+        return item
+
     @router.put("/library/{item_id}/image")
     def replace(item_id: int, x_previous_digest: str = Header(), restored: str | None = None,
                 raw: bytes = Body(media_type="application/octet-stream")):
         digest = sha256(raw).hexdigest()
         if restored is not None and restored != digest:
             raise HTTPException(409, "修复图已改变，请重新预览")
+        if restored is not None:
+            from admin.checks import read_original
+            from admin.restore import read_repair
+
+            # 在准备缩图、获取写锁之前比较像素。写入时再核对原图和预览。
+            with Session(engine) as db:
+                item = current_item(db, item_id, x_previous_digest, lock=False)
+                _original(root, item, verify=False)
+                source = read_original(root, item)
+            if source is None:
+                raise HTTPException(409, "原图缺失或已改变，请刷新后重试")
+            read_repair(root, x_previous_digest, restored, source)
         with validated_image():
             new, files = prepare(raw, digest)
         with replacing(digest), Session(engine) as db, db.begin():
             lock_writes(db)
-            item = db.get(Item, item_id, with_for_update=True)
-            if item is None or item.merged_into_id is not None or item.deleted_at is not None:
-                raise HTTPException(404, "找不到这张图片")
-            if item.sha256 != x_previous_digest:
-                raise HTTPException(409, "图片已被替换，请刷新后重试")
+            item = current_item(db, item_id, x_previous_digest, lock=True)
             if restored is not None:
                 from admin.restore import read_preview
 
