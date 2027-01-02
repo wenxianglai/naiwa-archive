@@ -196,7 +196,7 @@ function QueueItem({ row, checked, busy, toggle }: { row: Row; checked: boolean;
   const link = '/review/' + entry.digest;
   const content = (
     <>
-      <img width="80" height="80" loading="lazy" decoding="async" alt="" src={waitingImageOf(entry.digest) + '?thumbnail=1'} />
+      <img key={entry.name} width="80" height="80" loading="lazy" decoding="async" alt="" src={waitingImageOf(entry.digest) + '?thumbnail=1'} />
       <span>
         <b title={entry.name}>{entry.name}</b>
         <small>{entry.width && entry.height ? `${entry.width}×${entry.height} · ` : ''}{weightOf(entry.bytes)}</small>

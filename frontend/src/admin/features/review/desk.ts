@@ -270,7 +270,8 @@ export function scrollToRow(): void {
 
 function imageAt(address: string, name: string): HTMLImageElement {
   const known = images.get(address);
-  if (known) return known;
+  // 同摘要换成后缀正确的副本时地址不变，不能复用上一次失败的预览。
+  if (known?.alt === name) return known;
   const image = new Image();
   image.src = address;
   image.alt = name;
@@ -296,7 +297,8 @@ function loadImages(entry: Entry): readonly HTMLImageElement[] {
 export async function openEntry(entry?: Entry): Promise<void> {
   const { shown } = desk.get();
   // 已经打开的不用再打开，不然队列会滚动
-  const isSame = entry?.state === shown?.state && entry?.similar === shown?.similar && entry?.twin === shown?.twin;
+  const isSame = entry?.name === shown?.name && entry?.state === shown?.state &&
+    entry?.similar === shown?.similar && entry?.twin === shown?.twin;
   if (entry && entry.digest === wanted && shown?.digest === wanted && isSame) {
     if (entry !== shown) update({ shown: entry, ...suggestedForm(entry) });
     return;
@@ -309,6 +311,7 @@ export async function openEntry(entry?: Entry): Promise<void> {
   // 读大图的过程中，待审队列可能收到了这一张的新建议。
   if (entry?.state === 'waiting') {
     const latest = entryWith(entry.digest);
+    if (latest?.state === 'waiting' && latest.name !== entry.name) return;
     if (latest?.state === 'waiting' && !sameSuggestion(entry.suggestion, latest.suggestion)) {
       entry = { ...entry, suggestion: latest.suggestion };
     }
@@ -469,8 +472,9 @@ export function reviewGuard(entry: Entry, { form, reason, twin }: {
     const state = desk.get();
     const shown = readyEntry();
     const current = entryWith(entry.digest);
-    if (shown?.digest !== entry.digest || shown.state !== entry.state || state.tab !== entry.state ||
-        current?.state !== entry.state || state.accepting.has(entry.digest)) return false;
+    if (shown?.digest !== entry.digest || shown.name !== entry.name || shown.state !== entry.state ||
+        current?.state !== entry.state || current.name !== entry.name || state.tab !== entry.state ||
+        state.accepting.has(entry.digest)) return false;
     if (entry.state === 'rejected') return current.reason === entry.reason;
     if (entry.state !== 'waiting') return false;
     if (twin) return shown.twin === twin && current.twin === twin &&

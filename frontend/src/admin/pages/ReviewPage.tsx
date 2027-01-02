@@ -190,7 +190,7 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >
-      <img src={waitingThumbnailOf(entry)} alt="" width="56" height="56" loading="lazy" />
+      <img key={entry.name} src={waitingThumbnailOf(entry)} alt="" width="56" height="56" loading="lazy" />
       <span>
         <b>{entry.media_type === 'gif' && <span className="gif-badge">GIF</span>}{title ?? fallback}</b>
         {fileInfo && <small className="file-info">{fileInfo}</small>}
@@ -206,7 +206,7 @@ function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: r
   return (
     <div className="stage">
       <figure id="picture">
-        <ReadyImage mediaInfo={entry} image={image} href={waitingImageOf(entry.digest)} />
+        <ReadyImage key={entry.name} mediaInfo={entry} image={image} href={waitingImageOf(entry.digest)} />
         {otherImage && (
           <figcaption>
             <b>等审核的这张</b>

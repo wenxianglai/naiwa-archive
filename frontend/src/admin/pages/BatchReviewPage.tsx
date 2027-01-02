@@ -277,7 +277,7 @@ const Tile = memo(function Tile({ entry, checked, onToggle, onRename, onEditing 
   return (
     <div className="batch-tile" title={[entry.name, details].filter(Boolean).join('\n')}>
       <label htmlFor={id}>
-        <img src={waitingThumbnailOf(entry)} alt="" loading="lazy" decoding="async" />
+        <img key={entry.name} src={waitingThumbnailOf(entry)} alt="" loading="lazy" decoding="async" />
       </label>
       <input
         id={id}

@@ -424,6 +424,31 @@ def test_admin_manual_review(visit):
                    for _, path, _ in archive.calls)
 
 
+def test_review_corrected_extension(visit):
+    page, archive, _ = visit
+    archive.add("错误.jpg", GIF)
+    digest = sha256(GIF).hexdigest()
+    preview = BASE + f"/admin/inbox/{digest}/image?thumbnail=true"
+    page.route(preview, lambda route: route.fulfill(status=422))
+    page.goto(BASE + "/admin/#/review")
+    expect(page.locator("#fact-name")).to_have_text("错误.jpg")
+    page.wait_for_function("""() => ['#queue img', '#picture img'].every(selector => {
+        const image = document.querySelector(selector);
+        return image?.complete && !image.naturalWidth;
+    })""")
+    page.unroute(preview)
+    # 送审后后台为同一摘要选用正确文件，审核台不刷新页面。
+    archive.entries.clear()
+    with page.expect_file_chooser() as choose:
+        page.get_by_role("button", name="选图片", exact=True).first.click()
+    choose.value.set_files({"name": "正确.gif", "mimeType": "image/gif", "buffer": GIF})
+    expect(page.locator("#fact-name")).to_have_text("正确.gif")
+    decoded(page, "#picture img")
+    decoded(page, "#queue img")
+    expect(page.locator("#picture-name")).to_have_value("正确")
+    assert not archive.originals()
+
+
 def test_admin_upload(visit, tmp_path):
     page, archive, _ = visit
     folder = tmp_path / "fixture"

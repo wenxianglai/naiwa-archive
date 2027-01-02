@@ -39,6 +39,26 @@ async function review(t, entries, respond) {
   return { ...desk, message, press, api, NoConnection };
 }
 
+test('待审文件纠正后缀后重读预览，保留人工标注，旧按钮不能提交', async t => {
+  const entry = { ...gif, name: '错误.jpg' };
+  const r = await review(t, [entry], () => assert.fail('不应写入'));
+  const { shown, form, images } = r.desk.get();
+  r.changeForm({ ...form, name: '人工标注' });
+  const oldPress = r.reviewGuard(shown, { form: r.desk.get().form });
+  assert.equal(oldPress(), true);
+  entry.name = '正确.gif';
+  await r.readInbox();
+  assert.equal(oldPress(), false);
+  await r.openEntry(r.entryWith(entry.digest));
+  const current = r.desk.get();
+  assert.equal(current.images[0].src, images[0].src);
+  assert.notEqual(current.images[0], images[0]);
+  assert.equal(current.images[0].alt, '正确.gif');
+  assert.equal(current.form.name, '人工标注');
+  assert.equal(oldPress(), false);
+  assert.equal(r.reviewGuard(current.shown, { form: current.form })(), true);
+});
+
 test('撤销通过时跳过同编号已被替换、改名、改标签或下架的 GIF，未改动的可以撤销', async t => {
   const changes = [{ digest: 'jpeg' }, { name: '新名称' }, { tag: ['新标签'] }, { series: '新合集' }, { deleted: true }, {}];
   const entry = { ...gif };
