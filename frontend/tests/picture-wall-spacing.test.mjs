@@ -143,3 +143,24 @@ test('切换列数或替换同位置图片后重新排版', () => {
   const updated = [card(100), ...input.slice(1)]
   assert.deepEqual(ids(spaceWall(updated, wide, pairs, 40, false, desktop).items), ids(updated))
 })
+
+test('同编号和尺寸换成 GIF 时，单向相似关系的两端都不再参与排版', () => {
+  const input = [card(1), card(2), card(3), card(4)]
+  const pairs = new Map([[1, new Set([2])]])
+  const previous = spaceWall(input, columns, pairs, 40, true)
+  assert.deepEqual(ids(previous.items), [1, 3, 4, 2])
+  for (const id of [1, 2]) {
+    const changed = input.map(item => item.id === id
+      ? { ...item, record: { media_type: 'gif', animated: false } } : item)
+    const fresh = spaceWall(changed, columns, pairs, 40, true, previous)
+    assert.deepEqual(ids(fresh.items), ids(input))
+    assert.equal(spaceWall(changed, columns, pairs, 40, true, fresh), fresh)
+    assert.deepEqual(ids(spaceWall(input, columns, pairs, 40, true, fresh).items), ids(previous.items))
+  }
+})
+
+test('纯 GIF 列表无需读取相似图编号表', () => {
+  const input = [1, 2, 3, 4].map(id => ({ ...card(id), record: { media_type: 'gif' } }))
+  const pairs = { get() { assert.fail('GIF 不应查询相似图') } }
+  assert.deepEqual(ids(spaceWall(input, columns, pairs, 40, true).items), ids(input))
+})

@@ -211,7 +211,7 @@ export function ExplorePage() {
     setSearchParams(next, { replace: true });
   }
 
-  const neighbors = useExploreNeighbors(list.source.text === '');
+  const neighbors = useExploreNeighbors(list.source.text === '' && list.source.mediaType !== 'gif');
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
   const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()
     && planSearch(text, names)[0].search.ask !== undefined;
