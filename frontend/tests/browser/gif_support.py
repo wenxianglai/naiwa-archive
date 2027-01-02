@@ -87,6 +87,7 @@ class MockArchive:
         self.errors = []
         self.accepted = []
         self.uploaded = []
+        self.neighbors = {"pairs": {}, "total": 50, "matched": 50}
 
     def row(self, i):
         if self.replaced == i:
@@ -145,6 +146,8 @@ class MockArchive:
             return send({"tags": [facet], "series": [dict(facet, name="示例")]})
         if path == "/api/v1/suggestions":
             return send({"data": []})
+        if path == "/api/v1/explore-neighbors":
+            return send(self.neighbors)
         if path == "/api/v1/memes":
             wanted = q.get("media_type", [None])[0]
             rows = [self.row(i) for i in range(1, 102)]
@@ -272,6 +275,25 @@ def corner_alpha(image):
         ctx.drawImage(img, 0, 0);
         return ctx.getImageData(0, 0, 1, 1).data[3];
     }""")
+
+
+def test_newest_gif_does_not_wait_for_static_progress(visit):
+    page, archive, _ = visit
+    archive.neighbors = {"pairs": {}, "total": 50, "matched": 0, "ready_ids": []}
+    page.goto(BASE + "/explore")
+    first = '[data-code="NW-000001"]'
+    second = '[data-code="NW-000002"]'
+    assert corner_alpha(decoded(page, first + " img")) == 0
+    expect(page.locator(second)).to_have_count(0)
+    archive.neighbors = {"pairs": {}, "total": 50, "matched": 50}
+    assert corner_alpha(decoded(page, second + " img")) == 255
+    expect(page.locator(first + " .gif-badge")).to_be_visible()
+    calls = [path for _, path, _ in archive.calls if path == "/api/v1/explore-neighbors"]
+    assert len(calls) >= 2 and not archive.originals()
+    archive.calls.clear()
+    page.goto(BASE + "/explore?media_type=gif")
+    expect(page.locator(".gallery .gif-badge")).to_have_count(40)
+    assert not any(path == "/api/v1/explore-neighbors" for _, path, _ in archive.calls)
 
 
 @pytest.mark.parametrize("visit", ["desktop", "mobile", "reduced"], indirect=True)
