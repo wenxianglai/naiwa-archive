@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from contextlib import suppress
 from hashlib import sha256
 from io import BytesIO
@@ -394,7 +395,7 @@ def residual_watermark(png: Path, erase) -> bool:
 
 
 def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dict | None = None,
-            *, light: bool = False) -> str:
+            *, light: bool = False, on_stage: Callable[[str], None] | None = None) -> str:
     digest = sha256(raw).hexdigest()
     with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as source:
         if (getattr(source, "is_animated", False) or min(source.size) < 32 or max(source.size) > 4096
@@ -410,6 +411,8 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
     if alpha is not None:
         # 透明像素可能藏着旧图。半透明边缘保留原色，避免放回透明度后出现白边。
         rgb.paste("white", mask=alpha.point(lambda a: 0 if a else 255))
+    if on_stage is not None:
+        on_stage("detecting")
     review = reviews.get(digest) if reviews else None
     record: dict[str, object] = {"version": REPORT_VERSION}
     keep_size = False
@@ -444,9 +447,13 @@ def process(raw: bytes, out: Path, erase, enlarge, scan_only: bool, reviews: dic
     with TemporaryDirectory(dir=out) as stage:
         if scene != "keep" and not scan_only:
             if scene in ("enhance", "both") and not keep_size:
+                if on_stage is not None:
+                    on_stage("enhancing")
                 rgb = enlarge(rgb)
             if alpha is not None:
                 rgb.putalpha(alpha.resize(rgb.size, Image.Resampling.LANCZOS))
+            if on_stage is not None:
+                on_stage("saving")
             png = Path(stage) / "result.png"
             rgb.save(png)
             record["restored"] = sha256(png.read_bytes()).hexdigest()
@@ -469,7 +476,8 @@ def worker(out: Path, erase, enlarge, reviews, *, light: bool = False) -> None:
             raw = source.read_bytes()
             if sha256(raw).hexdigest() != expected:
                 raise ValueError("原图已改变")
-            scene = process(raw, out, erase, enlarge, False, reviews, light=light)
+            scene = process(raw, out, erase, enlarge, False, reviews, light=light,
+                            on_stage=lambda step: print(f"stage:{step}", flush=True))
         except IMAGE_ERRORS as error:
             print(f"{source.name} 无法修复：{error}", file=sys.stderr)
             scene = "failed"

@@ -107,6 +107,7 @@ function gather(hero: HTMLElement, albums: HTMLElement) {
   const cards = [...ring.querySelectorAll<HTMLElement>('.card')];
   const cardAt = (offset: number) => cards[((front + offset) % cards.length + cards.length) % cards.length];
   let previousFold = -1;
+  let lastPerspective = 0;
   let lastRearFold = -1;
   let wasFlying: boolean | null = null;
   let headingHidden = false;
@@ -260,7 +261,11 @@ function gather(hero: HTMLElement, albums: HTMLElement) {
           previousFold = fold;
           // 直接更新 .tilt 的 transform，避免在 .ring 上逐帧修改继承变量 --fold 触发大量重算。
           tilt.style.transform = `translateZ(${-radius * fold}px) rotateX(${-11 * fold}deg) rotateZ(${-7 * fold}deg)`;
-          ring.style.perspective = `${perspective / Math.max(.001, fold)}px`;
+          const nextPerspective = Math.round(perspective / Math.max(.001, fold));
+          if (nextPerspective !== lastPerspective) {
+            lastPerspective = nextPerspective;
+            ring.style.perspective = `${nextPerspective}px`;
+          }
         }
         if (syncRear) lastRearFold = fold;
         for (const { width, frontSlices, rearSlices } of edges) {
@@ -429,10 +434,25 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
     let lastDelta = 0;
     let cadence = Infinity;
     let follow: ReturnType<typeof followPhotos> | undefined;
+    let followStarted = 0;
+    let finishTimer = 0;
     let pendingStep: (() => void) | undefined;
-    let anchor: { from: number; to: number; sample: ReturnType<typeof followAnchor> } | undefined;
+    let anchor: { from: number; to: number; started: number; sample: ReturnType<typeof followAnchor> } | undefined;
     let photoFrame = 0;
     const settle = createHeroSettle(position);
+
+    function scheduleFinish(ms: number) {
+      window.clearTimeout(finishTimer);
+      finishTimer = window.setTimeout(() => {
+        finishTimer = 0;
+        if (!animation && !anchor && !follow) return;
+        const arrived = anchor ? (anchor.to === 0 ? position <= 1 : atAlbums) : position <= 1 || atAlbums;
+        if (!arrived) return;
+        const step = pendingStep;
+        reset();
+        step?.();
+      }, ms);
+    }
 
     function cancelSettle() {
       window.clearTimeout(timer);
@@ -470,11 +490,14 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
 
     function reset() {
       cancelSettle();
+      window.clearTimeout(finishTimer);
+      finishTimer = 0;
       finishFold.current = null;
       pendingStep = undefined;
       cancelAnimationFrame(photoFrame);
       photoFrame = 0;
       follow = undefined;
+      followStarted = 0;
       anchor = undefined;
       lastWheel = -Infinity;
       lastStep = -Infinity;
@@ -510,9 +533,17 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
     function armFoldFinish(accelerate: () => void) {
       finishFold.current = (step, force = false) => {
         // 新标签页首帧可能比滚轮停顿还长。照片还在开场的前一成时，迟到的惯性不能排队换组。
-        if (pendingStep || (!force && visual < distance * .1)) return;
+        if (pendingStep || (!force && !atAlbums && visual < distance * .1)) return;
+        if (atAlbums && visual >= distance * .78) {
+          reset();
+          step();
+          return;
+        }
         pendingStep = step;
         accelerate();
+        if (anchor) anchor.started = Math.min(anchor.started, clock() - 1220);
+        if (follow) followStarted = Math.min(followStarted, clock() - 1120);
+        scheduleFinish(150);
         if (!photoFrame) photoFrame = requestAnimationFrame(draw);
       };
     }
@@ -522,7 +553,15 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
       // 原生平滑滚动的第一帧可能只走了一个像素，只在目标端交回动画。
       const arrived = anchor ? (anchor.to === 0 ? position <= 1 : atAlbums) : position <= 1 || atAlbums;
       const target = anchor && arrived ? anchor.to : position + offset;
-      visual = anchor ? anchor.sample(now, target) : follow ? follow(now).value : target;
+      const anchorExpired = Boolean(anchor && arrived && now - anchor.started >= 1350);
+      const followExpired = Boolean(follow && arrived && now - followStarted >= 1250);
+      visual = (anchorExpired || followExpired)
+        ? target
+        : anchor
+          ? anchor.sample(now, target)
+          : follow
+            ? follow(now).value
+            : target;
       if (anchor && anchor.to > 0 && atAlbums && !finishFold.current && visual !== target) {
         const currentAnchor = anchor;
         const start = clock();
@@ -534,6 +573,14 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
           };
         });
       }
+      if (atAlbums && animation && !finishFold.current && (!anchor || anchor.to > 0) && visual !== target) {
+        armFoldFinish(() => {
+          follow = undefined;
+          anchor = undefined;
+          visual = target;
+        });
+      }
+      if (arrived && Math.abs(visual - target) <= 0.75) visual = target;
       if (visual === target) {
         follow = undefined;
         if (arrived) {
@@ -557,6 +604,7 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
       // 在边界内回摆时保留正在收拢的动画或已经交回的圆环。
       if (wasAtAlbums && atAlbums && !anchor) {
         if (animation && !follow && !photoFrame) return reset();
+        if (animation && !finishTimer) scheduleFinish(follow ? 1300 : 400);
         if (!animation && !follow) position = visual = scroll;
         return;
       }
@@ -574,16 +622,19 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
       if (anchor) {
         lastDelta = delta;
         position = scroll;
-        if (anchor.to > 0 && atAlbums && !finishFold.current) {
-          const currentAnchor = anchor;
-          const start = clock();
-          const prev = currentAnchor.sample;
-          armFoldFinish(() => {
-            currentAnchor.sample = (time, target) => {
-              const t = Math.max(0, time - start);
-              return prev(time + t * t / (t + 48), target);
-            };
-          });
+        if (anchor.to > 0 && atAlbums) {
+          if (!finishTimer) scheduleFinish(1100);
+          if (!finishFold.current) {
+            const currentAnchor = anchor;
+            const start = clock();
+            const prev = currentAnchor.sample;
+            armFoldFinish(() => {
+              currentAnchor.sample = (time, target) => {
+                const t = Math.max(0, time - start);
+                return prev(time + t * t / (t + 48), target);
+              };
+            });
+          }
         }
         // 同一帧可能同时收到滚动事件和补帧回调，只绘制一次。
         if (!photoFrame) photoFrame = requestAnimationFrame(draw);
@@ -626,6 +677,9 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
       follow = smooth
         ? followPhotos(current?.value ?? visual, scroll + offset, current?.velocity ?? 0, delta, start, cadence, reversed, atBoundary, distance)
         : undefined;
+      followStarted = follow ? now : 0;
+      if (follow && atBoundary) scheduleFinish(1300);
+      else if (animation && atBoundary && !finishTimer) scheduleFinish(400);
       // 页面已停在分类。只接住一次新手势，沿原曲线加速收拢后再交给圆环。
       if (follow && atAlbums && delta > 0) {
         const fold = follow;
@@ -636,10 +690,14 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
             return fold(time + t * t / (t + 64));
           };
         });
+      } else if (atAlbums && animation && !follow && !anchor && !finishFold.current) {
+        armFoldFinish(() => {
+          visual = position + offset;
+        });
       }
       // 部分浏览器在 scroll 事件中读到的还是上一帧的 CSS 飞行位置。
       // 滚轮输入和飞行动画在同一帧交接，连续输入也只画一次。
-      if (wheel) photoFrame = requestAnimationFrame(draw);
+      if (wheel && (follow || !atBoundary)) photoFrame = requestAnimationFrame(draw);
       else draw(now);
       if (!wheel) scheduleSettle();
     }
@@ -654,7 +712,9 @@ export function useHeroTransition(isPhone: boolean, isZoomed: boolean, atAlbumEd
       lastWheel = -Infinity;
       follow = undefined;
       offset = 0;
-      anchor = { from: position, to, sample: followAnchor(visual, to, clock(), position) };
+      const started = clock();
+      anchor = { from: position, to, started, sample: followAnchor(visual, to, started, position) };
+      scheduleFinish(1400);
     };
 
     function onClick(event: MouseEvent) {

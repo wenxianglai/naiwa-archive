@@ -8,6 +8,19 @@ import { openPage } from './page.mjs'
 const member = () => Response.json(me)
 const guest = () => Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status: 401 })
 
+test('首次查询账号失败时结束等待，再次查询失败时保留已登录账号', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/login')
+    ? member() : Response.json({ error: { code: 'FAILED' } }, { status: 503 }))
+  assert.equal(account.getAccount(), undefined)
+  await account.checkAccount()
+  assert.equal(account.getAccount(), null)
+  await account.logIn(me.data.id, 'test-only')
+  await account.checkAccount()
+  assert.deepEqual(account.getAccount(), me.data)
+})
+
 test('只有明确允许时才能上传自定义头像，旧接口仍可选官方头像', async (t) => {
   const page = await openPage(t)
   const { useAvatarChoices } = await page.load('data/account.ts')
@@ -193,6 +206,35 @@ test('点赞失败后马上重试成功，旧计时器不能撤销新点赞', as
   assert.equal(shown().likeNote, null)
   assert.equal(shown().liked, true)
   assert.equal(shown().likes, detail.data.likes + 1)
+})
+
+test('上传自定义头像使用二进制请求并更新本地账号头像地址', async (t) => {
+  const page = await openPage(t)
+  const account = await page.load('data/account.ts')
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    seen.push({ url, method: init.method ?? 'GET', contentType: init.headers?.['Content-Type'] })
+    if (url.endsWith('/login')) return member()
+    if (url.endsWith('/me/avatar')) {
+      return Response.json({
+        data: { ...me.data, avatar_id: null, custom_avatar: '0123456789abcdef0123456789abcdef' },
+      })
+    }
+    return member()
+  })
+  await account.logIn(me.data.id, 'test-only')
+  await account.uploadAvatar(new Uint8Array([1, 2, 3]))
+  assert.equal(seen.at(-1).url, '/api/v1/me/avatar')
+  assert.equal(seen.at(-1).method, 'PUT')
+  assert.equal(seen.at(-1).contentType, 'application/octet-stream')
+  assert.equal(account.getAccount().avatar_id, null)
+  assert.equal(account.getAccount().custom_avatar, '0123456789abcdef0123456789abcdef')
+  assert.equal(
+    account.avatarOf(account.getAccount()),
+    '/api/v1/me/avatar?v=0123456789abcdef0123456789abcdef',
+  )
+  assert.equal(account.avatarOf({ avatar_id: 2, custom_avatar: null }), '/api/v1/avatars/2/image')
+  assert.equal(account.avatarOf({ avatar_id: null, custom_avatar: null }), '/images/avatar-empty.svg')
 })
 
 test('注册、修改和重置密码共用 6 到 128 个 Unicode 码点的限制，包含空格', async t => {

@@ -5,6 +5,7 @@
 // 瞳孔和睫毛用 SVG 画
 import type { CSSProperties, RefObject } from 'react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Artwork } from '../../components/Artwork';
 
 // 下面的数字是在图片上量出来的，单位是图片的像素。两只眼睛从左到右写
 interface EyeSpec {
@@ -437,7 +438,7 @@ export const FrogCrowd = forwardRef<FrogCrowdHandle, { stageRef: RefObject<HTMLE
               <div className="rise">
                 <div className="hop">
                   <div className="drift">
-                    <img
+                    <Artwork
                       src={`/images/${frog.name}.webp`}
                       alt=""
                       width={frog.width}

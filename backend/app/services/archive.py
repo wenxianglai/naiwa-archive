@@ -10,8 +10,9 @@ from sqlalchemy import JSON, SQLColumnExpression, Select, and_, case, delete, fa
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
-from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Series, SimilarMeme, Tag, UserLike
+from app.models import ArchiveItem as Item, MemeMerge, MergeLike, MemeTag, Notification, Series, SimilarMeme, Tag, User, UserLike
 from app.services import search as search_engine
+from app.services.accounts import require_feature
 from app.schemas.archive import (
     Categories, Category, Detail, Facet, Facets, LikeResult, LikeState, MemePage, PageQuery, SearchQuery, Size, Suggestions,
 )
@@ -50,6 +51,8 @@ def cursor_key(query: PageQuery, scope: str) -> str:
                 del filters[field]
     if filters.get("ask") is None:
         filters.pop("ask", None)  # Cursors of requests without it stay as they were.
+    if filters.get("include_comments") is False:
+        filters.pop("include_comments")  # 未请求评论的旧客户端继续沿用原来的游标。
     return digest(json.dumps([scope, filters], sort_keys=True))[:16]
 
 
@@ -102,7 +105,7 @@ class Archive:
         self.root = root
         self.user_id = user_id
 
-    def _liked(self) -> SQLColumnExpression[bool]:
+    def liked_expression(self) -> SQLColumnExpression[bool]:
         if self.user_id is None:
             return false()
         return select(UserLike.meme_id).where(
@@ -112,7 +115,7 @@ class Archive:
     def _read(self, item_id: int, *, with_like: bool) -> tuple[Item, bool]:
         if item_id > MAX_ID:
             raise MissingMeme
-        stmt = select(Item, self._liked() if with_like else false()).where(
+        stmt = select(Item, self.liked_expression() if with_like else false()).where(
             Item.id == item_id, Item.deleted_at.is_(None),
         ).options(joinedload(Item.collection), joinedload(Item.labels))
         row = self.db.execute(stmt).unique().one_or_none()
@@ -159,7 +162,7 @@ class Archive:
             joinedload(Item.collection), raiseload(Item.labels),
             load_only(Item.id, Item.name, Item.likes, Item.width, Item.height, Item.created_at, Item.series_id),
         )
-        liked = literal(True) if favorites else self._liked()
+        liked = literal(True) if favorites else self.liked_expression()
         counts = () if query.cursor else (count,)
         rows = self.db.execute(stmt.with_only_columns(Item, liked, ordered_tags(self.db), *counts)).all()
         if not query.cursor:
@@ -331,8 +334,18 @@ class Archive:
     def set_like(self, item_id: int, liked: bool) -> LikeResult:
         item = self.get(item_id, lock=True)
         link = self.db.get(UserLike, (self.user_id, item_id))
+        if liked != (link is not None):
+            # 撤销合并后可能留下已失效的旧通知。同一人重新点赞只保留本次消息。
+            self.db.execute(delete(Notification).where(
+                Notification.liked_meme_id == item_id, Notification.liker_id == self.user_id))
         if liked and link is None:
+            # 图片点赞同时加入“我的喜欢”，评论点赞则不涉及收藏。
+            user = self.db.get_one(User, self.user_id)
+            require_feature(user, "like")
+            require_feature(user, "save")
             self.db.add(UserLike(user_id=self.user_id, meme_id=item_id, created_at=datetime.now(timezone.utc)))
+            if item.contributor_id and item.contributor_id != self.user_id:
+                self.db.add(Notification(user_id=item.contributor_id, liked_meme_id=item_id, liker_id=self.user_id))
             item.likes += 1
         elif not liked and link is not None:
             # A real unlike cancels the original vote(s) across all active Undo layers.

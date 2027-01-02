@@ -1,11 +1,11 @@
--- 新库在 02_operations.sql 后执行。已有 pg_0019 库只需执行本文件。
+-- 新库在 02_operations.sql 后执行。完成后按部署说明配置账号限制权限。
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL search_path = pg_catalog;
 
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.alembic_version'::regclass)
        OR (SELECT relrowsecurity FROM pg_class WHERE oid = 'naiwa_ops.publish'::regclass) THEN
         RAISE EXCEPTION '请先核对迁移版本和两张表的行级安全策略';

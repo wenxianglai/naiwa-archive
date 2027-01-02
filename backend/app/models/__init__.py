@@ -162,6 +162,7 @@ class User(Created, Base):
     custom_avatar: Mapped[str | None] = mapped_column(String(64))
     password_hash: Mapped[str]
     recovery_code_hash: Mapped[str | None]
+    restrictions: Mapped[list[str]] = mapped_column(JSON, server_default="[]")
     role: Mapped[str] = mapped_column(String(20), server_default="user")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
@@ -199,7 +200,7 @@ class Comment(Created, Base):
     root_id: Mapped[int | None] = mapped_column(ID, ForeignKey("comments.id", ondelete="CASCADE"), index=True)
     reply_to_id: Mapped[int | None] = mapped_column(ID, ForeignKey("comments.id", ondelete="SET NULL"), index=True)
     text: Mapped[str] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(12))
+    status: Mapped[Literal["pending", "approved", "rejected"]] = mapped_column(String(12))
     reason: Mapped[str | None] = mapped_column(String(120))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -243,6 +244,9 @@ class Notification(Created, Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+SubmissionStatus = Literal["pending", "accepted", "rejected"]
+
+
 class Submission(Created, Base):
     __tablename__ = "submissions"
     __table_args__ = (
@@ -256,7 +260,8 @@ class Submission(Created, Base):
     )
     id: Mapped[int] = mapped_column(ID, Identity(start=1), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    status: Mapped[str] = mapped_column(String(12))
+    status: Mapped[SubmissionStatus] = mapped_column(String(12))
+    activity_hidden: Mapped[bool] = mapped_column(server_default=false())
     source_digest: Mapped[str] = mapped_column(String(64))
     digest: Mapped[str] = mapped_column(String(64))
     payload: Mapped[bytes | None] = mapped_column(deferred=True)

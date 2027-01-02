@@ -1,9 +1,27 @@
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from scripts.backup import inventory, utility, verify
+from scripts.backup import backup, inventory, utility, verify
+
+
+def test_backup_excludes_restore_workspace(tmp_path):
+    source = tmp_path / "library"
+    for name in (".restore/tmp/source.jpg", "original/1.jpg", "original/.restore/old.png"):
+        file = source / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"image")
+
+    def dump(*args):
+        Path(args[-1]).write_bytes(b"dump")
+
+    with (patch("scripts.backup.storage_root", return_value=source),
+          patch("scripts.backup.BACKUPS", tmp_path / "backups"),
+          patch("scripts.backup.create_engine"), patch("scripts.backup.utility", side_effect=dump)):
+        saved = backup()
+    assert set(inventory(saved)) == {"archive.dump", "media/original/1.jpg", "media/original/.restore/old.png"}
 
 
 @pytest.mark.parametrize("separator", ["/", "\\"])

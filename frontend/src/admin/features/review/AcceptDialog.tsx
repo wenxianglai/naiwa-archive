@@ -1,12 +1,13 @@
 // 一起通过以前看一眼：模型觉得是奶蛙的图片都在这里，按它选的合集分开。
 import { useRef, useState } from 'react';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import type { Entry } from '../../data/api';
 import { waitingImageOf } from '../../data/api';
 import { count } from '../../format';
 import { acceptTogether } from './desk';
 import { labelsFor } from './opinion';
+import { observeThumbnail } from './thumbnail';
 
 /** 合集和里面的图片，多的在前面 */
 function groupBySeries(entries: readonly Entry[]) {
@@ -44,10 +45,7 @@ export function AcceptDialog({ entries, kept, onKept, onClosed }: AcceptDialogPr
 
   return (
     <Dialog className="dialog dialog-wall" aria-labelledby="wall-title" ref={dialogRef} onClosed={onClosed}>
-      <div className="dialog-head">
-        <h2 id="wall-title">一起通过</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="review" id="wall-title">一起通过</DialogHeader>
       <div className="dialog-body wall-body">
         <p className="muted">不对的点一下，它会留在队列里。下面的小字是标签</p>
         {groups.map(([name, some]) => (
@@ -66,7 +64,7 @@ export function AcceptDialog({ entries, kept, onKept, onClosed }: AcceptDialogPr
                   aria-label={`留下 ${entry.name}`}
                   onClick={() => toggle(entry.digest)}
                 >
-                  <img src={waitingImageOf(entry.digest)} alt="" loading="lazy" />
+                  <img ref={observeThumbnail} data-src={waitingImageOf(entry.digest)} alt="" decoding="async" />
                   <small>{kept.has(entry.digest) ? '留下' : labelsFor(entry).tag.join('、')}</small>
                 </button>
               ))}

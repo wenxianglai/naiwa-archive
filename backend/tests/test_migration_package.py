@@ -25,7 +25,7 @@ def gallery(tmp_path):
         if engine.dialect.name == "sqlite":
             with engine.begin() as conn:
                 conn.exec_driver_sql("CREATE TABLE alembic_version (version_num text)")
-                conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('pg_0019')")
+                conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('pg_0020')")
         yield engine, root, output
 
 
@@ -48,7 +48,7 @@ def test_package_round_trip_scope_and_privacy(gallery, tmp_path):
     before = snapshot(root, engine)
     path, manifest = package.package(engine, root, "mac", output)
     assert snapshot(root, engine) == before
-    assert manifest["schemaRevision"] == "pg_0019"
+    assert manifest["schemaRevision"] == "pg_0020"
     assert manifest["published"] == 2 and manifest["waiting"] == 0 and manifest["withHistory"] == 1
     with ZipFile(path) as archive:
         assert archive.testzip() is None

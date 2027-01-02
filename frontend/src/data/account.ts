@@ -71,6 +71,8 @@ export async function checkAccount(): Promise<void> {
     if (isCurrent()) setAccount(data);
   } catch (error) {
     if (isCurrent() && isError(error, 'AUTH_REQUIRED')) setAccount(null);
+    // 首次读取失败且没有缓存时结束等待，保留本地记住的登录信息。
+    else if (isCurrent() && account.get() === undefined) account.set(null);
   }
 }
 

@@ -5,6 +5,7 @@ import type { LoginErrand } from '../components/LoginPrompt';
 import { lastLogin, logIn, logOut, resetPassword, useAccount } from '../data/account';
 import { explain, isError } from '../data/api';
 import { likeAfterLogin } from '../data/pictures';
+import { AccountFields } from '../features/auth/AccountFields';
 import { checkNewPassword, enterScreen, newPasswordHint, parseLogin } from '../features/auth/authValidation';
 import { PasswordField, TextField } from '../features/auth/fields';
 import { FrogCrowd, type FrogCrowdHandle } from '../features/auth/FrogCrowd';
@@ -82,7 +83,7 @@ export function LoginPage() {
     event.preventDefault();
     const form = event.currentTarget;
     const password = valueOf('password');
-    const problems = { 'user-id': login === null ? '请输入登录用户名或用户 ID' : '' };
+    const problems = { 'user-id': login === null ? '请输入用户名或数字账号' : '' };
 
     if (screen === 'login') {
       const found = { ...problems, password: password ? '' : '请填写密码' };
@@ -123,53 +124,53 @@ export function LoginPage() {
           <form key={screen} className="fields" data-screen={screen} noValidate onSubmit={handleSubmit}>
             <header className="auth-heading">
               <h1 className="big" tabIndex={-1}>{isRecovery ? '找回密码' : '登录'}</h1>
-              {isRecovery ? (
+              {isRecovery && (
                 <p>用最近一次保存的恢复码设置新密码。</p>
-              ) : (
-                <p>还没有账号？<Link to="/signup" state={errand && { ...errand, steps: errand.steps + 1 }}>去注册</Link></p>
               )}
             </header>
 
-            <TextField
-              {...field('user-id')}
-              label="登录用户名或用户 ID"
-              autoComplete="username"
-              placeholder="输入登录用户名或用户 ID"
-              hint={isRecovery ? undefined : accountHint}
-              readOnly={isSending}
-              onPaste={pasteBackup}
-            />
-            {isRecovery ? (
-              <>
-                <TextField
-                  {...field('recovery-code')}
-                  label="恢复码"
-                  autoComplete="off"
-                  placeholder="粘贴 NAIWA- 开头的恢复码"
-                  hint="也可以粘贴整份备份，自动填入账号和恢复码"
-                  readOnly={isSending}
-                  onPaste={pasteBackup}
-                />
+            <AccountFields waiting={account === undefined && !isRecovery}>
+              <TextField
+                {...field('user-id')}
+                label={isRecovery ? '用户名或数字账号' : '用户名'}
+                autoComplete="username"
+                placeholder={isRecovery ? '输入用户名或数字账号' : '输入用户名'}
+                hint={isRecovery ? undefined : accountHint}
+                readOnly={isSending}
+                onPaste={pasteBackup}
+              />
+              {isRecovery ? (
+                <>
+                  <TextField
+                    {...field('recovery-code')}
+                    label="恢复码"
+                    autoComplete="off"
+                    placeholder="粘贴 NAIWA- 开头的恢复码"
+                    hint="也可以粘贴整份备份，自动填入账号和恢复码"
+                    readOnly={isSending}
+                    onPaste={pasteBackup}
+                  />
+                  <PasswordField
+                    {...passwordField()}
+                    label="新密码"
+                    autoComplete="new-password"
+                    placeholder="输入新密码"
+                    hint={newPasswordHint(valueOf('password'))}
+                  />
+                </>
+              ) : (
                 <PasswordField
                   {...passwordField()}
-                  label="新密码"
-                  autoComplete="new-password"
-                  placeholder="输入新密码"
-                  hint={newPasswordHint(valueOf('password'))}
+                  label="密码"
+                  autoComplete="current-password"
+                  placeholder="输入密码"
                 />
-              </>
-            ) : (
-              <PasswordField
-                {...passwordField()}
-                label="密码"
-                autoComplete="current-password"
-                placeholder="输入密码"
-              />
-            )}
+              )}
 
-            <button className="pill solid" type="submit" aria-disabled={isSending} aria-busy={isSending}>
-              {isRecovery ? (isSending ? '正在重置…' : '重置密码') : isSending ? '正在登录…' : '登录'}
-            </button>
+              <button className="pill solid" type="submit" aria-disabled={isSending} aria-busy={isSending}>
+                {isRecovery ? (isSending ? '正在重置…' : '重置密码') : isSending ? '正在登录…' : '登录'}
+              </button>
+            </AccountFields>
             <div className="links body-md">
               {isRecovery ? (
                 <button type="button" onClick={returnToLogin}>返回登录</button>
@@ -177,6 +178,11 @@ export function LoginPage() {
                 <Link to="?recover" state={{ ...errand, isFromLogin: true }}>忘记密码？</Link>
               )}
             </div>
+            {!isRecovery && (
+              <p className="auth-switch">
+                还没有账号？<Link to="/signup" state={errand && { ...errand, steps: errand.steps + 1 }}>去注册</Link>
+              </p>
+            )}
           </form>
         )}
 

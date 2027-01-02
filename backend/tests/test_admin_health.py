@@ -147,13 +147,18 @@ def test_failed_api_does_not_hide_other_results(cloud, failure, hint):
 def test_cloud_get_and_no_write_or_origin_override(cloud):
     client, https = cloud
     https.return_value.getresponse.return_value = response({}, status=401)
-    for path in ["/me/likes", "/suggestions?q=hao", "/memes?tag=%E8%9B%99&limit=10"]:
-        assert client.get("/checks/call", params={"path": path}).json()["code"] == 401
-    for path in ["https://other.invalid", "//other.invalid", "/not-a-check", "/memes/../tags"]:
+    paths = ["/me/likes", "/suggestions?q=hao", "/memes?tag=%E8%9B%99&limit=10",
+             "/memes/7/people", "/memes/7/comments", "/comments/7/avatar", "/users/1",
+             "/users/1/avatar", "/me/submissions", "/me/notifications"]
+    for path in paths:
+        result = client.get("/checks/call", params={"path": path})
+        assert result.status_code == 200 and result.json()["code"] == 401, path
+    for path in ["https://other.invalid", "//other.invalid", "/not-a-check", "/memes/../tags",
+                 "/me/notifications/read", "/comments/7/vote", "/users/1/edit"]:
         assert client.get("/checks/call", params={"path": path}).status_code == 400
     for url in ["/checks/account?picture=1", "/checks/import"]:
         assert client.post(url, headers={"X-Naiwa-Admin": "1"}).status_code == 403
-    assert https.call_count == 3
+    assert https.call_count == len(paths)
 
 
 @pytest.mark.parametrize("path", ["/categories", "/explore-neighbors"])

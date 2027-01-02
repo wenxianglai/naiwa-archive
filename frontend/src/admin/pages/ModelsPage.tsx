@@ -15,7 +15,7 @@ import { say } from '../messages';
 
 export function ModelsPage() {
   useTitle('跑模型');
-  return <PageData read={loadInbox}>{(inbox) => <Models inbox={inbox} />}</PageData>;
+  return <PageData read={loadInbox} skeleton="batch-review">{(inbox) => <Models inbox={inbox} />}</PageData>;
 }
 
 function Models({ inbox }: { inbox: Inbox }) {

@@ -39,7 +39,7 @@ def mount_website(app: FastAPI, dist: Path) -> None:
     def page():
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
-    for name in ("index", "explore", "categories", "ranking", "picture/{code}", "profile", "login", "signup"):
+    for name in ("index", "explore", "categories", "ranking", "picture/{code}", "user/{id}", "profile", "login", "signup"):
         path = "/" if name == "index" else f"/{name}"
         app.add_api_route(path, page, include_in_schema=False)
         if "{" not in name:

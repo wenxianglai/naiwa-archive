@@ -1,4 +1,5 @@
 // 动态：近 12 周谁来过，做了什么。可以看所有人，也可以只看一个人。
+import { EmptyPanel } from '../components/EmptyPanel';
 import { useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
@@ -30,6 +31,7 @@ import { Newest } from '../features/activity/Newest';
 import { PeopleStrip } from '../features/activity/PeopleStrip';
 import { SeriesBars } from '../features/activity/SeriesBars';
 import { useTitle } from '../hooks';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 interface ActivityData {
   readonly today: number;
@@ -60,15 +62,17 @@ function lastVisitOf(user: User, own: readonly DayAction[]): Date | null {
 
 export function ActivityPage() {
   useTitle(activityName.use());
-  return <PageData read={readActivity}>{(data) => <Activity {...data} />}</PageData>;
+  return <PageData read={readActivity} skeleton="activity">{(data) => <Activity {...data} />}</PageData>;
 }
 
 function Activity({ today, users, actions }: ActivityData) {
   const [params, setParams] = useSearchParams();
+  const name = activityName.use();
   const chosenRef = useRef<HTMLButtonElement>(null);
   const periods = periodsUntil(today);
   const period = periods.find(({ days }) => String(days) === params.get('span')) ?? periods[1];
   const user = users.find(({ id }) => String(id) === params.get('user')) ?? null;
+  const activityRef = useCollectionMotion('.cols .now, .cols .series > li', user ? `${user.id}/${period.days}` : null);
   const own = user ? actions.filter((action) => action.user === user.id) : actions;
   const recent = own.filter(({ day }) => day >= period.first);
   const days = [...new Set(own.map(({ day }) => day))]; // 来过的日子，从早到晚
@@ -95,21 +99,19 @@ function Activity({ today, users, actions }: ActivityData) {
     if (last !== undefined) show(user, last);
   }
 
-  if (users.length === 0) {
+  if (!users.length) {
     return (
-      <main className="page page-activity">
-        <section className="empty">
-          <h1 className="title-large">还没有人注册</h1>
-          <p>有人在网站上注册以后，会出现在这里。</p>
-        </section>
+      <main className="page page-activity" ref={activityRef}>
+        <div className="tools"><h1 className="title-large">{name}</h1></div>
+        <EmptyPanel kind="activity">{name === '点赞动态' ? '还没有人点赞' : '还没有动态'}</EmptyPanel>
       </main>
     );
   }
+
   return (
-    <main className="page page-activity">
-      <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />
+    <main className="page page-activity" ref={activityRef}>
       <div className="top">
-        {user ? <Person user={user} visit={visit} today={today} /> : <h1 className="title-large">所有人</h1>}
+        <h1 className="title-large">{name}</h1>
         <div className="tabs" role="tablist" aria-label="看多久">
           {periods.map((entry) => (
             <button
@@ -125,6 +127,9 @@ function Activity({ today, users, actions }: ActivityData) {
         </div>
       </div>
 
+      {users.length > 0 && <PeopleStrip users={users} chosen={user} chosenRef={chosenRef} onChoose={(next) => show(next)} />}
+      {user && <Person user={user} visit={visit} today={today} />}
+
       {recent.length === 0 && <Nothing user={user} visit={visit} period={period} />}
       {recent.length > 0 && (
         <div className="cols">
@@ -138,7 +143,7 @@ function Activity({ today, users, actions }: ActivityData) {
           {user ? (
             <SeriesBars actions={recent} />
           ) : (
-            <Newest actions={actions} users={users} today={today} onOpen={open} />
+            <Newest actions={recent} users={users} today={today} onOpen={open} />
           )}
         </div>
       )}
@@ -154,10 +159,11 @@ function Activity({ today, users, actions }: ActivityData) {
       {recent.length > 0 && !user && (
         <>
           <HeatMap key={period.days} actions={recent} users={users} period={period} onOpen={open} />
-          <div className="halves">
-            <HourChart title="几点最热闹" actions={recent} />
+          <HourChart title="几点最热闹" actions={recent} />
+          <details className="activity-series">
+            <summary>查看合集统计</summary>
             <SeriesBars actions={recent} />
-          </div>
+          </details>
         </>
       )}
     </main>
@@ -176,7 +182,7 @@ function Person({ user, visit, today }: PersonProps) {
     <div className="person">
       <Avatar user={user} />
       <div>
-        <h1 className="title-large">{user.username}</h1>
+        <h2 className="title">{user.username}</h2>
         <p className="muted number">
           {visit === null && '还没有登录过'}
           {visit !== null && (dayOf(visit) === today ? `今天 ${clock(minuteOf(visit))}` : longDate(dayOf(visit)))}

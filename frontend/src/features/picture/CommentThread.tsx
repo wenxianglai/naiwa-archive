@@ -1,44 +1,50 @@
 // 一条评论、它下面的回复和回复框
 import { useState } from 'react';
 import { useAccount } from '../../data/account';
-import { authorOf, writeComment, type PictureComment } from '../../data/comments';
+import { authorOf, type PictureComment, type Vote } from '../../data/comments';
 import { CommentForm } from './CommentForm';
 import { CommentRow } from './CommentRow';
+import { useCommentMotion } from './useCommentMotion';
 
 const FEW = 2; // 回复比这多时先收起来
 
 interface CommentThreadProps {
   readonly thread: PictureComment;
+  readonly target?: string;
   readonly replies: readonly PictureComment[];
   /** 正在回复的评论，也可能在别的评论下面 */
   readonly answered: PictureComment | null;
   readonly onAnswer: (comment: PictureComment | null) => void;
   readonly onDelete: (commentId: string) => void;
+  readonly onSend: (text: string, target: PictureComment) => Promise<void>;
+  readonly onVote: (comment: PictureComment, choice: Vote) => void;
 }
 
-export function CommentThread({ thread, replies, answered, onAnswer, onDelete }: CommentThreadProps) {
+export function CommentThread({ thread, target, replies, answered, onAnswer, onDelete, onSend, onVote }: CommentThreadProps) {
   const account = useAccount();
-  const [isUnfolded, setIsUnfolded] = useState(false);
+  const [isUnfolded, setIsUnfolded] = useState(() =>
+    replies.slice(FEW).some((reply) => reply.id === target || (reply.real && reply.real.status !== 'approved')),
+  );
+  const visible = isUnfolded ? replies : replies.slice(0, FEW);
+  const repliesRef = useCommentMotion(visible);
   const isAnsweredHere = answered !== null && (answered.parentId ?? answered.id) === thread.id;
   const answeredName = answered && authorOf(answered, account).display_name;
 
-  function handleSend(text: string) {
-    writeComment({
-      pictureId: thread.pictureId,
-      parentId: thread.id,
-      replyTo: answered?.parentId ? answeredName : null,
-      text,
-    });
+  async function handleSend(text: string) {
+    if (!answered) return;
+    await onSend(text, answered);
     setIsUnfolded(true); // 刚写的排在最后，收起来就看不到了
     onAnswer(null);
   }
 
   return (
     <article className="comment-thread">
-      <CommentRow comment={thread} onAnswer={onAnswer} onDelete={onDelete}>
-        {(isUnfolded ? replies : replies.slice(0, FEW)).map((reply) => (
-          <CommentRow key={reply.id} comment={reply} onAnswer={onAnswer} onDelete={onDelete} />
-        ))}
+      <CommentRow comment={thread} located={thread.id === target} onAnswer={onAnswer} onDelete={onDelete} onVote={onVote}>
+        <div ref={repliesRef}>
+          {visible.map((reply) => (
+            <CommentRow key={reply.id} comment={reply} located={reply.id === target} onAnswer={onAnswer} onDelete={onDelete} onVote={onVote} />
+          ))}
+        </div>
 
         {replies.length > FEW && (
           <button

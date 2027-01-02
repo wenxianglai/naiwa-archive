@@ -12,10 +12,13 @@ from starlette.exceptions import HTTPException
 
 from app.api.accounts import router as account_routes
 from app.api.browser_security import allowed_origins, denied, protect
-from app.services.accounts import AccountError, retry_avatar_cleanup
+from app.api.comments import router as comment_routes
+from app.api.notifications import router as notification_routes
+from app.api.submissions import router as submission_routes
 from app.api.routes import router
-from app.database import check_runtime_role, check_schema, database, setting, storage_root
+from app.database import PROJECT, check_runtime_role, check_schema, database, setting, storage_root
 from app.schemas.archive import Error, ErrorCode, Failure
+from app.services.accounts import AccountError, retry_avatar_cleanup
 from app.services.archive import InvalidCursor, MergedMeme, MissingMeme
 from app.services.explore_neighbors import ExploreIndex, explore_paths
 from app.services.explore_dual import DualExploreIndex
@@ -84,7 +87,7 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
         app.state.explore_rebuild = ExploreRebuild(*paths) if paths else None
     app.state.previews = PreviewBatch()
     app.state.session_cookie = "naiwa_session"
-    app.state.finder = configured_finder(demo=demo, local=demo or engine is None)
+    app.state.finder = configured_finder(project=PROJECT, demo=demo, local=demo or engine is None)
     app.state.allow_custom_avatar = setting("NAIWA_ALLOW_CUSTOM_AVATAR") == "1"
     app.state.secure_cookie = public or setting("NAIWA_SECURE_COOKIE") == "1"
     app.add_middleware(
@@ -172,6 +175,9 @@ def create_app(root: Path | None = None, *, engine: Engine | None = None, demo: 
 
     app.include_router(router)
     app.include_router(account_routes)
+    app.include_router(comment_routes)
+    app.include_router(notification_routes)
+    app.include_router(submission_routes)
     return app
 
 

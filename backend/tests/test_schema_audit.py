@@ -445,7 +445,7 @@ def test_admin_health_column_grants_and_rls(local_postgres):
                 "SELECT has_table_privilege('public.alembic_version','SELECT')"
             ).scalar_one()
         snapshot = audit.capture(admin)
-        assert snapshot.aligned and snapshot.revisions == ["pg_0019"]
+        assert snapshot.aligned and snapshot.revisions == ["pg_0020"]
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE public.private_gate (enabled boolean)")
             conn.exec_driver_sql("ALTER POLICY naiwa_admin_health ON public.alembic_version "

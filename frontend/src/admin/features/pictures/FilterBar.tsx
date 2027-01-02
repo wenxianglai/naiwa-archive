@@ -1,12 +1,13 @@
 // 图片页上面的筛选：合集、搜索和状态。
 import type { Ref } from 'react';
 import { Icon } from '../../../components/Icon';
+import { OptionList } from '../../../components/OptionList';
 import type { Picture } from '../../data/api';
 import { imageOf } from '../../data/api';
 import { names, pictures } from '../../data/library';
 import { count } from '../../format';
 import { useMenu } from '../../hooks';
-import logo from '../../images/logo.svg';
+import logo from '../../images/logo.webp';
 import type { Status } from './filter';
 import { STATUSES } from './filter';
 
@@ -78,8 +79,7 @@ function Chip({ ref, name, cover, total, isChosen, onClick }: ChipProps) {
   return (
     <button className="chip" type="button" ref={ref} aria-pressed={isChosen} onClick={onClick}>
       {cover && <img src={cover} alt="" />}
-      <span>{name}</span>
-      <small>{count(total)}</small>
+      <span>{name}<small>{count(total)}</small></span>
     </button>
   );
 }
@@ -89,17 +89,31 @@ interface StatusFilterProps {
   readonly onChange: (status: Status) => void;
 }
 
+export function StatusTabs({ status, onChange }: StatusFilterProps) {
+  const all = pictures.use();
+  return (
+    <div className="tabs" role="group" aria-label="图片状态">
+      {STATUSES.slice(0, 3).map((option) => (
+        <button type="button" key={option.value} aria-pressed={status === option} onClick={() => onChange(option)}>
+          {option.value ? option.name : '全部'}
+          {option.value && <span className="badge">{count(all.filter(option.isIn).length)}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function StatusFilter({ status, onChange }: StatusFilterProps) {
   const menu = useMenu(STATUSES, onChange, STATUSES.indexOf(status));
-
   return (
     <div className="dropdown" id="status">
       <button
-        className="dropdown-trigger"
+        className="intake-action dropdown-trigger"
         type="button"
         id="status-btn"
         aria-haspopup="listbox"
-        aria-label={`状态：${status.name}`}
+        aria-label={`更多筛选，当前状态：${status.name}`}
+        title={`更多筛选，当前状态：${status.name}`}
         onClick={(event) => {
           event.currentTarget.focus(); // Safari 按了按钮不给焦点，那样按别的地方时选单不会收起来
           menu.setOpen(!menu.isOpen);
@@ -108,18 +122,21 @@ export function StatusFilter({ status, onChange }: StatusFilterProps) {
         onKeyDown={menu.handleKeyDown}
         {...menu.trigger}
       >
-        <span>{status.name}</span>
-        <Icon name="chevron-down" />
+        <span className="intake-icon">
+          <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M3 6h18M6 12h12M9 18h6" />
+          </svg>
+        </span>
+        <span>{STATUSES.indexOf(status) < 3 ? '更多筛选' : status.name}</span>
+        <Icon name="chevron-right" />
       </button>
-      {menu.isOpen && (
-        <ul className="dropdown-menu" aria-label="状态" {...menu.list}>
-          {STATUSES.map((option, index) => (
-            <li key={option.value} aria-selected={option === status} {...menu.optionAt(index)}>
-              {option.name}
-            </li>
-          ))}
-        </ul>
-      )}
+      <OptionList className="dropdown-menu" aria-label="状态" {...menu.list}>
+        {menu.isOpen && STATUSES.map((option, index) => (
+          <li key={option.value} aria-selected={option === status} {...menu.optionAt(index)}>
+            {option.name}
+          </li>
+        ))}
+      </OptionList>
     </div>
   );
 }

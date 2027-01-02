@@ -8,7 +8,10 @@ export function SlotDates({ period }: { period: Period }) {
   return (
     <div className="days" data-slot-days={slotDays} aria-hidden="true">
       {Array.from({ length }, (_, slot) => (
-        <span key={slot}>{(length <= 12 || (length - 1 - slot) % 5 === 0) && shortDate(first + slot * slotDays)}</span>
+        <span key={slot}>
+          {slotDays === 1 && slot === length - 1 ? '今天' :
+            (slot === 0 || length <= 12 || (length - 1 - slot) % 5 === 0) && shortDate(first + slot * slotDays)}
+        </span>
       ))}
     </div>
   );

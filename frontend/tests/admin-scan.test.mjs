@@ -33,7 +33,7 @@ async function review(t, answer, first = picture('a'), rest = [picture('b')]) {
   });
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') return Response.json({ pictures: [first, ...rest], light: true });
+    if (path === 'inbox?review=true' || path.startsWith('inbox?review=true&focus=')) return Response.json({ pictures: [first, ...rest], light: true });
     if (path === 'vocabulary') return Response.json({ series: [], tag: [] });
     requests.push({ path, ...options });
     const data = await answer(requests.length);
@@ -97,6 +97,7 @@ test('刷新后保留筛选、当前页、图片和草稿，直接打开链接�
   await switchGroup('rest');
   await filterBy({ ...r.current().filters, state: 'untagged', order: 'queue' });
   await searchFor('.png');
+  await movePage(1);
   await movePage(1);
   await r.edit({ name: '新草稿' });
   const { shown, tab, group, filters, query } = r.current();

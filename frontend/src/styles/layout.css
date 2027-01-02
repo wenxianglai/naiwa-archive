@@ -110,6 +110,14 @@ html {
   border-radius: 9999px;
 }
 
+.logo,
+.nav a,
+.account-link,
+.tabbar a {
+  caret-color: transparent;
+  user-select: none;
+}
+
 .search {
   position: relative;
   width: 100%;
@@ -144,6 +152,75 @@ html {
   padding: 12px 44px 12px 48px;
   font-size: 15px;
   line-height: 22px;
+}
+
+.search[data-scoped="true"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 5px;
+}
+
+.search[data-scoped="true"] input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 44px 12px 4px;
+}
+
+.search-scope {
+  display: inline-flex;
+  max-width: 12rem;
+  height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.search:focus-within .search-scope {
+  background-color: var(--panel);
+  box-shadow: none;
+}
+
+.search-scope-cover {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: var(--panel);
+  object-fit: cover;
+}
+
+.search-scope-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-scope-clear {
+  position: relative;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  margin-left: -2px;
+  margin-right: -4px;
+  border-radius: 9999px;
+  color: var(--muted);
+}
+
+.search-scope-clear .icon {
+  width: 12px;
+  height: 12px;
 }
 
 /* 不用浏览器自带的清空按钮，因为有的浏览器没有 */
@@ -207,6 +284,11 @@ html {
     border-color: var(--muted);
   }
 
+  .search-scope-clear:hover {
+    background-color: var(--current);
+    color: var(--ink);
+  }
+
   .suggestions li:hover {
     background-color: var(--panel);
   }
@@ -244,7 +326,28 @@ html {
 }
 
 .account [aria-current="page"] {
-  border-color: var(--ink);
+  border-color: var(--line-soft);
+}
+
+:is(.account, .tabbar) a[data-unread] {
+  position: relative;
+}
+
+:is(.account, .tabbar) a[data-unread]::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 2px white;
+}
+
+.tabbar a[data-unread]::after {
+  top: 6px;
+  right: calc(50% - 17px);
 }
 
 .avatar {
@@ -412,12 +515,33 @@ html:has(.content textarea:focus) {
   text-wrap: balance;
 }
 
-/* 图片墙。每列至少 240px 宽，屏幕越宽列数越多 */
+/* 图片墙。宽屏 5 列，随窗口收窄依次变为 4 / 3 / 2 列 */
 .gallery {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 36px;
+}
+
+@media (max-width: 1439px) {
+  .gallery {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 28px;
+  }
+}
+
+@media (max-width: 1279px) {
+  .gallery {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+
+@media (max-width: 959px) {
+  .gallery {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
 }
 
 /* 只有绝对定位的图片时，WebKit 算列宽会漏掉列间距。加载时占位图已参与排版。 */
@@ -431,9 +555,8 @@ html:has(.content textarea:focus) {
   right: 0;
   left: 0;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: 0;
   background-color: var(--panel);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
 }
 
 .gallery img {
@@ -486,9 +609,45 @@ html:has(.content textarea:focus) {
 }
 
 /* 图片来到以前先占位置。等一会儿才显示，网速快时就不会闪一下 */
-.placeholder {
-  border-radius: 16px;
-  aspect-ratio: 1;
+.gallery.skeleton {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* 只有首屏占位时，让最后一段填满剩余高度。列表就绪后恢复正常滚动。 */
+:is(.page-explore, .page-profile, .page-user, .page-ranking, .page-categories) {
+  .content:has(.gallery.skeleton, .rows.skeleton, .user-events-wait) {
+    padding-bottom: 0;
+  }
+
+  :is(.search-results, .search-results > div, .part, .who + *, .ranking-shell, .ranking-grid):has(.gallery.skeleton, .rows.skeleton) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  :is(.gallery.skeleton, .rows.skeleton, .user-events-wait) {
+    contain: size;
+    min-height: 0;
+    flex: 1 0 0px;
+  }
+}
+
+.picture-related .gallery.skeleton {
+  height: min(75dvh, 640px);
+}
+
+.gallery .placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
+.gallery .placeholder > span {
+  flex: none;
+  width: 100%;
+  border-radius: 0;
+  background: var(--sk-fill);
 }
 
 /* 列表的结尾：正在加载，或者没有加载出来 */
@@ -516,39 +675,81 @@ html:has(.content textarea:focus) {
   vertical-align: middle;
 }
 
-/* 长页面底部共用的“跳转上方”按钮 */
+/* 长页面共用的悬浮“跳转上方”按钮 */
 .back-top {
-  position: relative;
-  display: flex;
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 16px auto 0;
-  padding: 12px 24px;
-  border: 1px solid var(--line);
+  margin: 0;
+  padding: 10px 18px;
+  border: 0;
   border-radius: 9999px;
-  background-color: #FFFFFF;
+  background-color: var(--ink);
+  color: #FFFFFF;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+  opacity: 0;
+  translate: 0 12px;
+  scale: .94;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.back-top[data-visible="true"] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.back-top:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 .back-top .icon {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   transform: rotate(180deg);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .back-top:hover {
-    background-color: var(--panel);
+    background-color: #2E2E30;
   }
 }
 
-.back-top:is(:active, [data-press]) {
-  background-color: var(--current);
-  border-color: var(--muted);
+.back-top[data-visible="true"]:is(:active, [data-press]) {
+  background-color: #2E2E30;
+  opacity: .88;
+  scale: .96;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .back-top {
-    transition: background-color var(--control-fade), border-color var(--control-fade);
+    transition:
+      opacity 180ms ease-in,
+      translate 180ms ease-in,
+      scale 180ms ease-in,
+      visibility 0ms linear 180ms,
+      background-color var(--control-fade);
+  }
+
+  .back-top[data-visible="true"] {
+    transition:
+      opacity 280ms cubic-bezier(.22, 1, .36, 1),
+      translate 320ms cubic-bezier(.22, 1, .36, 1),
+      scale 320ms cubic-bezier(.22, 1, .36, 1),
+      visibility 0ms linear 0ms,
+      background-color var(--control-fade);
+  }
+
+  .back-top[data-visible="true"]:is(:active, [data-press]) {
+    transition: scale 120ms ease-out, opacity 120ms ease-out, background-color var(--control-fade);
   }
 
   .back-top .icon {
@@ -574,9 +775,10 @@ html:has(.content textarea:focus) {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .gallery .card:hover:not(:active, [data-press], :has(+ .actions)) > img {
+  .gallery .tile:has(.actions[data-open="true"]) .card:not(:active, [data-press]) > img,
+  .gallery .card:hover:not(:active, [data-press]) > img {
     @media (prefers-reduced-motion: no-preference) {
-      scale: 1.018;
+      scale: 1.02;
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -586,12 +788,12 @@ html:has(.content textarea:focus) {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .gallery .card:focus-visible:not(:active, [data-press], :has(+ .actions)) > img {
-    scale: 1.018;
+  .gallery .card:focus-visible:not(:active, [data-press]) > img {
+    scale: 1.02;
   }
 
   .gallery .card > img {
-    transition: scale 200ms var(--press-ease), opacity var(--control-fade);
+    transition: scale 340ms cubic-bezier(.22, 1, .36, 1), opacity var(--control-fade);
   }
 
   .gallery .card:is(:active, [data-press]) > img {
@@ -601,7 +803,7 @@ html:has(.content textarea:focus) {
 }
 
 .card:focus-visible {
-  border-radius: 16px;
+  border-radius: 0;
   outline-offset: -4px;
 }
 
@@ -617,6 +819,205 @@ html:has(.content textarea:focus) {
   background-color: rgba(255, 255, 255, .92);
   color: var(--red);
   pointer-events: none;
+}
+
+/* ---------- 操作层：盖在悬停或点中的图片上，点赞和详细在右下角 ---------- */
+
+.tile {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* 图片的颜色 --tint 和点中的地方 --x --y 写在 style 属性里 */
+.actions {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px;
+  pointer-events: none;
+}
+
+/* 渐隐底色和模糊一起过渡，离开时也能柔和收起 */
+.actions::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
+  background-image: radial-gradient(
+    circle at var(--x) var(--y),
+    rgba(var(--tint), .38) 0%,
+    rgba(var(--tint), .56) 65%,
+    rgba(var(--tint), .66) 100%
+  );
+  backdrop-filter: blur(2.4px);
+  opacity: 0;
+}
+
+.actions[data-open="true"]::before {
+  opacity: 1;
+}
+
+.action {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  color: var(--ink);
+  opacity: 0;
+  translate: 0 6px;
+  scale: .94;
+}
+
+.actions[data-open="true"] .action {
+  pointer-events: auto;
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+}
+
+/* 两个底板从中间分开，文字和点击范围留在原位。 */
+.action::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-color: #FFFFFF;
+  pointer-events: none;
+  content: '';
+}
+
+.action[aria-pressed="true"] {
+  color: #FFFFFF;
+}
+
+.action[aria-pressed="true"]::before {
+  background-color: var(--red);
+}
+
+.action .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.action-like::before {
+  transform-origin: right center;
+}
+
+.action-open {
+  border: 1px solid transparent;
+  color: #FFFFFF;
+}
+
+.action-open::before {
+  inset: -1px;
+  border: 1px solid rgba(255, 255, 255, .25);
+  background-color: rgba(29, 29, 31, .72);
+  transform-origin: left center;
+}
+
+/* 看起来小，点的范围更大 */
+.action-like::after {
+  position: absolute;
+  inset: -2px;
+  content: '';
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .action:hover::before {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+  }
+}
+
+.action:focus-visible {
+  outline-color: #FFFFFF;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+@media (max-width: 767px) {
+  .action {
+    height: 36px;
+  }
+
+  .action-like::after {
+    inset: -4px;
+  }
+}
+
+@media (max-width: 359px) {
+  .action {
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .actions::before {
+    transition: opacity 220ms cubic-bezier(.4, 0, .2, 1);
+  }
+
+  .actions[data-open="true"]::before {
+    transition: opacity 280ms cubic-bezier(.22, 1, .36, 1);
+  }
+
+  .action {
+    transition: opacity 160ms ease-out, translate 180ms ease-out, scale 180ms ease-out, color 120ms ease-out;
+  }
+
+  .actions[data-open="true"] .action {
+    transition: opacity 240ms cubic-bezier(.22, 1, .36, 1) 30ms, translate 280ms cubic-bezier(.22, 1, .36, 1) 30ms, scale 280ms cubic-bezier(.22, 1, .36, 1) 30ms, color 120ms ease-out;
+  }
+
+  .action::before {
+    transition: scale 260ms var(--overlay-ease), background-color 120ms ease-out, box-shadow var(--control-fade);
+  }
+
+  .action:is(:active, [data-press])::before {
+    scale: .96;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  .action-like .icon {
+    transition: scale 180ms var(--press-ease);
+  }
+
+  .action-like[aria-pressed="true"] .icon {
+    scale: 1.12;
+  }
+
+  @starting-style {
+    .actions[data-open="true"]::before {
+      opacity: 0;
+    }
+
+    .actions[data-open="true"] .action {
+      opacity: 0;
+      translate: 0 6px;
+      scale: .94;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action:is(:active, [data-press]) {
+    opacity: .8;
+  }
+
+  .actions::before,
+  .action,
+  .action::before {
+    transition: none;
+  }
 }
 
 /* ---------- 描边按钮 ---------- */
@@ -844,6 +1245,34 @@ button:is(.button, .save, .pill, .picture-send):is(:disabled, [aria-disabled="tr
     line-height: 20px;
   }
 
+  .search[data-scoped="true"] {
+    gap: 6px;
+    padding-left: 4px;
+  }
+
+  .search[data-scoped="true"] input {
+    padding-left: 4px;
+  }
+
+  .search-scope {
+    max-width: 9.5rem;
+    height: 30px;
+    gap: 6px;
+    padding: 3px 8px 3px 3px;
+    font-size: 13px;
+  }
+
+  .search-scope-cover {
+    width: 24px;
+    height: 24px;
+  }
+
+  .search-scope-clear::after {
+    position: absolute;
+    inset: -12px;
+    content: '';
+  }
+
   /* 最后一条提示也要能滚到底部导航上方。 */
   .suggestions {
     max-height: calc(100dvh - 68px - 6rem - env(safe-area-inset-bottom));
@@ -882,6 +1311,19 @@ button:is(.button, .save, .pill, .picture-send):is(:disabled, [aria-disabled="tr
     padding: 1.5rem 16px max(1rem, env(safe-area-inset-bottom));
     background-image: linear-gradient(to top, #FFFFFF, rgba(255, 255, 255, .65), transparent);
     pointer-events: none;
+  }
+
+  .back-top {
+    right: 16px;
+    bottom: calc(88px + env(safe-area-inset-bottom));
+    gap: 4px;
+    padding: 10px 18px;
+  }
+
+  .back-top::after {
+    position: absolute;
+    inset: -4px 0;
+    content: '';
   }
 
   .tabbar nav {

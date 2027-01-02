@@ -15,7 +15,7 @@ export interface ActionKind {
 
 /** 在一根柱子里从下往上叠的顺序 */
 export const KINDS: readonly ActionKind[] = [
-  { kind: 'like', name: '点赞', icon: 'heart-filled' },
+  { kind: 'like', name: '点赞', icon: 'thumb-up-filled' },
   { kind: 'comment', name: '评论', icon: 'comment' },
   { kind: 'save', name: '收藏', icon: 'star-filled' },
   { kind: 'submit', name: '投稿', icon: 'upload' },

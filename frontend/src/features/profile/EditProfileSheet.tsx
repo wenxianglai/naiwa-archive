@@ -16,7 +16,8 @@ const TITLES: Record<EditScreen, string> = {
   list: '账号设置',
   avatar: '头像',
   nickname: '昵称',
-  'login-name': '设置登录用户名',
+  visibility: '公开主页',
+  'login-name': '设置用户名',
   password: '修改密码',
   recovery: '换恢复码',
   logout: '退出登录',
@@ -62,14 +63,17 @@ function previewOf(selection: AvatarSelection): string {
 
 export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, onClose, onLeave }: EditProfileSheetProps) {
   const loginName = profile.login_name;
-  const loginAccount = loginName ? `登录用户名 ${loginName}` : `用户 ID ${profile.id}`;
-  const title = screen === 'login-name' && loginName ? '登录用户名' : TITLES[screen];
+  const loginAccount = loginName ? `用户名 ${loginName}` : `数字账号 ${profile.id}`;
+  const title = screen === 'login-name' && loginName ? '用户名' : TITLES[screen];
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { valueOf, field, passwordField, otherProblem, isSending, submit, forgetSecrets } = useAuthForm({
     nickname: profile.username,
   });
   const [avatar, setAvatar] = useState<AvatarSelection>(() => initialAvatar(profile));
+  const [visible, setVisible] = useState(profile.profile_public);
+  const [showLikes, setShowLikes] = useState(profile.likes_public);
+  const [bio, setBio] = useState(profile.bio ?? '');
   const [uploadProblem, setUploadProblem] = useState('');
   const { avatars, allowCustomAvatar, reload } = useAvatarChoices(screen === 'avatar');
   const [nextCode, setNextCode] = useState(''); // 换好以后，接口给的新恢复码
@@ -109,6 +113,11 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
     setIsDeleting(false);
     setUploadProblem('');
     if (screen === 'avatar') setAvatar(initialAvatar(profile));
+    if (screen === 'visibility') {
+      setVisible(profile.profile_public);
+      setShowLikes(profile.likes_public);
+      setBio(profile.bio ?? '');
+    }
   }, [screen]);
 
   useEffect(() => {
@@ -164,6 +173,11 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
 
     const save = (found: Problems, send: () => Promise<void>) => void submit(found, send, explainProblem);
     switch (screen) {
+      case 'visibility':
+        return save({}, async () => {
+          await saveProfile({ profile_public: visible, likes_public: visible && showLikes, bio: bio.trim() });
+          onBack(screen);
+        });
       case 'avatar':
         return save({}, async () => {
           switch (avatar.kind) {
@@ -250,7 +264,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
     <PasswordField {...passwordField()} label="现在的密码" autoComplete="current-password" placeholder=" " />
   );
   const problem = <Problem problem={otherProblem} />;
-  const canSave = screen === 'avatar' || screen === 'nickname' || screen === 'password'
+  const canSave = screen === 'avatar' || screen === 'nickname' || screen === 'password' || screen === 'visibility'
     || (screen === 'login-name' && !loginName);
 
   return (
@@ -325,7 +339,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
               <button className="account-card" type="button" data-screen="avatar" onClick={() => onOpen('avatar')}>
                 <img className="account-card-avatar" src={avatarOf(profile)} alt="" />
                 <span className="account-card-meta">
-                  <span className="account-card-name">{profile.display_name}</span>
+                  <span className="account-card-name">{profile.username}</span>
                   <span className="account-card-id">{loginAccount}</span>
                 </span>
                 <span className="account-card-action">更换头像</span>
@@ -334,6 +348,7 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
 
               <div className="settings-card">
                 {row('nickname', 'person', profile.username)}
+                {row('visibility', 'share', profile.profile_public ? '已公开' : '仅自己可见')}
                 {!loginName && row('login-name', 'hash')}
                 {row('password', 'shield')}
                 {row('recovery', 'key')}
@@ -379,12 +394,39 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
             </div>
           )}
 
+          {screen === 'visibility' && (
+            <div className="screen">
+              <div className="settings-card">
+                <label className="settings-row">
+                  <span className="settings-row-label">公开主页</span>
+                  <input type="checkbox" checked={visible} onChange={(event) => {
+                    setVisible(event.target.checked);
+                    if (!event.target.checked) setShowLikes(false);
+                  }} />
+                </label>
+                <label className="settings-row">
+                  <span className="settings-row-label">公开喜欢列表</span>
+                  <input type="checkbox" disabled={!visible} checked={showLikes}
+                    onChange={(event) => setShowLikes(event.target.checked)} />
+                </label>
+              </div>
+              <p className="hint">开启主页后，所有人都能看到你的昵称、编号、头像、简介、已收录的投稿和审核通过的评论与回复。昵称和登录用户名相同时，建议先修改昵称。</p>
+              <p className="hint">公开喜欢列表后，图片点赞会显示在主页动态和图片详情里。给图片、评论或回复点赞时，对方也能在通知中看到你的昵称和头像。关闭任一公开设置后，点赞通知只显示「有人」。</p>
+              <p className="hint">关闭主页也会关闭喜欢列表。已通过的评论和回复仍会显示你的昵称和头像。</p>
+              <div className="field-card">
+                <TextField id="bio" label="个人简介（选填）" autoComplete="off" placeholder="最多 80 个字"
+                  maxLength={80} value={bio} onText={setBio} />
+              </div>
+              {problem}
+            </div>
+          )}
+
           {screen === 'nickname' && (
             <div className="screen">
               <div className="field-card">
                 <TextField {...field('nickname')} label="昵称" autoComplete="nickname" placeholder=" " />
               </div>
-              <p className="hint">昵称可以重名，修改后不影响{loginName ? '登录用户名' : '用户 ID'}。请用 2 到 20 个汉字、英文字母、数字或下划线。</p>
+              <p className="hint">昵称只用于展示，登录请用{loginName ? '用户名' : '数字账号'}。请用 2 到 20 个汉字、字母、数字或下划线，不要加空格或标点。</p>
               {problem}
             </div>
           )}
@@ -398,13 +440,13 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
                   <div className="field-card">
                     <TextField
                       {...field('login-name')}
-                      label="登录用户名"
+                      label="用户名"
                       autoComplete="username"
                       placeholder=" "
                     />
                     {currentPassword}
                   </div>
-                  <p className="hint">登录用户名不能重名，保存后不能更改，英文不分大小写。请用 2 到 20 个汉字、英文字母、数字或下划线，至少包含一个汉字或英文字母。</p>
+                  <p className="hint">用户名用于登录，保存后不能更改，英文字母不区分大小写。请用 2 到 20 个汉字、字母、数字或下划线，并至少包含一个汉字或字母。</p>
                 </>
               )}
               {problem}
@@ -453,10 +495,10 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
           {screen === 'logout' && (
             <div className="screen">
               <p className="hint">
-                重新登录时，请输入{loginName ? `登录用户名「${loginName}」` : `用户 ID ${profile.id}`}和密码。忘记密码时需要恢复码。
+                重新登录时，请输入{loginName ? `用户名「${loginName}」` : `数字账号 ${profile.id}`}和密码。忘记密码时需要恢复码。
               </p>
               {problem}
-              <button className="button sheet-main" type="submit" aria-disabled={isSending}>
+              <button className="button sheet-main" type="submit" aria-disabled={isSending} aria-busy={isSending}>
                 {isSending ? '正在退出…' : '仅退出当前设备'}
               </button>
               <button
@@ -476,7 +518,8 @@ export function EditProfileSheet({ screen, direction, profile, onOpen, onBack, o
           {screen === 'delete' && !isDeleting && (
             <div className="screen">
               <p className="hint">
-                昵称、头像和点赞记录会从网站上删掉，找不回来，账号也不能再登录。以前的备份里可能还会留一段时间。
+                昵称、头像、点赞、投稿记录、评论和回复会被删除，你的主评论下的所有回复也会删除。已收录图片会保留并解除署名。
+                注销后不能再登录，以前的备份里可能还会留一段时间。
               </p>
               <button className="button sheet-main" type="button" onClick={() => onBack(screen)}>
                 我再想想

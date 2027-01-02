@@ -11,7 +11,8 @@ from PIL import Image
 import pytest
 
 from admin.analysis import Analyzer
-from admin.opinions import add_opinions
+from admin.light_review import LightReview
+from admin.opinions import ANSWERS, LIGHT_ANSWERS, add_opinions
 from admin.server import create_app
 from scripts.ask_model import MODELS
 from tests.stores import store
@@ -153,6 +154,67 @@ def test_stale_result_cannot_modify_replacement(review, monkeypatch):
     assert client.post(f"/inbox/{digest}/analyze").status_code == 409
     assert not (inbox / ".model.jsonl").exists()
     assert client.post("/inbox/invalid/analyze").status_code == 404
+
+
+def test_light_review_only_detects_and_reloads_changes(tmp_path, monkeypatch):
+    folder = tmp_path / "light"
+    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(folder))
+    monkeypatch.setattr(LightReview, "start", lambda self: None)
+    scripts = folder / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "student_detect.py").write_text("""
+from pathlib import Path
+
+class Checker:
+    def __init__(self):
+        folder = Path(__file__).parents[1] / "model/student"
+        self.answer = (folder / "detect.onnx").read_text()
+        self.score = float((folder / "detect.json").read_text())
+
+    def check(self, path):
+        return dict(answer=self.answer, score=self.score, boxes=[], frame=0, note="")
+""", encoding="utf8")
+    student = folder / "model/student"
+    student.mkdir(parents=True)
+    (student / "detect.json").write_text("0.01")
+    (student / "detect.onnx").write_text("no")
+    root, inbox = tmp_path / "library", tmp_path / "inbox"
+    inbox.mkdir()
+    digest = photo(inbox / "待审.png", "red")
+    old = json.dumps(dict(digest=digest, answer="yes", tag=["变身"])).encode()
+    (inbox / ANSWERS).write_bytes(old)
+    with store(root) as engine:
+        (root / "crawl").mkdir(parents=True)
+        (root / "crawl/review.json").write_bytes(b"invalid")
+        scan = LightReview(root, inbox, folder, engine)
+        app = create_app(root, engine=engine, inbox=inbox)
+        with TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Naiwa-Admin": "1"}) as client:
+            def picture():
+                return client.get("/inbox").json()["pictures"][0]
+
+            assert picture()["model"] is None
+            assert scan._poll()
+            assert client.get("/inbox/scan").json()["answers"] == {digest: "no"}
+            assert picture()["model"] == dict(answer="no", tag=[], series=None)
+            assert picture()["state"] == "waiting"
+            cache = inbox / LIGHT_ANSWERS
+            assert json.loads(cache.read_bytes())["score"] == 0.01
+            (student / "detect.onnx").write_text("yes")
+            assert picture()["model"] is None
+            assert scan._poll()
+            assert picture()["model"]["answer"] == "yes"
+            (student / "detect.json").write_text("0.85")
+            assert picture()["model"] is None
+            assert scan._poll()
+            assert json.loads(cache.read_bytes().splitlines()[-1])["score"] == 0.85
+            (student / "detect.onnx").unlink()
+            assert picture()["model"] is None
+            assert client.get("/inbox/scan").json()["unavailable"]
+    assert (inbox / ANSWERS).read_bytes() == old
+    assert not (inbox / ".similar.db").exists()
+    views = [dict(state="waiting", digest=digest, similar=None)]
+    add_opinions(views, inbox, {})
+    assert views[0]["model"] == dict(answer="yes", tag=["变身"], series=None)
 
 
 def test_failing_worker_preserves_manual_review(review, monkeypatch):

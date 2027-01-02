@@ -17,11 +17,6 @@
   padding: 0;
 }
 
-.back-top {
-  margin-top: 0;
-  margin-bottom: 48px;
-}
-
 /* ---------- 返回。宽屏上在图片的左上角，手机上是一条顶栏 ---------- */
 
 .picture-bar {
@@ -57,18 +52,19 @@
 }
 
 .picture-stage {
-  display: flex;
+  display: grid;
+  isolation: isolate;
   height: var(--stage);
   min-width: 0;
   flex: 1;
-  align-items: center;
-  justify-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
   padding: 8px 88px 32px;
-  animation: picture-appear 220ms cubic-bezier(.2, 0, 0, 1);
 }
 
 /* --ratio 是图片的宽和高的比，--largest 是最多可以放大到多宽，都写在 .picture-stage 的 style 属性里 */
-.picture-stage img {
+.picture-stage :is(img, .skeleton, .picture-failed) {
+  grid-area: 1 / 1;
   width: min(100%, var(--tallest) * var(--ratio), var(--largest));
   aspect-ratio: var(--ratio);
   border-radius: 16px;
@@ -77,7 +73,26 @@
   user-select: auto;
 }
 
-/* 还没有载入的原图 */
+.picture-stage .skeleton {
+  background: var(--sk-fill);
+}
+
+.picture-failed {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+/* 两张图共用一个格子。换成原图时，长按和复制立刻用原图。 */
+.picture-preview {
+  z-index: 1;
+}
+
+.picture-preview[aria-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .picture-stage [hidden] {
   display: none;
 }
@@ -96,11 +111,13 @@
 /* 信息放不下时只滚动这一块，按钮一直看得到。没有滚动条，所以让下面的边缘淡出，看得出后面还有。
    内边距在里面，滚到底时淡出的是空白，焦点的框也不会被切掉 */
 .picture-info {
+  --info-from: -8px 0;
   display: flex;
   min-height: 0;
   flex-direction: column;
   gap: 28px;
   overflow-y: auto;
+  scroll-padding-block: 8px 24px;
   padding: 8px 24px 24px 32px;
   mask-image: linear-gradient(to top, transparent, black 24px);
   scrollbar-width: none;
@@ -167,16 +184,61 @@
 
 .picture-tags a {
   position: relative;
+  isolation: isolate;
   padding: 4px 10px;
   border-radius: 9999px;
-  background-color: var(--panel);
   color: #5C5C61;
+}
+
+.picture-tags a::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--panel);
+  pointer-events: none;
+  content: '';
 }
 
 .picture-tags a::after {
   position: absolute;
   inset: -6px -4px;
   content: '';
+}
+
+.picture-people {
+  display: grid;
+  gap: 16px;
+}
+
+.picture-people section > div {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.picture-person {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 8px;
+  border-radius: 22px;
+  overflow-wrap: anywhere;
+}
+
+.picture-person img {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .picture-person:hover img {
+    box-shadow: 0 0 0 2px var(--line);
+  }
 }
 
 .picture-series {
@@ -214,6 +276,25 @@
 .picture-series-count {
   color: var(--muted);
   font-weight: 400;
+}
+
+.picture-facts-wait {
+  display: grid;
+  gap: 16px;
+}
+
+.picture-facts-wait .picture-series {
+  margin-bottom: 16px;
+  --sk-fill: var(--sk-inset);
+}
+
+.picture-facts-wait .picture-series-text {
+  gap: 8px;
+}
+
+.picture-facts-wait > div:not(.picture-series) {
+  display: flex;
+  gap: 24px;
 }
 
 .picture-facts {
@@ -309,23 +390,33 @@
 
 /* ---------- 鼠标指着按钮时变色。手指点过以后不会一直留着颜色 ---------- */
 
-@media (hover: hover) {
-  .picture-back,
-  .picture-pills button,
-  .picture-send,
-  .picture-series {
-    transition: background-color 180ms ease-out;
-  }
-
+@media (hover: hover) and (pointer: fine) {
   .picture-back:hover,
   .picture-pills button:hover,
-  .picture-send:hover {
+  .picture-send:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
     background-color: var(--panel);
   }
 
+  .picture-tags a:hover::before,
   .picture-series:hover {
     background-color: #E9E9EF;
   }
+
+  .picture-download:hover {
+    background-color: #303033;
+  }
+}
+
+.picture-back:is(:active, [data-press]),
+.picture-pills button:is(:active, [data-press]),
+.picture-tags a:is(:active, [data-press])::before,
+.picture-series:is(:active, [data-press]),
+.picture-send:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) {
+  background-color: var(--current);
+}
+
+.picture-download:is(:active, [data-press]) {
+  background-color: #3A3A3C;
 }
 
 /* 和设计一样，每列至少 200px，最多 5 列。64px 是 5 列之间的空白。
@@ -354,6 +445,7 @@
   }
 
   .picture-info {
+    --info-from: 0 -8px;
     overflow: visible;
     padding: 16px 24px;
     mask-image: none;
@@ -386,6 +478,14 @@
   /* 顶栏、名字那一行和底部的按钮一共 236px，它们也要一打开就看得到 */
   .picture-top {
     --stage: min(var(--screen) - 236px, var(--screen) * .64, 560px);
+  }
+
+  .picture-panel:has(.picture-info[aria-busy="true"]) {
+    max-height: calc(100dvh - 81px - var(--stage));
+  }
+
+  .picture-info[aria-busy="true"] {
+    overflow: clip;
   }
 
   /* 信息还没有看完时，按钮停在窗口底部 */
@@ -467,8 +567,10 @@
     padding-bottom: 88px;
   }
 
-  .back-top {
-    margin-bottom: 16px;
+  .content:has(.picture-info[aria-busy="true"]) {
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: clip;
   }
 
   /* 高度是 56px，PicturePage.tsx 里的 BAR_HEIGHT 要和它一样 */
@@ -558,18 +660,72 @@
   }
 }
 
-/* ---------- 系统设置了“减少动态效果” ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .picture-top[data-opening="true"] .picture-stage {
+    animation: picture-appear 320ms cubic-bezier(.2, 0, 0, 1);
+  }
 
-@media (prefers-reduced-motion: reduce) {
-  .picture-stage {
-    animation: none;
+  .picture-top[data-opening="true"] .picture-info {
+    animation: picture-info-appear 240ms cubic-bezier(.2, 0, 0, 1) 60ms backwards;
+  }
+
+  .picture-preview {
+    transition: opacity 160ms ease-out;
   }
 
   .picture-back,
   .picture-pills button,
-  .picture-send,
   .picture-series,
-  .picture-bar-code {
+  .picture-send,
+  .picture-download {
+    transition: background-color var(--control-fade), color var(--control-fade);
+  }
+
+  .picture-send:is(:disabled, [aria-disabled="true"], [aria-busy="true"]) .icon {
+    transition: none;
+  }
+
+  .picture-back .icon,
+  .picture-pills .icon,
+  .picture-series-cover,
+  .picture-buttons .icon {
+    transition: scale 200ms var(--press-ease), translate 200ms var(--press-ease);
+  }
+
+  .picture-back:is(:active, [data-press]) .icon {
+    translate: -2px 0;
+    transition: translate 120ms ease-out;
+  }
+
+  .picture-pills [aria-pressed="true"] .icon {
+    scale: 1.08;
+  }
+
+  .picture-series:is(:active, [data-press]) .picture-series-cover {
+    scale: .94;
+    transition: scale 120ms ease-out;
+  }
+
+  .picture-pills button:is(:active, [data-press]) .icon,
+  .picture-buttons > :not(:disabled, [aria-disabled="true"], [aria-busy="true"]):is(:active, [data-press]) > .icon {
+    scale: .9;
+    transition: scale 120ms ease-out;
+  }
+
+  .picture-tags a::before {
+    transition: scale 200ms var(--press-ease), background-color var(--control-fade);
+  }
+
+  .picture-tags a:is(:active, [data-press])::before {
+    scale: .94;
+    transition: scale 120ms ease-out, background-color 120ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-bar *,
+  .picture-top *,
+  .picture-tags a::before {
     transition: none;
   }
 }
@@ -577,6 +733,14 @@
 
 @keyframes picture-appear {
   from {
+    scale: .97;
+    opacity: .68;
+  }
+}
+
+@keyframes picture-info-appear {
+  from {
+    translate: var(--info-from);
     opacity: 0;
   }
 }

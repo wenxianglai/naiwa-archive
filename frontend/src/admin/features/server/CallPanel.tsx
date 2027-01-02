@@ -43,6 +43,9 @@ export function CallPanel(props: CallPanelProps) {
   const { ref, call, writes, problem, options, online, runs, answer, onChange, onTest } = props;
   const path = pathOf(call, options);
   const way = wayOf(call, writes, options.avatar);
+  const failure = answer && !isFine(call, answer, writes)
+    ? problem ?? reasonOf(path, answer)
+    : null;
 
   // 换了图片、大小或者排序，手上的回答就是别的地址的，所以再测一次。
   // 用测试账号的不会，网站一分钟里只让登录几次
@@ -119,16 +122,14 @@ export function CallPanel(props: CallPanelProps) {
         <span className="muted">{noteOf(call, way, writes)}</span>
       </div>
       {answer && (
-        <p className="code" data-state={stateOf(call, answer, writes)}>
+        <p className="code notice-enter" key={answer.code} data-state={stateOf(call, answer, writes)}>
           <Mark state={stateOf(call, answer, writes)} />
           <b>{codeText(answer)}</b>
           {answer.code > 0 && <span>{answer.ms} ms</span>}
         </p>
       )}
       {runs.length > 0 && <PastRuns call={call} runs={runs} writes={writes} />}
-      {answer && !isFine(call, answer, writes) && (
-        <p className="problem">{problem ?? reasonOf(path, answer)}</p>
-      )}
+      {failure && <p className="problem notice-enter" key={failure}>{failure}</p>}
       {answer?.code === 200 && <CallAnswer call={call} answer={answer} />}
     </div>
   );
@@ -137,19 +138,20 @@ export function CallPanel(props: CallPanelProps) {
 function noteOf(call: Call, way: ReturnType<typeof wayOf>, writes: boolean): string {
   if (way === 'account') return '用测试账号，测完就注销';
   if (way === 'never') return call.id === 'avatar' ? '还没有官方头像' : '会改数据，正式图库里不测';
+  if (call.path.startsWith('/users/')) return '检查 1 号用户，未公开或不存在时返回 404';
   return call.needsLogin && !writes ? '没有登录，401 就是正常' : '';
 }
 
 /** 最近的 20 次用了多久。还没有测够时，左边空着 */
-function PastRuns({ call, runs, writes }: { call: Call; runs: readonly Run[]; writes: boolean }) {
+export function PastRuns({ call, runs, writes }: { call: Call; runs: readonly Run[]; writes: boolean }) {
   const slowest = slowestOf(runs);
   return (
-    <div className="past" role="img" aria-label={`最近 ${runs.length} 次`}>
+    <span className="past" role="img" aria-label={`最近 ${runs.length} 次`}>
       {Array.from({ length: KEPT_RUNS }, (_, index) => runs[index - KEPT_RUNS + runs.length]).map((run, index) =>
         run ? (
           <i
             key={index}
-            data-fine={isFine(call, run, writes)}
+            data-state={stateOf(call, run, writes)}
             title={run.code > 0 ? `${run.code} · ${run.ms} ms` : codeText(run)}
             style={{ height: shareOf(run, slowest) }}
           />
@@ -157,6 +159,6 @@ function PastRuns({ call, runs, writes }: { call: Call; runs: readonly Run[]; wr
           <i key={index} />
         ),
       )}
-    </div>
+    </span>
   );
 }

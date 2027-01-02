@@ -40,7 +40,7 @@ def job(tmp_path):
     with store(root) as engine:
         (root / "crawl").mkdir(parents=True)
         (root / "crawl/review.json").write_bytes(b"{}")
-        analyzer = Mock(spec=Analyzer)
+        analyzer = Mock(spec=Analyzer, light_models=None)
         analyzer.request.side_effect = ready
         worker = AutoReview(root, inbox, engine, analyzer)
         worker.marker.touch()
@@ -60,6 +60,13 @@ def test_start_needs_model_and_regular_marker(job):
     job.marker.rmdir()
     job.marker.touch()
     (job.root / "crawl/review.json").unlink()
+    job.start()
+    assert job.worker is None
+
+
+def test_light_detector_never_runs_background_review(job, monkeypatch):
+    monkeypatch.setenv("NAIWA_LIGHT_MODELS", str(job.root))
+    job.analyzer = Analyzer(job.root, job.inbox)
     job.start()
     assert job.worker is None
 

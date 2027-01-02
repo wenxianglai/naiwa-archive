@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { Dialog, CloseButton } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { waitingImageOf, type Labels } from '../../data/api';
 import { count } from '../../format';
 import { REASONS } from './desk';
 import { assessment, remarkOn } from './opinion';
 import type { Plan } from './batch';
+import { observeThumbnail } from './thumbnail';
 
 export interface Preview {
   title: string;
@@ -25,7 +26,7 @@ export function BatchPreview({ preview, close, confirm }: {
   const { kind, title, plan } = preview;
   return (
     <Dialog ref={ref} className="dialog batch-confirm" onClosed={close} aria-label={title}>
-      <div className="dialog-head"><h2>{title} · {count(plan.length)} 张</h2><CloseButton /></div>
+      <DialogHeader icon="review">{title} · {count(plan.length)} 张</DialogHeader>
       <div className="dialog-body wall-body">
         {kind === 'reject' ? (
           <div className="picks">
@@ -38,7 +39,7 @@ export function BatchPreview({ preview, close, confirm }: {
         <div className="batch-preview">
           {plan.map(({ entry, before, after }) => (
             <div key={entry.digest}>
-              <img loading="lazy" src={waitingImageOf(entry.digest)} alt={entry.name} />
+              <img ref={observeThumbnail} data-src={waitingImageOf(entry.digest)} alt={entry.name} decoding="async" />
               <b>{before.name || '未命名'}</b>
               <small>{summary(before)}</small>
               {entry.suggestion && <small>模型建议 · {assessment[entry.suggestion.answer]}</small>}

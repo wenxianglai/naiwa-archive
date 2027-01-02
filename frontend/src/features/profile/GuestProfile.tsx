@@ -18,7 +18,7 @@ export function GuestProfile({ news }: GuestProfileProps) {
 
   return (
     <ProfileEmptyState>
-      <h1 ref={titleRef} tabIndex={-1}>
+      <h1 ref={titleRef} tabIndex={-1} className={news ? 'notice-enter' : undefined}>
         {news || '你还没有登录'}
       </h1>
       <p>点过赞的奶蛙都留在账号里，换一台设备也找得到。</p>

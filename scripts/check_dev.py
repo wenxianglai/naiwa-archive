@@ -20,7 +20,7 @@ def listening(port):
 
 
 def get(port, path):
-    return httpx.get(f"http://{HOST}:{port}{path}", trust_env=False, timeout=3).raise_for_status()
+    return httpx.get(f"http://{HOST}:{port}{path}", trust_env=False, timeout=20).raise_for_status()
 
 
 def wait_for(condition, seconds=25):
@@ -43,14 +43,20 @@ def check(mode, ports):
             def started():
                 if p.poll() is not None:
                     raise RuntimeError(f"{mode} failed to start")
-                return all(map(listening, ports))
+                return all(map(listening, ports)) and "已就绪".encode() in os.pread(log.fileno(), 65536, 0)
 
-            wait_for(started)
+            # 首次启动真实图库时可能需要编译搜索索引。
+            wait_for(started, 600 if mode in ("dev", "dev:real", "dev:all") else 60)
             assert not any(map(listening, set(PORTS) - set(ports)))
             if 5173 in ports:
                 assert "text/html" in get(5173, "/").headers["content-type"]
+                assert "javascript" in get(5173, "/src/main.tsx").headers["content-type"]
                 spec = get(8000, "/openapi.json").json()["info"]
-                assert ("本地 Mock" in spec["description"]) == (mode == "dev:mock")
+                description = spec["description"]
+                assert ("本地 Mock" in description) == (mode == "dev:mock")
+                assert ("示例图库" in description) == (mode == "dev:demo")
+                if mode in ("dev", "dev:real", "dev:all"):
+                    assert "PostgreSQL" in description
                 path = "/api/v1/memes?limit=1"
                 page = get(5173, path).json()
                 assert page == get(8000, path).json()
@@ -60,8 +66,8 @@ def check(mode, ports):
                     assert get(5173, f"/api/v1/memes/{item['id']}/image?size=320").content
                 if mode == "dev:mock":
                     assert page["total"] == 24
-                if mode == "dev":
-                    assert page["total"] == 40 and "示例图库" in spec["description"]
+                if mode == "dev:demo":
+                    assert page["total"] == 40
                 print(mode, "API via Vite", page["total"], flush=True)
             if 8765 in ports:
                 rows = get(8765, "/library").json()["items"]
@@ -70,7 +76,6 @@ def check(mode, ports):
                     assert page["total"] == len(rows)
                     if rows:
                         assert all(rows[0][key] == value for key, value in item.items())
-            wait_for(lambda: "已就绪".encode() in os.pread(log.fileno(), 65536, 0))
             if 8765 in ports:
                 assert not get(8765, "/inbox/crawl").json()["running"], f"{mode} 启动时不应自动采集"
             os.killpg(p.pid, signal.SIGINT)
@@ -90,7 +95,7 @@ def check(mode, ports):
 if __name__ == "__main__":
     if os.name != "posix":
         raise SystemExit("This process group test needs macOS or Linux.")
-    for mode, ports in (("dev:all", PORTS), ("dev:mock", PORTS[:2]), ("dev", PORTS[:2]),
+    for mode, ports in (("dev:all", PORTS), ("dev:mock", PORTS[:2]), ("dev:demo", PORTS[:2]), ("dev", PORTS[:2]),
                          ("dev:real", PORTS[:2]), ("admin", PORTS[2:])):
         check(mode, ports)
     with socket.socket() as occupied:

@@ -77,7 +77,7 @@ class TestCalls(TestCase):
                     return Answer(code=200, ms=1, body={"data": [], "allow_custom_avatar": True})
                 return Answer(code=200, ms=1, body={
                     "data": {"id": 1, "username": "测试", "avatar_id": None},
-                    "recovery_code": "", "sent": f"{method} {path}",
+                    "id": 7, "recovery_code": "", "sent": f"{method} {path}",
                 })
 
         sent = {}
@@ -292,7 +292,14 @@ class TestMountedAccountRound(IsolatedAsyncioTestCase):
         assert about["writes"] is True
         assert response.status_code == 200
         answers = response.json()
-        assert set(answers) == {"register", "like", "likes", "unlike", "me", "edit", "recovery",
+        assert answers.pop("submit")["code"] == 422
+        assert answers.pop("comment_vote")["code"] == 404
+        assert answers.pop("comment")["body"]["status"] == "pending"
+        assert answers.pop("comment_delete")["body"]["ok"]
+        assert answers.pop("notifications")["body"]["unread"] == 0
+        assert answers.pop("read_notifications")["body"]["ok"]
+        assert answers["submissions"]["body"]["data"] == []
+        assert set(answers) == {"register", "like", "likes", "unlike", "me", "edit", "submissions", "recovery",
                                 "password", "reset", "login", "logout", "logoutAll", "remove"}
         assert all(answer["code"] == 200 for answer in answers.values())
         assert (await self.client.get("/admin/users")).json() == []

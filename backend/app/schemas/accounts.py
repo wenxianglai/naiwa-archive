@@ -81,6 +81,9 @@ class EditProfile(Contract):
     avatar_id: AvatarId | None = None
     login_name: LoginName | None = None
     current_password: Credential | None = None
+    bio: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80, pattern=r"^[^\x00-\x1f]*$")] | None = None
+    profile_public: bool | None = Field(None, strict=True)
+    likes_public: bool | None = Field(None, strict=True)
 
     @model_validator(mode="after")
     def validate_patch(self):
@@ -89,8 +92,10 @@ class EditProfile(Contract):
                     or self.login_name is None or self.current_password is None):
                 raise ValueError("设置用户名时只需提供用户名和当前密码")
             return self
-        if not self.model_fields_set or ("username" in self.model_fields_set and self.username is None):
-            raise ValueError("请填写昵称或头像")
+        if not self.model_fields_set or any(
+            getattr(self, key) is None for key in self.model_fields_set - {"avatar_id"}
+        ):
+            raise ValueError("请填写要修改的资料")
         return self
 
 
@@ -100,6 +105,9 @@ class Profile(Contract):
     login_name: str | None = None
     avatar_id: int | None
     custom_avatar: str | None = None
+    bio: str = ""
+    profile_public: bool = False
+    likes_public: bool = False
 
     @property
     def display_name(self) -> str:

@@ -107,6 +107,9 @@ def assert_denied(conn, statement):
 
 def check_admin_denials(conn):
     for statement in (
+        "SELECT token_hash FROM sessions",
+        "SELECT password_hash FROM users",
+        "UPDATE users SET username='blocked'",
         "SELECT visitor_hash FROM visitor_likes",
         "SELECT visitor_hash FROM visitors",
         "DELETE FROM visitors",
@@ -145,6 +148,7 @@ def check(engine):
     script("02_operations.sql")
     for _ in range(2):  # 已授权的库也能重复执行。
         script("03_admin_health.sql")
+        script("05_account_controls.sql")
     script("verify.sql")
     check_migration_grant_guard(engine)
     script("04_migration_likes.sql")
@@ -162,10 +166,15 @@ def check(engine):
         before = conn.exec_driver_sql(version).scalar_one()
         conn.exec_driver_sql("INSERT INTO users (username,password_hash) VALUES ('验证','fixture')")
         assert conn.exec_driver_sql(version).scalar_one() != before
+        conn.exec_driver_sql("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (repeat('b',64),1,now())")
+        conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
+        assert conn.exec_driver_sql("DELETE FROM sessions WHERE user_id=1").rowcount == 0
+        conn.exec_driver_sql("""UPDATE users SET restrictions='["ban"]' WHERE id=1""")
+        assert conn.exec_driver_sql("DELETE FROM sessions WHERE user_id=1").rowcount == 1
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_admin")
         conn.exec_driver_sql("INSERT INTO memes (sha256,extension,width,height,file_size) "
                              "VALUES (repeat('a',64),'png',1,1,50)")
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0020"
         assert conn.exec_driver_sql(QUEUE_COUNTS).one() == (1, 0)
         conn.exec_driver_sql("SET LOCAL ROLE naiwa_migrate")
         conn.exec_driver_sql("INSERT INTO visitors (visitor_hash) VALUES (repeat('a',64))")
@@ -240,7 +249,7 @@ def main():
                 with recovered.connect() as conn:
                     assert conn.exec_driver_sql("SELECT review_pending FROM memes").scalar_one()
                     assert conn.exec_driver_sql("SELECT meme_id FROM visitor_likes").scalar_one() == 1
-                    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0019"
+                    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "pg_0020"
                     assert conn.exec_driver_sql("SELECT count(*) FROM naiwa_ops.revision").scalar_one() == 1
             finally:
                 recovered.dispose()

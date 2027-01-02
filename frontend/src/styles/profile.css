@@ -5,7 +5,7 @@
 /* ---------- 个人资料 ---------- */
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-arriving="true"] :is(.who, .liked-title, .empty) {
+  [data-arriving="true"] :is(.who, .liked-title, .empty):not(.skeleton) {
     animation: arrive 260ms cubic-bezier(.2, 0, 0, 1) backwards;
   }
 
@@ -61,6 +61,31 @@
   }
 }
 
+.public-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.settings-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.settings-row input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.settings-row:has(input:disabled) {
+  color: var(--muted);
+}
+
 .who {
   display: flex;
   align-items: center;
@@ -95,6 +120,14 @@
   gap: 6px;
 }
 
+.skeleton .who-text {
+  gap: 12px;
+}
+
+.skeleton .member-actions .sk {
+  flex-shrink: 0;
+}
+
 .who-text h1 {
   font-size: 24px;
   line-height: 30px;
@@ -111,11 +144,149 @@
   border-radius: 6px;
   background-color: var(--panel);
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .edit-open {
   flex-shrink: 0;
   margin-left: auto;
+}
+
+.member-actions,
+.submission-heading,
+.submission-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.member-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.member-actions button,
+.submission-heading button {
+  min-height: 44px;
+}
+
+.member-actions button:not(.button) {
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+}
+
+.submission-page {
+  width: min(100%, 720px);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.submission-row[data-located] {
+  border-radius: 12px;
+  background: #FFF4C9;
+  box-shadow: 0 0 0 6px #FFF4C9;
+  scroll-margin-top: 88px;
+}
+
+.submission-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 16px;
+  margin: 20px 0 12px;
+  padding: 28px 18px;
+  border-radius: 24px;
+  background: var(--panel);
+  text-align: center;
+}
+
+.submission-picker > .icon {
+  width: 36px;
+  height: 36px;
+}
+
+.submission-picker .button,
+.member-actions > a.button {
+  color: white;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.submission-picker .button:not(:disabled):hover,
+.member-actions > a.button:hover {
+  background: #38383a;
+}
+
+.submission-picker img {
+  max-width: 100%;
+  max-height: min(32vh, 280px);
+  border-radius: 12px;
+}
+
+.submission-picker .body-md,
+.submission-hint,
+.submission-row p {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.submission-page a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.submission-heading {
+  justify-content: space-between;
+  margin: 24px 0 8px;
+}
+
+.submission-row {
+  padding-block: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.submission-row img,
+.submission-stub {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: var(--panel);
+  border-radius: 12px;
+}
+
+.submission-row .label-md {
+  flex: none;
+  margin-left: auto;
+}
+
+.content:has(.history-wait) {
+  padding-bottom: 0;
+}
+
+:is(.inbox, .submission-page, .submission-page > section):has(.history-wait) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.history-wait {
+  contain: size;
+  flex: 1 0 0px;
+}
+
+.skeleton .submission-picker {
+  --sk-fill: var(--sk-inset);
+}
+
+.history-lines {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
 }
 
 /* ---------- 点赞记录 ---------- */
@@ -833,7 +1004,7 @@
 }
 
 .choices button,
-.choices .loading-shape {
+.choices .sk {
   overflow: hidden;
   width: 48px;
   height: 48px;

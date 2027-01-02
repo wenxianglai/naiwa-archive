@@ -17,15 +17,13 @@ const status = {
 test('跑模型紧随服务器，对所有管理员显示同一组缩略图和已回传的结果', async (t) => {
   const page = await openPage(t);
   globalThis.document = { createElement: () => ({}) };
-  t.after(() => { delete globalThis.document; });
+  globalThis.matchMedia = () => ({ matches: false });
+  t.after(() => { delete globalThis.document; delete globalThis.matchMedia; });
   window.location = { hostname: 'localhost' };
-  const { Header } = await page.load('admin/components/Header.tsx');
-  const { waiting, activityName } = await page.load('admin/data/status.ts');
-  // 顶栏的两个浏览器 store 在服务端渲染测试中直接读当前值。
-  for (const store of [waiting, activityName]) t.mock.method(store, 'use', store.get);
+  const { linkIndex } = await page.load('admin/components/Header.tsx');
+  assert.ok(linkIndex('/server') >= 0);
+  assert.equal(linkIndex('/models'), linkIndex('/server') + 1);
   const markup = (child) => renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/models'] }, child));
-  const header = markup(createElement(Header));
-  assert.match(header, /服务器<\/a><a [^>]*aria-current="page"[^>]*href="\/models"[^>]*>跑模型/);
   const { ModelQueue } = await page.load('admin/pages/ModelsPage.tsx');
   const entries = ['a', 'b', 'c', 'd', 'e'].map(entry);
   entries.push({ ...entry('f'), state: 'rejected' }, { ...entry('g'), state: 'accepted' });
@@ -114,7 +112,7 @@ test('其他管理员上传或审核后才重读队列，手动刷新不重复�
   const pending = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     if (path === 'model-review') return Response.json({ ...status, inbox_revision: revision });
-    assert.equal(path, 'inbox');
+    assert.equal(path, 'inbox?review=true');
     const read = Promise.withResolvers();
     pending.push({ ...read, signal: options.signal });
     return Response.json(await read.promise);

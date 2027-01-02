@@ -1,45 +1,50 @@
 // 审核：一张一张地看 inbox/ 里的图片，写好名称、合集和标签后通过，或者退回。也在这里收新图片。
-import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { Dialog, DialogHeader, DialogOption } from '../components/Dialog';
+import { NavIcon } from '../components/NavIcon';
+import { QueueSteps } from '../features/review/QueueControls';
 import { PageData } from '../components/PageData';
+import { ReviewFocusSkeleton } from '../components/PageSkeleton';
+import { LoadingStatus } from '../../components/Skeleton';
 import { PressButton } from '../components/PressButton';
-import { ReadyImage } from '../components/ReadyImage';
+import { ReviewStage } from '../features/review/ReviewStage';
 import type { Entry, EntryState } from '../data/api';
-import { imageOf, waitingImageOf } from '../data/api';
+import { waitingImageOf } from '../data/api';
 import { chooseFiles } from '../data/files';
 import {
+  cancelHistory,
   batchEntries,
   clearSearch,
   desk,
-  entriesIn,
-  filterBy,
-  entryWith,
-  movePage,
+  extendAccepted,
+  useReviewRefresh,
   openDesk,
   openEntry,
-  PAGE_SIZE,
-  queuePage,
-  rejectTwin,
-  reviewGuard,
   scrollToRow,
   searchFor,
   switchTab,
+  tabCount,
   takeFiles,
-  useReviewRefresh,
   walk,
 } from '../features/review/desk';
-import { useSuggestions } from '../features/review/useSuggestions';
 import { DraftButton } from '../features/backup/DraftDialog';
 import { DownloadDialog } from '../features/review/DownloadDialog';
-import { ReviewFilters, useReviewOptions } from '../features/review/ReviewFilters';
+import { useReviewOptions } from '../features/review/ReviewFilters';
 import { Groups } from '../features/review/Groups';
-import { doubtAbout, numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
-import { ReviewForm } from '../features/review/ReviewForm';
+import { RestoreBatch, useRestoreJob } from '../features/review/RestoreBatch';
+import { numberedSize, remarkOn, reviewName, useEntryLabels } from '../features/review/opinion';
 import { useInboxScan } from '../features/review/useInboxScan';
-import { codeOf, count, sizeOf, weightOf } from '../format';
-import { useArrowKeys, useDrop, useTitle } from '../hooks';
+import { useSuggestions } from '../features/review/useSuggestions';
+import { canRestore } from '../data/status';
+import { observeThumbnail } from '../features/review/thumbnail';
+import { useQueueResize } from '../features/review/useQueueResize';
+import { ReviewForm, ReviewRestore } from '../features/review/ReviewForm';
+import { count, weightOf } from '../format';
+import { useDrop, useTitle } from '../hooks';
 import flag from '../images/flag.webp';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const TABS: readonly (readonly [EntryState, string])[] = [
   ['waiting', '待审核'],
@@ -53,38 +58,96 @@ const pickFolder = async () => takeFiles(await chooseFiles({ folder: true }));
 export function ReviewPage() {
   const { digest } = useParams();
   const { state } = useLocation();
-  useTitle('审核');
-  return <PageData read={() => openDesk(digest, state?.review)}>{() => <ReviewDesk />}</PageData>;
+  useTitle('图片审核');
+  return <PageData read={() => openDesk(digest, state?.review)} skeleton="review">{() => <ReviewDesk />}</PageData>;
 }
 
 function ReviewDesk() {
-  const queue = useReviewRefresh();
-  const state = queue.state;
-  const { tab, query, list, shown, images, filters, entries, accepting } = state;
-  const visible = batchEntries(state).length;
-  const { rows, start, total } = queuePage();
-  const { group } = state;
+  const queueState = useReviewRefresh();
+  useSuggestions(queueState);
+  const restoreEnabled = canRestore.use();
+  const { tab, group, query, filters, list, shown, images, entries, accepting,
+    loadingPage, pageProblem, history, loadingMore, moreProblem } = desk.use();
+  const total = history?.total ?? list.length;
   const pending = useMemo(() => entries.filter((entry) =>
     entry.state === 'waiting' && !accepting.has(entry.digest)), [entries, accepting]);
   const options = useReviewOptions(pending);
-  useInboxScan(state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
+  useInboxScan(queueState.state.analysis === 'light' && tab === 'waiting' && pending.length > 0);
+  const pageRef = useCollectionMotion('.queue > .q', `${tab}/${group}`);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const queueOptionsRef = useRef<HTMLDivElement>(null);
+  const queueRef = useRef<HTMLDivElement>(null);
+  const hasQueue = !pageProblem && list.length > 0;
+  const [showBackTop, setShowBackTop] = useState(false);
   const [isDownloadOpen, setDownloadOpen] = useState(false);
+  const { deskRef, style: queueStyle, divider } = useQueueResize(
+    queueRef, 'review-queue', '调整审核队列宽度', hasQueue ? tab : undefined,
+  );
   const navigate = useNavigate();
-  useArrowKeys(walk);
-  useDrop(takeFiles);
-  useSuggestions(queue);
+  const digest = shown?.digest;
+  const intake = useRef<HTMLDialogElement>(null);
+  const [adding, setAdding] = useState(false);
+  const restoreDialog = useRef<HTMLDialogElement>(null);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const batch = useRestoreJob();
+  useDrop((selection) => {
+    intake.current?.close();
+    return takeFiles(selection);
+  });
+  useEffect(() => cancelHistory, []);
+
+  useLayoutEffect(() => {
+    const queue = queueRef.current;
+    if (!hasQueue || !queue) return;
+    const measureQueueTop = () => {
+      // 以页面起点为准，滚动浏览时队列高度不变。
+      const top = Math.ceil(queue.getBoundingClientRect().top + window.scrollY);
+      queue.style.setProperty('--queue-top', `${top}px`);
+    };
+    measureQueueTop();
+    const observer = new ResizeObserver(measureQueueTop);
+    const header = document.querySelector('.admin-frame > .header');
+    for (const element of [header, toolsRef.current, queueOptionsRef.current]) {
+      if (element) observer.observe(element, { box: 'border-box' });
+    }
+    return () => observer.disconnect();
+  }, [hasQueue, tab]);
 
   useEffect(() => {
-    navigate(shown ? `/review/${shown.digest}` : '/review', {
+    navigate(digest ? `/review/${digest}` : '/review', {
       replace: true, state: { review: { tab, group, filters, query } },
     });
-  }, [shown, tab, group, filters, query]);
-  useLayoutEffect(scrollToRow, []); // 队列刚画出来
+  }, [digest, tab, group, filters, query]);
+  const rowIndex = list.findIndex((row) => row.digest === digest);
+  useLayoutEffect(() => {
+    scrollToRow();
+    setShowBackTop((queueRef.current?.scrollTop ?? 0) >= 400);
+  }, [loadingPage, tab, group, query, digest]);
+
+  useEffect(() => {
+    const queue = queueRef.current;
+    if (tab !== 'accepted' || !queue || !history || loadingPage || loadingMore || pageProblem || moreProblem) return;
+    const observer = new IntersectionObserver((changes) => {
+      const visible = changes.find((change) => change.isIntersecting);
+      if (visible) void extendAccepted(visible.target === queue.firstElementChild && history.offset > 0 ? -1 : 1);
+    }, { root: queue, rootMargin: '64px 0px' });
+    if (history.offset > 0 && queue.firstElementChild) observer.observe(queue.firstElementChild);
+    if (history.offset + list.length < history.total && queue.lastElementChild) observer.observe(queue.lastElementChild);
+    return () => observer.disconnect();
+  }, [tab, history, list.length, loadingPage, loadingMore, pageProblem, moreProblem]);
+
+  function backToQueueTop() {
+    const queue = queueRef.current;
+    if (!queue) return;
+    queue.focus({ preventScroll: true });
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    queue.scrollTo({ top: 0, behavior: reduced ? 'instant' : 'smooth' });
+  }
 
   return (
-    <main className="page page-review" data-drop="松手，放进待审核">
-      <div className="tools">
-        <div className="tabs" role="tablist" aria-label="审核">
+    <main className="page page-review" data-drop="松手，放进待审核" ref={pageRef}>
+      <div className="tools" ref={toolsRef}>
+        <div className="tabs" role="tablist" aria-label="图片审核">
           {TABS.map(([name, text]) => (
             <button
               key={name}
@@ -95,11 +158,11 @@ function ReviewDesk() {
               onClick={() => switchTab(name)}
             >
               {text}
-              <span className="badge">{count(entriesIn(name).length)}</span>
+              <span className="badge">{count(tabCount(name))}</span>
             </button>
           ))}
         </div>
-        <label className="search">
+        <label className="search review-search">
           <Icon name="search" />
           <input
             id="search"
@@ -110,87 +173,159 @@ function ReviewDesk() {
             onChange={(event) => searchFor(event.target.value)}
           />
         </label>
-        <div className="intake-buttons">
-          <PressButton className="button button-quiet button-small" onPress={pickFiles}>
-            选图片
-          </PressButton>
-          <PressButton className="button button-quiet button-small" onPress={pickFolder}>
-            选文件夹
-          </PressButton>
-          <button
-            className="button button-quiet button-small"
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => setDownloadOpen(true)}
-          >
-            爬虫
-          </button>
-          <Link className="button button-quiet button-small" to="/review/batch" state={{ digest: shown?.digest }}>
-            批量加标签
+        <div className="intake-buttons" role="group" aria-label="图片审核工具">
+          <Link className="intake-action" to="/tags" state={{ digest: shown?.digest }}>
+            <span className="intake-icon"><NavIcon name="tags" /></span>
+            <span>批量加标签</span>
+            <Icon name="chevron-right" />
           </Link>
           <DraftButton />
+          {tab === 'waiting' && restoreEnabled && (
+            <button className="intake-action" type="button" aria-haspopup="dialog" onClick={() => setRestoreOpen(true)}>
+              <span className="intake-icon"><Icon name="verified" /></span>
+              <span>批量检测与修复</span>
+              <Icon name="chevron-right" />
+            </button>
+          )}
+          <button className="intake-action" data-primary type="button" aria-haspopup="dialog" onClick={() => setAdding(true)}>
+            <span className="intake-icon"><NavIcon name="submissions" /></span>
+            <span>添加图片</span>
+            <Icon name="chevron-right" />
+          </button>
         </div>
       </div>
 
-      {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
-      {tab === 'waiting' && pending.length > 0 && (
-        <ReviewFilters options={options} visible={visible} value={filters} change={filterBy} />
-      )}
-      {tab === 'waiting' && <Groups />}
-      {state.pinned && <p className="muted">当前图片已不符合筛选，切图后移出本组。</p>}
-
-      {list.length === 0 ? (
-        <Empty />
-      ) : (
-        <div className="desk" id="desk">
-          <div className="queue-column">
-            <div className="queue" id="queue" key={start} role="group" aria-label="审核队列">
-              {rows.map((entry) => (
-                <QueueRow key={entry.digest} entry={entry} isOpen={entry.digest === shown?.digest} />
-              ))}
-            </div>
-            {total > PAGE_SIZE && (
-              <nav className="queue-pager" aria-label="审核队列翻页">
-                <button type="button" className="button button-quiet button-small" disabled={start === 0}
-                  onClick={() => movePage(-1)}>上一页</button>
-                <span aria-live="polite">第 {count(start / PAGE_SIZE + 1)} / {count(Math.ceil(total / PAGE_SIZE))} 页</span>
-                <button type="button" className="button button-quiet button-small" disabled={start + rows.length >= total}
-                  onClick={() => movePage(1)}>下一页</button>
-              </nav>
-            )}
+      {tab === 'waiting' && restoreEnabled && restoreOpen && (
+        <Dialog ref={restoreDialog} className="dialog" aria-label="批量检测与修复" onClosed={() => setRestoreOpen(false)}>
+          <DialogHeader icon="review">批量检测与修复</DialogHeader>
+          <div className="dialog-body">
+            <RestoreBatch {...batch} />
+            {!batch.problem && (!batch.job
+              ? <p className="muted" role="status">正在读取修复进度…</p>
+              : batch.job.state === 'idle' && batchEntries().length === 0
+                ? <p className="muted">当前分组没有待检测的图片</p>
+                : null)}
           </div>
-          {shown && (
+        </Dialog>
+      )}
+
+      {adding && (
+        <Dialog ref={intake} className="dialog intake-dialog" aria-label="添加图片" onClosed={() => setAdding(false)}>
+          <DialogHeader icon="submissions">添加图片</DialogHeader>
+          <div className="dialog-body">
+            <p className="muted">把图片拖到这里，或选择添加方式</p>
+            <PressButton className="dialog-option" data-close onPress={pickFiles}>
+              <DialogOption icon="pictures" label="选图片" description="从电脑或手机中选择一张或多张图片" />
+            </PressButton>
+            <PressButton className="dialog-option" data-close onPress={pickFolder}>
+              <DialogOption icon="series" label="选文件夹" description="一次导入文件夹里的图片" />
+            </PressButton>
+            <button
+              className="dialog-option"
+              type="button"
+              aria-haspopup="dialog"
+              data-close onClick={() => setDownloadOpen(true)}
+            >
+              <DialogOption icon="site" label="爬虫" description="搜索并预览网上的候选图片" />
+              <Icon name="chevron-right" />
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {isDownloadOpen && <DownloadDialog onClosed={() => setDownloadOpen(false)} />}
+      <div className="desk" id="desk" ref={deskRef} aria-busy={loadingPage}
+        style={queueStyle}>
+        <div className="queue-column" id="review-queue">
+          <div id="queue-options" ref={queueOptionsRef}>
+            {tab === 'waiting' && <Groups batch={batch} showStatus={!restoreOpen} />}
+          </div>
+          {hasQueue && (
             <>
-              <Stage entry={shown} images={images} />
-              <section aria-label="审核信息">
-                <ReviewForm entry={shown} choices={options.choices} />
-              </section>
+              <div className="queue-scroll">
+                <div className="queue" id="queue" key={tab} ref={queueRef} role="group"
+                  tabIndex={0} aria-label="审核队列" inert={loadingPage}
+                  onScroll={(event) => setShowBackTop(event.currentTarget.scrollTop >= 400)}>
+                  <QueueRows list={list} digest={digest} />
+                </div>
+                {showBackTop && (
+                  <button type="button" className="queue-back-top" aria-controls="queue" onClick={backToQueueTop}>
+                    <Icon name="chevron-down" />跳转上方
+                  </button>
+                )}
+              </div>
+              {loadingMore && <LoadingStatus>正在读取已通过的图片…</LoadingStatus>}
+              {moreProblem && (
+                <div className="muted" role="alert">
+                  <p>{moreProblem.message}</p>
+                  <button className="button button-small" type="button" onClick={moreProblem.retry}>重试</button>
+                </div>
+              )}
             </>
           )}
         </div>
-      )}
+        {loadingPage && (!history || !list.length || shown?.state !== 'accepted') ? (
+          <>
+            <LoadingStatus>正在读取已通过的图片…</LoadingStatus>
+            <div className="skeleton" aria-hidden="true"><ReviewFocusSkeleton /></div>
+          </>
+        ) : pageProblem ? (
+          <section className="empty" role="alert">
+            <p>{pageProblem.message}</p>
+            <button className="button button-small" type="button" onClick={pageProblem.retry}>重试</button>
+          </section>
+        ) : list.length === 0 ? (
+          <Empty />
+        ) : (
+          shown && images && (
+            <>
+              {divider}
+              <section
+                className="review-focus"
+                id="review-panel"
+                aria-label="审核信息"
+              >
+                <div className="review-stage">
+                  <ReviewStage entry={shown} images={images} restoreControl={<ReviewRestore entry={shown} />} />
+                  <QueueSteps index={(history?.offset ?? 0) + rowIndex} total={total} move={walk} disabled={loadingPage || loadingMore} />
+                </div>
+                <ReviewForm entry={shown} choices={options.choices} />
+              </section>
+            </>
+          )
+        )}
+      </div>
     </main>
   );
 }
 
-// 只重新画当前页里变了的行
+// 拖动分隔条和编辑表单时不重新遍历整条队列。
+const QueueRows = memo(function QueueRows({ list, digest }: { list: readonly Entry[]; digest?: string }) {
+  return list.map((entry) => (
+    <QueueRow key={entry.digest} entry={entry} isOpen={entry.digest === digest} />
+  ));
+});
+
 const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpen: boolean }) {
   const { name, series, tag } = useEntryLabels(entry);
   const fileInfo = entry.state === 'waiting' ? numberedSize(entry) : null;
   const title = entry.state === 'accepted' ? entry.title : name;
   const fallback = fileInfo ? reviewName(entry.name) : entry.name;
-  const note = remarkOn(entry) || [series, tag.join('、')].filter(Boolean).join(' · ');
+  const remark = remarkOn(entry);
+  const note = remark || [series, tag.join('、')].filter(Boolean).join(' · ');
   return (
     <button
-      className="row-button q"
+      className="q queue-tile"
+      title={[title ?? fallback, fileInfo, note].filter(Boolean).join(' · ')}
       type="button"
       data-id={entry.digest}
       data-checked={entry.state === 'waiting' && !!entry.restore_issues}
-      data-warning={entry.state === 'waiting' && !!doubtAbout(entry)}
       aria-pressed={isOpen}
       onClick={() => openEntry(entry)}
     >
-      <img src={waitingImageOf(entry.digest)} alt="" width="56" height="56" loading="lazy" />
+      <img
+        ref={observeThumbnail} data-src={waitingImageOf(entry.digest)}
+        alt="" width="148" height="148" decoding="async"
+      />
       <span>
         <b>{title ?? fallback}</b>
         {fileInfo && <small className="file-info">{fileInfo}</small>}
@@ -200,57 +335,9 @@ const QueueRow = memo(function QueueRow({ entry, isOpen }: { entry: Entry; isOpe
   );
 });
 
-/** 大图。有一张很像的时，两张并排。它在馆里，或者也在队列里 */
-function Stage({ entry, images: [image, otherImage] }: { entry: Entry; images: readonly HTMLImageElement[] }) {
-  const { accepting } = desk.use();
-  return (
-    <div className="stage">
-      <figure id="picture">
-        <ReadyImage image={image} href={waitingImageOf(entry.digest)} />
-        {otherImage && (
-          <figcaption>
-            <b>等审核的这张</b>
-            <span>
-              {entry.name}
-              {entry.twin && `，${sizeOf(image)}`}
-            </span>
-          </figcaption>
-        )}
-      </figure>
-      {entry.similar && (
-        <figure id="similar">
-          <ReadyImage image={otherImage} href={imageOf(entry.similar, 'original')} aria-label="看馆里那张的原图" />
-          <figcaption>
-            <b>{codeOf(entry.similar)}</b>
-          </figcaption>
-        </figure>
-      )}
-      {entry.twin && (
-        <figure id="twin">
-          <ReadyImage image={otherImage} href={waitingImageOf(entry.twin)} aria-label="看另一张的原图" />
-          <figcaption>
-            <b>队列里的另一张</b>
-            <span>
-              {entryWith(entry.twin)?.name}，{sizeOf(otherImage)}
-            </span>
-            {accepting.has(entry.twin) ? (
-              <span>正在通过</span>
-            ) : (
-              <PressButton className="text-button" id="reject-twin"
-                canPress={reviewGuard(entry, { twin: entry.twin })} onPress={rejectTwin}>
-                退回这张
-              </PressButton>
-            )}
-          </figcaption>
-        </figure>
-      )}
-    </div>
-  );
-}
-
 function Empty() {
   const { tab, folder } = desk.use();
-  const isSearching = entriesIn(tab).length > 0; // 有图片，只是没有找到
+  const isSearching = tabCount(tab) > 0; // 有图片，只是没有找到
   const [title, text] = isSearching
     ? ['没有找到图片', '换一个词或重置筛选再试。']
     : {
@@ -263,7 +350,7 @@ function Empty() {
     <section className="empty" id="empty">
       <img src={flag} alt="" />
       <h2 className="title-large" id="empty-title" tabIndex={-1}>
-        {title}
+        <span className="notice-text" key={title}>{title}</span>
       </h2>
       <p id="empty-text">{text}</p>
       {!isSearching && tab === 'waiting' && (

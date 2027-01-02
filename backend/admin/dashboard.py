@@ -6,12 +6,12 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from admin.inbox import count_waiting
-from admin.manage import as_utc, describe, to_iso
+from admin.manage import as_utc, describe, library_query, to_iso
 from app.database import begin_request
-from app.models import ArchiveItem as Item, User, UserLike
+from app.models import ArchiveItem as Item, Comment, Submission, User, UserLike
 
 DAYS = 14
 ACTIVITY_DAYS = 84
@@ -55,7 +55,11 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
     def status():
         dialect = engine.dialect.name
         library = "" if dialect == "sqlite" else (engine.url.database or "")
+        with Session(engine) as db:
+            pending = db.scalar(select(func.count()).select_from(Submission).where(Submission.status == "pending"))
+            comments = db.scalar(select(func.count()).select_from(Comment).where(Comment.status == "pending"))
         return {"library": library, "temporary": dialect == "sqlite", "storage": str(root),
+                "submissions": pending, "comments": comments,
                 "waiting": count_waiting(inbox, engine, root), **({"cloud": True} if cloud else {})}
 
     @router.get("/overview")
@@ -81,10 +85,9 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
             ).one()
             totals = {"pictures": pictures, "likes": likes, "users": users}
 
-            popular = db.scalars(
-                select(Item).options(joinedload(Item.collection), joinedload(Item.labels))
-                .where(shown).order_by(Item.likes.desc(), Item.id.desc()).limit(5)
-            ).unique().all()
+            popular = db.execute(
+                library_query(db).where(shown).order_by(Item.likes.desc(), Item.id.desc()).limit(5)
+            ).all()
 
             added = db.execute(
                 select(Item.created_at, Item.id, Item.name).where(Item.merged_into_id.is_(None))
@@ -101,7 +104,7 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
                       for at, item_id, name, action in merged[:5]]
 
             return {"days": series, "totals": totals, "users_this_month": users_this_month,
-                    "popular": [describe(row) for row in popular], "changes": changes}
+                    "popular": [{**describe(row, tags or []), "contributor_name": name} for row, name, tags in popular], "changes": changes}
 
     @router.get("/users")
     def users():
@@ -116,12 +119,14 @@ def routes(root: Path, engine: Engine, inbox: Path, *, cloud: bool = False) -> A
             )
             rows = db.execute(
                 select(User.id, User.username, User.avatar_id, User.created_at, User.last_login_at,
+                       User.restrictions, User.custom_avatar,
                        func.coalesce(shown_likes.c.likes, 0).label("likes"))
                 .outerjoin(shown_likes, shown_likes.c.user_id == User.id)
                 .where(User.deleted_at.is_(None))
                 .order_by(User.created_at.desc(), User.id.desc())
             ).all()
             return [{"id": user.id, "username": user.username, "avatar_id": user.avatar_id, "likes": user.likes,
+                     "restrictions": user.restrictions, "has_custom_avatar": bool(user.custom_avatar),
                      "created_at": to_iso(user.created_at),
                      "last_login_at": to_iso(user.last_login_at) if user.last_login_at else None}
                     for user in rows]

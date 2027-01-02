@@ -35,8 +35,9 @@ from app.services.labels import set_labels
 WEBSITE = "127.0.0.1:8000"
 STAGING = "https://staging.naiwa-archive.com"
 READ_PATH = re.compile(
-    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related)?)?|explore-neighbors|suggestions|tags|series|categories|"
-    r"me(?:/likes|/avatar)?|avatars(?:/[1-9][0-9]*/image)?)"
+    r"/(?:memes(?:/[1-9][0-9]*(?:/image|/related|/people|/comments)?)?|explore-neighbors|suggestions|tags|series|categories|"
+    r"comments/[1-9][0-9]*/avatar|users/[1-9][0-9]*(?:/avatar)?|"
+    r"me(?:/likes|/avatar|/submissions|/notifications)?|avatars(?:/[1-9][0-9]*/image)?)"
     r"(?:\?[A-Za-z0-9%+_.~=&*-]*)?"
 )
 PATIENCE = 10  # seconds without an answer
@@ -65,9 +66,13 @@ def keeps_contract(method: str, path: str, kind: str, content: bytes) -> bool:
     # Load the public API and password hasher only when running diagnostics.
     from app.api.accounts import router as account_routes
     from app.api.routes import router as archive_routes
+    from app.api.comments import router as comment_routes
+    from app.api.notifications import router as notification_routes
+    from app.api.submissions import router as submission_routes
 
     address = f"/api/v1{path}".partition("?")[0]
-    for route in (*archive_routes.routes, *account_routes.routes):
+    for route in (*archive_routes.routes, *account_routes.routes, *submission_routes.routes,
+                  *comment_routes.routes, *notification_routes.routes):
         if isinstance(route, APIRoute) and method in (route.methods or ()) and route.path_regex.match(address):
             if route.response_model is None:
                 return kind.startswith("image/")
@@ -175,6 +180,17 @@ def visit(visitor: Visitor, picture: int, avatar: int | None) -> dict[str, Answe
         if avatars.code == 200 and isinstance(avatars.body, dict) and avatars.body.get("allow_custom_avatar") is True:
             call("upload_avatar", "PUT", "/me/avatar", placeholder(1, "320")[0])
             call("my_avatar", "GET", "/me/avatar")
+        created = call("comment", "POST", f"/memes/{picture}/comments", {"text": "临时评论自检"})
+        if created.code == 200 and isinstance(created.body, dict) and isinstance(created.body.get("id"), int):
+            comment = created.body["id"]
+            # 自检账号不审核自己的评论，待审投票应返回 404。
+            call("comment_vote", "PUT", f"/comments/{comment}/vote", {"choice": "up"})
+            call("comment_delete", "DELETE", f"/comments/{comment}")
+        call("submissions", "GET", "/me/submissions")
+        call("notifications", "GET", "/me/notifications")
+        call("read_notifications", "POST", "/me/notifications/read", {"id": 1})
+        # 用无效文件验证拒绝路径，服务器自检不产生待审图片。
+        call("submit", "POST", "/me/submissions", b"not-an-image")
         recovery = call("recovery", "POST", "/me/recovery-code", {"current_password": password})
         if recovery.code == 200:
             code = WithRecovery.model_validate(recovery.body, extra="ignore").recovery_code

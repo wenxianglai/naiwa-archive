@@ -202,7 +202,7 @@ class TestUsers(_AdminCase):
             user_id = user.id
 
         if self.engine.dialect.name == "sqlite":
-            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at"}
+            allowed = {"id", "username", "avatar_id", "created_at", "deleted_at", "last_login_at", "restrictions", "custom_avatar"}
 
             def authorize(action, table, column, database, source):
                 if action == sqlite3.SQLITE_READ and table == "users" and column not in allowed:
@@ -218,7 +218,7 @@ class TestUsers(_AdminCase):
             assert datetime.fromisoformat(listed.pop("created_at")) == created
             assert listed == {
                 "id": user_id, "username": "小蛙", "avatar_id": None, "likes": 0,
-                "last_login_at": None,
+                "last_login_at": None, "restrictions": [], "has_custom_avatar": False,
             }
         with self.subTest("用户点赞"):
             assert (await self.admin.get(f"/users/{user_id}/likes")).json() == []
@@ -465,6 +465,84 @@ class TestInbox(IsolatedAsyncioTestCase):
         await self.inspect_and_import(raw)
         assert (await self.admin.get("/status")).json()["waiting"] == 1
 
+    async def test_review_pages_approved_images_without_decoding_the_history(self):
+        with Session(self.engine) as db, db.begin():
+            for n in range(1, 44):
+                raw = _picture(n)
+                self.drop(f"{n}.png", raw)
+                db.add(Item(id=n, name=f"通过第{n}张", sha256=sha256(raw).hexdigest(),
+                            width=48, height=36, extension="png", file_size=len(raw)))
+        self.drop("copy.png", _picture(1))
+        self.drop("old.png", _picture(44), rejected="太模糊")
+        focus = sha256(_picture(34)).hexdigest()
+        with patch("admin.inbox.inspect_picture", side_effect=AssertionError("不应解码历史图片")):
+            review = (await self.admin.get(f"/inbox?review=true&focus={focus}")).json()
+            assert review["accepted_total"] == 43 and review["focus_accepted"]
+            assert [p["state"] for p in review["pictures"]] == ["rejected"]
+            for page, start, end in [(0, 1, 10), (1, 11, 20), (2, 21, 30), (4, 41, 43), (10, 41, 43)]:
+                data = (await self.admin.get(f"/inbox?accepted_page={page}")).json()
+                assert data["offset"] == start - 1 and data["total"] == 43
+                assert [p["meme"] for p in data["pictures"]] == list(range(start, end + 1))
+            direct = (await self.admin.get(f"/inbox?accepted_page=0&focus={focus}")).json()
+            assert direct["offset"] == 30 and direct["pictures"][3]["digest"] == focus
+            assert (await self.admin.get(f"/inbox/{focus}/image")).content == _picture(34)
+            for query in ["nw-000034", "通过第34张", "34.png"]:
+                data = (await self.admin.get("/inbox", params={"accepted_page": 0, "q": query})).json()
+                assert data["total"] == 1 and data["accepted_total"] == 43
+                assert data["pictures"][0]["digest"] == focus
+            assert (await self.admin.get("/inbox?accepted_page=0&q=missing")).json()["pictures"] == []
+
+    async def test_review_still_includes_pending_filter_and_duplicate_data(self):
+        original = _gradient(False)
+        ingest(original, Metadata(tag=["开心"], series="日常"), self.root, self.engine)
+        self.drop("original.jpg", original)
+        self.drop("new.jpg", _gradient(False, quality=60))
+        self.drop("other.png", _noise(3))
+        data = (await self.admin.get("/inbox?review=true")).json()
+        full = (await self.admin.get("/inbox")).json()
+        assert data["pictures"] == [p for p in full["pictures"] if p["state"] == "waiting"]
+        assert data["accepted_total"] == 1
+        for query in ["开心", "日常"]:
+            page = (await self.admin.get("/inbox", params={"accepted_page": 0, "q": query})).json()
+            assert [p["name"] for p in page["pictures"]] == ["original.jpg"]
+
+    async def test_status_and_overview_skip_rejected_files_and_image_decoding(self):
+        accepted = _picture(20)
+        ingest(accepted, Metadata(), self.root, self.engine)
+        self.drop("0.png", accepted)
+        for number in range(10, 0, -1):
+            self.drop(f"{number}.png", _picture(number))
+        self.drop("copy.png", _picture(1))
+        self.drop("old.png", _picture(30), rejected="太模糊")
+        with patch("os.scandir", wraps=os.scandir) as scan, patch(
+            "admin.inbox.inspect_picture", side_effect=AssertionError("统计和预览不需要解码")
+        ):
+            assert (await self.admin.get("/status")).json()["waiting"] == 10
+            data = (await self.admin.get("/inbox?preview=waiting")).json()
+            assert data["total"] == 10 and data["folder"] == str(self.inbox)
+            assert [p["name"] for p in data["pictures"]] == [f"{n}.png" for n in range(1, 9)]
+            for p in data["pictures"]:
+                assert (await self.admin.get(f"/inbox/{p['digest']}/image")).content == _picture(int(p["name"][:-4]))
+            assert all("退回" not in str(args[0]) for args, _ in scan.call_args_list)
+
+        # 预览缓存不能让正式审核丢失尺寸、相似提示或退回记录。
+        queue = await self.queue()
+        assert queue["1.png"]["width"] == 48 and queue["1.png"]["similar"] is not None
+        assert queue["old.png"]["state"] == "rejected"
+
+    async def test_overview_checks_duplicates_only_for_the_first_eight(self):
+        original = _gradient(False)
+        item = ingest(original, Metadata(), self.root, self.engine)
+        self.drop("1.jpg", _gradient(False, quality=60))
+        for n in range(2, 11):
+            self.drop(f"{n}.png", _noise(n))
+        self.answer({"digest": sha256(_noise(2)).hexdigest(), "answer": "yes",
+                     "copy_of": sha256(original).hexdigest()})
+        await self.admin.get("/inbox?preview=waiting")
+        data = (await self.admin.get("/inbox?preview=similar")).json()
+        assert len(data["pictures"]) == 8 and data["total"] == 10
+        assert [p["similar"] for p in data["pictures"][:2]] == [item.id, item.id]
+
     async def test_previews_reuse_the_listing_and_follow_moves(self):
         files = {f"{i}.png": _picture(i) for i in range(5)}
         for name, raw in files.items():
@@ -671,12 +749,29 @@ class TestInbox(IsolatedAsyncioTestCase):
         assert response.status_code == 409
         assert response.json()["detail"] == "这张图片已经通过了，要下架请到图片页"
 
+    async def test_takedown_moves_approved_picture_to_rejected_queue(self):
+        raw = _picture(1)
+        self.drop("a.png", raw)
+        await self.inspect_and_import(raw)
+        digest = sha256(raw).hexdigest()
+        response = await self.admin.put(f"/inbox/{digest}", json={"reason": "太模糊", "takedown": True})
+        assert response.status_code == 200 and response.json()["state"] == "rejected"
+        queue = (await self.admin.get(f"/inbox?review=true&focus={digest}")).json()
+        assert queue["accepted_total"] == 0 and not queue["focus_accepted"]
+        assert [(p["digest"], p["reason"]) for p in queue["pictures"]] == [(digest, "太模糊")]
+        assert not (await self.admin.get("/inbox?accepted_page=0")).json()["pictures"]
+
     async def test_rejected_picture_that_reaches_the_library_is_accepted(self):
         raw = _picture(1)
         self.drop("a.jpg", raw, rejected="不是奶蛙")
         imported = await self.inspect_and_import(raw)
         entry = self.entry((await self.admin.get("/inbox")).json()["pictures"], "a.jpg")
         assert (entry["state"], entry["meme"], entry["reason"]) == ("accepted", imported["id"], None)
+        response = await self.admin.put(f"/inbox/{entry['digest']}", json={"reason": "不是奶蛙", "takedown": True})
+        assert response.status_code == 200 and response.json()["state"] == "rejected"
+        with Session(self.engine) as db:
+            assert db.get_one(Item, imported["id"]).deleted_at is not None
+        assert not (await self.admin.get("/inbox?accepted_page=0")).json()["pictures"]
 
     async def test_moves_at_the_same_moment_keep_both_files(self):
         for number in range(10):  # one pair can pass by luck
@@ -1017,6 +1112,9 @@ class TestInbox(IsolatedAsyncioTestCase):
         path = f"/inbox/{sha256(old).hexdigest()}"
         assert (await self.admin.post(path + "/accept", json={})).status_code == 409
         assert (await self.admin.put(path, json={"reason": "太模糊"})).status_code == 409
+        assert (await self.admin.put(path, json={"reason": "太模糊", "takedown": True})).status_code == 409
+        with Session(self.engine) as db:
+            assert db.get_one(Item, item_id).deleted_at is None
         assert (await self.add("same.png", old)).json()["meme"] == item_id
 
 

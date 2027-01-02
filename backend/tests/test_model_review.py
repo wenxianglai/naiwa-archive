@@ -143,8 +143,8 @@ def test_upload_publishes_revision_only_after_write(client, monkeypatch):
         assert scanned.wait(10)
         return write(*args)
 
-    def observe_scan(*args):
-        entries = scan(*args)
+    def observe_scan(*args, **kwargs):
+        entries = scan(*args, **kwargs)
         if writing.is_set():
             scanned.set()
         return entries

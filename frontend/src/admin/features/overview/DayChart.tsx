@@ -10,8 +10,14 @@ const METRICS = [
   { key: 'users', name: '新用户', unit: '个新用户' },
 ] as const;
 
-/** 坐标轴最高的格。0、一半和最高都是整数，最高那天的柱子也不会超过它 */
-const axisTop = (highest: number) => Math.max(2, Math.ceil(highest / 2) * 2);
+/** 刻度按 1、2、5 的倍数取整，数据较少时仍显示整数。 */
+function axisTicks(highest: number) {
+  const target = Math.max(1, highest / 4);
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 5, 10].map((unit) => unit * magnitude).find((value) => value >= target) ?? 10 * magnitude;
+  const intervals = Math.max(2, Math.ceil(highest / step));
+  return Array.from({ length: intervals + 1 }, (_, index) => (intervals - index) * step);
+}
 
 /** 'YYYY-MM-DD' 的月和日，不经过 Date 的时区换算 */
 function dateParts({ date }: Day) {
@@ -25,24 +31,18 @@ export function DayChart({ days }: { days: readonly Day[] }) {
   const today = days.length - 1;
   const shown = hovered ?? today;
   const values = days.map((day) => day[metric.key]);
-  const top = axisTop(Math.max(0, ...values));
-  const total = values.reduce((sum, value) => sum + value, 0);
+  const ticks = axisTicks(Math.max(0, ...values));
+  const top = ticks[0]!;
 
   // 键盘的焦点整个离开图表时，也回到显示今天
   function handleBlur(event: FocusEvent) {
     if (!event.currentTarget.contains(event.relatedTarget)) setHovered(null);
   }
 
-  function dayLabel(index: number) {
-    const { month, day } = dateParts(days[index]);
-    if (index === today) return '今天';
-    const isNewMonth = index === 0 || dateParts(days[index - 1]).month !== month;
-    return isNewMonth ? `${month}/${day}` : String(day);
-  }
-
   return (
-    <section aria-label="近 14 天">
-      <div className="head chart-head">
+    <section className="overview-activity" aria-labelledby="overview-activity-heading">
+      <div className="day-chart-header">
+        <h2 className="title" id="overview-activity-heading">趋势</h2>
         <div className="tabs" role="tablist" aria-label="看哪个数字">
           {METRICS.map((entry) => (
             <button
@@ -60,19 +60,15 @@ export function DayChart({ days }: { days: readonly Day[] }) {
             </button>
           ))}
         </div>
-        <p className="muted number" id="chart-total">
-          近 14 天共 {count(total)} {metric.unit}
-        </p>
       </div>
       <div className="chart">
         <div className="axis" aria-hidden="true">
-          <span id="axis-top">{count(top)}</span>
-          <span id="axis-mid">{count(top / 2)}</span>
-          <span id="axis-zero">0</span>
+          {ticks.map((tick) => <span key={tick}>{count(tick)}</span>)}
         </div>
         <div className="plot" id="chart-plot" onMouseLeave={() => setHovered(null)} onBlur={handleBlur}>
-          <i className="grid-line" id="grid-mid" />
-          <i className="grid-line" id="grid-top" />
+          <div className="day-chart-grid" aria-hidden="true">
+            {ticks.map((tick) => <i key={tick} />)}
+          </div>
           {values.map((value, index) => {
             const { month, day } = dateParts(days[index]);
             const height = `${(value / top) * 100}%`;
@@ -87,11 +83,13 @@ export function DayChart({ days }: { days: readonly Day[] }) {
                 aria-label={`${month} 月 ${day} 日，${count(value)} ${metric.unit}`}
                 onMouseEnter={() => setHovered(index)}
                 onFocus={() => setHovered(index)}
+                onClick={() => setHovered(index)}
               >
-                {index === shown && (
+                {index === hovered && (
                   <span
                     className="bar__tip"
-                    data-edge={index === 0 ? 'start' : index === today ? 'end' : ''}
+                    aria-hidden="true"
+                    data-edge={index < 3 ? 'start' : index > today - 3 ? 'end' : ''}
                     style={{ bottom: value === 0 ? '10px' : `calc(${height} + 8px)` }}
                   >
                     {index === today ? '今天' : `${month}/${day}`} · {count(value)} {metric.unit}
@@ -105,7 +103,7 @@ export function DayChart({ days }: { days: readonly Day[] }) {
         <div className="days" id="chart-days" aria-hidden="true">
           {days.map(({ date }, index) => (
             <span key={date} data-on={index === shown}>
-              {dayLabel(index)}
+              {dateParts(days[index]).day}
             </span>
           ))}
         </div>

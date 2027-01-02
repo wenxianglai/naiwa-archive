@@ -12,11 +12,17 @@
 
 1. `PUT /memes/{id}/like`、`DELETE /memes/{id}/like`、`GET /me/likes` 未登录时返回 [401 AUTH_REQUIRED](mock/unauthorized.json)。点击点赞时可显示登录框，登录后重新取图再决定是否提交原操作，避免重复切换。访客看图时 liked_ids 为空。
 2. 刷新后用 `GET /me` 恢复状态。401 表示 Guest。账号切换、退出或注销时丢弃旧用户的已点赞列表、liked_ids、游标和仍在途的旧响应。已点赞按点赞时间倒序，同时间按图片 ID 降序。
-3. 注册后显示登录用户名，恢复码按需展开。备份含登录用户名、用户 ID 和恢复码，请访客保存在安全的地方。恢复码仅在生成时返回，不能写入日志、URL、埋点或浏览器缓存。密码和恢复码同时丢失时无法自助找回。
+3. 注册后显示登录用户名，恢复码按需展开。备份含用户名、数字账号和恢复码，请访客保存在安全的地方。恢复码仅在生成时返回，不能写入日志、URL、埋点或浏览器缓存。密码和恢复码同时丢失时无法自助找回。
 
 ## API contract
 
-Base URL 为 `/api/v1`。上传头像时直接发送图片二进制数据，其他写入参数用 JSON 提交。fetch 使用 `credentials: 'include'`。所有成功状态为 200。服务设置 HttpOnly 的 `naiwa_session`（Mock 使用独立的 `naiwa_mock_session`），前端不读取 token。个人资料仅当前账号可见。
+Base URL 为 `/api/v1`。除头像和投稿图片上传外，写入参数以 JSON body 提交，fetch 使用 `credentials: 'include'`。所有成功状态为 200。服务设置 HttpOnly 的 `naiwa_session`（Mock 使用独立的 `naiwa_mock_session`），前端不读取 token。`/me` 仅本人可见。
+
+登录后通过 [我的投稿](API.md#用户投稿) 上传和查看审核结果。注销时删除本人的投稿记录和待审图片，已收录图片保留并解除归属。部署时请允许 `POST /api/v1/me/submissions` 接收 5 MiB 的二进制请求体。
+
+未公开主页的用户也能发表评论。审核通过后，账号当前的昵称和头像随评论展示，不会打开主页或喜欢列表。关闭主页后仍保留评论署名。注销会清除评论、回复和评论投票，包括本人主评论下的所有回复。详见[评论接口](API.md#图片评论与回复)。
+
+[站内消息](API.md#消息通知)和已读状态仅收件人可访问。关闭公开主页不影响收件。审核结果仅发给投稿人或发言人。退回原因只对本人和本机管理员可见，公开主页不展示。每次读取点赞通知时检查点赞人的主页和喜欢列表是否都已公开，任一未公开时只显示「有人」，不返回点赞人的资料。注销账号时清除其收到的消息和发出的点赞通知，删除发言时清除关联消息。
 
 | Method 和 Path | Body | 成功结果 |
 |---|---|---|
@@ -26,7 +32,7 @@ Base URL 为 `/api/v1`。上传头像时直接发送图片二进制数据，其�
 | POST /me/logout-all | 无 | OK，撤销当前账号全部 Session，清除本机 Cookie。无有效 Session 时返回 401 |
 | POST /auth/reset-password | login_name 或 user_id，另传 recovery_code、new_password | Recovery，撤销该账号所有 Session，使用新密码重新登录 |
 | GET /me | 无 | Me |
-| PATCH /me | username 或 avatar_id，或单独提交 login_name 和 current_password | Me，省略的字段不变；修改 avatar_id 会清除自定义头像 |
+| PATCH /me | username、avatar_id、bio、profile_public、likes_public，或单独提交 login_name 和 current_password | Me，修改 avatar_id 会清除自定义头像 |
 | PUT /me/avatar | 图片二进制（`application/octet-stream`，不超过 5 MiB，支持 PNG/JPEG/WebP） | Me，裁剪为 256×256 PNG，设置 custom_avatar 并清空 avatar_id |
 | GET /me/avatar | 无 | 当前账号的自定义头像 PNG，未设置时返回 404 |
 | PUT /me/password | current_password、new_password | OK，退出所有设备。原 Recovery Code 仍有效 |
@@ -36,7 +42,7 @@ Base URL 为 `/api/v1`。上传头像时直接发送图片二进制数据，其�
 | GET /avatars/{id}/image | 无 | PNG。停用后只允许仍在使用它的账号访问 |
 
 ```ts
-type Profile = { id: number; username: string; login_name: string | null; readonly display_name: string; avatar_id: number | null; custom_avatar: string | null }
+type Profile = { id: number; username: string; login_name: string | null; readonly display_name: string; avatar_id: number | null; custom_avatar: string | null; bio: string; profile_public: boolean; likes_public: boolean }
 type Me = { data: Profile }
 type Recovery = Me & { recovery_code: string }
 type OK = { ok: true }
@@ -51,6 +57,8 @@ type Avatars = { data: { id: number; name: string }[]; allow_custom_avatar: bool
 - 优先展示自定义头像，其次是已启用的官方头像。两者都没有时展示默认头像。传 avatar_id 为 null 可清空头像。
 - 账号注销后清除 login_name、username、avatar_id、密码与找回凭据，撤销所有 Session，删除自定义头像文件，移除该账号的点赞并回扣计数。保留不可登录的编号、创建和注销时间。不要承诺历史备份同步删除。
 - 换头像或注销后，旧图立即无法通过账号接口读取。若文件被占用，服务会保留清理标记，在启动时及每分钟核对账号当前版本并重试。持续出现清理警告时，请检查存储目录权限和文件占用情况。
+- `profile_public` 和 `likes_public` 均默认为 false。开启主页会公开昵称、数字编号、头像、简介、可见投稿和审核通过的评论与回复。只有同时开启喜欢列表，历史和新增点赞才会显示在[公开主页和图片详情](API.md#公开主页)。关闭主页会重置喜欢列表开关，重新开启主页需再次选择。简介为最多 80 个字符的单行文本，传空串清空。注销账号会清空简介并解除投稿关联，已收录图片仍在图库中。
+- 公开接口不提供 login_name 字段。默认昵称与登录用户名相同，想分开时应先改昵称。自定义头像用公开头像接口读取，停用的官方头像在公开页使用默认头像。
 - 已有匿名点赞保留总数，旧关系表只保留历史数据，旧访客 Cookie 不参与认证。新账号的已点赞始终从空列表开始。历史访客注册后可以重新以账号点赞。
 
 ### 请求示例
@@ -105,13 +113,13 @@ await api.login(username, password)
 2. 打开 [Swagger UI](http://127.0.0.1:8000/docs)。GET /avatars 选一张头像。POST /auth/register 输入 username、password 和 avatar_id。保存返回的 ID、Code。GET /me 应显示相同 ID。
 3. 点赞两次同一张图片，POST /auth/logout 后 GET /me/likes 应返回 401。用另一个浏览器登录同一 ID，检查已点赞。再注册同名同头像的新用户，检查两个 ID 和列表独立。
 4. 用一次 Recovery Code 重置密码，检查旧 Code 失效、旧 Session 失效，使用新密码重新登录。仅在 Mock 测试注销。也可以在项目根目录运行 `node frontend/smoke.mjs` 对 Mock 自动验收。
-5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0019。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
+5. 真实开发库先做 **Naiwa: Backup Archive**，再执行 **Naiwa: Migrate Database**，确认 **Naiwa: Database Status** 显示 pg_0020。运行 **Naiwa: API (PostgreSQL)**。修改官方头像仍通过本机 8765 的 Local Admin。真实注册会分配持久 ID。
 
 ## 在 Windows 本机验证 HTTPS
 
 本机入口只监听 `https://127.0.0.1:8443`，网站和 API 共用端口，连接真实 PostgreSQL。注册和点赞会永久保存。管理端、Swagger 和 OpenAPI 不在这个入口开放。启动命令只在当前进程中设置 HTTPS 来源和安全 Cookie，不修改根目录的 `.env`。
 
-启动前确认数据库已迁移到 `pg_0019`。在 `%LOCALAPPDATA%\NaiwaArchive\https-8443` 准备 PEM 格式的服务器证书 `site.pem` 和对应的 ECDSA 私钥 `site.key`。证书的 IP 地址须包含 `127.0.0.1`。限制私钥的读取权限，不把它复制到仓库或网站目录。
+启动前确认数据库已迁移到 `pg_0020`。在 `%LOCALAPPDATA%\NaiwaArchive\https-8443` 准备 PEM 格式的服务器证书 `site.pem` 和对应的 ECDSA 私钥 `site.key`。证书的 IP 地址须包含 `127.0.0.1`。限制私钥的读取权限，不把它复制到仓库或网站目录。
 
 在项目根目录的 PowerShell 运行以下命令。
 
@@ -135,7 +143,7 @@ curl.exe --cacert "$env:LOCALAPPDATA\NaiwaArchive\https-8443\site.pem" "https://
 
 公开部署时另行申请与正式域名匹配的受信任证书。本机证书仅供回环地址使用。上线前按以下步骤配置。
 
-1. 备份数据库并迁移到 `pg_0019`。`users.login_name` 有唯一约束。`auth_throttles` 让连接同一数据库的进程共享限流计数。所有实例同步系统时间。
+1. 备份数据库并迁移到 `pg_0020`。`users.login_name` 有唯一约束。`auth_throttles` 让连接同一数据库的进程共享限流计数。所有实例同步系统时间。
 2. 把 `NAIWA_ORIGINS` 设为正式前端来源，例如 `https://gallery.example.com`，不带路径和末尾斜杠。只填 HTTPS 来源，不能混入本机 HTTP。重启服务。所有写请求都要携带列表内的单个 `Origin`，脚本也一样。
 3. 在入口终止 TLS，禁止从公网直连后端。代理应覆盖客户端提供的转发头，传递真实客户端 IP 和协议。仅信任指定代理地址。核对 API 识别到 HTTPS，否则会返回 403。前后端优先同源，透传 Cookie、Set-Cookie 和请求体，禁用共享缓存。
 4. 验证登录、刷新、退出及跨设备改密。会话有效期为 30 天，Cookie 使用 HttpOnly、SameSite=Lax，正式环境强制 Secure。数据库只保存令牌摘要。参见 [OWASP 会话管理指南](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。

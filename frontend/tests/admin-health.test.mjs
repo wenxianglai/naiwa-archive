@@ -178,3 +178,23 @@ test('单项测试迟到时，不覆盖新一轮的回答和耗时记录', async
   assert.equal(read().answers.list.ms, 10)
   assert.equal(read().history.list.at(-1).ms, 10)
 })
+
+test('接口列表显示实测耗时，正式图库把写操作留在没测的列表里', async t => {
+  const page = await openPage(t)
+  const { CallTiles } = await page.load('admin/features/server/CallTiles.tsx')
+  const { CALLS } = await page.load('admin/features/server/calls.ts')
+  const list = CALLS.find(call => call.id === 'list')
+  const run = { code: 200, ms: 612 }
+  const render = writes => renderToStaticMarkup(createElement(CallTiles, {
+    answers: { list: run }, waiting: [], writes, avatar: 1, chosen: list,
+    runsOf: call => call === list ? [run] : [], onChoose() {},
+  }))
+  const [active, skipped] = render(false).split('</summary>')
+  assert.match(active, /浏览和搜索，有点慢，612 ms/)
+  assert.match(active, /最近 1 次/)
+  assert.doesNotMatch(active, /提交评论/)
+  assert.match(skipped, /提交评论/)
+  const demo = render(true)
+  assert.doesNotMatch(demo, /<summary>/)
+  assert.match(demo, /提交评论/)
+})

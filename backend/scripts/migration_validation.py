@@ -8,7 +8,7 @@ from scripts.migration import LIMIT, unique_fields
 from scripts.migration_package import encode, image_details, manifest_for
 from scripts.migration_preview import Catalog, Picture
 
-REVISION = "pg_0019"
+REVISION = "pg_0020"
 DOCUMENTS = {"catalog.json", "manifest.json", "checksums.json"}
 
 

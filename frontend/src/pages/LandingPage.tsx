@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlbumsSection } from '../features/landing/AlbumsSection';
-import glass from '../features/landing/glass.svg?inline';
 import { HeroSection } from '../features/landing/HeroSection';
+import { LandingFooter } from '../features/landing/LandingFooter';
 import { LineupSection } from '../features/landing/LineupSection';
 import { SECTIONS, type SectionId } from '../features/landing/sections';
 import { TourSection } from '../features/landing/TourSection';
@@ -192,12 +192,6 @@ export function LandingPage() {
     // data-current 和 data-zoomed 给 index.css 用。onDragStart 不让图片和链接被鼠标拖走
     <main className="stage page-landing" data-current={current} data-zoomed={isZoomed} onDragStart={(event) => event.preventDefault()}>
       <header className="top">
-        <svg width="0" height="0" aria-hidden="true">
-          <filter id="landing-glass" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-            <feImage href={glass} preserveAspectRatio="none" result="lens" />
-            <feDisplacementMap in="SourceGraphic" in2="lens" scale="20" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-        </svg>
         <div className="top-bar label-lg">
           <a
             className="top-logo"
@@ -226,7 +220,7 @@ export function LandingPage() {
               </a>
             ))}
           </nav>
-          <Link className="pill solid" to="/login">
+          <Link className="pill solid" to="/explore">
             进入档案馆
           </Link>
         </div>
@@ -244,6 +238,7 @@ export function LandingPage() {
       </div>
       <TourSection isPhone={isPhone} isCurrent={current === 'tour'} />
       <LineupSection />
+      <LandingFooter onNavigate={setDestination} />
     </main>
   );
 }

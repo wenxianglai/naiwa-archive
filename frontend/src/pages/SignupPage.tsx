@@ -5,6 +5,7 @@ import type { LoginErrand } from '../components/LoginPrompt';
 import { signUp, useAccount } from '../data/account';
 import { explain, isError } from '../data/api';
 import { likeAfterLogin } from '../data/pictures';
+import { AccountFields } from '../features/auth/AccountFields';
 import { checkLoginName, checkNewPassword, enterScreen, newPasswordHint } from '../features/auth/authValidation';
 import { PasswordField, TextField } from '../features/auth/fields';
 import { FrogCrowd, type FrogCrowdHandle } from '../features/auth/FrogCrowd';
@@ -40,12 +41,12 @@ export function SignupPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const loginName = valueOf('login-name').trim();
+    const username = valueOf('login-name').trim();
     const password = valueOf('password');
     void submit(
-      { 'login-name': checkLoginName(loginName), password: checkNewPassword(password) },
+      { 'login-name': checkLoginName(username), password: checkNewPassword(password) },
       async () => {
-        setBackup(await signUp({ login_name: loginName, username: loginName, password }));
+        setBackup(await signUp({ username, login_name: username, password }));
         if (errand?.like !== undefined) void likeAfterLogin(errand.like);
       },
       (error) => isError(error, 'LOGIN_NAME_TAKEN') ? { 'login-name': explain(error) } : { password: explain(error) },
@@ -72,33 +73,36 @@ export function SignupPage() {
           <form className="fields" data-screen="signup" noValidate onSubmit={handleSubmit}>
             <header className="auth-heading">
               <h1 className="big" tabIndex={-1}>注册</h1>
-              <p>已有账号？<Link to="/login" state={errand && { ...errand, steps: errand.steps + 1 }}>去登录</Link></p>
             </header>
 
-            <TextField
-              {...field('login-name')}
-              label="登录用户名"
-              autoComplete="username"
-              placeholder="输入 2 到 20 个字"
-              hint="不能重名，英文不分大小写，注册后不能改。昵称默认与它相同，可随时修改。"
-            />
-            <PasswordField
-              {...passwordField()}
-              label="设置密码"
-              autoComplete="new-password"
-              placeholder="设置密码"
-              hint={newPasswordHint(valueOf('password'))}
-            />
+            <AccountFields waiting={account === undefined} signup>
+              <TextField
+                {...field('login-name')}
+                label="用户名"
+                autoComplete="username"
+                placeholder="输入用户名"
+              />
+              <PasswordField
+                {...passwordField()}
+                label="设置密码"
+                autoComplete="new-password"
+                placeholder="输入密码"
+                hint={newPasswordHint(valueOf('password'))}
+              />
 
-            <button className="pill solid" type="submit" aria-disabled={isSending} aria-busy={isSending}>
-              {isSending ? '正在注册…' : '注册并登录'}
-            </button>
+              <button className="pill solid" type="submit" aria-disabled={isSending} aria-busy={isSending}>
+                {isSending ? '正在注册…' : '注册并登录'}
+              </button>
+            </AccountFields>
+            <p className="auth-switch">
+              已有账号？<Link to="/login" state={errand && { ...errand, steps: errand.steps + 1 }}>去登录</Link>
+            </p>
           </form>
         ) : (
           <div className="fields">
             <header className="auth-heading">
               <h1 className="big" tabIndex={-1}>注册成功</h1>
-              <p>你已登录，请保存好恢复码。</p>
+              <p>你已登录。下次用用户名和密码登录。</p>
             </header>
             <RecoveryCard
               {...backup}

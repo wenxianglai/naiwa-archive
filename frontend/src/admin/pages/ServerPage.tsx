@@ -1,9 +1,11 @@
 // 服务器：网站的接口通不通，算法有没有做到该做的事。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
+import { revealInPage } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
+import { Progress } from '../components/Progress';
 import type { Health, Picture } from '../data/api';
 import { api } from '../data/api';
 import { pictures, readLibrary } from '../data/library';
@@ -34,6 +36,7 @@ import { commonNames, SearchForm, SearchFunnel } from '../features/server/Search
 import { useCalls } from '../features/server/useCalls';
 import { timeOf } from '../format';
 import { useTitle } from '../hooks';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const ALGORITHMS = [
   { id: 'related', name: '相关奶蛙' },
@@ -67,7 +70,7 @@ async function readServer(): Promise<ServerData> {
 
 export function ServerPage() {
   useTitle('服务器');
-  return <PageData read={readServer}>{(data) => <Server opened={data} />}</PageData>;
+  return <PageData read={readServer} skeleton="server">{(data) => <Server opened={data} />}</PageData>;
 }
 
 function Server({ opened }: { readonly opened: ServerData }) {
@@ -79,18 +82,34 @@ function Server({ opened }: { readonly opened: ServerData }) {
     return <ServerTests {...server} online={online} onTestAll={testAll} />;
   }
   const problem = !server.website.running
-    ? '公开 API 检查失败，已暂停接口和算法测试'
+    ? '公开 API 检查失败'
     : !server.libraryReady
-      ? '后台无法读取图库，已暂停接口和算法测试'
-      : '图库还没有在架图片，收录图片后即可测试接口和算法';
+      ? '后台无法读取图库'
+      : '图库还没有在架图片';
+  const state = server.website.running && server.libraryReady ? 'skip' : 'down';
   return (
     <main className="page page-server">
       <div className="top">
         <h1 className="title-large">服务器</h1>
         <PressButton className="button button-small when" onPress={testAll}>重新检查</PressButton>
       </div>
+      <section className="verdict" aria-label="现在的情况" data-state={state}>
+        <Mark state={state} />
+        <div role="status">
+          <h2>{problem}</h2>
+          <p className="muted">{state === 'skip' ? '收录图片后即可测试接口和算法' : '已暂停接口和算法测试'}</p>
+        </div>
+        <div className="summary">
+          <div className="states" aria-hidden="true">
+            {CALLS.map(({ id }) => <i key={id} data-state="skip" />)}
+          </div>
+          <p>
+            <span><Mark state="skip" />{CALLS.length} 个接口没测</span>
+            <span><Mark state="skip" />{ALGORITHMS.length} 个算法没测</span>
+          </p>
+        </div>
+      </section>
       <HealthPanel health={server.website} />
-      <section role="status">{problem}</section>
     </main>
   );
 }
@@ -104,6 +123,8 @@ interface ServerTestsProps extends ServerData {
 function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const [params, setParams] = useSearchParams();
   const panelRef = useRef<HTMLDivElement>(null);
+  const cancelScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => cancelScroll.current?.(), []);
   const algorithmsRef = useRef<HTMLDivElement>(null);
   const commonSeries = commonNames(online.map(({ series }) => series), 5);
   // 最大的合集里最新的一张。只有自己的合集里，“相关奶蛙”没有东西可以比
@@ -113,6 +134,8 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const cloud = website.environment === 'Production' || website.environment === 'Staging';
   const algorithms = ALGORITHMS.filter((entry) => !cloud || entry.id !== 'import');
   const algorithm = algorithms.find(({ id }) => id === params.get('algorithm')) ?? ALGORITHMS[0];
+  const callsRef = useCollectionMotion('.tiles');
+  const resultsRef = useCollectionMotion(':scope > div', algorithm.id);
 
   const [request, setRequest] = useState<Pick<Options, 'size' | 'sort'>>({ size: 640, sort: 'newest' });
   const options: Options = { ...request, picture: picture.id, avatar };
@@ -153,7 +176,7 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   /** 窄屏幕上，回答在所有接口的下面，按一下要能看见它 */
   function showCall({ id }: Call) {
     flushSync(() => show({ call: id }));
-    panelRef.current?.scrollIntoView({ block: 'nearest' });
+    if (panelRef.current) cancelScroll.current = revealInPage(panelRef.current);
   }
   /** 看另一张图片的相关奶蛙。按过的图片已经不在了，所以焦点交给上面的“相关奶蛙” */
   function showRelated(id: number) {
@@ -165,7 +188,8 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   const [broken, slow, fine] = (['down', 'slow', 'ok'] as const).map(
     (wanted) => states.filter((state) => state === wanted).length,
   );
-  const isFailing = Object.values(outcomes).some((entry) => stateOfChecks(entry) === 'down');
+  const results = algorithms.map(({ id }) => stateOfChecks(outcomes[id]));
+  const isFailing = results.includes('down');
   const unhealthy = website.checks.filter((entry) => entry.state === 'down').length;
   const warning = website.checks.some((entry) => entry.state === 'slow');
   function summary(): readonly [State, string] {
@@ -181,30 +205,58 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
   }
   const verdict = summary();
 
+  async function retestSlow() {
+    const slowCalls = CALLS.filter((_, index) => states[index] === 'slow');
+    for (const entry of slowCalls) {
+      if (wayOf(entry, website.writes, avatar) === 'visitor' && !(await calls.testOne(entry))) return;
+    }
+    const account = slowCalls.find((entry) => wayOf(entry, website.writes, avatar) === 'account');
+    if (account) await calls.testOne(account);
+  }
+
   return (
     <main className="page page-server">
       <div className="top">
         <h1 className="title-large">服务器</h1>
-        <p className="verdict" role="status" data-state={verdict[0]}>
-          <Mark state={verdict[0]} />
-          {verdict[1]}
-        </p>
-        <span className="when muted number">
-          {round.status === 'complete' ? <Ago time={round.at} /> : `${Object.keys(answers).length} / ${total}`}
-        </span>
-        <PressButton className="button button-small" onPress={testAll} disabled={testing}>
+        <PressButton className="button button-small when" onPress={testAll} disabled={testing}>
           {testing ? '测试中' : '全部测试'}
         </PressButton>
+        {waiting.length > 0 && <Progress label="接口测试进度" completed={total - waiting.length} total={total} />}
       </div>
 
-      <HealthPanel health={website} />
+      <section className="verdict" aria-label="现在的情况" data-state={verdict[0]}>
+        <Mark state={verdict[0]} />
+        <div role="status">
+          <h2>{verdict[1]}</h2>
+          <p className="muted number">
+            {round.status === 'complete' ? <Ago time={round.at} /> : `${Object.keys(answers).length} / ${total}`}
+          </p>
+        </div>
+        <div className="summary">
+          <div className="states" aria-hidden="true">
+            {states.map((state, index) => <i key={CALLS[index].id} data-state={state} />)}
+          </div>
+          <p>
+            <span><Mark state="ok" />{fine} 个正常</span>
+            {slow > 0 && <span><Mark state="slow" />{slow} 个有点慢</span>}
+            {broken > 0 && <span><Mark state="down" />{broken} 个有问题</span>}
+            <span><Mark state="skip" />{states.length - fine - slow - broken} 个没测</span>
+            <span>{results.filter((state) => state === 'ok').length} 个算法通过</span>
+          </p>
+        </div>
+        {slow > 0 && round.status === 'complete' && (
+          <PressButton className="button button-small" onPress={retestSlow}>重测慢的</PressButton>
+        )}
+      </section>
 
-      <section>
+      <section className="call-board">
         <h2 className="title">接口</h2>
         {cloud && <p className="muted">仅检查只读接口，已停用账号写入和入库测试。</p>}
-        <div className="cols">
+        <div className="cols" ref={callsRef}>
           <CallTiles
             answers={answers}
+            avatar={avatar}
+            runsOf={runsOf}
             waiting={waiting}
             writes={website.writes}
             chosen={call}
@@ -226,23 +278,24 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
       </section>
 
       <section>
-        <h2 className="title">算法</h2>
-        <div className="algorithms" role="tablist" aria-label="看哪个算法" ref={algorithmsRef}>
-          {algorithms.map((entry) => (
-            <button
-              key={entry.id}
-              className="option"
-              type="button"
-              role="tab"
-              aria-selected={entry === algorithm}
-              onClick={() => show({ algorithm: entry.id })}
-            >
-              <Mark state={stateOfChecks(outcomes[entry.id])} isNamed />
-              {entry.name}
-            </button>
-          ))}
+        <div className="algorithm-head">
+          <h2 className="title">算法</h2>
+          <div className="algorithms tabs" role="tablist" aria-label="看哪个算法" ref={algorithmsRef}>
+            {algorithms.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={entry === algorithm}
+                onClick={() => show({ algorithm: entry.id })}
+              >
+                <Mark state={stateOfChecks(outcomes[entry.id])} isNamed />
+                {entry.name}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="cols">
+        <div className="cols algorithm-result" ref={resultsRef}>
           <div>
             {algorithm.id === 'related' && outcomes.related?.data && (
               <RelatedChart related={outcomes.related.data} onChoose={showRelated} />
@@ -279,6 +332,12 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           </div>
           <div>
             <ul className="checks">
+              {round.status !== 'interrupted' && !outcome && (
+                <li className="loading-label">
+                  <span className="loading-mark" aria-hidden="true" />
+                  正在检查算法…
+                </li>
+              )}
               {outcome?.checks.map(({ text, state }) => (
                 <li key={text}>
                   <Mark state={state} isNamed />
@@ -286,7 +345,6 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
                 </li>
               ))}
             </ul>
-            {algorithm.id !== 'import' && <GrowthChart key={algorithm.id} algorithm={algorithm.id} />}
             {algorithm.id === 'import' && steps && (
               <>
                 <p className="muted">每张图片</p>
@@ -297,6 +355,8 @@ function ServerTests({ website, avatar, online, onTestAll }: ServerTestsProps) {
           </div>
         </div>
       </section>
+      <GrowthChart />
+      <HealthPanel health={website} />
     </main>
   );
 }

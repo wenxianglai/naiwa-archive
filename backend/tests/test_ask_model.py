@@ -2,6 +2,7 @@
 import json
 import sys
 from io import BytesIO
+from pathlib import Path
 from threading import Event
 
 import pytest
@@ -297,3 +298,27 @@ def test_prepare_never_scans_inbox(monkeypatch, inbox):
     assert ask_model.main() == 0
     assert len(calls) == 1 and calls[0].parent != inbox
     assert not (inbox / ask_model.RESULTS).exists()
+
+
+def test_light_batch_and_prepare_are_separate(monkeypatch, inbox):
+    from admin.light_review import LightReview
+
+    args = ["ask_model.py", "--light", "--models", str(inbox.parent), "--inbox", str(inbox)]
+    monkeypatch.setattr(sys, "argv", args)
+    scans: list[LightReview] = []
+
+    def scan_once(review: LightReview) -> int:
+        scans.append(review)
+        return 0
+
+    monkeypatch.setattr(LightReview, "scan_once", scan_once)
+    assert ask_model.main() == 0
+    assert len(scans) == 1
+
+    loaded: list[Path] = []
+    monkeypatch.setattr(ask_model, "load_light", loaded.append)
+    args.append("--prepare")
+    assert ask_model.main() == 0
+    assert loaded == [inbox.parent.resolve()]
+    assert len(scans) == 1
+    assert sorted(p.name for p in inbox.iterdir()) == ["cat.jpg", "fog.jpg", "frog.jpg"]

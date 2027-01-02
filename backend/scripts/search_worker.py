@@ -6,10 +6,11 @@ from pathlib import Path
 import sys
 
 
-def main():
-    index = Path(sys.argv[1])
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    sys.path.insert(0, str(index.parents[1] / "scripts"))
+def load(index: Path):
+    if index.suffix == ".npz":
+        from student_search import Searcher
+
+        return Searcher(index)
     import search
 
     torch = import_module("torch")
@@ -28,14 +29,20 @@ def main():
             self.device, self.items = "cpu", data["items"]
             self.ready()
 
-    engine: search.Searcher
     if index.with_suffix(".cpu").is_file():
         try:
-            engine = CpuSearcher()
-        except (OSError, ValueError, KeyError, RuntimeError):
-            engine = search.Searcher(index)
-    else:
-        engine = search.Searcher(index)
+            return CpuSearcher()
+        except (OSError, ValueError, KeyError, RuntimeError, EOFError, TypeError):
+            # 编译缓存损坏时仍可用原模型和同一图库索引。
+            pass
+    return search.Searcher(index)
+
+
+def main():
+    index = Path(sys.argv[1])
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    sys.path.insert(0, str(index.parents[1] / "scripts"))
+    engine = load(index)
     for line in sys.stdin:
         query = json.loads(line)
         matches = engine.find(query, n=100)

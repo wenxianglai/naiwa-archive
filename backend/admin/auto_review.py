@@ -13,6 +13,7 @@ from admin.analysis import Analyzer
 from admin.inbox import Entry, _files, _library, _verified
 from admin.opinions import ANSWERS, Opinion, save_opinion
 from app.database import begin_request
+from app.light_models import light_models
 from scripts.inbox_files import review_lock
 
 log = logging.getLogger("uvicorn.error")
@@ -56,6 +57,8 @@ class AutoReview:
         self.cursor = ""
 
     def _enabled(self) -> bool:
+        if light_models():
+            return False
         try:
             return S_ISREG(self.marker.lstat().st_mode) and self.model.is_file()
         except OSError:

@@ -310,7 +310,17 @@ def test_worker_skips_changed_files_and_reuses_one_model(tmp_path, monkeypatch, 
     models = iter([(lambda image: None, lambda image: image)])
     monkeypatch.setattr(restore_images, "load", lambda _: next(models))
     assert restore_images.main() == 0
-    assert capsys.readouterr().out.splitlines() == ["failed", "enhance", "enhance"]
+    assert capsys.readouterr().out.splitlines() == [
+        "failed",
+        "stage:detecting",
+        "stage:enhancing",
+        "stage:saving",
+        "enhance",
+        "stage:detecting",
+        "stage:enhancing",
+        "stage:saving",
+        "enhance",
+    ]
     assert (tmp_path / "out" / f"{digest}.png").is_file()
 
 
@@ -438,3 +448,66 @@ def test_retry_preserves_pixels_away_from_small_watermark(tmp_path):
     with Image.open(path) as source, Image.open(tmp_path / f"{digest}.png") as result:
         assert result.convert("RGB").getpixel((2, 2)) == (255, 0, 0)
         assert result.crop((16, 16, 128, 128)) == source.crop((16, 16, 128, 128))
+
+
+def test_light_requires_its_own_models_even_if_teacher_exists(tmp_path, capsys, run):
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model/restore.pt").touch()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/restore.py").touch()
+    picture(tmp_path / "a.png")
+    assert run(tmp_path, "--light", "--models", str(tmp_path)) == 1
+    assert "student_restore.py" in capsys.readouterr().err
+    assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize(("row", "pixels", "color", "marked"), [
+    (32, 16, 0, True),
+    (32, 15, 0, False),
+    (32, 16, 240, False),
+    (4, 16, 240, True),
+])
+def test_light_cli_checks_mask_then_enlarges_and_keeps_alpha(tmp_path, monkeypatch, run, row, pixels, color, marked):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    for file in restore_images.LIGHT_FILES:
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).touch()
+
+    class Restore:
+        def __init__(self, *, library):
+            assert library is None
+
+        def erase(self, rgb):
+            mask = np.zeros(rgb.shape[:2])
+            # 以连续三行模拟笔画，避免单行噪点被过滤后无法验证像素阈值。
+            mask[row:row + 3, 20:26] = (np.arange(18) < pixels).reshape(3, 6)
+            return np.full_like(rgb, color / 255), mask
+
+        def grow(self, rgb, height, width):
+            return np.broadcast_to(rgb[0, 0], (height, width, 3))
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, "student_restore", SimpleNamespace(
+        Restore=Restore, to_array=lambda image: np.asarray(image, np.float32) / 255,
+        to_image=lambda rgb: Image.fromarray(np.rint(rgb * 255).astype(np.uint8)),
+    ))
+    source = tmp_path / "待审.png"
+    Image.new("RGBA", (96, 64), (255, 255, 255, 123)).save(source)
+    digest = sha256(source.read_bytes()).hexdigest()
+    assert run(source, "--light", "--models", str(tmp_path)) == 0
+    assert sha256(source.read_bytes()).hexdigest() == digest
+    out = tmp_path / "out"
+    issues = ["watermark", "unclear"] if marked else ["unclear"]
+    assert json.loads((out / f"{digest}.json").read_text())["issues"] == issues
+    with Image.open(out / f"{digest}.png") as result:
+        assert result.size == (384, 256)
+        assert result.getpixel((0, 0)) == (color if marked else 255,) * 3 + (123,)
+
+
+@pytest.mark.parametrize(("size", "expected"), [
+    ((600, 900), (1365, 2048)),
+    ((3000, 1500), (3000, 1500)),
+])
+def test_enlargement_respects_long_side_without_shrinking(size, expected):
+    assert restore_images.target_size(Image.new("RGB", size)) == expected

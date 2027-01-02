@@ -29,7 +29,7 @@ async function review(t, answer, first = picture('a'), inbox = { allow_local_ana
   const requests = [];
   const reads = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === 'inbox') {
+    if (path === 'inbox?review=true' || path.startsWith('inbox?review=true&focus=')) {
       reads.push(options.signal);
       return Response.json({ pictures: [first, picture('b')], ...inbox });
     }
@@ -339,7 +339,7 @@ test('只识别当前图，等待后填入合集和标签，索引完成后从�
   assert.equal(list[0], shown);
   assert.equal(r.isIn('clear', shown), false);
   assert.equal(r.doubtAbout(shown).note, '可能重复');
-  assert.equal(images[1].src, 'inbox/b/image');
+  assert.equal(images.other.src, 'inbox/b/image');
   await r.edit({ tags: { chosen: [], text: '在写' } });
   await r.tick(15_000);
   assert.equal(notice(), '');
@@ -472,7 +472,12 @@ test('识别为非奶蛙或不确定只提示，均保留在待审核', async (t
   assert.equal(r.doubtAbout(r.current().shown).reason, '不是奶蛙');
   await r.move('b');
   await r.tick(150);
-  assert.equal(r.doubtAbout(r.current().shown).note, '模型说不准');
+  const { shown } = r.current();
+  assert.equal(r.doubtAbout(shown).note, '模型说不准');
+  assert.equal(r.remarkOn(shown), '模型说不准');
+  assert.equal(r.doubtAbout(shown).reason, null);
+  assert.equal(r.isIn('rest', shown), true);
+  assert.equal(r.isIn('clear', shown), false);
   assert.deepEqual(r.current().entries.map(({ state }) => state), ['waiting', 'waiting']);
   assert.deepEqual(r.requests.map(({ path }) => path), ['inbox/a/analyze', 'inbox/b/analyze']);
 });
@@ -574,7 +579,7 @@ test('没有检测结果或原图有警告时通过按钮仍可用，云端隐�
   const r = await review(t, () => assert.fail('渲染不应发起推理'), picture('a'), {});
   const { desk, openDesk } = await r.load('admin/features/review/desk.ts');
   const { canRestore } = await r.load('admin/data/status.ts');
-  const { ReviewForm } = await r.load('admin/features/review/ReviewForm.tsx');
+  const { ReviewForm, ReviewRestore } = await r.load('admin/features/review/ReviewForm.tsx');
   await openDesk();
   for (const store of [desk, canRestore]) t.mock.method(store, 'use', store.get);
   const choices = { tag: [], series: [] };
@@ -585,7 +590,8 @@ test('没有检测结果或原图有警告时通过按钮仍可用，云端隐�
       const button = html.match(/<button[^>]*id="accept"[^>]*>/)?.[0];
       assert.ok(button);
       assert.doesNotMatch(button, /disabled/);
-      assert.equal(html.includes('去水印高清'), local);
+      const control = renderToStaticMarkup(createElement(ReviewRestore, { entry }));
+      assert.equal(control.includes('去水印高清'), local);
       if (entry.restore_issues) assert.match(html, /疑似水印/);
     }
   }

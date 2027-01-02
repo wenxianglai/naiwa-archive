@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
-import type { Categories } from '../../naiwa';
+import type { Categories, Category } from '../../naiwa';
 import { api } from './api';
 import { createStore, keepOverReload, type Store } from './store';
 
@@ -64,5 +64,84 @@ export function useCategories() {
       const isKnown = { tags, series }[facets].some((facet) => facet.name === name);
       return isKnown || status !== 'ready' ? name : '';
     },
+  };
+}
+
+export interface TagCollectionState {
+  readonly items: readonly Category[];
+  readonly status: 'idle' | 'loading' | 'ready' | 'failed';
+  readonly retry: () => void;
+}
+
+const COLLECTION_COVERS = 3;
+const ASKED_TOGETHER = 4;
+const tagCollectionsCache = new Map<string, readonly Category[]>();
+
+/** 查找包含某个标签的合集，按该标签下的图片数降序排列 */
+export function useTagCollections(
+  tag: string,
+  collections: readonly Category[],
+  enabled: boolean,
+): TagCollectionState {
+  const [attempt, setAttempt] = useState(0);
+  const cached = tagCollectionsCache.get(tag);
+  const [state, setState] = useState<{ items: readonly Category[]; status: 'idle' | 'loading' | 'ready' | 'failed' }>(() =>
+    cached ? { items: cached, status: 'ready' } : { items: [], status: 'idle' },
+  );
+
+  useEffect(() => {
+    if (!enabled || !tag) {
+      const hit = tagCollectionsCache.get(tag);
+      setState(hit ? { items: hit, status: 'ready' } : { items: [], status: 'idle' });
+      return;
+    }
+    const hit = tagCollectionsCache.get(tag);
+    if (hit) {
+      setState({ items: hit, status: 'ready' });
+      return;
+    }
+    if (collections.length === 0) {
+      setState({ items: [], status: 'ready' });
+      return;
+    }
+
+    let cancelled = false;
+    setState({ items: [], status: 'loading' });
+
+    async function load() {
+      const queue = [...collections];
+      const matches: Category[] = [];
+      try {
+        while (queue.length > 0) {
+          const batch = queue.splice(0, ASKED_TOGETHER);
+          const pages = await Promise.all(
+            batch.map(async (col) => {
+              const page = await api.list({ tag: [tag], series: col.name, sort: 'likes', limit: COLLECTION_COVERS });
+              return { name: col.name, count: page.total, covers: page.data.map((meme) => meme.id) };
+            }),
+          );
+          if (cancelled) return;
+          for (const entry of pages) {
+            if (entry.count > 0) matches.push(entry);
+          }
+        }
+        matches.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        tagCollectionsCache.set(tag, matches);
+        setState({ items: matches, status: 'ready' });
+      } catch {
+        if (!cancelled) setState({ items: [], status: 'failed' });
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [tag, collections, enabled, attempt]);
+
+  return {
+    items: cached ?? state.items,
+    status: cached ? 'ready' : state.status,
+    retry: () => setAttempt((prev) => prev + 1),
   };
 }

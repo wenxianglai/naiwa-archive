@@ -1,30 +1,72 @@
 import { useRef, useState } from 'react';
 import { Icon } from '../../../components/Icon';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Bone, LoadingStatus } from '../../../components/Skeleton';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PageData } from '../../components/PageData';
 import { api, imageOf, type Picture } from '../../data/api';
 import type { RecordOfMerge, Selection } from '../../data/duplicates';
-import { codeOf, count, nameOf, timeOf, weightOf } from '../../format';
+import { codeOf, count, dateOf, nameOf, timeOf, weightOf } from '../../format';
 
-export function Compare({ pair }: { pair: Selection }) {
+function PickerSkeleton() {
+  return (
+    <>
+      <LoadingStatus>正在读取在架图片…</LoadingStatus>
+      <div className="picker-list skeleton" aria-hidden="true">
+        {Array.from({ length: 10 }, (_, i) => (
+          <div className="row-button" key={i}>
+            <Bone width={52} height={52} radius={12} />
+            <div className="sk-pair-text"><Bone width={i % 2 ? 116 : 80} /><Bone width={138} height={10} /></div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+interface CompareProps {
+  pair: Selection;
+  score?: string;
+  keep?: number;
+  choose?: (id: number) => void;
+}
+
+export function Compare({ pair, score, keep, choose }: CompareProps) {
+  const { a, b } = pair;
   return (
     <div className="duplicate-compare">
       {[pair.a, pair.b].map((pic) => (
-        <figure key={pic.id}>
-          <a href={imageOf(pic.id, 'original', pic.digest)} target="_blank" rel="noreferrer" title="看原图">
-            <img src={imageOf(pic.id, 640, pic.digest)} alt={nameOf(pic)} />
-          </a>
-          <figcaption>
-            <h3 className="title-small">{nameOf(pic)}</h3>
-            <p className="muted number">
-              {pic.name && <span className="picture-code">{codeOf(pic.id)}</span>}
-              <span>{pic.width}×{pic.height} · {weightOf(pic.bytes)}</span>
+        <figure key={pic.id} data-selected={keep === pic.id}>
+          <div className="comparison-shot">
+            {choose && (
+              <button className="keep-photo" type="button" aria-pressed={keep === pic.id}
+                onClick={() => choose(pic.id)}>{keep === pic.id && <Icon name="check" />}留这张</button>
+            )}
+            <a href={imageOf(pic.id, 'original', pic.digest)} target="_blank" rel="noreferrer" title="看原图">
+              <img src={imageOf(pic.id, 640, pic.digest)} alt={nameOf(pic)} />
+            </a>
+            <p className="file-spec number" title={`${pic.width}×${pic.height} · ${weightOf(pic.bytes)}`}>
+              <span data-diff={a.width !== b.width || a.height !== b.height}>{pic.width}×{pic.height} · </span>
+              <b data-diff={a.bytes !== b.bytes}>{weightOf(pic.bytes)}</b>
             </p>
-            <p>{pic.series ?? '没有合集'} · {count(pic.likes)} 赞</p>
-            <p className="muted">{pic.tag.join('、') || '没有标签'}</p>
+            <span className="photo-likes" aria-label={`${count(pic.likes)} 赞`} data-diff={a.likes !== b.likes}>
+              <Icon name="heart-filled" />{count(pic.likes)}
+            </span>
+          </div>
+          <figcaption>
+            <div className="photo-name">
+              <h3 className="title-small">{nameOf(pic)}</h3>
+              {pic.name && <span className="picture-code">{codeOf(pic.id)}</span>}
+              <span className="photo-date">{dateOf(pic.created_at)}</span>
+            </div>
+            <p className="compare-stats">
+              <span data-diff={a.series !== b.series}>{pic.series ?? '没有合集'}</span>
+              {pic.tag.map(tag => <span key={tag} data-diff={!(pic.id === a.id ? b : a).tag.includes(tag)}>{tag}</span>)}
+              {!pic.tag.length && <span>没有标签</span>}
+            </p>
           </figcaption>
         </figure>
       ))}
+      {score && <span className="pair-score"><small>相似</small>{score}</span>}
     </div>
   );
 }
@@ -44,7 +86,7 @@ export function ManualPicker({ close, choose }: PickerProps) {
 
   return (
     <Dialog ref={ref} className="dialog duplicate-picker" aria-label="手动选图" onClosed={close}>
-      <div className="dialog-head"><h2>手动选图</h2><CloseButton /></div>
+      <DialogHeader icon="pictures">手动选图</DialogHeader>
       <div className="dialog-body">
         <label className="search">
           <Icon name="search" />
@@ -56,7 +98,7 @@ export function ManualPicker({ close, choose }: PickerProps) {
             <button key={pic.id} className="pick" onClick={() => toggle(pic)}>{codeOf(pic.id)} ×</button>
           ))}
         </div>
-        <PageData read={api.pictures}>
+        <PageData read={api.pictures} skeleton={<PickerSkeleton />}>
           {(all) => {
             const text = query.trim().toLowerCase();
             const pictures = all.filter((p) => !p.deleted && [codeOf(p.id), p.name, p.series, ...p.tag]

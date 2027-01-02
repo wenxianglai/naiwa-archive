@@ -4,7 +4,7 @@ import type { MouseEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
 /** list 是第一个画面，其他的都从它打开。换头像也可以直接打开 */
-export type EditScreen = 'list' | 'avatar' | 'nickname' | 'login-name' | 'password' | 'recovery' | 'logout' | 'delete';
+export type EditScreen = 'list' | 'avatar' | 'nickname' | 'visibility' | 'login-name' | 'password' | 'recovery' | 'logout' | 'delete';
 export type EditDirection = 'entry' | 'forward' | 'back';
 
 export function useEditSteps() {

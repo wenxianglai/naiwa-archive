@@ -170,10 +170,17 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
             assert command[command.index("--models") + 1] == str(models.resolve())
             assert (await self.admin.get(self.preview)).content == self.output
             assert (await self.entry())["restore_issues"] == self.issues
+            assert (await self.entry())["restored"] == self.restored
+            assert (await self.admin.post(self.path + "/restore")).json()["restored"] == self.restored
             launch.assert_called_once()
+        with patch.dict(os.environ, NAIWA_LIGHT_MODELS=""):
+            assert "restored" not in await self.entry()
+            assert (await self.admin.get(self.preview)).status_code == 409
+            assert (await self.admin.post(self.accept, json={})).status_code == 409
         assert not (folder / f"{self.restored}.json").exists()
         assert (await self.entry())["state"] == "waiting"
         self.scenes.write_text(json.dumps({self.digest: {"scene": "both"}}))
+        assert "restored" not in await self.entry()
         assert (await self.admin.get(self.preview)).status_code == 409
         assert (await self.admin.post(self.path + "/restore")).status_code == 200
         self.scenes.write_bytes(b"{")
@@ -463,6 +470,62 @@ class TestRestoreAdmin(IsolatedAsyncioTestCase):
                 release.set()
             assert (await self.wait_finished())["state"] == "done"
         assert (await self.admin.get(f"/library/{result.json()['id']}/image")).content == self.original
+
+    async def test_batch_reports_real_stage_progress_and_last_outcome(self):
+        path = "/inbox/restore-jobs"
+        selection = {"digests": [self.digest]}
+        gates = {step: Event() for step in ("detecting", "enhancing", "saving", "done")}
+        entered = {step: Event() for step in ("detecting", "enhancing", "saving")}
+
+        def stream():
+            for step in ("detecting", "enhancing", "saving"):
+                entered[step].set()
+                assert gates[step].wait(5)
+                yield f"stage:{step}\n"
+            assert gates["done"].wait(5)
+            yield "both\n"
+
+        lines = stream()
+        worker = MagicMock()
+        worker.poll.return_value = 0
+        worker.stdout.readline.side_effect = lambda: next(lines)
+        with patch("admin.restore.subprocess.Popen") as launch:
+            launch.return_value.__enter__.return_value = worker
+            started = (await self.admin.post(path, json=selection)).json()
+            assert started["total"] == 1 and started["state"] == "running"
+            try:
+                assert await asyncio.to_thread(entered["detecting"].wait, 5)
+                # 收到首条进度前，任务处于加载中。
+                initial = (await self.admin.get(path)).json()
+                assert initial["stage"] == "loading" and initial["stage_progress"] == 0.08
+                gates["detecting"].set()
+
+                assert await asyncio.to_thread(entered["enhancing"].wait, 5)
+                detecting = (await self.admin.get(path)).json()
+                assert detecting["stage"] == "detecting" and detecting["stage_progress"] == 0.28
+                gates["enhancing"].set()
+
+                assert await asyncio.to_thread(entered["saving"].wait, 5)
+                enhancing = (await self.admin.get(path)).json()
+                assert enhancing["stage"] == "enhancing" and enhancing["stage_progress"] == 0.68
+                gates["saving"].set()
+
+                # 等待工作线程读到保存进度。
+                for _ in range(100):
+                    saving = (await self.admin.get(path)).json()
+                    if saving["stage"] == "saving":
+                        break
+                    await asyncio.sleep(0.01)
+                assert saving["stage"] == "saving" and saving["stage_progress"] == 0.9
+                gates["done"].set()
+            finally:
+                for gate in gates.values():
+                    gate.set()
+            done = await self.wait_finished()
+            assert done["state"] == "done" and done["completed"] == 1
+            assert done["stage"] is None and done["stage_progress"] == 0.0
+            assert done["counts"] == {"keep": 0, "erase": 0, "enhance": 0, "both": 1}
+            assert done["last"] == {"name": "待审.jpg", "scene": "both"}
 
     async def test_cached_output_must_match_report(self):
         folder = self.root / ".restore"

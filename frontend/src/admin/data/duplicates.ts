@@ -91,6 +91,8 @@ function merge<T>({ a, b, candidate }: Selection, options: Options, write?: Writ
 }
 
 export const duplicates = {
+  previewPending: (signal: AbortSignal) =>
+    request<{ total: number; items: Pair[] }>('duplicates?status=pending&limit=2', { signal }),
   job: () => request<Job>('duplicates/scan'),
   start: (mode: ScanMode) => request<Job>('duplicates/scan', json('POST', { mode })),
   stop: (id: string) => request<Job>('duplicates/scan/stop', json('POST', { id })),

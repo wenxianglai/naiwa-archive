@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.database import begin_request
+from app.database import begin_api_request, begin_request
 from app.models import ArchiveItem, MemeMerge, RestoreSource
 from app.services.explore_features import precompute
 from app.services.labels import set_labels
@@ -97,8 +97,11 @@ def prepare(raw: bytes, digest: str) -> tuple[ArchiveItem, dict[Size, bytes]]:
     return item, files
 
 
-def lock_writes(db: Session) -> None:
-    begin_request(db, write=True)
+def lock_writes(db: Session, *, api: bool = False) -> None:
+    if api:
+        begin_api_request(db, write=True)
+    else:
+        begin_request(db, write=True)
     if db.get_bind().dialect.name == "postgresql":
         db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(3018751)")
 
@@ -169,12 +172,17 @@ def ingest(raw: bytes, metadata: Metadata, root: Path, engine: Engine, *, dry_ru
         existing = db.scalar(duplicate)
         if existing is not None:
             return Result(status="duplicate", id=existing)
-        item.name = metadata.name
-        set_labels(db, item, metadata.tag, metadata.series)
-        db.add(item)
-        db.flush()
-        if source_digest:
-            db.add(RestoreSource(sha256=source_digest, meme_id=item.id))
-            db.flush()
+        register_item(db, item, metadata, source_digest)
         publish(root, item, files, history)
     return Result(status="imported", id=item.id)
+
+
+def register_item(db: Session, item: ArchiveItem, metadata: Metadata, source_digest: str | None = None):
+    """在持有写锁且已完成去重的事务里分配正式编号。"""
+    item.name = metadata.name
+    set_labels(db, item, metadata.tag, metadata.series)
+    db.add(item)
+    db.flush()
+    if source_digest:
+        db.add(RestoreSource(sha256=source_digest, meme_id=item.id))
+        db.flush()

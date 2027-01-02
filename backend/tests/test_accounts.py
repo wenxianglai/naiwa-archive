@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException
 from app.main import create_app
 from app.models import ArchiveItem, Avatar, MemeTag, Tag, User, UserLike, UserSession, Visitor, VisitorLike
 from app.services.accounts import hash_password
+from scripts.credit import credit
 from scripts.export_contract import DOCS
 from tests.auth_helpers import NEW, PASSWORD, USERNAME, signup
 from tests.stores import store
@@ -129,6 +130,60 @@ class Accounts(IsolatedAsyncioTestCase):
         assert (await self.a.put("memes/1/like")).json()["data"]["likes"] == 12
         assert (await self.a.delete("memes/1/like")).json()["data"]["likes"] == 11
 
+    async def test_public_profile_consent_attribution_and_removal(self):
+        await signup(self.a, username="小蛙", login_name="private_login", avatar_id=1)
+        await self.a.put("memes/1/like")
+        with Session(self.engine) as db, db.begin():
+            credit(db, 1, 1)
+        for invalid in [{"likes_public": True}, {"bio": "字" * 81}, {"profile_public": "false"},
+                        {"profile_public": None}, {"bio": "a\x00b"}]:
+            assert (await self.a.patch("me", json=invalid)).status_code == 422
+        assert (await self.b.patch("me", json={"profile_public": True})).status_code == 401
+        assert (await self.b.get("users/1")).status_code == 404
+        assert (await self.b.get("memes/1/people")).json() == {"contributor": None, "likers": []}
+        await self.a.patch("me", json={"profile_public": True, "bio": " 喜欢蓝色 "})
+        response = await self.b.get("users/1")
+        assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+        page = response.json()
+        assert page["profile"] == {"id": 1, "nickname": "小蛙", "bio": "喜欢蓝色", "avatar_id": 1,
+                                   "has_custom_avatar": False, "posts": 1, "received": 12, "likes": None}
+        assert [row["kind"] for row in page["data"]] == ["post"]
+        assert (await self.b.get("users/1?tab=like")).status_code == 404
+        people = (await self.b.get("memes/1/people")).json()
+        assert people["contributor"]["nickname"] == "小蛙" and not people["likers"]
+        await self.a.patch("me", json={"likes_public": True})
+        page = (await self.b.get("users/1?limit=1")).json()
+        assert page["profile"]["likes"] == 1 and page["liked_ids"] == []
+        assert (await self.a.get("users/1")).json()["liked_ids"] == [1]
+        cursor = page["next_cursor"]
+        second = (await self.b.get("users/1", params={"cursor": cursor})).json()
+        assert {page["data"][0]["kind"], second["data"][0]["kind"]} == {"like", "post"}
+        assert second["next_cursor"] is None
+        assert (await self.b.get("users/1", params={"cursor": cursor, "tab": "post"})).status_code == 422
+        assert (await self.b.get("memes/1/people")).json()["likers"] == [people["contributor"]]
+        raw = (DOCS / "mock/images/2.png").read_bytes()
+        await self.a.put("me/avatar", content=raw, headers={"Content-Type": "application/octet-stream"})
+        assert (await self.b.get("users/1/avatar")).headers["content-type"] == "image/png"
+        await self.a.patch("me", json={"profile_public": False})
+        assert (await self.b.get("users/1/avatar")).status_code == 404
+        assert (await self.b.get("users/1", params={"cursor": cursor})).status_code == 404
+        await self.a.patch("me", json={"profile_public": True})
+        assert (await self.b.get("users/1")).json()["profile"]["likes"] is None
+        assert (await self.b.get("users/1", params={"cursor": cursor})).status_code == 422
+        with Session(self.engine) as db, db.begin():
+            picture = db.get(ArchiveItem, 1)
+            assert picture is not None
+            picture.deleted_at = datetime.now(timezone.utc)
+        page = (await self.b.get("users/1")).json()
+        assert not page["data"] and not page["profile"]["received"]
+        await self.a.request("DELETE", "me", json={"current_password": PASSWORD})
+        assert (await self.b.get("users/1")).status_code == 404
+        with Session(self.engine) as db:
+            picture = db.get(ArchiveItem, 1)
+            user = db.get(User, 1)
+            assert picture is not None and picture.contributor_id is None
+            assert user is not None and not user.bio
+
     async def test_concurrent_likes_keep_each_accounts_vote_and_original_count(self):
         # 迁移前的 11 个赞不属于这些测试账号。请求只进入本用例的临时图库。
         clients = [await self.client() for _ in range(8)]
@@ -182,6 +237,7 @@ class Accounts(IsolatedAsyncioTestCase):
         assert r.json()["data"] == {
             "id": 1, "username": "新的_用户", "display_name": "新的_用户#1", "avatar_id": None,
             "custom_avatar": None, "login_name": None,
+            "profile_public": False, "likes_public": False, "bio": "",
         }
         assert (await self.b.get("me")).json()["data"] == two["data"]
         assert (await self.a.get("users/2")).status_code == 404

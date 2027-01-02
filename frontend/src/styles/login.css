@@ -224,6 +224,25 @@
   font-size: 48px;
 }
 
+.account-wait {
+  display: grid;
+  gap: inherit;
+
+  .field-label, .field-hint {
+    display: grid;
+    align-items: center;
+    min-height: 24px;
+  }
+
+  .field-label {
+    min-height: 28px;
+  }
+
+  > .sk {
+    margin-top: 6px;
+  }
+}
+
 .auth-heading {
   display: grid;
   gap: 8px;
@@ -231,14 +250,20 @@
   text-align: center;
 }
 
-.auth-heading p {
+.auth-heading p,
+.auth-switch {
   color: var(--muted);
   font-size: 15px;
   line-height: 22px;
   text-wrap: balance;
 }
 
-.auth-heading a {
+.auth-switch {
+  text-align: center;
+}
+
+.auth-heading a,
+.auth-switch a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PressButton } from '../../components/PressButton';
-import type { RestoreJob } from '../../data/api';
+import { Progress } from '../../components/Progress';
+import type { RestoreJob, RestoreScene, RestoreStage } from '../../data/api';
 import { api } from '../../data/api';
 import { canRestore } from '../../data/status';
 import { count } from '../../format';
@@ -9,11 +10,24 @@ import { batchEntries, desk, refreshAfterRestore } from './desk';
 const active = (job: RestoreJob) => job.state === 'running' || job.state === 'stopping';
 const titles = {
   idle: '自动修复',
-  running: '正在修复',
-  stopping: '正在收尾',
+  running: '正在检测与修复',
+  stopping: '正在停止',
   stopped: '已停止',
-  done: '修复任务已完成',
-  failed: '修复任务失败',
+  done: '已完成',
+  failed: '任务失败',
+};
+const stageLabels: Record<RestoreStage, string> = {
+  loading: '加载模型',
+  detecting: '检测水印与清晰度',
+  enhancing: '高清放大',
+  saving: '保存结果',
+};
+const sceneLabels: Record<RestoreScene, string> = {
+  keep: '无需修复',
+  erase: '去水印',
+  enhance: '高清',
+  both: '去水印+高清',
+  failed: '失败',
 };
 
 export function useRestoreJob() {
@@ -37,7 +51,7 @@ export function useRestoreJob() {
       } catch (error) {
         if (!closed) setProblem((error as Error).message);
       }
-    }, job ? 1500 : 0);
+    }, job ? 500 : 0);
     return () => {
       closed = true;
       window.clearTimeout(timer);
@@ -72,36 +86,62 @@ export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeo
   if (problem) {
     return (
       <div className="restore-batch">
-        <p role="alert">无法读取修复进度。{problem}</p>
+        <p className="notice-enter" key={problem} role="alert">无法读取修复进度。{problem}</p>
         <button className="text-button" type="button" onClick={retry}>重新读取</button>
       </div>
     );
   }
   if (!job || (job.state === 'idle' && !list.length)) return null;
-  const { state, counts, completed, total, failed, current, error } = job;
+  const { state, counts, completed, total, failed, current, stage, last, error } = job;
+  const isActive = active(job);
+  const stageProgress = isActive ? (job.stage_progress ?? 0) : 0;
+  const percent = total > 0 ? Math.min(100, Math.round(((completed + stageProgress) / total) * 100)) : 0;
+  const statItems = ([
+    { key: 'keep', value: counts.keep },
+    { key: 'erase', value: counts.erase },
+    { key: 'enhance', value: counts.enhance },
+    { key: 'both', value: counts.both },
+    { key: 'failed', value: failed },
+  ] as ReadonlyArray<{ key: RestoreScene; value: number }>).filter((item) => item.value > 0);
+  const heading = state === 'done' && failed > 0 ? '已完成（有失败）' : titles[state];
   return (
     <section className="restore-batch" aria-label="批量自动修复">
       <div>
-        <p role="status">
-          <b>{titles[state]}</b>
+        <p className="restore-status" role="status">
+          {isActive && <span className="loading-mark" aria-hidden="true" />}
+          <b className={state === 'idle' ? undefined : 'notice-text'} key={heading}>{heading}</b>
           {state !== 'idle' && <span className="number"> {count(completed)} / {count(total)}</span>}
-          {active(job) && current && <span> · {current}</span>}
+          {state !== 'idle' && total > 0 && <span className="restore-percent number">{percent}%</span>}
+          {isActive && current && <span className="restore-file">· {current}</span>}
+          {isActive && stage && <span className="restore-stage notice-text" key={`${current}-${stage}`}>· {stageLabels[stage]}</span>}
         </p>
-        {active(job) && <progress aria-label="修复进度" value={completed} max={total} />}
+        {(isActive || (state === 'done' && total > 0)) && (
+          <Progress key={job.id} label="修复进度" completed={completed} total={total} inProgress={stageProgress} active={isActive} />
+        )}
         {state === 'idle' ? (
           <p className="muted">逐张检测水印和清晰度，按需生成修复图。审核通过后才会发布。</p>
         ) : (
-          <p className="muted restore-counts">
-            <span>保留原图 {count(counts.keep)}</span>
-            <span>仅去水印 {count(counts.erase)}</span>
-            <span>仅高清 {count(counts.enhance)}</span>
-            <span>先去水印再高清 {count(counts.both)}</span>
-            <span>失败 {count(failed)}</span>
-          </p>
+          <div className="restore-meta">
+            {statItems.length > 0 && (
+              <p className="muted restore-counts">
+                {statItems.map(({ key, value }) => (
+                  <span key={key} data-recent={isActive && last?.scene === key || undefined}>
+                    {sceneLabels[key]}{' '}
+                    <b className="restore-count-num number" key={`${key}-${value}`}>{count(value)}</b>
+                  </span>
+                ))}
+              </p>
+            )}
+            {isActive && last && (
+              <p className="restore-last notice-text" key={`${completed}-${last.name}`} data-scene={last.scene}>
+                刚处理 {last.name} · {sceneLabels[last.scene]}
+              </p>
+            )}
+          </div>
         )}
-        {error && <p className="problem" role="alert">{error}</p>}
+        {error && <p className="problem notice-enter" key={error} role="alert">{error}</p>}
       </div>
-      {active(job) ? (
+      {isActive ? (
         <PressButton
           className="button button-quiet button-small"
           id="stop-restore"
@@ -117,7 +157,7 @@ export function RestoreBatch({ job, problem, dispatch, retry }: ReturnType<typeo
           disabled={accepting.size > 0}
           onPress={dispatch}
         >
-          自动修复当前 {count(list.length)} 张
+          {state === 'idle' ? '检测并修复' : '重新检测'}本组（{count(list.length)} 张）
         </PressButton>
       )}
     </section>

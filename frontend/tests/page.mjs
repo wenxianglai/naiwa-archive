@@ -7,7 +7,7 @@ import { createServer } from 'vite'
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 /** 打开一个新的页面，它什么都还不记得。t 是正在运行的测试，结束时关掉页面 */
-export async function openPage(t) {
+export async function openPage(t, mode = 'development') {
   // React 更新页面时，会看焦点是不是在 iframe 里
   globalThis.window = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} })
   const root = createRoot({ nodeType: 1, tagName: 'DIV', ownerDocument: null, addEventListener() {} })
@@ -15,6 +15,7 @@ export async function openPage(t) {
     root: import.meta.dirname + '/..',
     // 不读 vite.config.ts，也不准备依赖，不然会改掉 bun run dev 正在用的 node_modules/.vite
     configFile: false,
+    mode,
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, watch: null },
   })

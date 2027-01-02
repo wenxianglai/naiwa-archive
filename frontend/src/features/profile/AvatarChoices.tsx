@@ -13,9 +13,9 @@ interface AvatarChoicesProps {
 export function AvatarChoices({ avatars, onRetry, chosenId, onChoose }: AvatarChoicesProps) {
   if (avatars === undefined) {
     return (
-      <div className="choices" role="status" aria-label="正在加载头像">
+      <div className="choices skeleton" role="status" aria-label="正在加载头像">
         {Array.from({ length: 6 }, (_, i) => (
-          <span key={i} className="loading-shape" aria-hidden="true" />
+          <span key={i} className="sk" aria-hidden="true" />
         ))}
       </div>
     );

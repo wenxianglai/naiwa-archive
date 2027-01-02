@@ -38,7 +38,7 @@ export function CoverCandidates({ kind, pictures, chosen, onChoose }: CoverCandi
             aria-pressed={chosen.includes(id)}
             onClick={() => toggle(id)}
           >
-            <img src={imageOf(id, 640, digest)} alt={nameOf({ id, name })} loading="lazy" />
+            <img src={imageOf(id, 320, digest)} alt={nameOf({ id, name })} loading="lazy" decoding="async" />
           </button>
         ))}
       </div>

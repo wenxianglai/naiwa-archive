@@ -25,6 +25,7 @@ class Limits:
 REGISTER = Limits(10)
 CREDENTIALS = Limits(10, 10)
 PROFILE = Limits(120, 30)
+PUBLISH = Limits(10, 10)
 VOTES = Limits(240, 60)
 SEARCH = Limits(60)
 SUGGESTIONS = Limits(120)

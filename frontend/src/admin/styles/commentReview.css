@@ -1,0 +1,202 @@
+.page-comment-review {
+  > .title-large { margin-bottom: 20px; }
+
+  .tools, .moderation-by, .moderation-actions, form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .tools { justify-content: start; }
+  .tabs [aria-pressed=true] { background: var(--panel); color: var(--ink); }
+  .tabs [aria-pressed=true] .badge { background: var(--page); }
+  .comment-tools-actions { margin-inline-start: auto; }
+  .filter-toggle[aria-expanded='true'] > .icon { rotate: 180deg; }
+  form { order: 1; width: 100%; }
+  form[hidden] { display: none; }
+  @media (max-width: 640px) {
+    .comment-tools-actions { margin-inline-start: 0; }
+  }
+
+  form input {
+    flex: 1;
+    min-width: 120px;
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .comment-desk {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .comment-queue .search { max-width: none; width: 100%; height: 48px; }
+  .comment-queue, .comment-item span { min-width: 0; }
+
+  .comment-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow: auto;
+    max-height: max(320px, 100dvh - 194px);
+    margin: 14px -8px 0;
+    padding: 0;
+  }
+
+  .comment-item {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+    border-radius: 16px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .comment-item:hover, .comment-item[aria-pressed=true] { background: var(--panel); }
+  .comment-item[aria-pressed=true]::before {
+    content: '';
+    position: absolute;
+    inset: 12px auto 12px 0;
+    width: 3px;
+    background: var(--hl);
+    border-radius: 0 3px 3px 0;
+  }
+  .comment-item .avatar { flex: none; width: 32px; height: 32px; align-self: flex-start; margin-top: 2px; }
+  .comment-summary { flex: 1; }
+  .comment-summary > span { display: flex; align-items: center; gap: 8px; }
+  .comment-summary time { flex: none; font-size: 12px; color: var(--muted); }
+  .comment-item b, .comment-item small {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+  }
+  .comment-item small { margin-top: 2px; color: var(--muted); font-size: 14px; }
+  .comment-item > img { flex: none; width: 44px; height: 44px; object-fit: cover; border-radius: 12px; }
+
+  .moderation-stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .moderation-picture, .moderation-body {
+    position: relative;
+    background: var(--panel);
+    border-radius: 24px;
+    padding: 16px;
+    min-width: 0;
+    height: max(360px, 100dvh - 184px);
+  }
+
+  .moderation-picture img {
+    width: 100%;
+    height: 100%;
+    padding-block: 36px;
+    object-fit: contain;
+  }
+
+  .moderation-picture span {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    max-width: calc(100% - 28px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 6px 12px;
+    border-radius: 24px;
+    background: var(--page);
+  }
+
+  .moderation-body {
+    padding: 28px;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    gap: 12px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+
+  .moderation-message, blockquote {
+    margin: 0;
+    padding: 16px 20px 20px;
+    background: var(--page);
+    border-radius: 6px 22px 22px 22px;
+  }
+
+  blockquote { padding: 10px 14px; border-radius: 16px 16px 16px 4px; }
+  blockquote + .moderation-message { margin-left: 16px; }
+  .moderation-by, blockquote { color: var(--muted); font-size: 13px; }
+  .moderation-by { gap: 6px 8px; }
+  .moderation-by .avatar { width: 28px; height: 28px; }
+  .moderation-by a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .moderation-picture span { color: var(--muted); font-size: 13px; }
+  .moderation-picture strong { color: var(--ink); }
+  .moderation-actions [aria-keyshortcuts] { min-width: 176px; }
+  .moderation-actions > .text-button:last-child { border: 0; padding: 0; text-decoration: underline; text-underline-offset: 4px; }
+
+  .moderation-message p {
+    white-space: pre-wrap;
+    font-size: clamp(18px, 1.76vw, 24px);
+    line-height: 1.45;
+    font-weight: 500;
+    margin-top: 8px;
+  }
+
+  .moderation-actions {
+    margin-top: 16px;
+    justify-content: flex-end;
+  }
+
+  .moderation-actions > .text-button:last-child { order: -1; margin-right: auto; color: var(--red); }
+  .moderation-actions > [aria-keyshortcuts=a] { order: 1; }
+  .moderation-actions .field { flex: 1 0 100%; min-width: 0; }
+  .moderation-actions textarea { width: 100%; min-height: 76px; resize: vertical; }
+  .moderation-reason, .moderation-actions p { color: var(--red); }
+
+  .skeleton .moderation-row {
+    display: flex;
+    gap: 16px;
+    padding-block: 12px;
+    align-items: center;
+  }
+  .skeleton :is(.moderation-picture, .moderation-body) { height: auto; padding: 0; background: none; }
+
+  @media (min-width: 1041px) {
+    &:has(.comment-desk) { padding-bottom: 24px; }
+  }
+
+  @media (max-width: 1180px) {
+    .moderation-actions [aria-keyshortcuts] { min-width: 0; }
+    .comment-desk { grid-template-columns: 252px minmax(0, 1fr); gap: 16px; }
+    .moderation-body { padding: 12px; }
+    .moderation-message { padding: 12px; }
+  }
+
+  @media (max-width: 1040px) {
+    .comment-desk { grid-template-columns: minmax(0, 1fr); }
+    .comment-list { flex-direction: row; margin-inline: -16px; padding: 0 16px 20px; }
+    .comment-desk { gap: 32px; }
+    .comment-item { flex: 0 0 264px; }
+  }
+
+  @media (max-width: 640px) {
+    .tools form { width: 100%; }
+    .moderation-stage { grid-template-columns: minmax(0, 1fr); }
+    .moderation-picture { height: 280px; padding: 16px 12px; }
+    .moderation-picture img { padding-block: 36px; }
+    .moderation-body { height: auto; padding: 16px; }
+    .moderation-message { padding: 16px 20px; }
+    .moderation-stage .queue-steps { top: 140px; }
+    .moderation-actions .button { min-width: 0; flex: 1; padding-inline: 8px; }
+  }
+}

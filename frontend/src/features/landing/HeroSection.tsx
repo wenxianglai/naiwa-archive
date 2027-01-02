@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { CSSProperties, MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Artwork } from '../../components/Artwork';
 import { NextArrow } from './NextArrow';
 
 // 开场飞过的图：16 只奶蛙，和 24 张卡片。卡片和圆环里的是同一批图，都是 420 × 560
@@ -87,7 +88,7 @@ export function HeroSection({ isPhone }: { isPhone: boolean }) {
     <section ref={heroRef} className="hero" aria-label="奶蛙档案馆" onMouseMove={handleMouseMove} onMouseLeave={resetParallax}>
       <div className="flight" aria-hidden="true">
         {(isPhone ? PHONE_FLYERS : FLYERS).map(({ name, width, height }, i, flyers) => (
-          <img
+          <Artwork
             key={name}
             className={name.startsWith('ring-') ? 'flyer flyer-card' : 'flyer'}
             src={`/images/${name}.webp`}

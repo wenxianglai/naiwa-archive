@@ -105,6 +105,19 @@ def test_missing_index_is_optional(tmp_path):
     assert isinstance(local_finder(tmp_path / "missing.pt", sys.executable), Finder)
 
 
+def test_bad_local_dictionary_is_optional(tmp_path):
+    index = tmp_path / "review/search_index.pt"
+    index.parent.mkdir()
+    rows = [dict(text="好累", sha256=["a" * 64], likely="NaN")]
+    index.with_suffix(".json").write_text(json.dumps(dict(rows=rows, simple={}, emoji={})), "utf8")
+    assert isinstance(local_finder(index, sys.executable), Finder)
+
+
+def test_backend_python_home_does_not_interfere_with_worker(finder, monkeypatch, tmp_path):
+    monkeypatch.setenv("PYTHONHOME", str(tmp_path))
+    assert finder("new") == ["b" * 64]
+
+
 def test_missing_suggestion_loader_falls_back(tmp_path, monkeypatch):
     index = tmp_path / "review/demo.pt"
     index.parent.mkdir()

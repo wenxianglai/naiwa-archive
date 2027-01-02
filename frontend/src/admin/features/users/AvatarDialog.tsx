@@ -1,7 +1,7 @@
 // 添加官方头像的弹窗。
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../../components/Icon';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import { api } from '../../data/api';
 import type { FileSelection } from '../../data/files';
@@ -59,10 +59,7 @@ export function AvatarDialog({ reload, onClosed }: AvatarDialogProps) {
 
   return (
     <Dialog className="dialog" aria-labelledby="avatar-title" ref={dialogRef} onClosed={onClosed}>
-      <div className="dialog-head">
-        <h2 id="avatar-title">添加头像</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="users" id="avatar-title">添加头像</DialogHeader>
       <div className="dialog-body avatar-form">
         <PressButton className="avatar-pick" onPress={async () => takeFile(await chooseFiles({ many: false }))}>
           <span className="avatar avatar-large">{preview ? <img src={preview} alt="" /> : <Icon name="plus" />}</span>
@@ -87,13 +84,13 @@ export function AvatarDialog({ reload, onClosed }: AvatarDialogProps) {
           />
         </div>
         {problem && (
-          <p className="problem" role="alert">
+          <p className="problem notice-enter" key={problem} role="alert">
             {problem}
           </p>
         )}
-        <PressButton className="button" onPress={add}>
-          添加
-        </PressButton>
+        <div className="dialog-foot">
+          <PressButton className="button" onPress={add}>添加</PressButton>
+        </div>
       </div>
     </Dialog>
   );

@@ -9,11 +9,13 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.input_limits import PublicRoute, RATE_LIMIT
 from app.database import begin_api_request, coordinate_votes
-from app.services.accounts import current, transaction
 from app.schemas.archive import (
     Categories, Detail, ExploreNeighbors, Facets, Failure, LikeResult, MemePage, MergeFailure, PageQuery, SearchQuery,
     Size, Suggestions, SuggestQuery,
 )
+from app.schemas.profiles import PicturePeople, ProfilePage, ProfileQuery
+from app.services import profiles
+from app.services.accounts import AccountError, current, transaction, user_avatar_path
 from app.services.archive import Archive, require_media
 from app.services.rate_limits import ORIGINAL, SEARCH, SUGGESTIONS, VOTES, check_throttle
 from app.services.search import can_suggest, model_input
@@ -39,6 +41,7 @@ VOTE: Responses = {
     409: {"description": "已合并，请刷新并重新确认", "model": MergeFailure},
 }
 ItemId = Annotated[int, Path(gt=0, description="收录编号")]
+PersonId = Annotated[int, Path(gt=0, le=2**63-1, description="用户编号")]
 
 
 # Open and close in the same sync worker. A queued request must not hold
@@ -88,6 +91,33 @@ def get_meme(id: ItemId, request: Request) -> Detail:
 
 
 binary = {"schema": {"type": "string", "format": "binary"}}
+
+
+@router.get("/users/{id}", summary="公开主页、投稿、已通过的发言和公开点赞", tags=["账号"], responses={
+    404: {"model": Failure, "description": "用户不存在、主页或喜欢列表未公开"},
+})
+def user_page(id: PersonId, query: Annotated[ProfileQuery, Query()], request: Request) -> ProfilePage:
+    with archive(request) as store:
+        return profiles.profile_page(store, id, query)
+
+
+@router.get("/users/{id}/avatar", summary="公开主页的自定义头像", tags=["账号"], response_class=Response, responses={
+    200: {"content": {"image/png": binary}},
+    404: {"model": Failure, "description": "头像不存在或未公开"},
+})
+def public_avatar(id: PersonId, request: Request):
+    with transaction(request, write=False) as db:
+        user = profiles.public_user(db, id)
+        path = user_avatar_path(request.app.state.root, user)
+        if path is None:
+            raise AccountError(404, "NOT_FOUND", "找不到头像")
+        return Response(path.read_bytes(), media_type="image/png")
+
+
+@router.get("/memes/{id}/people", summary="公开的投稿人和最近点赞用户", tags=["档案"], responses=READ)
+def people(id: ItemId, request: Request) -> PicturePeople:
+    with archive(request) as store:
+        return profiles.picture_people(store, id)
 
 
 @router.get("/memes/{id}/image", summary="图片文件", tags=["档案"], response_class=Response, responses={

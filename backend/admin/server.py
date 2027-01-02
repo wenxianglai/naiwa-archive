@@ -12,19 +12,18 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, joinedload, raiseload
+from sqlalchemy.orm import Session, raiseload
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.database import PROJECT, begin_request, check_schema, database
-from admin import category_merge, checks, dashboard, duplicates, merges, restore, search_debug
+from admin import account_controls, category_merge, checks, comments, dashboard, duplicates, merges, restore, search_debug, submissions
 from admin import inbox as inbox_routes
 from admin.analysis import Analyzer
 from admin.auto_review import AutoReview
 from admin.light_review import LightReview
-from admin.manage import describe, routes as manage_routes
+from admin.manage import describe, library_query, routes as manage_routes
 from app.light_models import light_models
-from app.services.archive import ordered_tags
 from app.services.labels import set_labels
 from app.models import ArchiveItem
 from app.schemas.archive import Size
@@ -117,6 +116,9 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(duplicates.routes(duplicate_jobs))
     review = inbox_routes.ReviewState(inbox)
     app.include_router(manage_routes(root, engine, replacing=review.replacing, demo=demo))
+    app.include_router(account_controls.routes(root, engine))
+    app.include_router(submissions.routes(root, engine, cloud=cloud))
+    app.include_router(comments.routes(engine))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))
     app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))
@@ -129,14 +131,14 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         with Session(engine) as db:
             begin_request(db, write=False)
             rows = db.execute(
-                select(ArchiveItem, ordered_tags(db)).options(joinedload(ArchiveItem.collection), raiseload("*"))
+                library_query(db)
                 .where(ArchiveItem.merged_into_id.is_(None), ArchiveItem.review_pending.is_(False))
                 .order_by(ArchiveItem.id.desc())
                 .execution_options(yield_per=500)
             )
             data = {"items": [], "trash": []}
-            for row, tags in rows:
-                data["trash" if row.deleted_at else "items"].append(describe(row, tags or []))
+            for row, nickname, tags in rows:
+                data["trash" if row.deleted_at else "items"].append({**describe(row, tags or []), "contributor_name": nickname})
             return data
 
     previews = PreviewBatch(_admin_images)

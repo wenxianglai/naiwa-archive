@@ -27,7 +27,7 @@ class LocalHTTPS(IsolatedAsyncioTestCase):
         async with app.router.lifespan_context(app), AsyncClient(
             transport=ASGITransport(app=app), base_url=ORIGIN
         ) as client:
-            for path in ("/", "/login", "/signup", "/picture/NW-000001", "/profile.html"):
+            for path in ("/", "/login", "/signup", "/picture/NW-000001", "/user/1", "/profile.html"):
                 result = await client.get(path)
                 assert result.text == "<main>gallery</main>"
                 assert "frame-ancestors 'none'" in result.headers["content-security-policy"]

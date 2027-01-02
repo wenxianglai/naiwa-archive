@@ -47,6 +47,36 @@ class TestInputLimits(IsolatedAsyncioTestCase):
         with Session(self.engine) as db:
             assert not db.scalar(select(func.count()).select_from(User))
 
+    async def test_submission_stream_is_bounded_independently_of_avatar_opt_in(self):
+        headers = {"Content-Type": "application/octet-stream"}
+        self.app.state.allow_custom_avatar = False
+        raw = (DOCS / "mock/images/2.png").read_bytes()
+        path = "me/submissions"
+        assert (await self.api.post(path, headers=headers, content=raw)).status_code == 401
+        await signup(self.api)
+        assert (await self.api.put("me/avatar", headers=headers, content=raw)).status_code == 403
+        assert (await self.api.post(path, json={})).status_code == 415
+
+        async def stream(extra):
+            for _ in range(5):
+                yield bytes(1024 * 1024)
+            yield extra
+
+        for extra, expected in ((b"", 422), (b"x", 413)):
+            result = await self.api.post(path, headers=headers, content=stream(extra))
+            assert result.status_code == expected and result.json()["error"]["code"] == "INVALID_ARGUMENT"
+        assert not (await self.api.get(path)).json()["data"]
+        assert (await self.api.post(path, headers=headers, content=raw)).json()["status"] == "pending"
+
+    async def test_community_writes_require_bounded_flat_json(self):
+        for method, path in (("POST", "memes/1/comments"), ("PUT", "comments/1/vote"),
+                             ("POST", "me/notifications/read")):
+            assert (await self.api.request(method, path, content=b"{}")).status_code == 415
+            headers = {"Content-Type": "application/json"}
+            for body, expected in ((b" " * (MAX_BODY + 1), 413), (b'{"id":1,"id":2}', 422)):
+                response = await self.api.request(method, path, content=body, headers=headers)
+                assert response.status_code == expected and response.json()["error"]["code"] == "INVALID_ARGUMENT"
+
     async def test_json_validation_does_not_echo_unknown_keys(self):
         for body in ('{"private-field":1}', '{"username":"one","username":"two"}',
                      '{"username":[]}', '{"username":{}}', '{"user_id":true}',

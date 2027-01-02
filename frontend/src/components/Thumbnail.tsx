@@ -1,5 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
+const MAX_RETRIES = 2;
+
+function retryDelay(attempt: number): number {
+  return attempt === 0 ? 350 + Math.random() * 250 : 1000 + Math.random() * 400;
+}
+
 function isVisible(image: HTMLImageElement) {
   const { top, bottom, left, right } = image.getBoundingClientRect();
   return top < window.innerHeight && bottom > 0 && left < window.innerWidth && right > 0;
@@ -25,6 +31,14 @@ function observe(image: HTMLImageElement, start: (time: number) => void) {
 
 /** 换图时用图片编号作 key。快到的图片直接显示，等到占位出现后才到的轻轻淡入。 */
 export function Thumbnail({ src, alt, loading }: { src: string; alt: string; loading?: 'lazy' }) {
+  return <ThumbnailImage key={src} src={src} alt={alt} loading={loading} />;
+}
+
+function ThumbnailImage({ src, alt, loading }: { src: string; alt: string; loading?: 'lazy' }) {
+  const [attempt, setAttempt] = useState(0);
+  const timerRef = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => () => window.clearTimeout(timerRef.current), []);
+
   const [state, setState] = useState<'waiting' | 'ready' | 'failed'>('waiting');
   const imageRef = useRef<HTMLImageElement>(null);
   const deferred = loading === 'lazy' && typeof IntersectionObserver !== 'undefined';
@@ -45,8 +59,10 @@ export function Thumbnail({ src, alt, loading }: { src: string; alt: string; loa
         </span>
       )}
       <img
+        key={attempt}
+        decoding="async"
         ref={imageRef}
-        src={started === null ? undefined : src}
+        src={started === null || state === 'failed' ? undefined : src}
         alt={alt}
         loading={deferred ? 'eager' : loading}
         onLoad={({ currentTarget }) => {
@@ -60,7 +76,13 @@ export function Thumbnail({ src, alt, loading }: { src: string; alt: string; loa
           delete currentTarget.dataset.reveal;
           currentTarget.style.removeProperty('--entry-delay');
         }}
-        onError={() => setState('failed')}
+        onError={() => {
+          if (attempt >= MAX_RETRIES) {
+            setState('failed');
+            return;
+          }
+          timerRef.current = window.setTimeout(() => setAttempt(attempt + 1), retryDelay(attempt));
+        }}
       />
     </>
   );

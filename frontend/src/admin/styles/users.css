@@ -1,50 +1,120 @@
 .page-users {
-/* 用户页：用户的表格、官方头像和它们的弹窗 */
+.tools { flex-wrap: wrap; justify-content: flex-start; padding-bottom: 24px; }
+.tools .search { flex: 1 1 180px; max-width: 260px; height: 48px; margin-left: auto; }
+.tools .tabs { max-width: 100%; overflow-x: auto; }
 
-.users th:first-child {
-  width: 40%;
-}
-
-.table tr:hover .avatar {
-  background: var(--page);
-}
-
-.user {
+.user-browser {
   display: grid;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+  gap: 48px;
 }
 
-.profile {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.profile h3 {
-  overflow-wrap: anywhere;
-}
-
-/* 最近点赞的三张图片，连成一块 */
-.liked {
+.user-head, .user-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
-  overflow: hidden;
-  border-radius: 20px;
-}
-
-.liked img {
   width: 100%;
-  aspect-ratio: 4 / 5;
-  object-fit: cover;
-  object-position: 50% 20%;
+  grid-template-columns: minmax(0, 1fr) 64px 104px 120px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  text-align: right;
+}
+
+.user-head { height: 44px; color: var(--muted); }
+.user-head > :first-child { text-align: left; }
+.user-row { min-height: 64px; border-top: 1px solid var(--line-soft); }
+.user-row:is(:hover, [aria-pressed='true']) { background: var(--panel); }
+.user-row[aria-pressed='true'] { box-shadow: inset 3px 0 var(--hl); }
+.identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.identity b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; font-size: 15px; }
+.identity .avatar { flex: none; width: 36px; height: 36px; }
+.user-likes { font-variant-numeric: tabular-nums; font-weight: 500; }
+.user-likes small { display: none; }
+.user-likes i { display: block; height: 3px; border-radius: 3px; }
+.user-likes > i { margin-top: 3px; background: var(--surface); }
+.user-likes i i { background: var(--ink); }
+.login-today { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #168346; }
+
+.user-details { position: sticky; top: 12px; scroll-margin-top: 114px; }
+.user { display: grid; gap: 32px; overflow-wrap: anywhere; }
+.profile { display: flex; align-items: center; gap: 16px; }
+.profile .avatar { flex: none; }
+.profile small, .profile p { font-size: 13px; font-weight: 400; }
+.user-activity, .liked { display: flex; align-items: center; gap: 12px; }
+.user-activity { justify-content: space-between; margin-bottom: 12px; }
+.user-activity [role=group] { display: flex; flex-wrap: wrap; gap: 12px; }
+.user-activity button { min-height: 32px; border-bottom: 2px solid transparent; }
+.user-activity button[aria-pressed=true] { font-weight: 600; border-color: currentColor; }
+.liked { min-height: 56px; border-radius: 12px; }
+.liked > span { position: relative; flex: none; }
+.liked .icon {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  padding: 3px;
+  width: 18px;
+  height: 18px;
+  color: var(--page);
+  background: var(--ink);
+  border: 1px solid var(--page);
+  border-radius: 50%;
+}
+.liked small { display: block; color: var(--muted); font-size: 13px; }
+.liked b { display: block; font-weight: 500; }
+.liked img { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; }
+.liked:hover { background: var(--panel); }
+.user > .text-button { justify-self: end; }
+
+/* 账号管理 */
+.identity-name { display: grid; min-width: 0; gap: 2px; text-align: left; }
+.identity-name > span { display: flex; align-items: baseline; gap: 6px; }
+.identity-name small { font-size: 12px; }
+.account-panel { gap: 20px; }
+.account-panel .profile .avatar { width: 72px; height: 72px; }
+.account-panel .profile h2 { font: 700 24px/30px var(--font-body); letter-spacing: -.4px; }
+.account-panel .event-actions { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.account-panel .user-activity { margin-bottom: 6px; }
+.account-event { display: flex; align-items: center; gap: 4px; }
+.account-event .liked { min-width: 0; flex: 1; min-height: 60px; padding: 8px 0; }
+.account-event .liked > div { min-width: 0; }
+.account-event .liked b { font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-event .event-placeholder { display: block; width: 44px; height: 44px; border-radius: 12px; background: var(--surface); }
+.account-event button { display: grid; place-items: center; width: 36px; height: 36px; color: var(--icon-quiet); border-radius: 50%; }
+.account-event button:is(:hover, :focus-visible) { box-shadow: inset 0 0 0 1.5px var(--red); }
+.account-event button:hover, .account-panel .remove-shown { color: var(--red); }
+.account-panel .remove-shown { display: block; min-height: 36px; margin-left: auto; }
+.account-features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; margin: 10px 0; }
+.account-features button {
+  display: flex; align-items: center; gap: 7px; padding: 0 12px;
+  min-height: 44px; font-size: 14px; font-weight: 500; border-radius: 12px; background: var(--surface);
+}
+.account-features button:hover:enabled { box-shadow: inset 0 0 0 1px var(--edge); }
+.account-features .icon { width: 20px; height: 20px; color: var(--muted); }
+.account-features i { margin-left: auto; width: 32px; height: 20px; flex: none; border-radius: 12px; background: var(--ink); }
+.account-features i::before {
+  content: ''; display: block; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--page); margin: 2px 0 0 14px;
+}
+.account-features [aria-checked=false] { color: var(--muted); }
+.account-features button:disabled { opacity: .45; }
+.account-features [aria-checked=false] i { background: var(--muted); }
+.account-features [aria-checked=false] i::before { margin-left: 2px; }
+.account-panel section > .muted { font-size: 13px; line-height: 1.5; }
+.account-panel .account-ban { width: 100%; color: var(--red); background: transparent; border-color: currentColor; margin-top: 16px; }
+.account-panel .account-ban:hover { background: var(--panel); }
+.account-confirm li { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.account-confirm ul { min-width: 0; }
+.account-confirm .dialog-body { display: grid; gap: 10px; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .account-features button { gap: 4px; padding: 0 8px; font-size: 14px; }
 }
 
 /* 官方头像 */
 .avatar-grid {
+  margin-top: 16px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
 }
 
 .avatar-card {
@@ -52,8 +122,9 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 20px 16px;
-  border: 1px solid var(--line-soft);
+  padding: 20px 12px 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 20px;
   text-align: center;
 }
@@ -63,19 +134,27 @@
 }
 
 /* 停用的变淡，按钮不变 */
+.avatar-card :is(.avatar, b) {
+  transition: opacity 180ms ease-out;
+}
+
 .avatar-card[data-active='false'] :is(.avatar, b) {
   opacity: .5;
 }
 
-/* 有的多一行“已停用”，按钮还是排成一行 */
 .avatar-card .button {
   margin-top: auto;
+  min-width: 0;
+  height: 32px;
+  padding-inline: 12px;
+  background: transparent;
+  font-size: 13px;
 }
 
 /* 添加头像：圆形预览和下面的字是同一个按钮，按下去选图片 */
 .avatar-form {
   display: grid;
-  gap: 16px;
+  gap: 12px;
 }
 
 .avatar-pick {
@@ -84,11 +163,9 @@
   justify-self: center;
   gap: 8px;
   font-weight: 500;
-}
-
-.avatar-pick:hover {
-  text-decoration: underline;
+  text-decoration: underline transparent;
   text-underline-offset: 3px;
+  transition: text-decoration-color var(--control-fade), opacity var(--control-fade);
 }
 
 /* 拖着图片经过弹窗 */
@@ -101,9 +178,25 @@
   width: 100%;
 }
 
-@media (max-width: 860px) {
-  .users {
-    min-width: 620px;
-  }
+.avatar-card .avatar { width: 88px; height: 88px; }
+.avatar-add { justify-content: center; border: 1px dashed var(--edge); background: var(--page); }
+.avatar-card[data-active='false'] img { filter: grayscale(1); }
+.avatar-pick:hover { text-decoration-color: currentColor; }
+
+@media (max-width: 1180px) {
+  .user-browser { grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; }
+  .user-head, .user-row { grid-template-columns: minmax(0, 1fr) 50px; }
+  :is(.user-head, .user-row) > :nth-child(n+3) { display: none; }
+}
+
+@media (max-width: 900px) {
+  .user-browser { display: flex; flex-direction: column-reverse; align-items: stretch; }
+  .user-details { position: static; }
+  .tools .search { max-width: none; }
+  .user-head, .user-row { grid-template-columns: minmax(0, 1fr) 80px; }
+  .user-likes small { display: inline; font-size: 13px; }
+  .user-likes > i { display: none; }
+  .avatar-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .avatar-card .button { height: 40px; }
 }
 }

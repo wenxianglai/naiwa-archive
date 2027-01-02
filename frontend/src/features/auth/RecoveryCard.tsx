@@ -56,7 +56,7 @@ export function RecoveryCard({ userId, loginName, code, continueLabel, onContinu
   return (
     <div className="recovery" data-exported={exported}>
       <div className="recovery-details">
-        <p className="label-lg">{loginName ? '登录用户名' : '用户 ID'}</p>
+        <p className="label-lg">{loginName ? '你的用户名' : '你的数字账号'}</p>
         <p className="recovery-id number">{loginName ?? userId}</p>
         <p className="body-md">忘记密码时要用恢复码，请勿分享。</p>
         <button type="button" className="label-lg" aria-expanded={visible} onClick={() => setVisible(!visible)}>

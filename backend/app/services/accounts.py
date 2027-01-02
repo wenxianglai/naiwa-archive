@@ -19,13 +19,15 @@ from argon2.low_level import Type
 from fastapi import Request, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import SecretStr
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import begin_api_request
-from app.models import ArchiveItem, Avatar, MergeLike, User, UserLike, UserSession
+from app.models import (
+    ArchiveItem, Avatar, Comment, CommentVote, MergeLike, Notification, Submission, User, UserLike, UserSession,
+)
 from app.schemas.accounts import AccountLookup, Me, Profile, WithRecovery
 from app.schemas.archive import ErrorCode
 
@@ -55,6 +57,18 @@ logger = logging.getLogger(__name__)
 class AccountError(Exception):
     def __init__(self, status: int, code: ErrorCode, message: str):
         self.status, self.code, self.message = status, code, message
+
+
+Feature = Literal["ban", "comment", "submit", "like", "save", "name", "avatar"]
+FEATURES = {"comment": "评论", "submit": "投稿", "like": "点赞", "save": "收藏",
+            "name": "修改昵称", "avatar": "更换头像"}
+
+
+def require_feature(user: User, feature: Feature):
+    if "ban" in user.restrictions:
+        raise AccountError(403, "FORBIDDEN", "账号已封禁")
+    if feature in user.restrictions:
+        raise AccountError(403, "FORBIDDEN", f"该账号暂时不能{FEATURES[feature]}")
 
 
 def digest(secret: str) -> str:
@@ -252,12 +266,12 @@ def current(db: Session, request: Request, *, write: bool = False, required: boo
             UserSession.token_hash == digest(token), UserSession.expires_at > func.now())
         if not write:
             user = db.scalar(select(User).where(User.id == stmt.scalar_subquery(), User.deleted_at.is_(None)))
-            if user is not None:
+            if user is not None and "ban" not in user.restrictions:
                 return user
         elif (owner := db.scalar(stmt)) is not None:
             user = get_user(db, owner)
             # 等待用户行锁期间，密码可能已重置，或会话已退出。
-            if user is not None and db.scalar(stmt) == owner:
+            if user is not None and "ban" not in user.restrictions and db.scalar(stmt) == owner:
                 return user
     if required:
         raise auth_required()
@@ -276,6 +290,7 @@ def _cookie_path(request: Request) -> str:
 
 
 def issue_session(db: Session, user: User, request: Request, response: Response):
+    require_feature(user, "ban")
     now = datetime.now(timezone.utc)
     user.last_login_at = now
     old = request.cookies.get(request.app.state.session_cookie)
@@ -318,8 +333,16 @@ def remove_account(db: Session, user: User):
         item.likes -= 1
     db.execute(delete(MergeLike).where(MergeLike.user_id == user.id))
     db.execute(delete(UserLike).where(UserLike.user_id == user.id))
+    db.execute(delete(Submission).where(Submission.user_id == user.id))
+    db.execute(delete(Notification).where((Notification.user_id == user.id) | (Notification.liker_id == user.id)))
+    db.execute(delete(CommentVote).where(CommentVote.user_id == user.id))
+    db.execute(delete(Comment).where(Comment.user_id == user.id))
     revoke_all(db, user)
+    user.restrictions = []
     user.username = "已注销"
+    user.bio = ""
+    user.profile_public = user.likes_public = False
+    db.execute(update(ArchiveItem).where(ArchiveItem.contributor_id == user.id).values(contributor_id=None))
     user.login_name = None
     user.password_hash = "!"
     user.avatar_id = user.custom_avatar = user.recovery_code_hash = user.last_login_at = None

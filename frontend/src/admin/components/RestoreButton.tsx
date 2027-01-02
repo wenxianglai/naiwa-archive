@@ -2,14 +2,15 @@ import { useRef, useState } from 'react';
 import type { Entry, Picture, RestoreIssue } from '../data/api';
 import { api, imageOf, restoredImageOf, waitingImageOf } from '../data/api';
 import { restoreAction, restoreReason, sizeOf } from '../format';
-import { CloseButton, Dialog } from './Dialog';
+import { Dialog, DialogHeader } from './Dialog';
 import { PressButton } from './PressButton';
 import { ReadyImage } from './ReadyImage';
 
 interface RestoreProps {
   readonly source: Entry | Picture;
+  readonly buttonClassName?: string;
   readonly canPress?: () => boolean;
-  readonly onChecked?: (digest: string, issues: readonly RestoreIssue[]) => void;
+  readonly onChecked?: (digest: string, issues: readonly RestoreIssue[], restored: string | null) => void;
   readonly onApply: (restored: string) => Promise<void>;
 }
 
@@ -32,7 +33,7 @@ async function load(src: string, alt: string) {
   return image;
 }
 
-export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreProps) {
+export function RestoreButton({ source, buttonClassName = "plain-button", onChecked, onApply, canPress }: RestoreProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<'checking' | 'clear' | Preview | null>(null);
   const { digest } = source;
@@ -41,7 +42,7 @@ export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreP
     setPreview('checking');
     try {
       const { issues, restored, residual_watermark, unchanged } = await api.restore(source);
-      onChecked?.(digest, issues);
+      onChecked?.(digest, issues, restored);
       if (!ref.current?.open) return;
       if (!restored) {
         setPreview('clear');
@@ -64,7 +65,7 @@ export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreP
 
   return (
     <>
-      <PressButton className="text-button" canPress={canPress} onPress={check} aria-haspopup="dialog">
+      <PressButton className={buttonClassName} canPress={canPress} onPress={check} aria-haspopup="dialog">
         去水印高清
       </PressButton>
       {preview && (
@@ -78,16 +79,22 @@ export function RestoreButton({ source, onChecked, onApply, canPress }: RestoreP
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault();
           }}
         >
-          <div className="dialog-head">
-            <h2 id="restore-title">去水印高清</h2>
-            <CloseButton />
-          </div>
+          <DialogHeader icon="pictures" id="restore-title">去水印高清</DialogHeader>
           <div className="dialog-body">
             {typeof preview === 'string' ? (
-              <p role="status">{preview === 'checking' ? '正在检测和修复…' : '没有发现水印或清晰度问题，已保留原图。'}</p>
+              <p role="status">
+                {preview === 'checking' ? (
+                  <span className="loading-label">
+                    <span className="loading-mark" aria-hidden="true" />
+                    正在检测和修复…
+                  </span>
+                ) : (
+                  <span className="notice-text">没有发现水印或清晰度问题，已保留原图。</span>
+                )}
+              </p>
             ) : (
               <>
-                <p role="status">
+                <p className="notice-enter" role="status">
                   <b>{preview.unchanged ? '已检出，图像未改变' : restoreAction(preview.issues)}</b> · 原图疑似{restoreReason(preview.issues)}。
                   {preview.residual ? '修复图仍疑似有水印，请放大核对。' : '请核对修复图的水印、配字和细节。'}
                 </p>

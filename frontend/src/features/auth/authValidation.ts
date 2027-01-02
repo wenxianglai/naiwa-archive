@@ -11,11 +11,11 @@ const NAME = /^[〇A-Za-z0-9_\u3400-\u4dbf\u4e00-\u9fff\ufa0e\ufa0f\ufa11\ufa13\
 
 export function checkLoginName(text: string): string {
   const name = text.trim();
-  if (!name) return '请填写登录用户名';
+  if (!name) return '请填写用户名';
   if (!NAME.test(name)) return '只能用汉字、英文字母、数字和下划线';
-  if (/^[0-9_]+$/.test(name)) return '登录用户名里至少要有一个汉字或英文字母';
+  if (/^[0-9_]+$/.test(name)) return '用户名里至少要有一个汉字或英文字母';
   const length = [...name].length;
-  return length < 2 || length > 20 ? '登录用户名要有 2 到 20 个字' : '';
+  return length < 2 || length > 20 ? '用户名要有 2 到 20 个字' : '';
 }
 
 export function parseLogin(text: string): string | number | null {

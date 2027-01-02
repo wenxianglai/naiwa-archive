@@ -1,6 +1,5 @@
-// 图片的评论。接口里还没有，所以只在示例图库里有，见 samples.ts 的 isDemo。只存在内存里，刷新就没有了，
-// 换账号也会清空，这样谁都看不到上一个人写的
-import type { Profile } from '../../naiwa';
+// 评论区共用的展示字段和示例图库的本地互动。真实记录由 useDiscussion 读取。
+import type { CommentView, Profile } from '../../naiwa';
 import { askToLogIn, getAccount, onAccountSwitch, type Account } from './account';
 import type { PictureItem } from './pictures';
 import { sampleComments } from './samples';
@@ -21,9 +20,11 @@ export interface PictureComment {
   readonly writtenAt: number;
   /** 谁点了赞或者踩，按用户 ID 记 */
   readonly votes: Readonly<Record<number, Vote>>;
+  readonly real?: CommentView;
   /** 只有示例评论有，见 samples.ts */
   readonly sample?: {
     readonly face: string;
+    readonly handle: string;
     /** 一开始就有几个赞 */
     readonly likes: number;
     readonly isReported: boolean;
@@ -77,8 +78,8 @@ export function deleteComment(commentId: string): void {
   comments.set(comments.get().filter(({ id, parentId }) => id !== commentId && parentId !== commentId));
 }
 
-export const countLikes = ({ votes, sample }: PictureComment): number =>
-  Object.values(votes).filter((choice) => choice === 'up').length + (sample?.likes ?? 0);
+export const countLikes = ({ votes, sample, real }: PictureComment): number =>
+  real?.likes ?? (Object.values(votes).filter((choice) => choice === 'up').length + (sample?.likes ?? 0));
 
 /** 自己的评论跟着账号现在的昵称和头像，别人的是写的时候的 */
 export const authorOf = ({ author }: PictureComment, account: Account): PictureComment['author'] =>

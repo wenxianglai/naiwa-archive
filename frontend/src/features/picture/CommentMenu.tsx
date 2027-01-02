@@ -11,6 +11,7 @@ interface CommentMenuProps {
 export function CommentMenu({ choice, onChoose }: CommentMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   // 打开以后，点别的地方或者按 Esc 就关掉
   useEffect(() => {
@@ -19,8 +20,9 @@ export function CommentMenu({ choice, onChoose }: CommentMenuProps) {
       if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setIsOpen(false);
     }
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
       event.preventDefault(); // 页面看到以后，就不会也返回
+      if (menuRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true });
       setIsOpen(false);
     }
     window.addEventListener('click', handleClick);
@@ -34,6 +36,7 @@ export function CommentMenu({ choice, onChoose }: CommentMenuProps) {
   return (
     <div ref={menuRef} className="comment-menu">
       <button
+        ref={triggerRef}
         className="comment-dots"
         type="button"
         aria-label="更多"
@@ -44,7 +47,9 @@ export function CommentMenu({ choice, onChoose }: CommentMenuProps) {
       </button>
       {isOpen && (
         <button className="comment-choice label-lg" type="button" onClick={onChoose}>
-          <span aria-live="polite">{choice}</span>
+          <span aria-live="polite" className={choice === '已举报' ? 'notice-text' : undefined}>
+            {choice}
+          </span>
         </button>
       )}
     </div>

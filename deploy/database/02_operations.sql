@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path = public;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR (SELECT count(*) FROM pg_tables WHERE schemaname='public') <> 21
        OR EXISTS (SELECT FROM pg_tables WHERE schemaname='public' AND tableowner <> 'naiwa_migrate') THEN
         RAISE EXCEPTION '数据库版本、表数量或所有者与初始部署不符';

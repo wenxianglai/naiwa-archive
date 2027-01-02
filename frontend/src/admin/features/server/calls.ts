@@ -24,6 +24,12 @@ export const CALLS: readonly Call[] = [
   { id: 'one', group: '图片', name: '单张奶蛙', method: 'GET', path: '/memes/{id}', shows: 'picture' },
   { id: 'image', group: '图片', name: '图片文件', method: 'GET', path: '/memes/{id}/image', shows: 'picture' },
   { id: 'related', group: '图片', name: '相关奶蛙', method: 'GET', path: '/memes/{id}/related', shows: 'pictures' },
+  { id: 'people', group: '图片', name: '投稿人和公开点赞', method: 'GET', path: '/memes/{id}/people' },
+  { id: 'comments', group: '图片', name: '评论和回复', method: 'GET', path: '/memes/{id}/comments' },
+  { id: 'comment', group: '图片', name: '提交评论', method: 'POST', path: '/memes/{id}/comments' },
+  { id: 'comment_avatar', group: '图片', name: '评论作者头像', method: 'GET', path: '/comments/{id}/avatar' },
+  { id: 'comment_vote', group: '图片', name: '拒绝待审投票', method: 'PUT', path: '/comments/{id}/vote' },
+  { id: 'comment_delete', group: '图片', name: '删除本人评论', method: 'DELETE', path: '/comments/{id}' },
   { id: 'tags', group: '图片', name: '标签', method: 'GET', path: '/tags', shows: 'counts' },
   { id: 'series', group: '图片', name: '合集', method: 'GET', path: '/series', shows: 'counts' },
   { id: 'categories', group: '图片', name: '分类和封面', method: 'GET', path: '/categories' },
@@ -36,9 +42,15 @@ export const CALLS: readonly Call[] = [
   { id: 'logoutAll', group: '账号', name: '退出所有设备', method: 'POST', path: '/me/logout-all' },
   { id: 'reset', group: '账号', name: '重置密码', method: 'POST', path: '/auth/reset-password' },
   { id: 'me', group: '账号', name: '当前账号', method: 'GET', path: '/me', needsLogin: true, shows: 'face' },
+  { id: 'public_profile', group: '账号', name: '公开主页', method: 'GET', path: '/users/{id}' },
+  { id: 'public_avatar', group: '账号', name: '公开头像', method: 'GET', path: '/users/{id}/avatar' },
   { id: 'edit', group: '账号', name: '改资料', method: 'PATCH', path: '/me', shows: 'face' },
   { id: 'upload_avatar', group: '账号', name: '上传头像', method: 'PUT', path: '/me/avatar', shows: 'face' },
   { id: 'my_avatar', group: '账号', name: '自定义头像', method: 'GET', path: '/me/avatar', needsLogin: true, shows: 'face' },
+  { id: 'submissions', group: '账号', name: '我的投稿', method: 'GET', path: '/me/submissions', needsLogin: true },
+  { id: 'notifications', group: '账号', name: '我的消息', method: 'GET', path: '/me/notifications', needsLogin: true },
+  { id: 'read_notifications', group: '账号', name: '标记消息已读', method: 'POST', path: '/me/notifications/read' },
+  { id: 'submit', group: '账号', name: '拒绝无效投稿', method: 'POST', path: '/me/submissions' },
   { id: 'password', group: '账号', name: '改密码', method: 'PUT', path: '/me/password' },
   { id: 'recovery', group: '账号', name: '换恢复码', method: 'POST', path: '/me/recovery-code' },
   { id: 'remove', group: '账号', name: '注销', method: 'DELETE', path: '/me' },
@@ -57,6 +69,7 @@ export interface Options {
 }
 
 export function pathOf({ id, path }: Call, { picture, avatar, size, sort }: Options): string {
+  if (path.startsWith('/users/')) return path.replace('{id}', '1');
   const address = path.replace('{id}', String(id === 'avatar' ? avatar : picture));
   if (id === 'list') return `${address}?sort=${sort}`;
   if (id === 'suggestions') return `${address}?q=hao`;
@@ -80,8 +93,12 @@ export interface Run {
 }
 
 /** 没有登录的访客看要登录的东西，回答 401 才是对的 */
-export const isFine = (call: Call, { code }: Run, writes: boolean) =>
-  code === (call.needsLogin && !writes ? 401 : 200);
+export function isFine(call: Call, { code }: Run, writes: boolean) {
+  if (call.id === 'submit') return code === 422;
+  if (call.id === 'comment_vote') return code === 404;
+  if (code === 404 && (call.path.startsWith('/users/') || call.id === 'comment_avatar')) return true;
+  return code === (call.needsLogin && !writes ? 401 : 200);
+}
 
 export function stateOf(call: Call, run: Run | undefined, writes: boolean): State {
   if (!run) return 'skip';

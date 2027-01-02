@@ -2,7 +2,7 @@
 
 **v1.3.0 · Phase 4.1D**　[OpenAPI 3.1](./openapi.json) · [TypeScript 客户端](../frontend/naiwa.ts) · [静态样例](./mock/all.json) · [项目启动说明](../README.md)
 
-共 24 个操作。本文详述 10 个图库操作，另见 [14 个账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本版有权限变化，原有三个点赞相关操作均需登录。Mock 提供 24 张示例图片和 2 个头像。
+共 36 个操作。本文介绍图库和公开主页，另见 [账号及头像操作](ACCOUNTS.md) 和 [完整清单](API-QUICKSTART.md)。本人点赞、取消点赞和查看自己的完整点赞记录均需登录。Mock 提供 24 张示例图片和 2 个头像。
 
 公开 API 写请求的 JSON 仅接受单层对象，正文最大 32 KiB。查询字符串编码后最大 16 KiB，重复筛选可用 `tag`、`exclude_tag`，其他参数各传一次。详见 [Input Validation 与数据库权限](SECURITY.md)。
 
@@ -56,11 +56,23 @@ const hotTags = tags.data.slice(0, 5)
 | 详情 | `GET /memes/{id}` | `api.detail(id)` | `Detail` |
 | 预览、原图、下载 | `GET /memes/{id}/image` | `api.image(id, size, download)` 生成 URL | 二进制 |
 | 相关推荐 | `GET /memes/{id}/related` | `api.related(id, page)` | `Page` |
+| 投稿人与公开点赞 | `GET /memes/{id}/people` | `api.picturePeople(id)` | `PicturePeople` |
+| 图片评论与回复 | `GET /memes/{id}/comments` | `api.comments(id, order, offset, focus)` | `Discussion` |
+| 消息通知 | `GET /me/notifications` | `api.notifications({before, limit, category, unread_only})` | `Inbox` |
+| 标记已读 | `POST /me/notifications/read` | `api.readNotifications({id})` 或 `api.readNotifications({through, category})` | `Success` |
+| 发送评论或回复 | `POST /memes/{id}/comments` | `api.addComment(id, text, replyToId)` | `CommentView` |
+| 评论作者的自定义头像 | `GET /comments/{id}/avatar` | `api.commentAvatar(id)` | PNG |
+| 评论赞踩 | `PUT /comments/{id}/vote` | `api.voteComment(id, choice)` | `likes` 和 `choice` |
+| 删除本人评论或回复 | `DELETE /comments/{id}` | `api.deleteComment(id)` | `Success` |
+| 公开主页 | `GET /users/{id}` | `api.publicProfile(id, {tab, include_comments, limit, cursor})` | `PublicPage` |
+| 公开自定义头像 | `GET /users/{id}/avatar` | `api.publicAvatar(id)` 生成 URL | PNG |
 | 边打字边猜搜索词 | `GET /suggestions` | `api.suggestions(q)` | `Suggestions` |
 | 全部标签、热门标签 | `GET /tags` | `api.tags()` | `Facets` |
 | 系列 | `GET /series` | `api.series()` | `Facets` |
 | 分类页的标签、系列及封面 | `GET /categories` | `api.categories()` | `Categories` |
 | 已点赞列表 | `GET /me/likes` | `api.liked(page)` | `Page` |
+| 提交图片 | `POST /me/submissions` | `api.submitPicture(file)` | `Submission` |
+| 我的投稿 | `GET /me/submissions` | `api.submissions(before, focus)` | `SubmissionHistory` |
 | 点赞 | `PUT /memes/{id}/like` | `api.setLiked(id, true)` | `LikeResult` |
 | 取消点赞 | `DELETE /memes/{id}/like` | `api.setLiked(id, false)` | `LikeResult` |
 
@@ -100,6 +112,57 @@ type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 [![搜索向日葵后，Mock 接口返回编号 9。页面再按编号请求原图，接口查找记录并读取图片文件。](diagrams/api.svg)](diagrams/api.svg)
 
 以 Mock 里的“向日葵奶蛙”为例，先请求 `GET /api/v1/memes?q=向日葵`，从结果中取出 `id` 为 `9` 的记录。要显示原图，再请求 `GET /api/v1/memes/9/image`。列表只返回图片信息，图片接口才返回文件。
+
+### 图片评论与回复
+
+登录后提交 JSON，正文 `text` 去掉首尾空白后为 1 到 300 个字符。回复时加上 `reply_to_id`，值为同一张图下已通过的评论或回复编号。每个账号、每个来源每分钟各限 10 次。作者由当前会话确定。返回 `pending` 表示等待审核，`rejected` 表示未通过，这两种状态仅本人和本机管理端可见。只有 `approved` 可公开展示、回复或投票。
+
+列表中的 `data` 先列主评论再列其回复。`root_id` 为所属主评论编号，主评论自身为 null。回复另一条回复时 `reply_to` 为被回复者昵称。按 `order=hot`（默认，赞数优先）或 `order=new`（最新优先）查询，本人的主评论置顶。每次返回最多 20 条主评论和各自的回复。用 `next_offset` 作为下一次的 `offset`，为 null 时结束。`total` 只统计当前访问者可见的评论和回复。
+
+评论区展示昵称、头像，点头像或昵称进入 `/user/{id}`，主页是否开放仍由本人决定。自定义头像按可见评论编号读取，官方头像按 `author.avatar_id` 读取。删除主评论会清除整组回复，删除单条回复只清除该条和其他回复对它的引用。投票参数 `choice` 为 `up`、`down` 或 null（取消），每个账号只保留一个选择，和图片点赞分开。
+
+从主页或消息打开 `/picture/NW-000029?comment=123` 时，列表请求带 `focus=123`。目标可以是该图下已通过的发言，或登录用户本人被退回的发言（含 `reason`），所在主评论和回复整组排在最前面，后续翻页保留相同的 `focus`。目标已删除、无权查看或属于其他图片时按普通顺序返回，网站提示找不到该发言。
+
+### 消息通知
+
+登录后可查询自己的站内消息，接收消息无需公开主页。评论审核通过时，主评论通知当时的投稿人，回复只通知直接被回复的发言者。自己发给自己、没有收件人、待审或退回的发言均不产生互动通知。投稿、评论和回复审核完成时另发一条结果给作者，升级前已审核的内容和已有点赞不补发。
+
+`GET /me/notifications?category=all` 返回 `user_id`、当前分类的未读总数 `unread`、消息列表 `data` 和下一页的 `next_before`。按消息编号倒序，默认 20 条，最多 50 条。翻页时将 `next_before` 传给 `before`，值为 null 时结束。只查未读数时传 `limit=0`。
+
+`category` 可选 `all`（全部）、`likes`（点赞）、`comments`（评论和回复）、`reviews`（审核结果）。任一分类都能叠加 `unread_only=true`。服务端先筛选再分页，翻页时保留筛选条件。导航红点用 `category=all&limit=0`。为兼容旧客户端，省略 `category` 时默认只含评论和回复，`include_likes` 和 `include_reviews` 分别决定是否包含点赞和审核结果。显式传入分类时忽略这两个旧选项。
+
+互动消息含 `id`、类型 `kind`、作者 `author`、正文 `text`、图片编号 `meme_id` 和名称 `name`、发言编号 `comment_id`、通知时间 `created_at` 和已读状态 `read`。
+
+| kind | 收件人 | 点击去向 |
+|---|---|---|
+| `submission` | 收到主评论的投稿人 | 新评论 |
+| `reply` | 被直接回复的发言者 | 新回复 |
+| `submission_like` | 被点赞图片的投稿人 | 图片详情，`text` 和 `comment_id` 为 null |
+| `comment_like`、`reply_like` | 被点赞的评论或回复的作者 | [定位被点赞的发言](#图片评论与回复) |
+| `submission_review` | 投稿人 | 已收录图片，无可用图片时定位到自己的投稿记录 |
+| `comment_review`、`reply_review` | 发言人 | 定位到本人通过或退回的发言 |
+
+审核结果没有 `author`，增加 `outcome`（`approved` 或 `rejected`）、`reason`（仅退回时有值）和 `submission_id`。投稿结果带投稿编号，`text` 和 `comment_id` 为 null。退回、下架或更换投稿人后，`meme_id` 和 `name` 为 null。发言结果带 `text` 和 `comment_id`，`submission_id` 为 null。
+
+点赞通知按最新的公开设置决定身份。只有点赞人同时公开主页和喜欢列表，`author` 才提供公开资料，自定义头像走 `GET /users/{id}/avatar`。否则 `author` 为 null，界面显示「有人」。重复点赞不会增加消息或重置已读状态，取消点赞或改为踩会撤销通知。重新点赞视为一次新操作。
+
+`POST /me/notifications/read` 提交 `{"id": 123}` 标记单条，或提交 `{"through": 123, "category": "likes"}` 标记截至该条的所有可见点赞消息。批量操作沿用列表的分类，编号必须来自本人该分类的消息列表。其他分类和此后收到的消息保留未读状态。重复操作、消息已移除或编号不属于本人都返回成功，不改变其他人的记录。删除发言会同时删除对应通知。图片隐藏、投稿归属解除或回复对象删除后，对应互动消息不再显示，也不计入未读数。
+
+### 用户投稿
+
+两个接口都要求登录，使用当前会话识别投稿人。上传用 `Content-Type: application/octet-stream`，请求体是一张不超过 5 MiB 的静态 JPEG 或 PNG，最多 1200 万像素，长边不超过 8192 像素。服务器按图片内容解码、校正方向并去除元数据。格式或尺寸无效返回 422，上传过大返回 413，重复图片返回 409。每个账号最多同时待审 10 张，同一来源或账号每分钟最多提交 10 次，超限返回 429。
+
+成功返回 200 和投稿记录。`id` 是投稿编号，和收录编号相互独立。待审时 `status` 为 `pending`，本人能看到小图 `thumbnail`。通过后为 `accepted`，只有图片仍在展示且仍属本人时才返回 `meme_id` 和当前名称。退回时为 `rejected`，`reason` 给出原因。审核完成后清除暂存图和小图。`created_at` 为投稿时间，`reviewed_at` 为处理时间。`GET /me/submissions?focus=123` 在首页优先返回本人的指定记录，后续翻页保留 `focus` 避免重复。其余记录按投稿编号倒序，每次最多 20 条，下一页用 `?before=` 加上 `next_before`，为 null 时结束。
+
+### 公开主页
+
+`GET /users/{id}` 用数字编号查找。未公开、已注销或不存在的用户均返回 404。返回的 `profile` 包含编号、昵称、头像信息、简介、可见投稿数 `posts`、这些投稿的累计获赞 `received` 和公开喜欢数 `likes`。喜欢列表未公开时，`likes` 为 null，动态里也不含点赞。自定义头像使用 `GET /users/{id}/avatar`，每次读取都重新检查公开状态。
+
+`tab` 可选 `feed`（默认）、`post` 或 `like`。访问未公开的喜欢列表返回 404。每条 `data` 记录包含 `kind`、UTC 时间 `at` 和 `picture`。网站用 `tab=feed&include_comments=true` 同时获取投稿、公开点赞和已通过的评论与回复。省略 `include_comments` 时保留原有投稿、点赞两种动态。投稿和喜欢两个栏目不混入评论。
+
+发言动态的 `kind` 为 `comment`，另含 `comment_id`、`text`、`is_reply` 和被回复者昵称 `reply_to`。原回复删除后，仍可根据 `is_reply` 识别回复，昵称为 null。按收录、点赞或发言时间倒序，同一时间按图片编号降序、投稿优先、点赞其次、评论编号降序排列。下架和已合并的旧编号不展示。每页默认 20 条，最多 50 条。`next_cursor` 为 null 表示结束，切换用户、栏目、评论选项或喜欢可见性后应从头查询。`liked_ids` 始终指当前访客自己点过赞的图片。
+
+`GET /memes/{id}/people` 返回 `contributor` 和 `likers`。没有归属或投稿人未公开主页时，前者为 null。后者仅含同时公开主页和喜欢列表的最近 8 人，同一时刻按用户编号降序。各条目只含 `id`、`nickname`、`avatar_id` 和 `has_custom_avatar`。图片的总点赞数包括未公开的点赞。
 
 ### GET /explore-neighbors
 

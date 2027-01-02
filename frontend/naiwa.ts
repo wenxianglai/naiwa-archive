@@ -20,18 +20,81 @@ export type Category = { name: string; count: number; covers: number[] }
 export type Categories = { tags: Category[]; series: Category[] }
 export type LikeResult = { data: { id: number; liked: boolean; likes: number } }
 export type Profile = {
-  readonly id: number // 用户 ID
-  username: string // 昵称，可以重名
-  readonly login_name?: string | null // 登录用户名，设置后不能更改
-  readonly display_name: string // 昵称#用户 ID
+  readonly id: number
+  username: string
+  readonly login_name?: string | null
+  readonly display_name: string
   avatar_id: number | null
   custom_avatar?: string | null
+  bio: string
+  profile_public: boolean
+  likes_public: boolean
+}
+export type PublicPerson = { id: number; nickname: string; avatar_id: number | null; has_custom_avatar: boolean }
+export type PicturePeople = { contributor: PublicPerson | null; likers: PublicPerson[] }
+export type CommentVote = 'up' | 'down' | null
+export type CommentOrder = 'hot' | 'new'
+export type CommentView = {
+  id: number
+  root_id: number | null
+  reply_to_id: number | null
+  reply_to: string | null
+  author: PublicPerson
+  text: string
+  created_at: string
+  status: 'pending' | 'approved' | 'rejected'
+  reason?: string | null
+  likes: number
+  vote: CommentVote
+}
+export type Discussion = { data: CommentView[]; total: number; next_offset: number | null }
+export type MessageItem = {
+  id: number
+  name: string | null
+  created_at: string
+  read: boolean
+} & (
+  | { kind: 'reply' | 'submission'; meme_id: number; comment_id: number; author: PublicPerson; text: string }
+  | { kind: 'comment_like' | 'reply_like'; meme_id: number; comment_id: number; author: PublicPerson | null; text: string }
+  | { kind: 'submission_like'; meme_id: number; comment_id: null; author: PublicPerson | null; text: null }
+  | ({ outcome: 'approved' | 'rejected'; reason: string | null } & (
+    | { kind: 'submission_review'; submission_id: number; meme_id: number | null; comment_id: null; text: null }
+    | { kind: 'comment_review' | 'reply_review'; submission_id: null; meme_id: number; comment_id: number; text: string }
+  ))
+)
+export type Inbox = { user_id: number; unread: number; data: MessageItem[]; next_before: number | null }
+export type NotificationCategory = 'all' | 'likes' | 'comments' | 'reviews'
+type NotificationScope = { category?: NotificationCategory; include_likes?: boolean; include_reviews?: boolean }
+type NotificationQuery = NotificationScope & { before?: number; limit?: number; unread_only?: boolean }
+export type ProfileTab = 'feed' | 'post' | 'like'
+export type ProfileEvent = { at: string; picture: MemeResponse } & (
+  | { kind: 'post' | 'like' }
+  | { kind: 'comment'; comment_id: number; text: string; is_reply: boolean; reply_to: string | null }
+)
+type ProfileOptions = Pagination & { tab?: ProfileTab; include_comments?: boolean }
+export type PublicPage = {
+  profile: PublicPerson & { bio: string; posts: number; received: number; likes: number | null }
+  data: ProfileEvent[]
+  liked_ids: number[]
+  next_cursor: string | null
 }
 export type Me = { data: Profile }
 export type WithRecovery = Me & { recovery_code: string }
+export type Submission = {
+  id: number
+  status: 'pending' | 'accepted' | 'rejected'
+  created_at: string
+  reviewed_at: string | null
+  reason: string | null
+  name: string | null
+  meme_id: number | null
+  thumbnail: string | null
+}
+export type SubmissionHistory = { data: Submission[]; next_before: number | null }
 export type AvatarList = { data: { id: number; name: string }[]; allow_custom_avatar?: boolean }
 export type Registration = { username: string; login_name?: string; password: string; avatar_id?: number | null }
-export type UpdateProfile = { username?: string; avatar_id?: number | null } | { login_name: string; current_password: string }
+export type UpdateProfile = Partial<Pick<Profile, 'username' | 'avatar_id' | 'bio' | 'profile_public' | 'likes_public'>>
+  | { login_name: string; current_password: string }
 export type LoginAccount = string | number
 
 function accountFields(account: LoginAccount) {
@@ -77,7 +140,7 @@ const REQUEST_TIMEOUT = 15_000
 
 export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Promise<string>) {
   const root = base.replace(/\/+$/, '')
-  async function request<T>(path: string, method = 'GET', params: Search = {}, payload?: object | Blob | Uint8Array): Promise<T> {
+  async function request<T>(path: string, method = 'GET', params: Search | ProfileOptions | {before?: number; focus?: number} | {order: CommentOrder; offset: number; focus?: number} = {}, payload?: object | Blob | Uint8Array): Promise<T> {
     const qs = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value == null || value === '') continue
@@ -149,8 +212,26 @@ export function createNaiwa(base = '/api/v1', challenge?: (action: string) => Pr
     logout: () => write<Success>('/auth/logout', 'POST', undefined, 'signout'),
     logoutAll: () => write<Success>('/me/logout-all', 'POST', undefined, 'signout'),
     me: () => request<Me>('/me'),
+    notifications: (query: NotificationQuery = {}) =>
+      request<Inbox>('/me/notifications', 'GET', query),
+    readNotifications: (change: {id: number} | ({through: number} & NotificationScope)) =>
+      write<Success>('/me/notifications/read', 'POST', change),
+    publicProfile: (id: number, query: ProfileOptions = {}) =>
+      request<PublicPage>('/users/' + id, 'GET', query),
+    publicAvatar: (id: number) => root + '/users/' + id + '/avatar',
+    picturePeople: (id: number) => request<PicturePeople>('/memes/' + id + '/people'),
+    comments: (id: number, order: CommentOrder = 'hot', offset = 0, focus?: number) =>
+      request<Discussion>('/memes/' + id + '/comments', 'GET', {order, offset, focus}),
+    addComment: (id: number, text: string, reply_to_id: number | null = null) =>
+      write<CommentView>('/memes/' + id + '/comments', 'POST', {text, reply_to_id}),
+    commentAvatar: (id: number) => root + '/comments/' + id + '/avatar',
+    voteComment: (id: number, choice: CommentVote) =>
+      write<{likes: number; choice: CommentVote}>('/comments/' + id + '/vote', 'PUT', {choice}),
+    deleteComment: (id: number) => write<Success>('/comments/' + id, 'DELETE'),
     updateProfile: (fields: UpdateProfile) => write<Me>('/me', 'PATCH', fields),
     uploadAvatar: (file: Blob | Uint8Array) => write<Me>('/me/avatar', 'PUT', file),
+    submitPicture: (file: Blob | Uint8Array) => write<Submission>('/me/submissions', 'POST', file),
+    submissions: (before?: number, focus?: number) => request<SubmissionHistory>('/me/submissions', 'GET', {before, focus}),
     myAvatarImage: (version?: string | null) =>
       root + '/me/avatar' + (version ? '?v=' + encodeURIComponent(version) : ''),
     changePassword: (current_password: string, new_password: string) =>

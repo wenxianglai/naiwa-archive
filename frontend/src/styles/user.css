@@ -1,0 +1,430 @@
+.page-user {
+  .skeleton :is(.user-caption, .user-name) {
+    display: grid;
+    gap: 10px;
+    padding-block: 6px;
+  }
+
+  .skeleton .user-counts .sk {
+    margin: 6px auto;
+  }
+
+  .skeleton :is(.user-images > span, .user-icon) {
+    background: var(--sk-fill);
+  }
+
+  @media (max-width: 767px) {
+    .skeleton .user-name {
+      padding-top: 14px;
+      justify-items: center;
+    }
+  }
+
+  .content {
+    position: relative;
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding-top: 16px;
+    gap: 0;
+  }
+
+  .user-actions {
+    position: absolute;
+    inset: 30px 24px auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+
+  .user-actions .button {
+    pointer-events: auto;
+    padding: 0;
+    gap: 4px;
+  }
+
+  .user-back.button {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .user-share .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .user-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 126px 24px 60px;
+  }
+
+  .user-head img,
+  .user-avatar-wait,
+  .user-empty img {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+
+  .user-name {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 12px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .user-name h1 {
+    color: var(--ink);
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 700;
+    letter-spacing: -.4px;
+  }
+
+  .user-name p {
+    width: 100%;
+  }
+
+  .user-counts {
+    display: flex;
+    align-items: center;
+    padding: 0 32px;
+    gap: 32px;
+    color: var(--muted);
+    text-align: center;
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .user-counts::before {
+    content: '';
+    width: 1px;
+    height: 24px;
+    background: var(--line);
+  }
+
+  .user-counts p:first-child {
+    order: -1;
+  }
+
+  .user-counts strong {
+    display: block;
+    color: var(--ink);
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+  }
+
+  .user-tabs {
+    display: flex;
+    align-self: flex-start;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid rgba(199, 199, 204, .75);
+    border-radius: 9999px;
+  }
+
+  .user-tabs a {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 9999px;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 22px;
+    font-weight: 500;
+    transition: background-color var(--control-fade), color var(--control-fade);
+  }
+
+  .user-tabs span {
+    min-width: 22px;
+    padding: 0 6px;
+    border-radius: 9999px;
+    background: var(--panel);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .user-tabs a[aria-current] {
+    color: var(--ink);
+    background: var(--panel);
+    font-weight: 600;
+  }
+
+  .user-tabs a[aria-current] span {
+    background: white;
+  }
+
+  .gallery {
+    margin-top: 24px;
+  }
+
+  .user-event {
+    display: flex;
+    gap: 16px;
+    padding-top: 24px;
+  }
+
+  .user-icon {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--panel);
+  }
+
+  .user-icon .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .user-event-body,
+  .user-caption {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .user-event-body {
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .user-event:last-child .user-event-body {
+    border: 0;
+  }
+
+  .user-caption > p:first-child {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 24px;
+  }
+
+  .user-caption time {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .user-quote {
+    max-width: 920px;
+    padding-top: 10px;
+    line-height: 26px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .user-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-top: 12px;
+  }
+
+  .user-images > :is(a, span) {
+    position: relative;
+    width: 104px;
+    height: 104px;
+    max-width: 100%;
+    overflow: hidden;
+    border-radius: 16px;
+  }
+
+  .user-images img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 25%;
+    transition: transform 180ms var(--press-ease);
+  }
+
+  [data-kind="post"] .user-images a {
+    width: auto;
+    height: 260px;
+  }
+
+  [data-kind="talk"] .user-event-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+  }
+
+  [data-kind="talk"] .user-images {
+    padding: 0;
+  }
+
+  [data-kind="talk"] .user-images > span {
+    width: 88px;
+    height: 108px;
+  }
+
+  .user-event[data-kind="talk"]:is(:hover, :focus-visible) .user-quote {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .user-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 72px 0;
+  }
+
+  .user-empty img {
+    width: 96px;
+    height: 96px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .user-tabs a:hover {
+      color: var(--ink);
+    }
+
+    .user-images a:hover img {
+      transform: scale(1.04);
+    }
+  }
+
+  .user-images a:is(:active, [data-press]) img {
+    transform: scale(.97);
+    transition-duration: 120ms;
+  }
+
+  @media (max-width: 767px) {
+    .header,
+    .tabbar,
+    .user-share-label {
+      display: none;
+    }
+
+    .content {
+      padding: 0 16px max(32px, env(safe-area-inset-bottom));
+    }
+
+    .user-actions {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      margin: 0 -16px;
+      padding: max(6px, env(safe-area-inset-top)) 8px 6px;
+      background: white;
+      pointer-events: auto;
+    }
+
+    .user-actions .button {
+      border: 0;
+      height: 44px;
+      min-width: 44px;
+      gap: 0;
+    }
+
+    .user-actions .icon {
+      width: 24px;
+      height: 24px;
+    }
+
+    .user-share:not(:has(.user-share-label)) .icon {
+      display: none;
+    }
+
+    .user-head {
+      flex-direction: column;
+      text-align: center;
+      padding: 0 0 20px;
+      gap: 0;
+    }
+
+    .user-head img,
+    .user-avatar-wait {
+      width: 80px;
+      height: 80px;
+    }
+
+    .user-name {
+      display: block;
+    }
+
+    .user-name h1 {
+      font-size: 20px;
+      line-height: 28px;
+      letter-spacing: -.3px;
+      padding-top: 12px;
+    }
+
+    .user-name p {
+      padding-top: 6px;
+      font-size: 14px;
+      line-height: 20px;
+    }
+
+    .user-counts {
+      padding: 16px 0 0;
+      gap: 28px;
+    }
+
+    .user-tabs {
+      align-self: center;
+    }
+
+    .user-tabs a {
+      padding: 0 clamp(6px, calc(10vw - 22px), 18px);
+      height: 44px;
+    }
+
+    .user-event {
+      gap: 12px;
+    }
+
+    .user-icon {
+      width: 40px;
+      height: 40px;
+    }
+
+    .user-images {
+      gap: 8px;
+    }
+
+    .user-images > :is(a, span) {
+      width: 68px;
+      height: 68px;
+      border-radius: 12px;
+    }
+
+    [data-kind="post"] .user-images a {
+      height: 150px;
+    }
+
+    [data-kind="talk"] .user-event-body {
+      gap: 16px;
+    }
+
+    [data-kind="talk"] .user-images > span {
+      width: 72px;
+      height: 88px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .user-tabs a,
+    .user-images a img {
+      transition: none;
+    }
+
+    .user-images a:is(:hover, :active, [data-press]) img {
+      transform: none;
+      opacity: .85;
+    }
+  }
+}

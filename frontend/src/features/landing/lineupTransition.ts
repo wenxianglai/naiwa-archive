@@ -12,6 +12,7 @@ export function createLineupTransition(
   lineup: HTMLElement,
   enter: HTMLElement,
   gallery: HTMLElement,
+  footer: HTMLElement | null = null,
 ) {
   const tourHeading = tour.querySelector<HTMLElement>('.big')!;
   const tourRow = tour.querySelector<HTMLElement>('.tour-row')!;
@@ -61,7 +62,7 @@ export function createLineupTransition(
     if (!span) return;
     span = 0;
     // 无条件清理 .enter 的行内样式，避免从桌面端缩到手机端后覆盖 sticky 隐藏位移。
-    for (const element of [tourHeading, tourRow, tourNext, ...endLines, enter, ...allFrogs]) {
+    for (const element of [tourHeading, tourRow, tourNext, ...endLines, enter, ...allFrogs, ...(footer ? [footer] : [])]) {
       element.style.transform = element.style.opacity = '';
     }
     tour.classList.remove('paging');
@@ -133,18 +134,25 @@ export function createLineupTransition(
       node.style.opacity = String(fade(u, 0, .55));
     }
 
+    if (footer) {
+      const footerP = fade(p, .24, .96);
+      const footerLeft = 1 - footerP;
+      footer.style.transform = `translateY(${offset + .12 * span * footerLeft}px)`;
+      footer.style.opacity = String(fade(p, .30, .94));
+    }
+
     if (progress !== target) frame = requestAnimationFrame(draw);
   }
 
   function update(
     tourTop: number,
     lineupTop: number,
-    galleryBottom: number,
+    tailBottom: number,
     viewportHeight: number,
     direct: boolean,
   ) {
-    const lineupHeight = galleryBottom - lineupTop;
-    const distance = Math.min(viewportHeight, lineupHeight);
+    const tailHeight = tailBottom - lineupTop;
+    const distance = Math.min(viewportHeight, tailHeight);
     if (distance <= 0 || tourTop > 1 || lineupTop > viewportHeight + 1) {
       lastEndpoint = undefined;
       return clear();

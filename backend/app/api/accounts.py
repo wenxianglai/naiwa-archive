@@ -95,7 +95,7 @@ def me(request: Request) -> Me:
         return auth.profile(auth.current(db, request))
 
 
-@router.patch("/me", summary="更改昵称或官方头像，或为旧账号设置登录用户名", responses=NAME_RESPONSES)
+@router.patch("/me", summary="修改资料和公开范围，或为旧账号设置登录用户名", responses=NAME_RESPONSES)
 def edit(body: EditProfile, request: Request) -> Me:
     if body.login_name is not None and body.current_password is not None:
         check_throttle(request, CREDENTIALS, operation="set-login-name")
@@ -110,9 +110,21 @@ def edit(body: EditProfile, request: Request) -> Me:
     old_avatar = None
     with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
-        if body.username is not None:
+        if body.username is not None and body.username != user.username:
+            auth.require_feature(user, "name")
             user.username = body.username
-        if "avatar_id" in body.model_fields_set:
+        if body.bio is not None:
+            user.bio = body.bio
+        if body.profile_public is not None:
+            user.profile_public = body.profile_public
+            if not user.profile_public:
+                user.likes_public = False
+        if body.likes_public is not None:
+            if body.likes_public and not user.profile_public:
+                raise auth.AccountError(422, "INVALID_ARGUMENT", "请先开启公开主页")
+            user.likes_public = body.likes_public
+        if "avatar_id" in body.model_fields_set and (body.avatar_id != user.avatar_id or user.custom_avatar):
+            auth.require_feature(user, "avatar")
             auth.validate_avatar(db, body.avatar_id)
             old_avatar = auth.retire_avatar(request.app.state.root, user)
             user.avatar_id = body.avatar_id
@@ -130,10 +142,11 @@ def edit(body: EditProfile, request: Request) -> Me:
 def upload_avatar(request: Request, raw: bytes = Body(media_type="application/octet-stream")) -> Me:
     check_throttle(request, CREDENTIALS)
     with auth.transaction(request, write=False) as db:
-        auth.current(db, request)
+        auth.require_feature(auth.current(db, request), "avatar")
     png = auth.encode_user_avatar(raw)
     with auth.transaction(request) as db:
         user = auth.current(db, request, write=True)
+        auth.require_feature(user, "avatar")
         new_path, old_path = auth.save_user_avatar(request.app.state.root, user, png)
         result = auth.profile(user)
     auth.finish_avatar(new_path, keep=True, suffix=".upload-pending")

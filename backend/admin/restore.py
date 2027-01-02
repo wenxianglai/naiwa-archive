@@ -83,8 +83,11 @@ def add_reports(root: Path, pictures: list[dict]) -> None:
         if reports.resolve() != reports:
             return
         for file in reports.glob("*.json"):
-            if file.stem in waiting and file.stem not in reviews and (report := _current(file, None)):
+            if file.stem in waiting and (report := _current(file, reviews.get(file.stem))):
                 waiting[file.stem]["restore_issues"] = report.issues
+                png = file.with_suffix(".png")
+                if report.restored and not png.is_symlink() and png.is_file():
+                    waiting[file.stem]["restored"] = report.restored
 
 
 def _target(root: Path, digest: str, light: Path | None) -> Path:
@@ -220,12 +223,24 @@ def _worker(command: list[str], env: dict[str, str]):
             raise RuntimeError("模型进程异常退出")
 
 
-def preview(root: Path, raw: bytes) -> Preview:
+def require_scan(root: Path, digest: str) -> None:
+    file = _target(root, digest, light_models()).with_suffix(".json")
+    report = _current(file, _reviews(root / ".restore").get(digest))
+    if report is None:
+        raise HTTPException(409, "请先完成水印检测，再审核通过")
+    if "watermark" in report.issues:
+        raise HTTPException(409, "疑似有水印，不能收录")
+
+
+def preview(root: Path, raw: bytes, *, scan_only: bool = False) -> Preview:
     digest = sha256(raw).hexdigest()
     light = light_models()
     target = _target(root, digest, light)
     review_dir = root.resolve() / ".restore"
-    if cached := _cached(target, review_dir, raw):
+    if scan_only:
+        if existing := _current(target.with_suffix(".json"), _reviews(review_dir).get(digest)):
+            return existing
+    elif cached := _cached(target, review_dir, raw):
         return cached[0]
     command, env = _command(light)
     if not _running.acquire(blocking=False):
@@ -240,10 +255,18 @@ def preview(root: Path, raw: bytes) -> Preview:
             snapshot.write_bytes(raw)
             out = Path(folder) / "out"
             out.mkdir()
+            if scan_only:
+                command.append("--scan-only")
             _run_preview([*command, "--source", str(snapshot), "--out", str(out),
                           "--review-dir", str(review_dir)], env)
             report = out / f"{digest}.json"
             png = out / f"{digest}.png"
+            if scan_only:
+                scan = _current(report, _reviews(review_dir).get(digest))
+                if scan is None:
+                    raise ValueError("水印检测未完成")
+                report.replace(target.with_suffix(".json"))
+                return scan
             generated = _cached(png, review_dir, raw)
             if not generated:
                 raise ValueError("修复结果缺失或不一致")
@@ -260,6 +283,34 @@ def preview(root: Path, raw: bytes) -> Preview:
         _running.release()
 
 
+Stage = Literal["loading", "detecting", "enhancing", "saving"]
+Scene = Literal["keep", "erase", "enhance", "both", "failed"]
+STAGE_PROGRESS: dict[Stage, float] = {
+    "loading": 0.08,
+    "detecting": 0.28,
+    "enhancing": 0.68,
+    "saving": 0.9,
+}
+SCENES: dict[str, Scene] = {
+    "keep": "keep",
+    "erase": "erase",
+    "enhance": "enhance",
+    "both": "both",
+    "failed": "failed",
+}
+STAGES: dict[str, Stage] = {
+    "loading": "loading",
+    "detecting": "detecting",
+    "enhancing": "enhancing",
+    "saving": "saving",
+}
+
+
+class LastOutcome(BaseModel):
+    name: str
+    scene: Scene
+
+
 class Job(BaseModel):
     id: str = ""
     state: Literal["idle", "running", "stopping", "stopped", "done", "failed"] = "idle"
@@ -267,6 +318,9 @@ class Job(BaseModel):
     completed: int = 0
     failed: int = 0
     current: str | None = None
+    stage: Stage | None = None
+    stage_progress: float = 0.0
+    last: LastOutcome | None = None
     counts: dict[str, int] = {"keep": 0, "erase": 0, "enhance": 0, "both": 0}
     error: str | None = None
 
@@ -326,6 +380,7 @@ class Jobs:
 
     def _run(self, files: dict[str, Path], command: list[str], env: dict[str, str]) -> None:
         error = None
+        loaded = False
         try:
             with _worker(command, env) as proc:
                 assert proc.stdin and proc.stdout
@@ -333,17 +388,41 @@ class Jobs:
                     with self.lock:
                         if self.job.state == "stopping":
                             break
+                        initial_stage: Stage = "detecting" if loaded else "loading"
                         self.job.current = path.name
+                        self.job.stage = initial_stage
+                        self.job.stage_progress = STAGE_PROGRESS[initial_stage]
+                    scene = ""
                     with _deadline(proc):
                         print(json.dumps([str(path), digest]), file=proc.stdin, flush=True)
-                        scene = proc.stdout.readline().strip()
+                        while True:
+                            line = proc.stdout.readline()
+                            if not line:
+                                break
+                            token = line.strip()
+                            if token.startswith("stage:"):
+                                step = STAGES.get(token.removeprefix("stage:"))
+                                if step is not None:
+                                    loaded = True
+                                    with self.lock:
+                                        self.job.stage = step
+                                        self.job.stage_progress = STAGE_PROGRESS[step]
+                                continue
+                            scene = token
+                            break
+                    loaded = True
                     with self.lock:
-                        if scene == "failed":
+                        outcome = SCENES.get(scene)
+                        if outcome == "failed":
                             self.job.failed += 1
-                        elif scene in self.job.counts:
-                            self.job.counts[scene] += 1
+                            self.job.last = LastOutcome(name=path.name, scene=outcome)
+                        elif outcome is not None:
+                            self.job.counts[outcome] += 1
+                            self.job.last = LastOutcome(name=path.name, scene=outcome)
                         else:
                             raise ValueError("模型未返回处理结果")
+                        self.job.stage = None
+                        self.job.stage_progress = 0.0
                         self.job.completed += 1
         except subprocess.TimeoutExpired:
             error = "处理图片超时，请稍后再试"
@@ -352,6 +431,8 @@ class Jobs:
         finally:
             with self.lock:
                 self.job.current = None
+                self.job.stage = None
+                self.job.stage_progress = 0.0
                 self.job.error = error
                 self.job.state = "failed" if error else "stopped" if self.job.state == "stopping" else "done"
                 _running.release()

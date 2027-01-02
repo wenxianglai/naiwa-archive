@@ -41,7 +41,8 @@ def database() -> Engine:
         return create_engine(database_url(), pool_size=3, max_overflow=1, pool_timeout=3,
                              pool_pre_ping=True, pool_recycle=600,
                              connect_args={"connect_timeout": 5, "prepare_threshold": None})
-    return create_engine(database_url(), pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    return create_engine(database_url(), pool_size=10, max_overflow=20, pool_pre_ping=True,
+                         connect_args={"connect_timeout": 5})
 
 
 def fixture_database(root: Path) -> Engine:
@@ -71,22 +72,27 @@ def check_schema(engine: Engine, *, restore_revision: str | None = None) -> None
     from app.models import Base
     inspector = inspect(engine)
     required = set(Base.metadata.tables)
+    columns = {"memes": {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"}}
     if restore_revision == "pg_0008":
         required.remove("auth_throttles")
-    images = {"media_version", "name", "merged_into_id", "media_owner_id", "legacy_likes"}
-    users: set[str] = set()
     if restore_revision not in ("pg_0008", "pg_0009"):
-        users.update(("custom_avatar", "login_name"))
+        columns["users"] = {"custom_avatar", "login_name"}
     if restore_revision in ("pg_0008", "pg_0009", "pg_0011"):
         required.difference_update(("comments", "comment_votes", "notifications", "submissions"))
     else:
-        images.add("contributor_id")
-        users.update(("bio", "profile_public", "likes_public"))
+        columns["memes"].add("contributor_id")
         if restore_revision != "pg_0017":
-            images.add("review_pending")
-    if (not required.issubset(inspector.get_table_names()) or
-            not images <= {c["name"] for c in inspector.get_columns("memes")} or
-            not users <= {c["name"] for c in inspector.get_columns("users")}):
+            columns["memes"].add("review_pending")
+        columns["users"].update(("bio", "profile_public", "likes_public"))
+        columns["comments"] = {"reason"}
+        columns["notifications"] = {"liker_id", "liked_meme_id", "liked_comment_id",
+                                    "review_comment_id", "review_submission_id"}
+    if restore_revision in (None, "pg_0020"):
+        columns["users"].add("restrictions")
+        columns["submissions"] = {"activity_hidden"}
+    if not required.issubset(inspector.get_table_names()) or any(
+        not fields <= {c["name"] for c in inspector.get_columns(table)} for table, fields in columns.items()
+    ):
         raise RuntimeError("请先运行 VS Code task「Naiwa: Migrate Database」或 python -m alembic upgrade head")
 
 
@@ -141,6 +147,23 @@ def check_runtime_role(engine: Engine) -> None:
                AND has_column_privilege('public.auth_throttles', 'attempts', 'UPDATE')
                AND has_column_privilege('public.auth_throttles', 'expires_at', 'UPDATE')
                AND has_table_privilege('public.user_likes', 'INSERT')
+               AND has_column_privilege('public.users', 'bio', 'UPDATE')
+               AND has_column_privilege('public.users', 'profile_public', 'UPDATE')
+               AND has_column_privilege('public.users', 'likes_public', 'UPDATE')
+               AND has_column_privilege('public.memes', 'contributor_id', 'UPDATE')
+               AND has_column_privilege('public.meme_merges', 'snapshot', 'SELECT')
+               AND has_column_privilege('public.restore_sources', 'sha256', 'SELECT')
+               AND has_table_privilege('public.comments', 'INSERT')
+               AND has_column_privilege('public.comment_votes', 'choice', 'UPDATE')
+               AND has_column_privilege('public.notifications', 'read_at', 'UPDATE')
+               AND has_table_privilege('public.submissions', 'INSERT')
+               AND has_column_privilege('public.submissions', 'thumbnail', 'SELECT')
+               AND NOT has_column_privilege('public.submissions', 'payload', 'SELECT')
+               AND NOT has_column_privilege('public.submissions', 'status', 'UPDATE')
+               AND NOT has_column_privilege('public.comments', 'status', 'UPDATE')
+               AND has_sequence_privilege('public.comments_id_seq', 'USAGE')
+               AND has_sequence_privilege('public.notifications_id_seq', 'USAGE')
+               AND has_sequence_privilege('public.submissions_id_seq', 'USAGE')
             FROM pg_roles WHERE rolname = current_user
         """).scalar_one()
     if not permitted:

@@ -1,35 +1,39 @@
-// 图片：所有图片的表格，筛选、排序、选中很多张一起改，和上传。
+import { NavIcon } from '../components/NavIcon';
+// 图片：图片墙，筛选、排序、选中很多张一起改，和上传。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
+import { scrollToTop } from '../../scrollMotion';
 import { PageData } from '../components/PageData';
 import { PressButton } from '../components/PressButton';
 import type { Picture } from '../data/api';
 import { api } from '../data/api';
 import { pictures, pictureWith, readLibrary } from '../data/library';
 import { BatchDialog } from '../features/pictures/BatchDialog';
+import { ContributorDialog } from '../features/pictures/ContributorDialog';
 import type { Filter, Sort } from '../features/pictures/filter';
 import { isFound, NO_FILTER, readFilter, sortPictures, writeFilter } from '../features/pictures/filter';
-import { SeriesChips, StatusFilter } from '../features/pictures/FilterBar';
-import { PictureDialog } from '../features/pictures/PictureDialog';
-import { PictureTable } from '../features/pictures/PictureTable';
+import { SeriesChips, StatusFilter, StatusTabs } from '../features/pictures/FilterBar';
+import { PictureEditor, type EditorHandle } from '../features/pictures/PictureEditor';
+import { PictureWall } from '../features/pictures/PictureWall';
 import { startUpload } from '../features/pictures/uploads';
 import { codeOf, count } from '../format';
 import { useDrop, useTitle } from '../hooks';
 import { say } from '../messages';
+import { useCollectionMotion } from '../useCollectionMotion';
 
 const PAGE = 30; // 一次多显示几张
 
 export function PicturesPage() {
   useTitle('图片');
-  return <PageData read={readLibrary}>{() => <Library />}</PageData>;
+  return <PageData read={readLibrary} skeleton="pictures">{() => <Library />}</PageData>;
 }
 
 /** 画好以后，把键盘的焦点交给一张图片的那一行 */
 interface FocusGoal {
   readonly id: number;
-  /** 表格原来的顺序。这张图片不在筛选里了，就用它后面的一张代替，没有就用前面的 */
+  /** 图片墙原来的顺序。这张图片不在筛选里了，就用它后面的一张代替，没有就用前面的 */
   readonly ids: readonly number[];
   readonly on: 'input' | '.row-button';
 }
@@ -48,10 +52,14 @@ function Library() {
   const [params] = useSearchParams();
   const filter = useMemo(() => readFilter(params), [params]);
   const [words, setWords] = useState(filter.q); // 搜索框里的字，地址里的去掉了两边的空格
-  const [sort, setSort] = useState<Sort>({ key: 'date', direction: -1 });
+  const [sort, setSort] = useState<Sort>({ key: 'likes', direction: -1 });
   const [shown, setShown] = useState(PAGE);
+  const wallRef = useCollectionMotion(
+    '.picture-wall li',
+    JSON.stringify([filter.series, filter.tag, filter.status.value, sort.key, sort.direction]),
+  );
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const [isEditingMany, setIsEditingMany] = useState(false);
+  const [editing, setEditing] = useState<'labels' | 'contributors' | null>(null);
   const [goal, setGoal] = useState<FocusGoal | null>(null);
   const firstChipRef = useRef<HTMLButtonElement>(null);
   const clearRef = useRef<HTMLButtonElement>(null);
@@ -65,11 +73,27 @@ function Library() {
   const chosen = all.filter(({ id }) => selected.has(id));
   const isExpanded = shown > PAGE && rows.length > PAGE;
 
-  // 弹窗里的图片，和打开它时表格的顺序。地址里可以写着一张，例如 #/pictures/NW-000042
-  const [open, setOpen] = useState(() => openWith(Number(code?.replace('NW-', ''))));
-  function openWith(id: number) {
-    const picture = pictureWith(id);
-    return picture ? { picture, ids } : null;
+  const [collapsed, setCollapsed] = useState(false);
+  const current = collapsed ? undefined : code ? pictureWith(Number(code.replace(/^NW-/, ''))) : rows[0];
+  const editor = useRef<EditorHandle>(null);
+
+  function beforeLeave(proceed: () => void) {
+    if (editor.current) editor.current.beforeLeave(proceed);
+    else proceed();
+  }
+  function show(id: number) {
+    setCollapsed(false);
+    writeAddress(filter, codeOf(id));
+    const at = ids.indexOf(id);
+    if (at >= shown) setShown(at + 1);
+  }
+  function openPicture(id: number) {
+    const open = () => {
+      flushSync(() => show(id));
+      document.querySelector<HTMLElement>('.page-pictures .edit-layout')?.focus();
+    };
+    if (id === current?.id) open();
+    else beforeLeave(open);
   }
 
   // 筛不中的图片不能还选着，不然会跟着一起下架。改了名称、合集或标签以后，也可能不在筛选里了
@@ -99,13 +123,16 @@ function Library() {
     navigate({ pathname, search: writeFilter(next).toString() }, { replace: true });
   }
   /** 筛选变了以后，从头翻页 */
-  function changeFilter(change: Partial<Filter>) {
-    setShown(PAGE);
-    writeAddress({ ...filter, ...change });
+  function changeFilter(change: Partial<Filter>, input?: string) {
+    beforeLeave(() => {
+      if (input !== undefined) setWords(input);
+      setCollapsed(false);
+      setShown(PAGE);
+      writeAddress({ ...filter, ...change });
+    });
   }
   function clearFilter() {
-    setWords('');
-    changeFilter(NO_FILTER);
+    changeFilter(NO_FILTER, '');
     firstChipRef.current?.focus(); // 刚按的按钮马上就不见了，会把键盘的焦点一起带走
   }
 
@@ -126,46 +153,48 @@ function Library() {
     setGoal({ id: last, ids, on: 'input' });
   }
 
+  const cancelScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => cancelScroll.current?.(), [params, code]);
+
   function backToTop() {
-    const isAtTop = window.scrollY === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: isAtTop ? 'auto' : 'smooth' });
-    // 滚动完再收起多出来的行。有的浏览器没有 scrollend
-    const timer = window.setTimeout(finish, isAtTop ? 0 : 600);
-    window.addEventListener('scrollend', finish);
-    function finish() {
-      window.clearTimeout(timer);
-      window.removeEventListener('scrollend', finish);
+    cancelScroll.current = scrollToTop(() => {
+      firstChipRef.current?.focus({ preventScroll: true });
       setShown(PAGE);
-    }
+    });
   }
 
   return (
-    <main className="page page-pictures" data-drop="松手，上传这些图片">
-      <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
-
-      <div className="tools">
-        <div className="filters">
-          <label className="search">
-            <Icon name="search" />
-            <input
-              id="search"
-              type="search"
-              placeholder="搜索名称、编号、标签、合集"
-              aria-label="搜索图片"
-              value={words}
-              onChange={(event) => {
-                setWords(event.target.value);
-                changeFilter({ q: event.target.value.trim() });
-              }}
-            />
-          </label>
-          <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
-          <button className="button button-quiet" type="button" id="open-upload" onClick={() => startUpload()}>
-            上传图片
-            <Icon name="plus" />
-          </button>
-        </div>
-      </div>
+    <main className="page page-pictures" data-drop="松手，上传这些图片" ref={wallRef}>
+      <header className="tools">
+        <h1 className="title-large">图片</h1>
+        {all.length > 0 && (
+          <div className="picture-tools">
+            <StatusTabs status={filter.status} onChange={(status) => changeFilter({ status })} />
+            <label className="search">
+              <Icon name="search" />
+              <input
+                id="search"
+                type="search"
+                placeholder="名称、编号、标签、合集或投稿人"
+                aria-label="搜索图片"
+                value={words}
+                onChange={(event) => changeFilter({ q: event.target.value.trim() }, event.target.value)}
+              />
+            </label>
+            <div className="intake-buttons" role="group" aria-label="图片工具">
+              <StatusFilter status={filter.status} onChange={(status) => changeFilter({ status })} />
+              <button className="intake-action" data-primary type="button" id="open-upload" onClick={() => startUpload()}>
+                <span className="intake-icon"><NavIcon name="submissions" /></span>
+                上传图片
+                <Icon name="chevron-right" />
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
+      {all.length > 0 && (
+        <SeriesChips series={filter.series} onChange={(series) => changeFilter({ series })} firstRef={firstChipRef} />
+      )}
 
       {filter.tag && (
         <div className="active-tag" id="active-tag">
@@ -186,90 +215,104 @@ function Library() {
         </div>
       )}
 
-      {found.length > 0 && (
-        <PictureTable
-          rows={rows}
-          sort={sort}
-          selected={selected}
-          onSort={setSort}
-          onSelect={select}
-          onOpen={(id) => setOpen(openWith(id))}
-        />
-      )}
-
-      {(found.length > rows.length || isExpanded) && (
-        <div className="more">
-          {found.length > rows.length && (
-            <button
-              className="button button-quiet button-small"
-              type="button"
-              id="more"
-              onClick={() => setShown(shown + PAGE)}
-            >
-              查看更多
-              <Icon name="chevron-down" />
-            </button>
+      {code && !current && !collapsed && <p className="notice-enter" role="alert">没有找到这张图片，请检查编号。</p>}
+      <div className="picture-browser">
+        <div>
+          {found.length > 0 && (
+            <PictureWall
+              current={current?.id}
+              rows={rows}
+              sort={sort}
+              selected={selected}
+              onSort={(next) => code ? setSort(next) : beforeLeave(() => setSort(next))}
+              onSelect={select}
+              onOpen={openPicture}
+            />
           )}
-          {isExpanded && (
-            <button
-              className="button button-quiet button-small back-top"
-              type="button"
-              id="back-top"
-              onClick={backToTop}
-            >
-              跳转上方
-              <Icon name="chevron-down" />
-            </button>
+
+          {(found.length > rows.length || isExpanded) && (
+            <div className="more">
+              {found.length > rows.length && (
+                <button
+                  className="button button-quiet button-small"
+                  type="button"
+                  id="more"
+                  onClick={() => setShown(shown + PAGE)}
+                >
+                  查看更多
+                  <Icon name="chevron-down" />
+                </button>
+              )}
+              {isExpanded && (
+                <button
+                  className="button button-quiet button-small back-top"
+                  type="button"
+                  id="back-top"
+                  onClick={backToTop}
+                >
+                  跳转上方
+                  <Icon name="chevron-down" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {all.length === 0 && (
+            <section className="empty" id="library-empty">
+              <div className="empty-wall" aria-hidden="true">
+                {Array.from({ length: 10 }, (_, i) => <i key={i} />)}
+              </div>
+              <h2 className="title-large">还没有图片</h2>
+              <button className="button" id="open-upload" type="button" onClick={() => startUpload()}>
+                <Icon name="upload" /> 上传图片
+              </button>
+            </section>
+          )}
+          {all.length > 0 && found.length === 0 && (
+            <section className="empty notice-enter" id="no-results">
+              <h2 className="title-large">没有找到图片</h2>
+              <p>换个词，或者清除筛选再试试。</p>
+              <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>
+                清除筛选
+              </button>
+            </section>
           )}
         </div>
-      )}
-
-      {all.length === 0 && (
-        <section className="empty" id="library-empty">
-          <h2 className="title-large">还没有图片</h2>
-          <p>上传的图片会进入待审核队列，通过后才会在网站上展示。</p>
-          <button className="button" type="button" onClick={() => startUpload()}>
-            上传图片
-          </button>
-        </section>
-      )}
-      {all.length > 0 && found.length === 0 && (
-        <section className="empty" id="no-results">
-          <h2 className="title-large">没有找到图片</h2>
-          <p>换个词，或者清除筛选再试试。</p>
-          <button className="button button-quiet" type="button" ref={clearRef} onClick={clearFilter}>
-            清除筛选
-          </button>
-        </section>
-      )}
+        {current && (
+          <PictureEditor
+            ref={editor}
+            key={current.id}
+            picture={current}
+            ids={ids}
+            onShow={show}
+            onClosed={() => beforeLeave(() => {
+              setCollapsed(true);
+              writeAddress(filter);
+              setGoal({ id: current.id, ids, on: '.row-button' });
+            })}
+          />
+        )}
+      </div>
 
       {visible.length > 0 && (
         <BatchBar
           selected={visible}
           total={found.length}
           onSelectAll={() => select(ids, true)}
-          onEdit={() => setIsEditingMany(true)}
+          onEdit={() => setEditing('labels')}
+          onCredit={() => setEditing('contributors')}
           onFinish={finishBatch}
         />
       )}
 
-      {isEditingMany && (
+      {editing === 'contributors' && (
+        <ContributorDialog selected={visible} onSaved={() => finishBatch()} onClosed={() => setEditing(null)} />
+      )}
+      {editing === 'labels' && (
         <BatchDialog
           selected={visible}
           onSaved={() => finishBatch(readLibrary)}
-          onClosed={() => setIsEditingMany(false)}
-        />
-      )}
-      {open && (
-        <PictureDialog
-          first={open.picture}
-          ids={open.ids}
-          onShow={(id) => writeAddress(filter, codeOf(id))}
-          onClosed={(id) => {
-            setOpen(null);
-            writeAddress(filter);
-            setGoal({ id, ids: open.ids, on: '.row-button' });
-          }}
+          onClosed={() => setEditing(null)}
         />
       )}
     </main>
@@ -282,12 +325,13 @@ interface BatchBarProps {
   readonly total: number;
   readonly onSelectAll: () => void;
   readonly onEdit: () => void;
+  readonly onCredit: () => void;
   /** 做完了，收起操作条。给了 refresh 就先等它做完 */
   readonly onFinish: (refresh?: () => Promise<void>) => Promise<void>;
 }
 
 /** 选中一些图片以后，屏幕下方浮出的操作条 */
-function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarProps) {
+function BatchBar({ selected, total, onSelectAll, onEdit, onCredit, onFinish }: BatchBarProps) {
   const editRef = useRef<HTMLButtonElement>(null);
   const exportRef = useRef<HTMLButtonElement>(null);
   const shown = selected.filter(({ deleted }) => !deleted);
@@ -325,6 +369,9 @@ function BatchBar({ selected, total, onSelectAll, onEdit, onFinish }: BatchBarPr
         onClick={onEdit}
       >
         改合集和标签
+      </button>
+      <button className="text-button" type="button" disabled={!shown.length} onClick={onCredit}>
+        设置投稿人
       </button>
       <button
         className="text-button"

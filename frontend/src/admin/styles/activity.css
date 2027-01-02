@@ -1,11 +1,12 @@
 .page-activity {
+container-type: inline-size;
 /* 动态页：一排人、每天做了什么的图表，下面是所有人的热力图，或者一个人的时间线和日历 */
 
 overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 */
 
 /* 四种动态的颜色 */
 [data-kind='like'] {
-  --kind: #D64541;
+  --kind: var(--quiet);
 }
 
 [data-kind='comment'] {
@@ -20,68 +21,88 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   --kind: #1E8E5A;
 }
 
-/* 格子的深浅，做得越多越深 */
-[data-shade='0'] {
-  background: var(--panel);
+[data-shade] {
+  display: grid;
+  place-items: center;
 }
 
-[data-shade='1'] {
-  background: #D0D0D6;
-}
-
-[data-shade='2'] {
-  background: #98989F;
-}
-
-[data-shade='3'] {
-  background: #5C5C61;
-}
-
-[data-shade='4'] {
+[data-shade]::before {
+  content: '';
+  width: var(--diameter);
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
   background: var(--ink);
+  forced-color-adjust: none;
 }
+
+[data-shade='0'] { --diameter: 3px; }
+[data-shade='0']::before { background: var(--line); }
+[data-shade='1'] { --diameter: 5px; }
+[data-shade='2'] { --diameter: 8px; }
+[data-shade='3'] { --diameter: 12px; }
+[data-shade='4'] { --diameter: 16px; }
 
 /* 选看谁的一排头像，放不下时左右滚动 */
 .people {
   display: flex;
   gap: 4px;
-  padding: 6px 0 32px;
-  margin: -6px -10px 0;
+  padding: 2px 8px;
+  margin: 0 -8px 16px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
-/* 十几个人时铺满一行，人少时靠左 */
+@media (prefers-reduced-motion: no-preference) {
+  .people {
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 8px;
+  }
+
+  .people button {
+    scroll-snap-align: start;
+  }
+}
+
+/* 每个人占同样宽的一格 */
 .people button {
   display: flex;
-  flex: 1 0 90px;
+  flex: 0 0 80px;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  max-width: 100px;
-  padding: 4px 0;
+  gap: 6px;
+  padding: 8px 4px;
+  border-radius: 16px;
   color: var(--muted);
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
   white-space: nowrap;
+  transition: color var(--control-fade);
 }
 
-.people button:hover,
+@media (hover: hover) and (pointer: fine) {
+  .people button:hover:not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    color: var(--ink);
+  }
+}
+
 .people button[aria-selected='true'] {
+  background: var(--surface);
+  font-weight: 600;
   color: var(--ink);
 }
 
 .people .avatar {
-  width: 56px;
-  height: 56px;
-  outline: 2px solid transparent;
-  outline-offset: 3px;
-  transition: outline-color 120ms ease-out;
+  width: 48px;
+  height: 48px;
+  outline: 3px solid transparent;
+  outline-offset: 2px;
 }
 
 .people button[aria-selected='true'] .avatar {
-  outline-color: var(--ink);
+  outline-color: var(--hl);
 }
 
 .people-name {
@@ -90,16 +111,11 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   text-overflow: ellipsis;
 }
 
-/* “所有人”的头像是四张小的。只有一张时占满 */
-.four {
+.people .everyone {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(26px, 1fr));
-  gap: 2px;
-}
-
-.four img {
-  min-width: 0;
-  min-height: 0;
+  place-items: center;
+  color: var(--page);
+  background: var(--ink);
 }
 
 .top {
@@ -107,11 +123,15 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 64px;
-  padding-bottom: 8px;
+  min-height: 48px;
+  margin-bottom: 24px;
 }
 
 .person {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -124,7 +144,7 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   font-size: 24px;
 }
 
-.person h1 {
+.person h2 {
   overflow-wrap: anywhere;
 }
 
@@ -151,18 +171,15 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 56px;
-  padding-top: 16px;
 }
 
-.section {
-  padding-top: 48px;
-}
+.person + .cols, .section { margin-top: 56px; }
 
 .halves {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 56px;
-  padding-top: 48px;
+  margin-top: 56px;
 }
 
 .head {
@@ -170,8 +187,8 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 44px;
-  padding-bottom: 12px;
+  min-height: 40px;
+  margin-bottom: 16px;
 }
 
 /* ---------- 每天做了什么，和一天里的 24 个小时 ---------- */
@@ -200,8 +217,32 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 
 .when {
   white-space: nowrap;
+  font-size: 13px;
 }
 
+.likes-chart .key b { font: 600 20px/26px var(--latin); letter-spacing: -.25px; }
+.likes-chart .chart { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
+.likes-chart .plot { height: 232px; gap: 5px; }
+.likes-chart .bar span, .hours .plot .bar span { width: 100%; max-width: 24px; }
+.likes-chart .bar em {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  font: 600 13px/18px var(--latin);
+  white-space: nowrap;
+}
+.likes-chart .bar:first-child em { left: 0; }
+.likes-chart .bar:last-child em { right: 0; }
+.likes-chart .days { grid-column: 1; }
+.likes-chart .days, .hours .days { padding-top: 6px; }
+.likes-chart .days span, .hours .days span { font-size: 13px; line-height: 18px; }
+.likes-chart .days span:last-child { justify-content: flex-end; }
+> .hours { margin-top: 56px; }
+> .hours .chart { padding-top: 0; }
+> .hours .plot .bar span { max-width: none; }
+.activity-series { margin-top: 16px; }
+.activity-series summary { width: fit-content; cursor: pointer; color: var(--muted); }
+.activity-series[open] summary { margin-bottom: 16px; }
+.hours .plot { gap: 5px; }
 .chart {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
@@ -262,7 +303,7 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   min-width: 0;
   height: 100%;
   outline-offset: -2px;
-  transition: opacity 120ms ease-out;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
 }
 
 .bar[data-dim='true'] {
@@ -278,6 +319,10 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   border-bottom: 2px solid var(--page);
   background: var(--kind);
   transition: height 360ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.bar[data-on='true'] span[data-kind='like'] {
+  background: var(--ink);
 }
 
 .bar span:first-child {
@@ -309,7 +354,7 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 }
 
 .hours .plot {
-  height: 160px;
+  height: 110px;
 }
 
 .hours .days {
@@ -338,12 +383,17 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 
 /* ---------- 刚刚 ---------- */
 
+.now,
+.heat-user {
+  transition: background-color var(--control-fade);
+}
+
 .now {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  min-height: 58px;
+  padding: 7px 0;
   text-align: left;
 }
 
@@ -351,11 +401,16 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.now b small {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .now small {
@@ -366,12 +421,15 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 
 .now > img {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: 8px;
   object-fit: cover;
   object-position: 50% 20%;
 }
+
+.now > small { width: 72px; text-align: right; }
+.likes-chart + section .now-face > span:last-child { display: none; }
 
 .now-face {
   position: relative;
@@ -379,8 +437,8 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 }
 
 .now-face .avatar {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
 }
 
 /* 头像右下角的小图标，说明做了什么 */
@@ -439,12 +497,37 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 
 .heat {
   display: grid;
+  row-gap: 2px;
+}
+
+.days span:first-child { justify-content: flex-start; }
+.days span:last-child { justify-content: flex-end; }
+.head.chart-head .chart-switch {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  border-radius: 24px;
+  text-decoration: none;
+}
+.head.chart-head .chart-switch::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border: 1px solid currentColor;
+  background: repeating-linear-gradient(transparent 0 3px, currentColor 3px 4px);
+}
+@container (max-width: 320px) {
+  .head.chart-head { gap: 6px; }
+  .head.chart-head .chart-switch::before { display: none; }
+  .days[data-slot-days='1']:has(span:nth-child(30)) span:nth-child(5) { visibility: hidden; }
 }
 
 .heat-row {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr) 36px;
+  grid-template-columns: 132px minmax(0, 1fr) 32px;
   align-items: center;
   gap: 12px;
 }
@@ -452,14 +535,15 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 .heat-user {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  font-size: 13px;
   min-width: 0;
   text-align: left;
 }
 
 .heat-user .avatar {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   font-size: 14px;
 }
 
@@ -479,15 +563,30 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
 .cells i {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  border-radius: 5px;
+  height: 26px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
-.cells i:hover,
-.calendar i[data-shade]:not([data-shade='0']):hover,
+@media (hover: hover) and (pointer: fine) {
+  .cells i:hover,
+  .calendar i[data-shade]:not([data-shade='0']):hover {
+    box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px var(--ink);
+  }
+}
+
 .calendar i[data-current='true'] {
-  box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px var(--ink);
+  box-shadow: 0 0 0 2px var(--hl);
+}
+
+.cells i,
+.calendar i[data-shade]:not([data-shade='0']) {
+  transition: box-shadow var(--control-fade), filter 180ms ease-out;
+
+  &:is(:active, [data-press]) {
+    filter: brightness(.7);
+    transition-duration: 120ms;
+  }
 }
 
 .heat-total {
@@ -571,10 +670,6 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   font-variant-numeric: tabular-nums;
 }
 
-.step .icon-button:disabled {
-  opacity: .3;
-}
-
 .lane {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
@@ -595,13 +690,31 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   margin-left: -22px;
   border-radius: 8px;
   box-shadow: 0 0 0 2px var(--page);
-  transition: scale 160ms ease-out;
 }
 
-.track a:hover,
 .track a:focus-visible {
   z-index: 2;
-  scale: 1.7;
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:not(:active, [data-press], [aria-disabled='true'], [aria-busy='true']) img {
+      scale: 1.7;
+      outline: 2px solid var(--ink);
+      pointer-events: none;
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .track a:hover:not(:focus-visible, [aria-disabled='true'], [aria-busy='true']) {
+    z-index: 1;
+
+    @media (prefers-reduced-motion: no-preference) {
+      &:not(:active, [data-press]) img {
+        scale: 1.7;
+        pointer-events: none;
+      }
+    }
+  }
 }
 
 .track img {
@@ -670,24 +783,26 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   cursor: pointer;
 }
 
-@media (max-width: 860px) {
-  .people button {
-    flex: none;
-    width: 72px;
-  }
-
+@container (max-width: 900px) {
   .top {
     flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 16px;
   }
+  .top h1 { width: 100%; }
 
   .cols,
   .halves {
     grid-template-columns: minmax(0, 1fr);
     gap: 48px;
   }
+  .heat-row { grid-template-columns: 28px minmax(0, 1fr) 32px; }
+  .heat-user b { position: absolute; clip-path: inset(50%); }
+  .cells, .heat .days { gap: 1px; }
+  .cells i { height: 18px; border-radius: 3px; }
 }
 
-@media (max-width: 600px) {
+@container (max-width: 600px) {
   .keys {
     gap: 8px 16px;
   }
@@ -700,6 +815,7 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   .head {
     position: relative;
   }
+  .head:has(.heat-key) { flex-wrap: wrap; padding-bottom: 20px; }
 
   /* 停在一格上时，字写在标题下面的空位里。不然标题会变成两行，所有格子往下跳 */
   .heat-key .number {
@@ -711,20 +827,6 @@ overflow-x: clip; /* 时间线最右边的图片放大时，网页不会变宽 *
   .heat-row {
     grid-template-columns: 32px minmax(0, 1fr) 26px;
     gap: 8px;
-  }
-
-  .heat-user b {
-    display: none;
-  }
-
-  .cells,
-  .heat .days {
-    gap: 2px;
-  }
-
-  .cells i {
-    height: 28px;
-    border-radius: 3px;
   }
 
   .track a {

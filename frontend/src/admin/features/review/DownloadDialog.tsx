@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CloseButton, Dialog } from '../../components/Dialog';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { PressButton } from '../../components/PressButton';
 import type { CrawlStatus, DownloadItem, LargerCandidate } from '../../data/api';
 import { api, crawlThumbnail } from '../../data/api';
@@ -97,7 +97,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
 
   const choose: ChooseLarger = ({ title }, match) => new Promise(resolve => {
     if (!dialogRef.current?.open) return resolve(null);
-    if (message.get()?.isProgress) dismiss();
+    if (message.get()?.progress) dismiss();
     pending.current = resolve;
     setChoice({ title, match });
   });
@@ -125,10 +125,7 @@ export function DownloadDialog({ onClosed }: { readonly onClosed: () => void }) 
       onClosed={onClosed}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <div className="dialog-head">
-        <h2 id="download-title">{choice ? '发现更大的相似图' : '爬虫'}</h2>
-        <CloseButton />
-      </div>
+      <DialogHeader icon="site" id="download-title">{choice ? '发现更大的相似图' : '爬虫'}</DialogHeader>
       {choice ? (
         <div className="dialog-body" role="status">
           <p>{choice.title} · {choice.match.width}×{choice.match.height}</p>

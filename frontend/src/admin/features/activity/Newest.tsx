@@ -23,10 +23,12 @@ export function Newest({ actions, users, today, onOpen }: NewestProps) {
       {actions
         .slice(-5)
         .reverse()
-        .map(({ user: id, picture, kind, day, minute }, index) => {
+        .map(({ user: id, picture, kind, day, minute, at }, index) => {
           const user = users.find((entry) => entry.id === id)!;
           const { name, icon } = KINDS.find((entry) => entry.kind === kind)!;
           const time = day === today ? clock(minute) : `${shortDate(day)} ${clock(minute)}`;
+          const elapsed = Math.floor((Date.now() - Date.parse(at)) / 60000);
+          const displayTime = elapsed < 1 ? '刚刚' : elapsed < 60 ? `${elapsed} 分钟前` : time;
           return (
             <button
               key={index}
@@ -43,9 +45,10 @@ export function Newest({ actions, users, today, onOpen }: NewestProps) {
               </span>
               <b>
                 {user.username}
-                <small>{time}</small>
+                <small>{name}了 {nameWith(picture)}</small>
               </b>
               <img src={thumbOf(picture)} alt="" />
+              <small title={time}>{displayTime}</small>
             </button>
           );
         })}

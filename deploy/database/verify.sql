@@ -2,7 +2,7 @@
 BEGIN READ ONLY;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR (SELECT count(*) FROM naiwa_ops.revision WHERE singleton) <> 1 THEN
         RAISE EXCEPTION '版本或缓存标识不符';
     END IF;
@@ -24,6 +24,10 @@ BEGIN
        OR has_table_privilege('naiwa_admin', 'public.visitors', 'DELETE,TRUNCATE')
        OR has_any_column_privilege('naiwa_publisher', 'public.users', 'SELECT')
        OR has_column_privilege('naiwa_admin', 'public.users', 'password_hash', 'SELECT')
+       OR has_column_privilege('naiwa_admin', 'public.sessions', 'token_hash', 'SELECT')
+       OR NOT has_column_privilege('naiwa_admin', 'public.users', 'restrictions', 'UPDATE')
+       OR NOT has_column_privilege('naiwa_admin', 'public.users', 'custom_avatar', 'SELECT')
+       OR NOT has_table_privilege('naiwa_admin', 'public.sessions', 'DELETE')
        OR has_table_privilege('naiwa_api', 'naiwa_ops.publish', 'SELECT')
        OR has_column_privilege('naiwa_api', 'public.memes', 'deleted_at', 'UPDATE')
        OR has_schema_privilege('naiwa_api', 'public', 'CREATE')
@@ -50,7 +54,7 @@ END $$;
 SET LOCAL ROLE naiwa_admin;
 DO $$
 BEGIN
-    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0019'
+    IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM 'pg_0020'
        OR row_security_active('naiwa_ops.publish') THEN
         RAISE EXCEPTION '后台无法读取迁移版本或完整的发布队列';
     END IF;

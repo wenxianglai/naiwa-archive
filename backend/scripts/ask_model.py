@@ -47,15 +47,19 @@ def light_version(models: Path) -> str:
     return "light-" + sha256(digest + (folder / "detect.json").read_bytes()).hexdigest()
 
 
+def load_light(models: Path):
+    sys.path.insert(0, str(models / "scripts"))
+    from student_detect import Checker  # type: ignore[import-not-found]
+
+    return Checker()
+
+
 def serve_light(models: Path, inbox: Path) -> int:
     """独立推理环境只读取待审图，每行返回一条结果。缓存由调用方核对后写入。"""
     output = sys.stdout
     with redirect_stdout(sys.stderr):
         version = light_version(models)
-        sys.path.insert(0, str(models / "scripts"))
-        from student_detect import Checker  # type: ignore[import-not-found]
-
-        checker = Checker()
+        checker = load_light(models)
         for line in sys.stdin:
             row = None
             try:
@@ -352,6 +356,10 @@ def main() -> int:
 
         models = args.models or light_models()
         if models:
+            if args.prepare:
+                load_light(models.resolve())
+                print("轻量审核模型已就绪")
+                return 0
             try:
                 return LightReview(args.library, args.inbox, models).scan_once()
             except (OSError, ValueError) as exc:
