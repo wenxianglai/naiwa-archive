@@ -1,17 +1,23 @@
 """按文件大小模拟模型打分，测试环境无需安装 PyTorch。"""
-from pathlib import Path
 import re
 import sqlite3
 import sys
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+from struct import pack
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import ArchiveItem, SimilarMeme
+from app.services.explore_neighbors import ExploreIndex
 from app.services.ingest import Metadata, ingest
 from scripts import find_similar
 from scripts.export_contract import DOCS
+from tests.gif_samples import gif_bytes
 from tests.stores import store
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -97,6 +103,155 @@ def test_a_run_compares_the_pictures_on_display(library):
     assert find_similar.main() == 0
     assert library.stored() == expected(1, 2, 3, 4, 5)
     assert len(library.model.looked_at) == 5
+
+
+def test_gif_only_runs_need_no_model_and_keep_recovery(library, tmp_path, monkeypatch):
+    assert find_similar.main() == 0
+    assert library.stored()
+    for i in range(1, 6):
+        library.change(i, "deleted_at", func.now())
+    for frames in (1, 2):
+        ingest(gif_bytes(frames=frames), Metadata(), tmp_path, library.engine)
+    monkeypatch.setattr(find_similar, "open_model", lambda *_: pytest.fail("no static pictures"))
+    library.model_file.unlink()
+    assert find_similar.main() == 0
+    assert library.stored() == {}
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(tmp_path / "primary.db"))
+    backup = tmp_path / "explore-features.db"
+    backup.write_bytes(b"previous")
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only"])
+    assert find_similar.main() == 0
+    assert backup.read_bytes() == b"previous"
+
+
+def test_mislabeled_gif_never_enters_similarity_model(library):
+    (library.originals / "2.png").write_bytes(gif_bytes(frames=1))
+    assert find_similar.main() == 1
+    assert len(library.model.looked_at) == 4
+    assert library.stored() == expected(1, 3, 4, 5)
+
+
+def test_wrong_cache_digest_is_not_ranked(library, monkeypatch):
+    def mismatched(load=library.model.load):
+        names, files, themes, crops = load()
+        digest = sha256(PICTURES[0]).hexdigest()
+        if digest in files:
+            files[files.index(digest)] = "other"
+        return names, files, themes, crops
+
+    monkeypatch.setattr(library.model, "load", mismatched)
+    assert find_similar.main() == 0
+    assert library.stored() == expected(2, 3, 4, 5)
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "wrong_digest", "invalid_vector", "automatic", "late_snapshot", "late_cache"])
+def test_explore_only_publishes_complete_features_without_writing_rankings(library, tmp_path, monkeypatch, fault):
+    backup = tmp_path / "explore-features.db"
+    primary = tmp_path / "absent.db"
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only"])
+    automatic = fault in ("automatic", "late_snapshot", "late_cache")
+    if automatic:
+        sys.argv.append("--if-missing")
+        monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
+    else:
+        backup.write_bytes(b"previous snapshot")
+
+    def model(models, path):
+        class Features:
+            def add(self, original, digest):
+                if fault == "missing":
+                    raise OSError()
+                if fault == "late_snapshot":
+                    backup.write_bytes(b"newer snapshot")
+                if fault == "late_cache":
+                    primary.write_bytes(b"restored")
+                data = b"bad" if fault == "invalid_vector" else pack("ff", 1, 0)
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute("CREATE TABLE IF NOT EXISTS pictures (name TEXT, id TEXT, version TEXT, theme BLOB)")
+                    db.execute("INSERT INTO pictures VALUES (?, ?, 'v1', ?)",
+                               (digest, "other" if fault == "wrong_digest" else digest, data))
+                    db.commit()
+        return Features()
+
+    monkeypatch.setattr(find_similar, "open_model", model)
+    assert find_similar.main() == (2 if fault and not automatic else 0)
+    assert library.stored() == {}
+    if fault == "late_cache":
+        assert primary.read_bytes() == b"restored"
+        assert not backup.exists()
+        return
+    assert not primary.exists()
+    if fault == "late_snapshot":
+        assert backup.read_bytes() == b"newer snapshot"
+    elif fault and not automatic:
+        assert backup.read_bytes() == b"previous snapshot"
+    else:
+        with closing(sqlite3.connect(backup)) as db:
+            assert db.execute("SELECT COUNT(*) FROM pictures").fetchone() == (5,)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize("early", [False, True])
+def test_only_verified_newest_batches_are_visible_during_rebuild(library, tmp_path, monkeypatch, broken, early):
+    if early:
+        ingest(gif_bytes(frames=1), Metadata(), tmp_path, library.engine)
+        ingest(gif_bytes(), Metadata(), tmp_path, library.engine)
+    backup = tmp_path / "explore-features.db"
+    primary = tmp_path / "absent.db"
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
+    monkeypatch.setattr(find_similar, "EXPLORE_BATCH", 4 if early else 2)
+    if early:
+        monkeypatch.setattr(find_similar, "FIRST_SCREEN", (1, 2))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
+    index = ExploreIndex(primary, backup)
+    observed = []
+
+    def model(models, path):
+        def add(original, digest):
+            assert original.suffix != ".gif"
+            assert not backup.exists()
+            (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
+            observed.append(ready)
+            assert total == 5 and ready is not None and matched == len(ready)
+            assert pairs == {i: sorted(j for j in ready if j < i) for i in ready if i > min(ready)}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS pictures (name TEXT, id TEXT, version TEXT, theme BLOB)")
+                db.execute("INSERT INTO pictures VALUES (?, ?, 'v1', ?)",
+                           (digest, "wrong" if broken and len(observed) == 3 else digest, pack("ff", 1, 0)))
+                db.commit()
+        return SimpleNamespace(add=add)
+
+    monkeypatch.setattr(find_similar, "open_model", model)
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only", "--if-missing"])
+    assert find_similar.main() == (2 if broken else 0)
+    assert observed == [[], [5] if early else [], [5, 4], [5, 4]] + ([] if broken else [[5, 4, 3, 2]])
+    assert not backup.with_suffix(".building.db").exists()
+    assert not primary.exists()
+    (pairs, total, matched), ready = index.snapshot(library.engine, tmp_path, rebuilding=True)
+    if broken:
+        assert not backup.exists()
+        assert (pairs, total, matched, ready) == ({}, 5, 0, None)
+    else:
+        assert ready is None and total == matched == 5 and pairs[5] == [1, 2, 3, 4]
+
+
+def test_concurrent_startup_and_existing_files_skip_extraction(library, tmp_path, monkeypatch):
+    monkeypatch.setenv("NAIWA_EXPLORE_RECOVERY_DIR", str(tmp_path))
+    primary = tmp_path / "primary.db"
+    monkeypatch.setenv("NAIWA_EXPLORE_CACHE", str(primary))
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--explore-only", "--if-missing"])
+    with closing(sqlite3.connect(tmp_path / "explore-features.lock.db")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        assert find_similar.main() == 0
+    for path in (primary, tmp_path / "explore-features.db"):
+        path.touch()
+        assert find_similar.main() == 0
+        path.unlink()
+    assert not library.model.looked_at
 
 
 def test_a_picture_that_was_replaced_during_a_run_is_left_out(library, monkeypatch):

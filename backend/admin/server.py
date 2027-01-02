@@ -60,7 +60,8 @@ def _admin_images(engine: Engine, ids: set[int]) -> dict[int, ArchiveItem]:
 
 
 def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None = None,
-               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False) -> FastAPI:
+               duplicate_review: bool = True, search_diagnostics: bool = False, cloud: bool = False,
+               demo: bool = False) -> FastAPI:
     engine = engine or database()
     inbox = inbox or (PROJECT / "inbox")
 
@@ -117,7 +118,7 @@ def create_app(root: Path, *, engine: Engine | None = None, inbox: Path | None =
         app.include_router(merges.routes(root, engine))
         app.include_router(duplicates.routes(duplicate_jobs))
     review = inbox_routes.ReviewState(inbox)
-    app.include_router(manage_routes(root, engine, replacing=review.replacing))
+    app.include_router(manage_routes(root, engine, replacing=review.replacing, demo=demo))
     app.include_router(category_merge.routes(engine))
     app.include_router(dashboard.routes(root, engine, inbox, cloud=cloud))
     app.include_router(checks.routes(root, engine, inbox, analyzer.models, cloud=cloud))

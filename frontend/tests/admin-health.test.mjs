@@ -98,8 +98,9 @@ test('全部测试中断后只留下本轮已收到的回答，重试可以跑�
 
   round = 2
   await act(async () => read().retry())
-  assert.deepEqual(Object.keys(read().answers), ['list'])
+  assert.deepEqual(Object.keys(read().answers), ['list', 'exploreNeighbors'])
   assert.equal(read().answers.list.ms, 20)
+  assert.equal(read().answers.exploreNeighbors.ms, 20)
   assert.equal(read().round.status, 'interrupted')
   assert.equal(read().outcome, null)
   assert.equal(read().history.suggestions.at(-1).ms, 10)

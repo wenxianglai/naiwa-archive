@@ -44,7 +44,9 @@ export function spaceWall(
       const gif = record?.media_type === 'gif';
       return { id, width, height, gif, index: start + offset, near: gif ? noMatches : pairs.get(id) ?? noMatches };
     });
-    items.push(...spacePage(items, page, columns, end && start + pageSize >= pictures.length));
+    // 冷启动首屏还没凑齐一页时，无解就等下一批，不能按原序展示冲突。
+    const partial = !end && start === 0 && page.length < pageSize;
+    items.push(...spacePage(items, page, columns, end && start + pageSize >= pictures.length, partial ? [] : page));
   }
   return { columns, pairs, pageSize, end, items };
 }
@@ -104,12 +106,13 @@ function hasNoNewSideNeighbors(
   return true;
 }
 
-/** 只返回本页的显示顺序。已显示的图片不换位，找不到无冲突排列时保留原序。 */
+/** 只返回本页的显示顺序。已显示的图片不换位，无解时默认保留原序。 */
 export function spacePage<T extends SpacingItem>(
   previous: readonly T[],
   page: readonly T[],
   columns: WallColumns,
   alignBottom: boolean,
+  fallback: readonly T[] = page,
 ): readonly T[] {
   if (page.length < 2) return page;
   const { count, width, gap } = columns;
@@ -206,5 +209,5 @@ export function spacePage<T extends SpacingItem>(
       if (attempt(page.length, seed ? 4 : 0, seed, true)) return chosen;
     }
   }
-  return page;
+  return fallback;
 }

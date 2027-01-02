@@ -7,7 +7,7 @@ import { ListEnd } from '../components/ListEnd';
 import { MediaFilter, mediaTypeOf } from '../components/MediaFilter';
 import { PictureWall } from '../components/PictureWall';
 import { useNames } from '../data/categories';
-import { useExploreNeighbors } from '../data/exploreNeighbors';
+import { readyPages, useExploreNeighbors } from '../data/exploreNeighbors';
 import { allPictures, usePictures, type PictureItem, type ShownPictures, type Source } from '../data/pictures';
 import { planSearch } from '../data/search';
 
@@ -211,7 +211,10 @@ export function ExplorePage() {
     setSearchParams(next, { replace: true });
   }
 
-  const neighbors = useExploreNeighbors(list.source.text === '' && list.source.mediaType !== 'gif');
+  const neighbors = useExploreNeighbors(
+    list.source.text === '' && list.source.mediaType !== 'gif', list.pictures, list.source.first,
+  );
+  const shown = readyPages(list, neighbors?.ready);
   const isNothing = list.status === 'ready' && list.pictures.length === 0;
   const emptyPreview = !submitted && isNothing && text !== '' && text === rawQuery.trim()
     && planSearch(text, names)[0].search.ask !== undefined;
@@ -230,7 +233,7 @@ export function ExplorePage() {
         <MediaFilter />
         <div role="status">{result && <p className="search-status title-md">{result}</p>}</div>
 
-        <PictureWall list={list} neighbors={neighbors} label="奶蛙画廊">
+        <PictureWall list={shown} neighbors={neighbors === null ? null : neighbors?.pairs} label="奶蛙画廊">
           {renderCard}
         </PictureWall>
       </div>
@@ -254,11 +257,15 @@ export function ExplorePage() {
         </section>
       )}
 
-      <ListEnd list={list}>
-        {text === '' && isNothing && (
-          <p className="gallery-end body-md">{mediaType ? '没有这个格式的图片' : '档案馆里还没有图片'}</p>
-        )}
-      </ListEnd>
+      {shown !== list ? (
+        <p className="list-end body-md" role="status">正在整理图片，准备好后会自动显示…</p>
+      ) : (
+        <ListEnd list={list}>
+          {text === '' && isNothing && (
+            <p className="gallery-end body-md">{mediaType ? '没有这个格式的图片' : '档案馆里还没有图片'}</p>
+          )}
+        </ListEnd>
+      )}
     </AppShell>
   );
 }

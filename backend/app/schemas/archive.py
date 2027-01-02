@@ -122,6 +122,13 @@ class MemePage(Contract):
     next_cursor: str | None = Field(description="末页为 null")
 
 
+class ExploreNeighbors(Contract):
+    ready_ids: list[Id] | None = Field(default=None, description="重建中已完成比较的静态图编号。GIF 始终可浏览，缺省时无需等待")
+    pairs: dict[Id, list[Id]] = Field(description="相似静态图编号对，每对只保存一个方向")
+    matched: Count = Field(description="有可用模型特征的在架静态图数")
+    total: Count = Field(description="参与排布的在架静态图数，示例图库和 Mock 为 0")
+
+
 class Detail(Contract):
     data: Meme
     liked_ids: list[Id]

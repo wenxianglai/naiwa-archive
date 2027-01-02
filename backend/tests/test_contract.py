@@ -95,6 +95,11 @@ class TestContract(IsolatedAsyncioTestCase):
         self.api = AsyncClient(transport=self.transport, base_url=self.base)
         self.addAsyncCleanup(self.api.aclose)
 
+    async def test_mock_does_not_read_the_local_explore_index(self):
+        result = await self.api.get("explore-neighbors")
+        assert result.status_code == 200
+        assert result.json() == {"pairs": {}, "matched": 0, "total": 0}
+
     async def test_openapi_and_fixtures(self):
         with patch.dict(os.environ, NAIWA_MOCK_USERNAME="", NAIWA_MOCK_PASSWORD="", NAIWA_SECURE_COOKIE="1",
                         NAIWA_ORIGINS="https://gallery.example", NAIWA_ALLOW_CUSTOM_AVATAR="1"):

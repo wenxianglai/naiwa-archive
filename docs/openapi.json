@@ -357,6 +357,57 @@
         }
       }
     },
+    "/api/v1/explore-neighbors": {
+      "get": {
+        "tags": [
+          "档案"
+        ],
+        "summary": "探索页相似图片",
+        "operationId": "explore_neighbors_api_v1_explore_neighbors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExploreNeighbors"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或连接不允许",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数错误或游标无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务异常",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memes/{id}": {
       "get": {
         "tags": [
@@ -2969,6 +3020,58 @@
           "message"
         ],
         "title": "Error"
+      },
+      "ExploreNeighbors": {
+        "properties": {
+          "ready_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "minimum": 1.0
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready Ids",
+            "description": "重建中已完成比较的静态图编号。GIF 始终可浏览，缺省时无需等待"
+          },
+          "pairs": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Pairs",
+            "description": "相似静态图编号对，每对只保存一个方向"
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Matched",
+            "description": "有可用模型特征的在架静态图数"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "参与排布的在架静态图数，示例图库和 Mock 为 0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pairs",
+          "matched",
+          "total"
+        ],
+        "title": "ExploreNeighbors"
       },
       "Facet": {
         "properties": {
