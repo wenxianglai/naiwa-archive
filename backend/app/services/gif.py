@@ -113,20 +113,16 @@ def _blocks(stream: BytesIO) -> Iterator[bytes]:
         yield block
 
 
-def _extension(stream: BytesIO) -> bytes | None:
-    label = stream.read(1)
-    if label == b"\xf9":
-        control = stream.read(6)
-        if len(control) != 6 or control[0] != 4 or control[-1] != 0 or control[1] & 0xe0:
-            raise ValueError(_INVALID)
-        return control
-    # Skip comments and application data incrementally, including the loop count.
+def _skip_extension(stream: BytesIO, label: bytes) -> None:
+    # Application and Plain Text extensions have fixed-size headers, followed
+    # by sub-blocks. Skip those and comments without joining unbounded data.
     blocks = _blocks(stream)
-    if label == b"\xff" and len(next(blocks, b"")) != 11:
-        raise ValueError(_INVALID)
+    if label in (b"\xff", b"\x01"):
+        header_size = 11 if label == b"\xff" else 12
+        if len(next(blocks, b"")) != header_size:
+            raise ValueError(_INVALID)
     for _ in blocks:
         pass
-    return None
 
 
 def _check_data(stream: BytesIO, pixels: int, colors: int) -> None:
@@ -208,13 +204,22 @@ def _decode(raw: bytes) -> DecodedImage:
     try:
         while (marker := stream.read(1)) != b";":
             if marker == b"!":
-                if extension := _extension(stream):
+                label = stream.read(1)
+                if label == b"\xf9":
                     if control:
                         raise ValueError(_INVALID)
-                    control = extension
+                    control = stream.read(6)
+                    if len(control) != 6 or control[0] != 4 or control[-1] != 0 or control[1] & 0xe0:
+                        raise ValueError(_INVALID)
                     duration += int.from_bytes(control[2:4], "little") * 10
                     if duration > MAX_DURATION_MS:
                         raise ValueError(f"GIF 单轮时长超过 {MAX_DURATION_MS} 毫秒")
+                else:
+                    _skip_extension(stream, label)
+                    # Plain Text is a graphic rendering block. Its declared delay
+                    # counts, but its transparency never applies to the next image.
+                    if label == b"\x01":
+                        control = b""
                 continue
             if marker != b",":
                 raise ValueError(_INVALID)

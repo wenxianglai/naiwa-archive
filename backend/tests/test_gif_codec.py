@@ -52,6 +52,30 @@ def test_partial_first_frame_on_larger_canvas(transparent):
         assert cover.getpixel((0, 0)) == ((0, 0, 0, 0) if transparent else (250, 130, 100, 255))
 
 
+@pytest.mark.parametrize("image_control", [False, True])
+def test_plain_text_consumes_only_its_own_graphics_control(image_control):
+    raw = gif_bytes((16, 16), frames=1, loop=None, delay=80)
+    start = raw.index(b"!\xf9")
+    # Text has its own 30 ms delay and transparency index 1 (opaque green in the image).
+    control = b"!\xf9\x04\x01\x03\x00\x01\x00"
+    grid = pack("<HHHHBBBB", 0, 0, 16, 16, 8, 8, 1, 0)
+    text = b"!\x01\x0c" + grid + b"\x02Hi\x00"
+    comment = b"!\xfe\x01X\x00"
+    raster = (raw[start:start + 8] if image_control else b"") + comment + raw[start + 8:]
+    decoded = gif.decode_gif(raw[:start] + control + text + raster)
+    assert (decoded.frame_count, decoded.duration_ms) == (1, 110 if image_control else 30)
+    with decoded.image as cover:
+        assert cover.getpixel((4, 4)) == (40, 180, 0, 255)
+        assert cover.getpixel((0, 0))[3] == (0 if image_control else 255)
+
+
+def test_malformed_plain_text_header_is_rejected():
+    raw = gif_bytes((16, 16), frames=1)
+    start = raw.index(b"!\xf9")
+    with pytest.raises(ValueError, match="损坏"):
+        gif.decode_gif(raw[:start] + b"!\x01\x01a\x01X\x00" + raw[start:])
+
+
 def test_interlaced_palette_and_lzw_dictionary_resets():
     import random
 
